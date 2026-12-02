@@ -2,7 +2,7 @@
 
 ## Looks sane / livable
 
-- Continuous shallow vault roof (no center hole). Berms are exterior ring only — no dirt slab through living.
+- Roof matches MDA construction language: ~0.9 m crane-set panels spanning short axis to a center ridge; wall print beads + bay folds. Berms exterior-only.
 - Kitchen galley on +X wall; clear aisle into east berths/hygiene at z≈0.9. Half-wall only behind hygiene.
 - Slide doors proximity-open (WalkPlayer layer 2). Stair ~2.87 m to basement player lab.
 - Berths / wet-wall hygiene / lounge / teleops / mudroom / util / storage / storm haven stocked.

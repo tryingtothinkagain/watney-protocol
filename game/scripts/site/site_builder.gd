@@ -114,9 +114,12 @@ func _build_hab_shell(name: String, origin: Vector3, living_size: Vector3, is_pl
 func _chapea_vault_shell(
 	parent: Node3D, w: float, h: float, d: float, color: Color, rib_color: Color
 ) -> void:
-	## Vertical shell + continuous shallow barrel vault (no roof hole). Walls stay outside living volume.
+	## Mars Dune Alpha shell language (ICON/BIG CHAPEA):
+	## walls printed in place with bead layers; roof = discrete crane-set panels
+	## (~3 ft / 0.9 m wide) spanning the short axis, meeting at a center ridge
+	## "like two waves" — see docs/art/SHELL_ROOF.md.
 	var t := 0.28
-	var wall_h := h * 0.88
+	var wall_h := h * 0.82
 	# Long side walls (±X)
 	_box(Vector3(t, wall_h, d * 0.96), color, Vector3(-w * 0.5, wall_h * 0.5, 0), parent)
 	_box(Vector3(t, wall_h, d * 0.96), color, Vector3(w * 0.5, wall_h * 0.5, 0), parent)
@@ -127,28 +130,63 @@ func _chapea_vault_shell(
 	var side := (w * 0.96 - gap) * 0.5
 	_box(Vector3(side, wall_h, t), color, Vector3(-gap * 0.5 - side * 0.5, wall_h * 0.5, d * 0.5), parent)
 	_box(Vector3(side, wall_h, t), color, Vector3(gap * 0.5 + side * 0.5, wall_h * 0.5, d * 0.5), parent)
-	# Continuous parabolic vault roof (visual; no collide so review walk never snags)
-	var segs := 14
-	var half_span := w * 0.48
-	var base_y := wall_h * 0.92
-	var rise := h * 0.28
-	for i in range(segs):
-		var u0 := (float(i) / float(segs)) * 2.0 - 1.0
-		var u1 := (float(i + 1) / float(segs)) * 2.0 - 1.0
-		var um := (u0 + u1) * 0.5
-		var x := um * half_span
-		var y := base_y + rise * (1.0 - um * um)
-		var chord := absf(u1 - u0) * half_span * 1.05
-		var slope := -2.0 * um * rise / half_span
-		var rib := _box(Vector3(chord, 0.22, d * 0.94), rib_color, Vector3(x, y, 0), parent, 1.0, false)
-		rib.rotation.z = -atan(slope)
-	# Print-layer stripes on exterior only
-	for layer_i in range(5):
-		var ly := 0.4 + float(layer_i) * (wall_h * 0.15)
-		var stripe := color.lightened(0.06)
-		_box(Vector3(0.08, 0.07, d * 0.9), stripe, Vector3(-w * 0.5 - 0.02, ly, 0), parent, 0.9, false)
-		_box(Vector3(0.08, 0.07, d * 0.9), stripe, Vector3(w * 0.5 + 0.02, ly, 0), parent, 0.9, false)
-	# Side windows cut into long walls (no collision)
+
+	# Panelized roof — strips along long axis (X), each arches across short axis (Z)
+	var panel_w := 0.9 # ~3 ft MDA typical
+	var n_panels := int(floor(w * 0.92 / panel_w))
+	var span_x := float(n_panels) * panel_w
+	var x0 := -span_x * 0.5
+	var arch_segs := 12
+	var half_d := d * 0.48
+	for p in range(n_panels):
+		var x := x0 + (float(p) + 0.5) * panel_w
+		# Slight width / rise variation like MDA center bays (1–4 ft / dynamic ceilings)
+		var bay_scale := 1.0 + 0.12 * cos(float(p) * TAU / float(maxi(n_panels, 1)))
+		var this_w := panel_w * 0.88 * bay_scale
+		var rise := h * (0.38 + 0.08 * cos(x / maxf(w * 0.5, 1.0) * PI)) # taller mid-hab
+		var seam := color.darkened(0.12)
+		# Visible panel seam (grout / joint)
+		_box(Vector3(0.04, 0.16, d * 0.9), seam, Vector3(x0 + float(p) * panel_w, wall_h + rise * 0.35, 0), parent, 1.0, false)
+		for s in range(arch_segs):
+			var u0 := (float(s) / float(arch_segs)) * 2.0 - 1.0
+			var u1 := (float(s + 1) / float(arch_segs)) * 2.0 - 1.0
+			var um := (u0 + u1) * 0.5
+			# Two waves meeting at center ridge: cos^2 peak at z=0, bearing on long walls
+			var z := um * half_d
+			var wave := cos(um * PI * 0.5)
+			wave = wave * wave
+			var y := wall_h + rise * wave
+			var y0 := wall_h + rise * cos(u0 * PI * 0.5) * cos(u0 * PI * 0.5)
+			var y1 := wall_h + rise * cos(u1 * PI * 0.5) * cos(u1 * PI * 0.5)
+			var chord := absf(u1 - u0) * half_d * 1.08
+			var slope := (y1 - y0) / maxf(absf(u1 - u0) * half_d, 0.01)
+			var panel_col := rib_color.lightened(0.03 * float(p % 3))
+			var leaf := _box(Vector3(this_w, 0.2, chord), panel_col, Vector3(x, y, z), parent, 1.0, false)
+			leaf.rotation.x = atan(slope)
+			# Print-bead cue on panel exterior (soft-serve layers)
+			if s % 2 == 0:
+				_box(
+					Vector3(this_w * 0.92, 0.04, chord * 0.9),
+					panel_col.lightened(0.08),
+					Vector3(x, y + 0.12, z),
+					parent,
+					0.95,
+					false
+				)
+		# Wall-top fold / pier aligned to panel bay (MDA: walls fold with panel widths)
+		var pier_h := 0.55
+		_box(Vector3(0.22, pier_h, 0.35), color.darkened(0.05), Vector3(x, wall_h + pier_h * 0.35, -d * 0.5 + 0.05), parent, 1.0, false)
+		_box(Vector3(0.22, pier_h, 0.35), color.darkened(0.05), Vector3(x, wall_h + pier_h * 0.35, d * 0.5 - 0.05), parent, 1.0, false)
+
+	# Dense horizontal print beads on long walls (Lavacrete layers)
+	var bead_h := 0.09
+	var n_beads := int(wall_h / bead_h)
+	for bi in range(n_beads):
+		var ly := bead_h * (float(bi) + 0.5)
+		var stripe := color.lightened(0.04 if bi % 2 == 0 else 0.0)
+		_box(Vector3(0.06, bead_h * 0.7, d * 0.92), stripe, Vector3(-w * 0.5 - 0.03, ly, 0), parent, 0.92, false)
+		_box(Vector3(0.06, bead_h * 0.7, d * 0.92), stripe, Vector3(w * 0.5 + 0.03, ly, 0), parent, 0.92, false)
+	# Side windows (no collision)
 	var glass := Color(0.45, 0.62, 0.75)
 	for wz in [-d * 0.28, 0.0, d * 0.28]:
 		_box(Vector3(0.06, 0.85, 1.5), glass, Vector3(-w * 0.5 - 0.04, 1.55, wz), parent, 0.55, false)
@@ -549,8 +587,8 @@ func _omni(parent: Node3D, pos: Vector3, range_m: float, energy: float) -> void:
 
 func _sanity_log() -> void:
 	## Livability / realism checklist (console + design notes)
-	print("Sanity: continuous vault roof; berms exterior-only (no interior dirt slab)")
-	print("Sanity: kitchen galley on +X wall; aisle into east berths at z≈0.9 clear")
+	print("Sanity: MDA roof — panelized ~0.9m bays spanning short axis, center ridge")
+	print("Sanity: walls print-beaded; berms exterior-only; kitchen on +X; berth aisle clear")
 	print("Sanity: slide doors proximity-open; half-wall only behind hygiene")
 	print("Sanity: stair ~2.87m; player lab by stair; util/storage/storm haven stocked")
 
