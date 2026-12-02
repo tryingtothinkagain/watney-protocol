@@ -24,7 +24,7 @@ const CAM_STAND_Y := 1.55
 const CAM_CROUCH_Y := 1.05
 const SPAWN_LIVING := Vector3(0.0, 0.4, 2.8)
 const SPAWN_BASEMENT := Vector3(0.0, -2.5, 0.2)
-const SPAWN_STAIR_TOP := Vector3(9.7, 0.45, 1.65)
+const SPAWN_STAIR_TOP := Vector3(1.9, 0.45, 1.35)
 
 func _ready() -> void:
 	_camera.current = true

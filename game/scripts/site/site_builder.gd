@@ -13,8 +13,8 @@ const OPEN_FLOOR := Color(0.58, 0.52, 0.42)
 const LAB_FLOOR := Color(0.35, 0.5, 0.38)
 const UTIL_FLOOR := Color(0.45, 0.42, 0.38)
 const LABEL_COLOR := Color(0.95, 0.92, 0.85)
-## E–W stair in east common/kitchen (constant Z, run along X)
-const STAIR_Z := 1.65
+## E–W stair in center common near private/common line (constant Z, run along X)
+const STAIR_Z := 1.35
 const LIVING_Y := 0.12
 const BASEMENT_Y := -2.75
 const FLOOR_T := 0.14
@@ -28,6 +28,7 @@ const H2_Z0 := -5.1
 const H2_Z1 := 5.5
 const WALL_T := 0.30
 const CORNER_R := 0.55
+const PART_R := 0.28 ## interior partition corner / jamb radius
 const PRINT := Color(0.58, 0.42, 0.32) # lavacrete — shell + partitions same print
 
 ## All H2 print walls union into one CSG so the player sees no seams
@@ -70,6 +71,18 @@ func _csg_box(size: Vector3, pos: Vector3, rot_y: float = 0.0) -> void:
 	b.rotation.y = rot_y
 	b.material = _ensure_print_mat()
 	_print_csg.add_child(b)
+
+func _csg_round_post(cx: float, cz: float, y0: float, h: float, r: float = PART_R) -> void:
+	## Vertical cylinder — unions into print so partition corners/jambs read rounded
+	if _print_csg == null or h < 0.05 or r < 0.05:
+		return
+	var c := CSGCylinder3D.new()
+	c.radius = r
+	c.height = h
+	c.sides = 12
+	c.position = Vector3(cx, y0 + h * 0.5, cz)
+	c.material = _ensure_print_mat()
+	_print_csg.add_child(c)
 
 func _box(
 	size: Vector3,
@@ -343,7 +356,7 @@ func _build_tube(id: String, a: Vector3, b: Vector3) -> void:
 	_label(id, Vector3(0, 1.9, 0), root, 36)
 
 func _wall_x(parent: Node3D, x: float, z0: float, z1: float, y0: float, h: float) -> void:
-	## Interior partition — unions into print CSG when available (no visible seams)
+	## Interior partition — unions into print CSG; rounded posts at ends
 	if absf(z1 - z0) < 0.05:
 		return
 	var zc := (z0 + z1) * 0.5
@@ -351,6 +364,8 @@ func _wall_x(parent: Node3D, x: float, z0: float, z1: float, y0: float, h: float
 	var pos := Vector3(x, y0 + h * 0.5, zc)
 	if _print_csg != null:
 		_csg_box(size, pos)
+		_csg_round_post(x, z0, y0, h)
+		_csg_round_post(x, z1, y0, h)
 	else:
 		_box(size, PRINT.darkened(0.04), pos, parent)
 
@@ -362,6 +377,8 @@ func _wall_z(parent: Node3D, z: float, x0: float, x1: float, y0: float, h: float
 	var pos := Vector3(xc, y0 + h * 0.5, z)
 	if _print_csg != null:
 		_csg_box(size, pos)
+		_csg_round_post(x0, z, y0, h)
+		_csg_round_post(x1, z, y0, h)
 	else:
 		_box(size, PRINT.darkened(0.04), pos, parent)
 
@@ -385,15 +402,16 @@ func _floor(parent: Node3D, x0: float, x1: float, z0: float, z1: float, y: float
 	)
 
 func _stair_dims() -> Dictionary:
-	## East–West stair: top near +X kitchen, run westward (−X) down to basement
+	## East–West stair: centered in common near private/common line; run westward (−X)
 	var living_top := LIVING_Y + FLOOR_T * 0.5
 	var basement_top := BASEMENT_Y + FLOOR_T * 0.5
 	var drop := living_top - basement_top
 	var steps := int(ceili(drop / STAIR_RISE))
 	var rise := drop / float(steps)
 	var run := STAIR_RUN
-	var start_x := 10.15
-	var end_x := start_x - float(steps) * run
+	var run_len := float(steps) * run
+	var start_x := run_len * 0.5 ## top just east of center; spans ≈ −2.2…+2.2
+	var end_x := start_x - run_len
 	return {
 		"living_top": living_top,
 		"basement_top": basement_top,
@@ -435,9 +453,6 @@ func _build_h2_living() -> void:
 	_floor(root, -11.0, 11.0, well_z1, 4.8, y0, OPEN_FLOOR)
 	_floor(root, -11.0, well_x0, well_z0, well_z1, y0, OPEN_FLOOR)
 	_floor(root, well_x1, 11.0, well_z0, well_z1, y0, OPEN_FLOOR)
-	_box(Vector3(2.4, 0.9, 0.12), PRINT.darkened(0.04), Vector3(0, y0 + 0.45, 0.6), root)
-	if _print_csg != null:
-		_csg_box(Vector3(2.4, 0.9, WALL_T), Vector3(0, y0 + 0.45, 0.6))
 
 	_box(Vector3(3.2, 0.4, 2.0), CONCRETE, Vector3(-7.5, y0 + 0.25, 3.2), root)
 	_box(Vector3(2.4, 0.55, 0.7), Color(0.4, 0.35, 0.32), Vector3(-6.0, y0 + 0.35, 4.0), root)
@@ -731,7 +746,7 @@ func _build_interior_lights() -> void:
 	_omni(root, Vector3(0, 2.3, -2.5), 5.0, 0.35) # berth corridor
 	_omni(root, Vector3(8.2, -1.4, -2.5), 6.0, 0.65) # player lab
 	_omni(root, Vector3(0, -1.3, 0), 8.0, 0.35) # basement spine
-	_omni(root, Vector3(8.0, 0.2, STAIR_Z), 5.0, 0.55)
+	_omni(root, Vector3(0.0, 0.2, STAIR_Z), 5.0, 0.55)
 
 func _omni(parent: Node3D, pos: Vector3, range_m: float, energy: float) -> void:
 	var l := OmniLight3D.new()
@@ -743,9 +758,9 @@ func _omni(parent: Node3D, pos: Vector3, range_m: float, energy: float) -> void:
 	parent.add_child(l)
 
 func _sanity_log() -> void:
-	print("Sanity: H2 walls CSG-unioned seamless print + rounded corners")
-	print("Sanity: original berth/hygiene layout; open living/dining")
-	print("Sanity: E–W stair in east common (top +X → down −X)")
+	print("Sanity: H2 shell + interior partitions CSG-unioned; rounded corners/jambs")
+	print("Sanity: original berth/hygiene layout; open living/dining; no half-wall stub")
+	print("Sanity: E–W stair centered in common near private line (top +X → down −X)")
 	print("Sanity: roof still deferred; slide doors proximity-open")
 
 func _build_hud_hint() -> void:
