@@ -1,0 +1,60 @@
+extends Node3D
+## Proximity slide door — opens when the walk camera is near, closes after leave.
+
+@export var open_offset: Vector3 = Vector3(1.0, 0.0, 0.0)
+@export var open_seconds: float = 0.35
+@export var close_delay: float = 0.45
+
+var _panel: Node3D
+var _closed_pos: Vector3
+var _open_pos: Vector3
+var _bodies_near: int = 0
+var _open_t: float = 0.0
+var _leave_timer: float = 0.0
+var _want_open: bool = false
+
+func setup(panel: Node3D, open_dir: Vector3, travel: float) -> void:
+	_panel = panel
+	_closed_pos = panel.position
+	_open_pos = _closed_pos + open_dir.normalized() * travel
+	# Trigger volume slightly larger than the doorway
+	var area := Area3D.new()
+	area.collision_layer = 0
+	area.collision_mask = 2 # WalkPlayer is on layer 2
+	area.monitoring = true
+	area.monitorable = false
+	var shape := CollisionShape3D.new()
+	var box := BoxShape3D.new()
+	box.size = Vector3(maxf(travel * 1.4, 1.6), 2.5, maxf(travel * 1.4, 1.6))
+	shape.shape = box
+	area.add_child(shape)
+	area.body_entered.connect(_on_enter)
+	area.body_exited.connect(_on_exit)
+	add_child(area)
+
+func _on_enter(body: Node3D) -> void:
+	if body is CharacterBody3D:
+		_bodies_near += 1
+		_want_open = true
+		_leave_timer = 0.0
+
+func _on_exit(body: Node3D) -> void:
+	if body is CharacterBody3D:
+		_bodies_near = maxi(_bodies_near - 1, 0)
+		if _bodies_near == 0:
+			_leave_timer = close_delay
+
+func _process(delta: float) -> void:
+	if _panel == null:
+		return
+	if _bodies_near == 0 and _leave_timer > 0.0:
+		_leave_timer -= delta
+		if _leave_timer <= 0.0:
+			_want_open = false
+	var target := 1.0 if _want_open else 0.0
+	var step := delta / maxf(open_seconds, 0.05)
+	if _open_t < target:
+		_open_t = minf(_open_t + step, target)
+	elif _open_t > target:
+		_open_t = maxf(_open_t - step, target)
+	_panel.position = _closed_pos.lerp(_open_pos, _open_t)

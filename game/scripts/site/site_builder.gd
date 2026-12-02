@@ -1,6 +1,8 @@
 extends Node3D
 ## H2 program mockup — vault shells, walkable floors, program from docs/art/HAB_PROGRAM.md
 
+const SlideDoorScript := preload("res://scripts/site/slide_door.gd")
+
 const MARS := Color(0.55, 0.32, 0.18)
 const CONCRETE := Color(0.62, 0.58, 0.52)
 const CONCRETE_DARK := Color(0.42, 0.38, 0.34)
@@ -112,56 +114,64 @@ func _build_hab_shell(name: String, origin: Vector3, living_size: Vector3, is_pl
 func _chapea_vault_shell(
 	parent: Node3D, w: float, h: float, d: float, color: Color, rib_color: Color
 ) -> void:
+	## Vertical shell + continuous shallow barrel vault (no roof hole). Walls stay outside living volume.
 	var t := 0.28
-	_box(Vector3(t, h * 0.92, d * 0.92), color, Vector3(-w * 0.5, h * 0.46, 0), parent)
-	_box(Vector3(t, h * 0.92, d * 0.92), color, Vector3(w * 0.5, h * 0.46, 0), parent)
-	_box(Vector3(w * 0.82, h * 0.92, t), color, Vector3(0, h * 0.46, -d * 0.5), parent)
-	_box(Vector3(w * 0.22, h * 0.85, w * 0.12), color, Vector3(-w * 0.42, h * 0.42, -d * 0.42), parent)
-	_box(Vector3(w * 0.22, h * 0.85, w * 0.12), color, Vector3(w * 0.42, h * 0.42, -d * 0.42), parent)
+	var wall_h := h * 0.88
+	# Long side walls (±X)
+	_box(Vector3(t, wall_h, d * 0.96), color, Vector3(-w * 0.5, wall_h * 0.5, 0), parent)
+	_box(Vector3(t, wall_h, d * 0.96), color, Vector3(w * 0.5, wall_h * 0.5, 0), parent)
+	# Rear wall (−Z)
+	_box(Vector3(w * 0.96, wall_h, t), color, Vector3(0, wall_h * 0.5, -d * 0.5), parent)
+	# Front (+Z) with airlock gap
 	var gap := 3.6
-	var side := (w * 0.82 - gap) * 0.5
-	_box(Vector3(side, h * 0.92, t), color, Vector3(-w * 0.41 + side * 0.5, h * 0.46, d * 0.5), parent)
-	_box(Vector3(side, h * 0.92, t), color, Vector3(w * 0.41 - side * 0.5, h * 0.46, d * 0.5), parent)
-	var radius := w * 0.52
-	var segs := 10
-	var a0 := -PI * 0.62
-	var a1 := PI * 0.62
+	var side := (w * 0.96 - gap) * 0.5
+	_box(Vector3(side, wall_h, t), color, Vector3(-gap * 0.5 - side * 0.5, wall_h * 0.5, d * 0.5), parent)
+	_box(Vector3(side, wall_h, t), color, Vector3(gap * 0.5 + side * 0.5, wall_h * 0.5, d * 0.5), parent)
+	# Continuous parabolic vault roof (visual; no collide so review walk never snags)
+	var segs := 14
+	var half_span := w * 0.48
+	var base_y := wall_h * 0.92
+	var rise := h * 0.28
 	for i in range(segs):
-		var u0 := float(i) / float(segs)
-		var u1 := float(i + 1) / float(segs)
-		var ang0 := lerpf(a0, a1, u0)
-		var ang1 := lerpf(a0, a1, u1)
-		var mid := (ang0 + ang1) * 0.5
-		if absf(mid) < 0.38:
-			continue
-		var x := sin(mid) * radius * 0.98
-		var y := h * 0.15 + cos(mid) * radius * 0.55
-		var chord := radius * absf(ang1 - ang0) * 1.05
-		var rib := _box(Vector3(chord, 0.26, d * 0.88), rib_color, Vector3(x, y, 0), parent, 1.0, false)
-		rib.rotation.z = -mid
-	# Exterior wall stripes only — never full interior slabs (those blocked walking)
+		var u0 := (float(i) / float(segs)) * 2.0 - 1.0
+		var u1 := (float(i + 1) / float(segs)) * 2.0 - 1.0
+		var um := (u0 + u1) * 0.5
+		var x := um * half_span
+		var y := base_y + rise * (1.0 - um * um)
+		var chord := absf(u1 - u0) * half_span * 1.05
+		var slope := -2.0 * um * rise / half_span
+		var rib := _box(Vector3(chord, 0.22, d * 0.94), rib_color, Vector3(x, y, 0), parent, 1.0, false)
+		rib.rotation.z = -atan(slope)
+	# Print-layer stripes on exterior only
 	for layer_i in range(5):
-		var ly := 0.35 + float(layer_i) * (h * 0.16)
+		var ly := 0.4 + float(layer_i) * (wall_h * 0.15)
 		var stripe := color.lightened(0.06)
 		_box(Vector3(0.08, 0.07, d * 0.9), stripe, Vector3(-w * 0.5 - 0.02, ly, 0), parent, 0.9, false)
 		_box(Vector3(0.08, 0.07, d * 0.9), stripe, Vector3(w * 0.5 + 0.02, ly, 0), parent, 0.9, false)
-	_box(Vector3(w * 1.06, 0.14, 0.35), rib_color, Vector3(0, h * 0.78, -d * 0.48), parent, 1.0, false)
-	_box(Vector3(w * 1.06, 0.14, 0.35), rib_color, Vector3(0, h * 0.78, d * 0.48), parent, 1.0, false)
-	# Side windows — deep-set “glazing” (emissive, no collision)
+	# Side windows cut into long walls (no collision)
 	var glass := Color(0.45, 0.62, 0.75)
-	for wz in [-d * 0.22, d * 0.08, d * 0.32]:
-		_box(Vector3(0.06, 0.9, 1.6), glass, Vector3(-w * 0.5 - 0.04, 1.55, wz), parent, 0.55, false)
-		_box(Vector3(0.06, 0.9, 1.6), glass, Vector3(w * 0.5 + 0.04, 1.55, wz), parent, 0.55, false)
+	for wz in [-d * 0.28, 0.0, d * 0.28]:
+		_box(Vector3(0.06, 0.85, 1.5), glass, Vector3(-w * 0.5 - 0.04, 1.55, wz), parent, 0.55, false)
+		_box(Vector3(0.06, 0.85, 1.5), glass, Vector3(w * 0.5 + 0.04, 1.55, wz), parent, 0.55, false)
 
 func _regolith_berm(parent: Node3D, w: float, d: float) -> void:
-	_box(Vector3(w + 5.5, 0.55, d + 5.0), MARS.darkened(0.05), Vector3(0, 0.12, 0), parent)
-	_box(Vector3(w + 3.5, 0.85, d + 3.2), MARS.darkened(0.12), Vector3(0, 0.28, 0), parent)
+	## Exterior ring only — never a slab through the interior (that blocked upstairs).
+	var thick := 2.4
+	var h1 := 0.55
+	var h2 := 0.95
+	# ±Z skirts
+	_box(Vector3(w + thick * 2.0, h1, thick), MARS.darkened(0.05), Vector3(0, h1 * 0.35, d * 0.5 + thick * 0.45), parent)
+	_box(Vector3(w + thick * 2.0, h1, thick), MARS.darkened(0.05), Vector3(0, h1 * 0.35, -d * 0.5 - thick * 0.45), parent)
+	# ±X skirts
+	_box(Vector3(thick, h1, d + thick), MARS.darkened(0.08), Vector3(w * 0.5 + thick * 0.45, h1 * 0.35, 0), parent)
+	_box(Vector3(thick, h1, d + thick), MARS.darkened(0.08), Vector3(-w * 0.5 - thick * 0.45, h1 * 0.35, 0), parent)
+	# Outer corner piles (outside the footprint)
 	for sx in [-1.0, 1.0]:
 		for sz in [-1.0, 1.0]:
 			_box(
-				Vector3(2.8, 1.1, 2.8),
+				Vector3(2.6, h2, 2.6),
 				MARS.darkened(0.18),
-				Vector3(sx * (w * 0.45), 0.35, sz * (d * 0.42)),
+				Vector3(sx * (w * 0.5 + 1.1), h2 * 0.4, sz * (d * 0.5 + 1.1)),
 				parent
 			)
 
@@ -179,12 +189,33 @@ func _airlock_node(parent: Node3D, half_depth: float) -> void:
 	_door_marker(parent, Vector3(0, 1.15, z + 0.05), 1.2, 2.15, "HATCH")
 	_label("AIRLOCK", Vector3(0, 3.35, z + 1.4), parent, 34)
 
-func _door_marker(parent: Node3D, pos: Vector3, width: float, height: float, kind: String) -> void:
+func _door_marker(
+	parent: Node3D,
+	pos: Vector3,
+	width: float,
+	height: float,
+	kind: String,
+	face_axis: String = "z"
+) -> void:
+	## face_axis: thin axis of the leaf ("x" or "z"). SLIDE doors proximity-open.
 	var col := DOOR if kind == "SLIDE" else STEEL
-	_box(Vector3(width, height, 0.08), col, pos + Vector3(0, 0, 0.05), parent)
+	var leaf_size := Vector3(width, height, 0.08) if face_axis == "z" else Vector3(0.08, height, width)
+	var leaf := _box(leaf_size, col, pos, parent)
 	if kind == "SLIDE":
-		_box(Vector3(0.12, height, 0.32), CONCRETE_DARK, pos + Vector3(width * 0.58, 0, 0.12), parent)
-	_label(kind, pos + Vector3(0, height * 0.52, 0.18), parent, 26)
+		var pocket_size := Vector3(0.12, height, 0.32) if face_axis == "z" else Vector3(0.32, height, 0.12)
+		var pocket_off := Vector3(width * 0.55, 0, 0.1) if face_axis == "z" else Vector3(0.1, 0, width * 0.55)
+		_box(pocket_size, CONCRETE_DARK, pos + pocket_off, parent)
+		var door: Node3D = SlideDoorScript.new()
+		door.name = "SlideDoor"
+		parent.add_child(door)
+		door.global_position = leaf.global_position
+		# Reparent leaf under door root for local slide motion
+		leaf.reparent(door)
+		leaf.position = Vector3.ZERO
+		var open_dir := Vector3(1, 0, 0) if face_axis == "z" else Vector3(0, 0, 1)
+		door.call("setup", leaf, open_dir, width * 0.92)
+	else:
+		_label(kind, pos + Vector3(0, height * 0.52, 0.2), parent, 26)
 
 func _build_tube(id: String, a: Vector3, b: Vector3) -> void:
 	var mid := (a + b) * 0.5
@@ -215,7 +246,7 @@ func _wall_z_with_slide(
 		_wall_z(parent, z, x0, left_end, y0, h)
 	if x1 > right_start + 0.05:
 		_wall_z(parent, z, right_start, x1, y0, h)
-	_door_marker(parent, Vector3(door_x, y0 + h * 0.42, z), door_w * 0.9, h * 0.82, "SLIDE")
+	_door_marker(parent, Vector3(door_x, y0 + h * 0.42, z), door_w * 0.9, h * 0.82, "SLIDE", "z")
 
 func _floor(parent: Node3D, x0: float, x1: float, z0: float, z1: float, y: float, color: Color) -> void:
 	_box(
@@ -244,7 +275,8 @@ func _build_h2_living() -> void:
 	_floor(root, 2.15, 4.6, -5.1, 0.3, y0, Color(0.48, 0.46, 0.44))
 
 	_floor(root, -11.0, 11.0, 0.6, 4.8, y0, OPEN_FLOOR)
-	_box(Vector3(6.0, 0.9, 0.12), CONCRETE_DARK, Vector3(0, y0 + 0.45, 0.6), root)
+	# Half-wall only behind hygiene — leave clear mouths into berth corridors (±x)
+	_box(Vector3(2.4, 0.9, 0.12), CONCRETE_DARK, Vector3(0, y0 + 0.45, 0.6), root)
 
 	_floor(root, -11.0, -0.3, 0.6, 4.8, y0, Color(0.55, 0.5, 0.4))
 	_box(Vector3(3.2, 0.4, 2.0), CONCRETE, Vector3(-7.5, y0 + 0.25, 3.2), root) # low table
@@ -259,22 +291,25 @@ func _build_h2_living() -> void:
 	_box(Vector3(0.9, 0.7, 0.08), Color(0.2, 0.55, 0.75), Vector3(-8.4, y0 + 1.15, 1.3), root, 0.85, false)
 	_label("TELEOPS\n(corner)", Vector3(-8.6, y0 + 2.0, 1.4), root, 30)
 
-	# Kitchen / dining floors leave a hole for the stair well
+	# Kitchen / dining — galley on +X wall; clear aisle at z≈0.9 into east berths
 	_floor(root, 0.3, 8.3, 0.6, 4.8, y0, Color(0.58, 0.52, 0.4))
 	_floor(root, 8.3, 11.0, 0.6, 2.15, y0, Color(0.58, 0.52, 0.4))
 	_floor(root, 8.3, 11.0, 4.85, 5.2, y0, Color(0.5, 0.48, 0.45))
-	_box(Vector3(4.2, 0.95, 0.7), STEEL, Vector3(4.8, y0 + 0.48, 1.35), root)
-	_box(Vector3(4.0, 0.55, 0.45), STEEL.darkened(0.12), Vector3(4.8, y0 + 2.05, 1.25), root) # upper cabinets
-	_box(Vector3(0.55, 0.12, 0.45), Color(0.55, 0.58, 0.6), Vector3(3.4, y0 + 1.05, 1.35), root) # sink basin
-	_box(Vector3(0.7, 1.5, 0.7), STEEL, Vector3(7.2, y0 + 0.75, 1.2), root) # fridge blockout
-	_label("KITCHEN", Vector3(4.8, y0 + 1.7, 1.35), root, 30)
-	_box(Vector3(2.6, 0.35, 1.2), CONCRETE, Vector3(4.2, y0 + 0.25, 3.2), root)
-	_box(Vector3(0.4, 0.85, 0.4), CONCRETE_DARK, Vector3(3.3, y0 + 0.5, 2.7), root)
-	_box(Vector3(0.4, 0.85, 0.4), CONCRETE_DARK, Vector3(5.1, y0 + 0.5, 2.7), root)
-	_box(Vector3(0.4, 0.85, 0.4), CONCRETE_DARK, Vector3(3.3, y0 + 0.5, 3.7), root)
-	_box(Vector3(0.4, 0.85, 0.4), CONCRETE_DARK, Vector3(5.1, y0 + 0.5, 3.7), root)
-	_label("DINING", Vector3(4.2, y0 + 1.15, 3.2), root, 28)
+	# Galley on far +X wall — clear of stair (stair x≈8.8–10.2) and berth aisle
+	_box(Vector3(0.55, 0.95, 3.2), STEEL, Vector3(10.85, y0 + 0.48, 2.4), root)
+	_box(Vector3(0.4, 0.55, 3.0), STEEL.darkened(0.12), Vector3(10.9, y0 + 2.05, 2.4), root) # uppers
+	_box(Vector3(0.45, 0.12, 0.45), Color(0.55, 0.58, 0.6), Vector3(10.8, y0 + 1.05, 1.2), root) # sink
+	_box(Vector3(0.6, 1.5, 0.6), STEEL, Vector3(10.85, y0 + 0.75, 4.2), root) # fridge
+	_label("KITCHEN", Vector3(9.5, y0 + 1.7, 2.2), root, 30)
+	# Dining south of aisle, west of galley — not across corridor threshold
+	_box(Vector3(2.4, 0.35, 1.1), CONCRETE, Vector3(6.2, y0 + 0.25, 3.4), root)
+	_box(Vector3(0.4, 0.85, 0.4), CONCRETE_DARK, Vector3(5.3, y0 + 0.5, 2.95), root)
+	_box(Vector3(0.4, 0.85, 0.4), CONCRETE_DARK, Vector3(7.1, y0 + 0.5, 2.95), root)
+	_box(Vector3(0.4, 0.85, 0.4), CONCRETE_DARK, Vector3(5.3, y0 + 0.5, 3.85), root)
+	_box(Vector3(0.4, 0.85, 0.4), CONCRETE_DARK, Vector3(7.1, y0 + 0.5, 3.85), root)
+	_label("DINING", Vector3(6.2, y0 + 1.15, 3.4), root, 28)
 	_label("STAIR WELL ↓", Vector3(STAIR_X, y0 + 0.4, STAIR_Z), root, 24)
+	_label("AISLE → berths", Vector3(3.5, y0 + 0.35, 0.95), root, 20)
 
 	_box(Vector3(0.08, 0.7, 3.8), Color(0.7, 0.65, 0.55), Vector3(0, y0 + 0.35, 2.7), root, 1.0, false)
 	# Overhead service duct along social spine (visual — don’t block standing height)
@@ -309,13 +344,13 @@ func _add_hygiene_pod(
 		var door_z := (z0 + z1) * 0.5
 		_wall_x(parent, x1, z0, door_z - 0.5, y0, h)
 		_wall_x(parent, x1, door_z + 0.5, z1, y0, h)
-		_door_marker(parent, Vector3(x1, y0 + h * 0.42, door_z), 0.9, h * 0.82, "SLIDE")
+		_door_marker(parent, Vector3(x1, y0 + h * 0.42, door_z), 0.9, h * 0.82, "SLIDE", "x")
 	else:
 		_wall_x(parent, x1, z0, z1, y0, h)
 		var door_z2 := (z0 + z1) * 0.5
 		_wall_x(parent, x0, z0, door_z2 - 0.5, y0, h)
 		_wall_x(parent, x0, door_z2 + 0.5, z1, y0, h)
-		_door_marker(parent, Vector3(x0, y0 + h * 0.42, door_z2), 0.9, h * 0.82, "SLIDE")
+		_door_marker(parent, Vector3(x0, y0 + h * 0.42, door_z2), 0.9, h * 0.82, "SLIDE", "x")
 	_label(title, Vector3((x0 + x1) * 0.5, y0 + h - 0.25, (z0 + z1) * 0.5), parent, 26)
 	# Wet-wall fixtures — shared plumbing spine at x≈0 (opposite the door)
 	var wet_x := (x0 + 0.35) if door_on_plus_x else (x1 - 0.35)
@@ -344,12 +379,12 @@ func _add_berth(
 		_wall_x(parent, x0, z0, z1, y0, h)
 		_wall_x(parent, x1, z0, door_z - 0.5, y0, h)
 		_wall_x(parent, x1, door_z + 0.5, z1, y0, h)
-		_door_marker(parent, Vector3(x1, y0 + h * 0.42, door_z), 0.95, h * 0.82, "SLIDE")
+		_door_marker(parent, Vector3(x1, y0 + h * 0.42, door_z), 0.95, h * 0.82, "SLIDE", "x")
 	else:
 		_wall_x(parent, x1, z0, z1, y0, h)
 		_wall_x(parent, x0, z0, door_z - 0.5, y0, h)
 		_wall_x(parent, x0, door_z + 0.5, z1, y0, h)
-		_door_marker(parent, Vector3(x0, y0 + h * 0.42, door_z), 0.95, h * 0.82, "SLIDE")
+		_door_marker(parent, Vector3(x0, y0 + h * 0.42, door_z), 0.95, h * 0.82, "SLIDE", "x")
 	_label(title, Vector3((x0 + x1) * 0.5, y0 + h - 0.2, (z0 + z1) * 0.5), parent, 28)
 	# Bed + personal locker (livable cue)
 	var cx := (x0 + x1) * 0.5
@@ -374,9 +409,9 @@ func _build_h2_basement() -> void:
 	var h := 2.35
 
 	_floor(root, -11.5, 11.5, -0.65, 0.65, y0, Color(0.4, 0.38, 0.36))
-	_door_marker(root, Vector3(-11.3, y0 + h * 0.42, 0.0), 1.1, h * 0.85, "HATCH")
+	_door_marker(root, Vector3(-11.3, y0 + h * 0.42, 0.0), 1.1, h * 0.85, "HATCH", "x")
 	_label("TUBE W", Vector3(-9.8, y0 + h - 0.2, 0.0), root, 26)
-	_door_marker(root, Vector3(11.3, y0 + h * 0.42, 0.0), 1.1, h * 0.85, "HATCH")
+	_door_marker(root, Vector3(11.3, y0 + h * 0.42, 0.0), 1.1, h * 0.85, "HATCH", "x")
 	_label("TUBE E", Vector3(9.8, y0 + h - 0.2, 0.0), root, 26)
 
 	# Player lab closest to stair (east)
@@ -514,11 +549,10 @@ func _omni(parent: Node3D, pos: Vector3, range_m: float, energy: float) -> void:
 
 func _sanity_log() -> void:
 	## Livability / realism checklist (console + design notes)
-	print("Sanity: berths bed+locker; hygiene sink/toilet/shower on wet wall; lounge seating")
-	print("Sanity: teleops cornered from airlock; kitchen+dining clear of stair well")
-	print("Sanity: stair ~2.87m / 14×0.205m; player lab by stair; util ECLSS racks")
-	print("Sanity: storage shelves + workbench; cable tray; mudroom + storm haven stocked")
-	print("Sanity: watch clearances — door gaps ~1.05m; mudroom poles leave center aisle")
+	print("Sanity: continuous vault roof; berms exterior-only (no interior dirt slab)")
+	print("Sanity: kitchen galley on +X wall; aisle into east berths at z≈0.9 clear")
+	print("Sanity: slide doors proximity-open; half-wall only behind hygiene")
+	print("Sanity: stair ~2.87m; player lab by stair; util/storage/storm haven stocked")
 
 func _build_hud_hint() -> void:
 	var layer := CanvasLayer.new()
@@ -534,6 +568,6 @@ func _build_hud_hint() -> void:
 	panel.offset_bottom = -16
 	layer.add_child(panel)
 	var label := Label.new()
-	label.text = "WALK  ·  WASD  ·  mouse  ·  Shift  ·  C crouch  ·  Esc\nF1 living  ·  F2 basement  ·  vault shells  ·  open storage"
+	label.text = "WALK  ·  WASD  ·  mouse  ·  Shift  ·  C crouch  ·  Esc\nF1 living  ·  F2 basement  ·  doors auto-slide near you"
 	label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	panel.add_child(label)
