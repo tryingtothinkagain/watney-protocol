@@ -15,3 +15,4 @@
 - Neighbor habs H1/H3 are shells only (intentional).
 - Crew lab disciplines still TBD (ticket S2).
 - Grow trays in player lab are placeholders — densify when sim hooks land.
+- Walk-test focus: living social → kitchen stair → basement player lab; mudroom center aisle; berth desks don’t block doors.

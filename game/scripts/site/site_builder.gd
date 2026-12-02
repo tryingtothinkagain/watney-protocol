@@ -264,6 +264,8 @@ func _build_h2_living() -> void:
 	_floor(root, 8.3, 11.0, 0.6, 2.15, y0, Color(0.58, 0.52, 0.4))
 	_floor(root, 8.3, 11.0, 4.85, 5.2, y0, Color(0.5, 0.48, 0.45))
 	_box(Vector3(4.2, 0.95, 0.7), STEEL, Vector3(4.8, y0 + 0.48, 1.35), root)
+	_box(Vector3(4.0, 0.55, 0.45), STEEL.darkened(0.12), Vector3(4.8, y0 + 2.05, 1.25), root) # upper cabinets
+	_box(Vector3(0.55, 0.12, 0.45), Color(0.55, 0.58, 0.6), Vector3(3.4, y0 + 1.05, 1.35), root) # sink basin
 	_box(Vector3(0.7, 1.5, 0.7), STEEL, Vector3(7.2, y0 + 0.75, 1.2), root) # fridge blockout
 	_label("KITCHEN", Vector3(4.8, y0 + 1.7, 1.35), root, 30)
 	_box(Vector3(2.6, 0.35, 1.2), CONCRETE, Vector3(4.2, y0 + 0.25, 3.2), root)
@@ -355,6 +357,10 @@ func _add_berth(
 	else:
 		_box(Vector3(minf(2.05, absf(x1 - x0) - 0.5), 0.4, 0.95), Color(0.35, 0.32, 0.4), Vector3(cx, y0 + 0.28, cz), parent)
 	_box(Vector3(0.45, 1.2, 0.45), STEEL, Vector3(x0 + 0.45, y0 + 0.7, z0 + 0.45), parent)
+	# Personal shelf / desk strip along outer long wall
+	var desk_x := x0 + 0.55 if door_on_plus_x else x1 - 0.55
+	_box(Vector3(0.5, 0.08, minf(1.6, absf(z1 - z0) - 0.6)), CONCRETE, Vector3(desk_x, y0 + 0.85, cz), parent)
+	_box(Vector3(0.08, 0.45, 0.55), Color(0.25, 0.35, 0.55), Vector3(desk_x, y0 + 1.15, cz), parent, 0.9, false) # tablet / screen
 
 func _build_h2_basement() -> void:
 	var root := Node3D.new()
@@ -467,6 +473,15 @@ func _build_stair_stack() -> void:
 		var y := top_y - float(i) * rise - rise * 0.5
 		var z := start_z - float(i) * run - run * 0.5
 		_box(Vector3(width, rise, run), STEEL.lightened(0.1), Vector3(STAIR_X, y, z), root)
+		# High-vis nosing strip (visual only)
+		_box(
+			Vector3(width * 0.96, 0.02, 0.04),
+			Color(0.85, 0.7, 0.25),
+			Vector3(STAIR_X, y + rise * 0.5 + 0.01, z - run * 0.45),
+			root,
+			1.0,
+			false
+		)
 	# Handrail (visual)
 	_box(Vector3(0.06, 2.6, steps * run), CONCRETE_DARK, Vector3(STAIR_X - width * 0.55, -1.0, start_z - steps * run * 0.5), root, 1.0, false)
 	_box(Vector3(0.06, 2.6, steps * run), CONCRETE_DARK, Vector3(STAIR_X + width * 0.55, -1.0, start_z - steps * run * 0.5), root, 1.0, false)
