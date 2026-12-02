@@ -10,3 +10,7 @@ Append-only. Date every entry. Creative director can reverse any decision.
 - **D-004** Alpha scope = small-lab play covering arrival → next Earth shipment (~2 years), not decades.
 - **D-005** Copy `research/` into clean repo; do not auto-reuse old `game/` code.
 - **D-006** Agents must consult the director on game direction (see `AGENT_GUIDE.md`).
+
+## 2026-12-02 — Provenance tags
+
+- **D-007** Science coefficients use the four-tag legend in `docs/PROVENANCE.md`: measured / fitted / assumed / placeholder.

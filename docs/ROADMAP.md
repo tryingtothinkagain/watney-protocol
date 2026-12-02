@@ -35,7 +35,7 @@ Agents and leads must **stop and ask** before locking these:
 ## Assumptions (working, reversible)
 
 - Windows-first Alpha.
-- Honest scientific placeholders OK if tagged (measured / fitted / assumed).
+- Honest scientific placeholders OK if tagged (measured / fitted / assumed / placeholder — see `docs/PROVENANCE.md`).
 - Authoritative Sim + ledger; FP world is presentation + commands.
 - No colony politics, genetics program, or multi-settlement logistics in Alpha.
 - Downtime is solved with scheduling + bunk skip + overlapping experiments + alerts—not chores.

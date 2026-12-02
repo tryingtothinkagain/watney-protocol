@@ -25,7 +25,7 @@ When unsure whether something is "direction" or "engineering," **ask**.
 | Role | Owns |
 |------|------|
 | Lead | Contracts, integration, demos, when to ping the director |
-| Science | `docs/science/`, `game/data` params + provenance |
+| Science | `docs/science/`, `game/data` params + provenance ([legend](PROVENANCE.md)) |
 | Simulation | `game/scripts/sim/`, conservation tests |
 | Presentation | Scenes, meshes, window, plant look (after direction signoff) |
 | Gameplay | Interaction, grants/tutorial flows once designed |
@@ -39,6 +39,7 @@ When unsure whether something is "direction" or "engineering," **ask**.
 4. Sim truth is not stored on mesh nodes.
 5. No surprise paid assets/APIs.
 6. Prefer one complete vertical slice over many stubs.
+7. Tag every science number `measured` / `fitted` / `assumed` / `placeholder` per [`PROVENANCE.md`](PROVENANCE.md).
 
 ## Ticket workflow
 
