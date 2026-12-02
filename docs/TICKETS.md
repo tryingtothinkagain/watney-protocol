@@ -18,12 +18,12 @@ Details in `docs/tickets/<id>.md`. Update status there and keep this index synce
 
 | ID | Title | Status |
 |----|-------|--------|
-| B1 | Time: pause, scale, bunk skip hooks | todo |
+| B1 | Time: pause, scale, bunk skip hooks | done |
 | B2 | Water + N/P/K ledger + conservation tests | done |
 | B5 | Crop model v0 (one teaching crop) | todo |
 | C1 | Hab shell blockout (lab + bunk) | todo |
 | C5 | Minimal instruments (enough to measure the slice) | todo |
-| D6 | Bunk skip + at least one alert interrupt | todo |
+| D6 | Bunk skip + at least one alert interrupt | done |
 
 ## M2 — Lab loop
 

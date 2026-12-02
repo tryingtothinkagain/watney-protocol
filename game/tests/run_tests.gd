@@ -1,6 +1,5 @@
 extends SceneTree
-## Headless test entrypoint. Run via HOW_TO_RUN.md (Windows Godot --headless -s).
-## B2: water + N/P/K conservation over named ledger accounts.
+## Headless tests: A3 harness + B2 conservation + B1 time hooks + D6 dry-tank interrupt.
 
 const SimScript = preload("res://scripts/sim/sim.gd")
 const EPS: float = 1e-9 ## provenance: assumed (SIM_API §5)
@@ -29,6 +28,8 @@ func _initialize() -> void:
 	_run_b2_npk_conservation()
 	_run_b2_no_silent_deletion()
 	_run_b2_insufficient_rejects()
+	_run_b1_time_hooks()
+	_run_d6_dry_tank_interrupt()
 	print("Watney Protocol tests — %d passed, %d failed" % [_passed, _failed])
 	quit(0 if _failed == 0 else 1)
 
@@ -101,7 +102,6 @@ func _run_b2_water_conservation() -> void:
 func _run_b2_npk_conservation() -> void:
 	print("B2 N/P/K conservation")
 	var sim: Node = _new_sim()
-	# Seed enough shared tutorial mol for N+P+K adds (SIM_API source.tutorial_mol).
 	assert_true(sim.seed_tutorial_nutrient_mol(30.0)["ok"], "seed tutorial mol")
 
 	var before: Dictionary = {
@@ -114,7 +114,6 @@ func _run_b2_npk_conservation() -> void:
 		var add: Dictionary = sim.apply_command("inventory_add_nutrient", {"E": e, "mol": 5.0})
 		assert_true(add["ok"], "inventory_add_nutrient %s" % e)
 
-	# After leaving source, play totals should hold under closed transfers.
 	var play_n0: float = sim.element_total_mol("N")
 	var play_p0: float = sim.element_total_mol("P")
 	var play_k0: float = sim.element_total_mol("K")
@@ -168,9 +167,10 @@ func _run_b2_no_silent_deletion() -> void:
 	sim.apply_command("inventory_add_water", {"kg": 10.0})
 	sim.apply_command("system_create", {"system_id": "lab_nft_a", "kind": "nft"})
 	sim.apply_command("fill_system_water", {"system_id": "lab_nft_a", "kg": 10.0})
+	## Pump off / no plants → D6 stub draw inactive; advance must not invent loss.
 	var before: float = sim.water_total_kg()
-	sim.advance_time(24.0) ## no crop model yet — must not invent water loss
-	assert_near(sim.water_total_kg(), before, "advance_time without crop does not delete water")
+	sim.advance_time(24.0)
+	assert_near(sim.water_total_kg(), before, "advance_time without draw does not delete water")
 	var led: Dictionary = sim.export_ledger()
 	assert_near(float(led["accounts"]["sys.lab_nft_a.water_kg"]), 10.0, "sys water still present")
 	sim.free()
@@ -187,4 +187,74 @@ func _run_b2_insufficient_rejects() -> void:
 	assert_true(not r["ok"], "dose missing system fails")
 	r = sim.apply_command("nope", {})
 	assert_true(not r["ok"] and r["error"] == "unknown_command", "unknown_command")
+	sim.free()
+
+
+func _run_b1_time_hooks() -> void:
+	print("B1 time hooks")
+	var sim: Node = _new_sim()
+	assert_true(sim.apply_command("pause_set", {"paused": true})["ok"], "pause_set")
+	var walk: Dictionary = sim.tick_walk(60.0)
+	assert_true(not bool(walk.get("advanced", true)), "tick_walk paused")
+	assert_true(sim.apply_command("pause_set", {"paused": false})["ok"], "unpause")
+	assert_true(sim.apply_command("time_scale_set", {"scale": 3600.0})["ok"], "time_scale_set")
+	var t0: float = sim.time_h
+	walk = sim.tick_walk(1.0)
+	assert_true(bool(walk.get("advanced", false)), "tick_walk advances")
+	assert_near(sim.time_h, t0 + 1.0, "walk scale 1s→1h at scale 3600")
+	assert_true(sim.apply_command("sleep_reserve", {"hours": 3.0})["ok"], "sleep_reserve")
+	var before: float = sim.time_h
+	var skip: Dictionary = sim.apply_command("bunk_skip", {})
+	assert_true(skip["ok"], "bunk_skip from reservation")
+	assert_near(sim.time_h, before + 3.0, "bunk_skip advanced 3h (idle system)")
+	sim.free()
+
+
+func _run_d6_dry_tank_interrupt() -> void:
+	print("D6 dry-tank interrupt")
+	var sim: Node = _new_sim()
+	sim.seed_tutorial_water(50.0)
+	sim.apply_command("inventory_add_water", {"kg": 50.0})
+	sim.apply_command("system_create", {"system_id": "lab_nft_a", "kind": "nft"})
+	sim.apply_command("fill_system_water", {"system_id": "lab_nft_a", "kg": 2.0})
+	sim.apply_command("plant_sow", {"plant_id": "p1", "system_id": "lab_nft_a", "crop_id": "lettuce"})
+	sim.apply_command("system_set_pump", {"system_id": "lab_nft_a", "on": true})
+
+	var w0: float = sim.water_total_kg()
+	var t0: float = sim.time_h
+	## Stub draw 1 kg/h → dry at +2h; bunk 24h must truncate.
+	var skip: Dictionary = sim.apply_command("bunk_skip", {"hours": 24.0})
+	assert_true(skip["ok"], "bunk_skip ok")
+	assert_true(bool(skip["data"]["interrupted"]), "dry_tank interrupted skip")
+	assert_near(float(skip["data"]["advanced_h"]), 2.0, "truncated after 2h")
+	assert_near(sim.time_h, t0 + 2.0, "clock at dry moment")
+	var interrupts: Array = skip["data"]["interrupts"]
+	assert_true(interrupts.size() == 1, "one interrupt")
+	assert_true(str(interrupts[0]["payload"]["code"]) == "dry_tank", "payload code dry_tank")
+	assert_true(str(interrupts[0]["payload"]["system_id"]) == "lab_nft_a", "payload system_id")
+	assert_near(sim.water_total_kg(), w0, "dry-tank draw conserves water")
+	var led: Dictionary = sim.export_ledger()
+	assert_near(float(led["accounts"]["sys.lab_nft_a.water_kg"]), 0.0, "tank empty at wake")
+	assert_true(float(led["accounts"]["atm.condensate_kg"]) >= 2.0 - EPS, "water moved to condensate")
+
+	## Already dry + drawing → wake with zero advance.
+	var t1: float = sim.time_h
+	var again: Dictionary = sim.apply_command("bunk_skip", {"hours": 8.0})
+	assert_true(again["ok"], "already-dry bunk_skip ok")
+	assert_true(bool(again["data"]["interrupted"]), "already-dry interrupted")
+	assert_near(float(again["data"]["advanced_h"]), 0.0, "already-dry advanced_h 0")
+	assert_near(sim.time_h, t1, "clock unchanged when already dry")
+
+	## Pump off → no dry-tank draw / no interrupt over long skip.
+	sim.apply_command("system_set_pump", {"system_id": "lab_nft_a", "on": false})
+	## Refill for idle skip check
+	sim.seed_tutorial_water(5.0)
+	sim.apply_command("inventory_add_water", {"kg": 5.0})
+	sim.apply_command("fill_system_water", {"system_id": "lab_nft_a", "kg": 5.0})
+	var idle_before: float = sim.time_h
+	var idle_w: float = sim.water_total_kg()
+	var idle: Dictionary = sim.apply_command("bunk_skip", {"hours": 10.0})
+	assert_true(idle["ok"] and not bool(idle["data"]["interrupted"]), "pump-off skip uninterrupted")
+	assert_near(sim.time_h, idle_before + 10.0, "full skip when not drawing")
+	assert_near(sim.water_total_kg(), idle_w, "no invented water loss when pump off")
 	sim.free()

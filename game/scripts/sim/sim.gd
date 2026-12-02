@@ -1,7 +1,15 @@
 extends Node
-## Authoritative simulation (SIM_API). B2: water + N/P/K ledger; crop step is B5.
+## Authoritative simulation (SIM_API).
+## B2 ledger + B1 time hooks + D6 dry-tank alert interrupt on bunk/advance.
+## Wilt interrupt deferred until B5 crop stress model lands.
 
 const LedgerScript = preload("res://scripts/sim/ledger.gd")
+
+## Stub NFT canopy draw while pump runs with living plants (kg water / habitat hour).
+## provenance: placeholder — replace with B5 transpiration when available.
+const STUB_TRANSPIRATION_KG_PER_H: float = 1.0
+const DRY_ALERT_KIND := "alert"
+const DRY_ALERT_ID_PREFIX := "alert.dry_tank."
 
 var _ledger: RefCounted = LedgerScript.new()
 var time_h: float = 0.0
@@ -9,21 +17,45 @@ var paused: bool = false
 var time_scale: float = 1.0
 var _observe_grants: Dictionary = {} ## path -> instrument_id
 
+## Sleep reservation stub (B1; UX polish director-gated).
+var sleep_reservation: Dictionary = _empty_sleep()
+
+## Pending interrupts (manual schedule + ledger-derived dry-tank).
+## Each: { "id": String, "at_h": float, "kind": String, "payload": Dictionary }
+var _interrupts: Array = []
+
 
 func advance_time(hours: float) -> Dictionary:
 	if hours < 0.0:
 		return {"ok": false, "time_h": time_h, "steps": 0, "interrupts": [], "error": "invalid_args"}
-	# Crop / alert stepping lands in B5 / D6. Clock still advances.
-	time_h += hours
-	return {"ok": true, "time_h": time_h, "steps": 1 if hours > 0.0 else 0, "interrupts": []}
+	return _advance_with_alerts(hours)
+
+
+func tick_walk(delta_s: float) -> Dictionary:
+	## Walk-scale clock (B1): honors pause + time_scale.
+	if paused:
+		return {"ok": true, "advanced": false, "time_h": time_h, "hours": 0.0, "reason": "paused"}
+	if delta_s < 0.0:
+		return {"ok": false, "advanced": false, "time_h": time_h, "hours": 0.0, "reason": "invalid_args"}
+	var hours: float = (delta_s / 3600.0) * time_scale
+	if hours <= 0.0:
+		return {"ok": true, "advanced": false, "time_h": time_h, "hours": 0.0, "reason": "noop"}
+	var result: Dictionary = _advance_with_alerts(hours)
+	result["advanced"] = bool(result.get("ok", false))
+	result["hours"] = float(result.get("time_h", time_h)) ## caller uses data; keep hours key as requested span hint
+	result["requested_h"] = hours
+	result["reason"] = "walk"
+	return result
 
 
 func get_observation(path: String) -> Variant:
 	if path == "clock":
 		return {"time_h": time_h, "paused": paused, "time_scale": time_scale}
+	if path == "sleep":
+		return sleep_reservation.duplicate(true)
 	if path == "limits":
 		return {
-			"limitations": "Alpha ledger tracks water kg and elemental moles; EC unavailable; crop rates are B5."
+			"limitations": "Alpha ledger tracks water kg and elemental moles; EC unavailable; crop rates are B5; D6 dry-tank uses placeholder transpiration."
 		}
 	if path == "debug/ledger":
 		return export_ledger()
@@ -42,6 +74,11 @@ func apply_command(command: String, args: Dictionary = {}) -> Dictionary:
 			return _cmd_time_scale_set(args)
 		"bunk_skip":
 			return _cmd_bunk_skip(args)
+		"sleep_reserve":
+			return _cmd_sleep_reserve(args)
+		"sleep_clear":
+			sleep_reservation = _empty_sleep()
+			return _ok(command, {"sleep": sleep_reservation.duplicate(true)})
 		"system_create":
 			return _cmd_system_create(args)
 		"system_set_pump":
@@ -85,8 +122,6 @@ func import_save(_blob: Dictionary) -> Dictionary:
 	return {"ok": false, "error": "not_implemented"}
 
 
-## --- Conservation snapshots (for tests / B5) ---
-
 func water_total_kg() -> float:
 	return _ledger.total_water_kg()
 
@@ -95,7 +130,6 @@ func element_total_mol(element: String) -> float:
 	return _ledger.play_element_mol(element)
 
 
-## Physics posts used by crop model (B5) and conservation tests. Not player commands.
 func post_transpiration(system_id: String, kg: float) -> Dictionary:
 	return _ledger.transfer("sys.%s.water_kg" % system_id, "atm.condensate_kg", kg)
 
@@ -128,7 +162,6 @@ func post_water_fixed_into_structure(from_account: String, kg: float) -> Diction
 	return _ledger.fix_water_into_structure(from_account, kg)
 
 
-## Seed tutorial source pools (explicit; SIM_API §6.2). Call from new-game / tests.
 func seed_tutorial_water(kg: float) -> Dictionary:
 	if kg < 0.0:
 		return {"ok": false, "error": "invalid_args"}
@@ -141,6 +174,124 @@ func seed_tutorial_nutrient_mol(mol: float) -> Dictionary:
 		return {"ok": false, "error": "invalid_args"}
 	_ledger.accounts["source.tutorial_mol"] = _ledger.get_num("source.tutorial_mol") + mol
 	return {"ok": true, "error": null}
+
+
+## Manual / test interrupt queue (B1 hook). D6 also auto-schedules dry-tank.
+func schedule_interrupt(id: String, at_h: float, kind: String, payload: Dictionary = {}) -> Dictionary:
+	if id.is_empty() or at_h < time_h or kind.is_empty():
+		return {"ok": false, "error": "invalid_args"}
+	_upsert_interrupt({
+		"id": id,
+		"at_h": at_h,
+		"kind": kind,
+		"payload": payload.duplicate(true),
+	})
+	return {"ok": true, "error": null, "data": {"count": _interrupts.size()}}
+
+
+func clear_interrupts() -> void:
+	_interrupts.clear()
+
+
+## --- time / alerts ---
+
+func _advance_with_alerts(hours: float) -> Dictionary:
+	_schedule_dry_tank_alerts(hours)
+	var target: float = time_h + hours
+	var first: Variant = _first_interrupt_in_range(time_h, target)
+	var span: float = hours
+	var hit: Array = []
+	if first != null:
+		var interrupt: Dictionary = first
+		span = maxf(0.0, float(interrupt["at_h"]) - time_h)
+		_apply_stub_transpiration(span)
+		time_h = float(interrupt["at_h"])
+		hit.append(interrupt.duplicate(true))
+		_interrupts = _interrupts.filter(func(i): return str(i["id"]) != str(interrupt["id"]))
+		return {"ok": true, "time_h": time_h, "steps": 1, "interrupts": hit}
+	_apply_stub_transpiration(span)
+	time_h = target
+	return {"ok": true, "time_h": time_h, "steps": 1 if hours > 0.0 else 0, "interrupts": []}
+
+
+func _schedule_dry_tank_alerts(horizon_h: float) -> void:
+	## Derive dry-tank wake times from ledger water + stub draw (real alert, not a free-floating timer).
+	for sid in _ledger.system_ids:
+		if not _system_drawing(String(sid)):
+			continue
+		var water: float = _ledger.get_num("sys.%s.water_kg" % sid)
+		var alert_id: String = DRY_ALERT_ID_PREFIX + String(sid)
+		var at_h: float
+		if water <= _ledger.EPS:
+			at_h = time_h ## already dry — wake immediately (zero advance)
+		else:
+			var hours_to_dry: float = water / STUB_TRANSPIRATION_KG_PER_H
+			at_h = time_h + hours_to_dry
+		if at_h > time_h + horizon_h + _ledger.EPS:
+			continue
+		_upsert_interrupt({
+			"id": alert_id,
+			"at_h": at_h,
+			"kind": DRY_ALERT_KIND,
+			"payload": {
+				"code": "dry_tank",
+				"system_id": String(sid),
+				"water_kg": water,
+				"draw_kg_per_h": STUB_TRANSPIRATION_KG_PER_H,
+				"draw_provenance": "placeholder",
+			},
+		})
+
+
+func _system_drawing(system_id: String) -> bool:
+	if not bool(_ledger.get_variant("sys.%s.pump_on" % system_id)):
+		return false
+	for pid in _ledger.plant_ids:
+		if String(_ledger.get_variant("plant.%s.system_id" % pid)) != system_id:
+			continue
+		if bool(_ledger.get_variant("plant.%s.alive" % pid)):
+			return true
+	return false
+
+
+func _apply_stub_transpiration(hours: float) -> void:
+	if hours <= 0.0:
+		return
+	for sid in _ledger.system_ids:
+		var system_id: String = String(sid)
+		if not _system_drawing(system_id):
+			continue
+		var available: float = _ledger.get_num("sys.%s.water_kg" % system_id)
+		var want: float = STUB_TRANSPIRATION_KG_PER_H * hours
+		var take: float = minf(available, want)
+		if take > _ledger.EPS:
+			post_transpiration(system_id, take)
+
+
+func _first_interrupt_in_range(from_h: float, to_h: float) -> Variant:
+	for item in _interrupts:
+		var at_h: float = float(item["at_h"])
+		if at_h + _ledger.EPS < from_h:
+			continue
+		if at_h <= to_h + _ledger.EPS:
+			return item
+	return null
+
+
+func _upsert_interrupt(interrupt: Dictionary) -> void:
+	var id: String = str(interrupt["id"])
+	_interrupts = _interrupts.filter(func(i): return str(i["id"]) != id)
+	_interrupts.append(interrupt)
+	_interrupts.sort_custom(func(a, b): return float(a["at_h"]) < float(b["at_h"]))
+
+
+func _empty_sleep() -> Dictionary:
+	return {
+		"active": false,
+		"hours": 0.0,
+		"reason": "",
+		"reserved_at_h": 0.0,
+	}
 
 
 ## --- commands ---
@@ -168,10 +319,46 @@ func _cmd_time_scale_set(args: Dictionary) -> Dictionary:
 
 
 func _cmd_bunk_skip(args: Dictionary) -> Dictionary:
-	if not args.has("hours") or float(args["hours"]) < 0.0:
+	var hours := -1.0
+	if args.has("hours"):
+		hours = float(args["hours"])
+	elif bool(sleep_reservation.get("active", false)):
+		hours = float(sleep_reservation.get("hours", -1.0))
+	if hours < 0.0:
 		return _fail("bunk_skip", "invalid_args")
-	var result: Dictionary = advance_time(float(args["hours"]))
-	return _ok("bunk_skip", result)
+	var before: float = time_h
+	var water_before: float = water_total_kg()
+	var adv: Dictionary = _advance_with_alerts(hours)
+	var interrupted: bool = not (adv.get("interrupts", []) as Array).is_empty()
+	if bool(adv.get("ok", false)):
+		sleep_reservation = _empty_sleep()
+	return {
+		"ok": bool(adv.get("ok", false)),
+		"command": "bunk_skip",
+		"error": null if bool(adv.get("ok", false)) else "illegal_state",
+		"data": {
+			"requested_h": hours,
+			"advanced_h": time_h - before,
+			"time_h": time_h,
+			"interrupted": interrupted,
+			"interrupts": adv.get("interrupts", []),
+			"steps": adv.get("steps", 0),
+			"water_total_kg": water_total_kg(),
+			"water_conserved": absf(water_total_kg() - water_before) <= _ledger.EPS,
+		},
+	}
+
+
+func _cmd_sleep_reserve(args: Dictionary) -> Dictionary:
+	if not args.has("hours") or float(args["hours"]) < 0.0:
+		return _fail("sleep_reserve", "invalid_args")
+	sleep_reservation = {
+		"active": true,
+		"hours": float(args["hours"]),
+		"reason": str(args.get("reason", "bunk")),
+		"reserved_at_h": time_h,
+	}
+	return _ok("sleep_reserve", {"sleep": sleep_reservation.duplicate(true)})
 
 
 func _cmd_system_create(args: Dictionary) -> Dictionary:
@@ -372,7 +559,6 @@ func _cmd_observe_grant(args: Dictionary) -> Dictionary:
 
 
 func _observation_payload(path: String) -> Variant:
-	# Minimal payloads for granted paths; instruments (C5) enrich later.
 	if path.begins_with("sys/") and path.ends_with("/tank"):
 		var sid: String = path.split("/")[1]
 		var dens: float = _ledger.DENSITY_KG_PER_L
