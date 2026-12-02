@@ -5,6 +5,7 @@ game/.godot/
 /export/
 game/tests/_godot_*.txt
 game/tests/_run_*.txt
+game/tests/roof_ref/
 
 # Scratch / OS
 *.tmp

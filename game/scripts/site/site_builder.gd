@@ -114,83 +114,106 @@ func _build_hab_shell(name: String, origin: Vector3, living_size: Vector3, is_pl
 func _chapea_vault_shell(
 	parent: Node3D, w: float, h: float, d: float, color: Color, rib_color: Color
 ) -> void:
-	## Mars Dune Alpha shell language (ICON/BIG CHAPEA):
-	## walls printed in place with bead layers; roof = discrete crane-set panels
-	## (~3 ft / 0.9 m wide) spanning the short axis, meeting at a center ridge
-	## "like two waves" — see docs/art/SHELL_ROOF.md.
+	## Mars Dune Alpha (ICON/BIG CHAPEA) — see docs/art/SHELL_ROOF.md + video ref DqCpt5tnKUg @1:04.
+	## Walls print in place (beaded). Roof reads as ONE sealed opaque skin (airproof, no light leaks);
+	## smooth gray crossbars under the vault are the separately poured/lifted members.
 	var t := 0.28
-	var wall_h := h * 0.82
+	var wall_h := h * 0.78
+	var skin := rib_color # continuous roof/wall shell color
+	var crossbar := Color(0.48, 0.46, 0.44) # smooth poured beam — not beaded
 	# Long side walls (±X)
 	_box(Vector3(t, wall_h, d * 0.96), color, Vector3(-w * 0.5, wall_h * 0.5, 0), parent)
 	_box(Vector3(t, wall_h, d * 0.96), color, Vector3(w * 0.5, wall_h * 0.5, 0), parent)
-	# Rear wall (−Z)
+	# Rear (−Z) / front (+Z) with airlock gap
 	_box(Vector3(w * 0.96, wall_h, t), color, Vector3(0, wall_h * 0.5, -d * 0.5), parent)
-	# Front (+Z) with airlock gap
 	var gap := 3.6
 	var side := (w * 0.96 - gap) * 0.5
 	_box(Vector3(side, wall_h, t), color, Vector3(-gap * 0.5 - side * 0.5, wall_h * 0.5, d * 0.5), parent)
 	_box(Vector3(side, wall_h, t), color, Vector3(gap * 0.5 + side * 0.5, wall_h * 0.5, d * 0.5), parent)
 
-	# Panelized roof — strips along long axis (X), each arches across short axis (Z)
-	var panel_w := 0.9 # ~3 ft MDA typical
-	var n_panels := int(floor(w * 0.92 / panel_w))
-	var span_x := float(n_panels) * panel_w
-	var x0 := -span_x * 0.5
-	var arch_segs := 12
+	# Continuous sealed vault skin — strips span FULL length (X); only segmented along Z for curvature.
+	# Overlap chords so no sky shows through (opaque enclosure).
+	var rise := h * 0.42
 	var half_d := d * 0.48
-	for p in range(n_panels):
-		var x := x0 + (float(p) + 0.5) * panel_w
-		# Slight width / rise variation like MDA center bays (1–4 ft / dynamic ceilings)
-		var bay_scale := 1.0 + 0.12 * cos(float(p) * TAU / float(maxi(n_panels, 1)))
-		var this_w := panel_w * 0.88 * bay_scale
-		var rise := h * (0.38 + 0.08 * cos(x / maxf(w * 0.5, 1.0) * PI)) # taller mid-hab
-		var seam := color.darkened(0.12)
-		# Visible panel seam (grout / joint)
-		_box(Vector3(0.04, 0.16, d * 0.9), seam, Vector3(x0 + float(p) * panel_w, wall_h + rise * 0.35, 0), parent, 1.0, false)
-		for s in range(arch_segs):
-			var u0 := (float(s) / float(arch_segs)) * 2.0 - 1.0
-			var u1 := (float(s + 1) / float(arch_segs)) * 2.0 - 1.0
-			var um := (u0 + u1) * 0.5
-			# Two waves meeting at center ridge: cos^2 peak at z=0, bearing on long walls
-			var z := um * half_d
-			var wave := cos(um * PI * 0.5)
-			wave = wave * wave
-			var y := wall_h + rise * wave
-			var y0 := wall_h + rise * cos(u0 * PI * 0.5) * cos(u0 * PI * 0.5)
-			var y1 := wall_h + rise * cos(u1 * PI * 0.5) * cos(u1 * PI * 0.5)
-			var chord := absf(u1 - u0) * half_d * 1.08
-			var slope := (y1 - y0) / maxf(absf(u1 - u0) * half_d, 0.01)
-			var panel_col := rib_color.lightened(0.03 * float(p % 3))
-			var leaf := _box(Vector3(this_w, 0.2, chord), panel_col, Vector3(x, y, z), parent, 1.0, false)
-			leaf.rotation.x = atan(slope)
-			# Print-bead cue on panel exterior (soft-serve layers)
-			if s % 2 == 0:
-				_box(
-					Vector3(this_w * 0.92, 0.04, chord * 0.9),
-					panel_col.lightened(0.08),
-					Vector3(x, y + 0.12, z),
-					parent,
-					0.95,
-					false
-				)
-		# Wall-top fold / pier aligned to panel bay (MDA: walls fold with panel widths)
-		var pier_h := 0.55
-		_box(Vector3(0.22, pier_h, 0.35), color.darkened(0.05), Vector3(x, wall_h + pier_h * 0.35, -d * 0.5 + 0.05), parent, 1.0, false)
-		_box(Vector3(0.22, pier_h, 0.35), color.darkened(0.05), Vector3(x, wall_h + pier_h * 0.35, d * 0.5 - 0.05), parent, 1.0, false)
+	var arch_segs := 16
+	var skin_x := w * 0.94
+	var skin_thick := 0.28
+	for s in range(arch_segs):
+		var u0 := (float(s) / float(arch_segs)) * 2.0 - 1.0
+		var u1 := (float(s + 1) / float(arch_segs)) * 2.0 - 1.0
+		var um := (u0 + u1) * 0.5
+		var z := um * half_d
+		# Wall curves into vault (cos^2 ridge) — continuous from eaves
+		var wave := cos(um * PI * 0.5)
+		wave *= wave
+		var y := wall_h + rise * wave
+		var y0 := wall_h + rise * pow(cos(u0 * PI * 0.5), 2.0)
+		var y1 := wall_h + rise * pow(cos(u1 * PI * 0.5), 2.0)
+		var chord := absf(u1 - u0) * half_d * 1.12 # overlap → no gaps
+		var slope := (y1 - y0) / maxf(absf(u1 - u0) * half_d, 0.01)
+		var leaf := _box(Vector3(skin_x, skin_thick, chord), skin, Vector3(0, y, z), parent, 1.0, false)
+		leaf.rotation.x = atan(slope)
+		# Interior bead ridges follow the print layers around the curve (opaque, no alpha)
+		var bead := _box(
+			Vector3(skin_x * 0.98, 0.055, chord * 0.85),
+			skin.lightened(0.06),
+			Vector3(0, y - skin_thick * 0.55, z),
+			parent,
+			1.0,
+			false
+		)
+		bead.rotation.x = atan(slope)
+		# Exterior bead (soft-serve layers read from outside too)
+		var bead_out := _box(
+			Vector3(skin_x * 0.98, 0.05, chord * 0.85),
+			skin.lightened(0.04),
+			Vector3(0, y + skin_thick * 0.55, z),
+			parent,
+			1.0,
+			false
+		)
+		bead_out.rotation.x = atan(slope)
 
-	# Dense horizontal print beads on long walls (Lavacrete layers)
-	var bead_h := 0.09
+	# Smooth crossbars — separately poured/lifted members under the skin (~3 ft bays)
+	var bay := 0.9
+	var n_bars := int(floor(w * 0.9 / bay))
+	var bar_span := float(n_bars) * bay
+	var bar_x0 := -bar_span * 0.5
+	for p in range(n_bars + 1):
+		var x := bar_x0 + float(p) * bay
+		# Follow vault underside as a few chord segments so the bar sits under the curve
+		var bar_segs := 8
+		for s in range(bar_segs):
+			var u0 := (float(s) / float(bar_segs)) * 2.0 - 1.0
+			var u1 := (float(s + 1) / float(bar_segs)) * 2.0 - 1.0
+			var um := (u0 + u1) * 0.5
+			var z := um * half_d
+			var wave := pow(cos(um * PI * 0.5), 2.0)
+			var y := wall_h + rise * wave - 0.22 # under skin
+			var y0 := wall_h + rise * pow(cos(u0 * PI * 0.5), 2.0) - 0.22
+			var y1 := wall_h + rise * pow(cos(u1 * PI * 0.5), 2.0) - 0.22
+			var chord := absf(u1 - u0) * half_d * 1.05
+			var slope := (y1 - y0) / maxf(absf(u1 - u0) * half_d, 0.01)
+			var bar := _box(Vector3(0.18, 0.14, chord), crossbar, Vector3(x, y, z), parent, 1.0, false)
+			bar.rotation.x = atan(slope)
+
+	# Eave bond where vault meets long walls (bearing ledge)
+	_box(Vector3(skin_x, 0.2, 0.35), crossbar.darkened(0.05), Vector3(0, wall_h + 0.05, -half_d), parent, 1.0, false)
+	_box(Vector3(skin_x, 0.2, 0.35), crossbar.darkened(0.05), Vector3(0, wall_h + 0.05, half_d), parent, 1.0, false)
+
+	# Dense horizontal print beads on long walls
+	var bead_h := 0.085
 	var n_beads := int(wall_h / bead_h)
 	for bi in range(n_beads):
 		var ly := bead_h * (float(bi) + 0.5)
-		var stripe := color.lightened(0.04 if bi % 2 == 0 else 0.0)
-		_box(Vector3(0.06, bead_h * 0.7, d * 0.92), stripe, Vector3(-w * 0.5 - 0.03, ly, 0), parent, 0.92, false)
-		_box(Vector3(0.06, bead_h * 0.7, d * 0.92), stripe, Vector3(w * 0.5 + 0.03, ly, 0), parent, 0.92, false)
-	# Side windows (no collision)
+		var stripe := color.lightened(0.05 if (bi % 2) == 0 else 0.0)
+		_box(Vector3(0.07, bead_h * 0.72, d * 0.92), stripe, Vector3(-w * 0.5 - 0.03, ly, 0), parent, 1.0, false)
+		_box(Vector3(0.07, bead_h * 0.72, d * 0.92), stripe, Vector3(w * 0.5 + 0.03, ly, 0), parent, 1.0, false)
+	# Side windows punched in walls only (roof stays light-tight)
 	var glass := Color(0.45, 0.62, 0.75)
 	for wz in [-d * 0.28, 0.0, d * 0.28]:
-		_box(Vector3(0.06, 0.85, 1.5), glass, Vector3(-w * 0.5 - 0.04, 1.55, wz), parent, 0.55, false)
-		_box(Vector3(0.06, 0.85, 1.5), glass, Vector3(w * 0.5 + 0.04, 1.55, wz), parent, 0.55, false)
+		_box(Vector3(0.06, 0.85, 1.5), glass, Vector3(-w * 0.5 - 0.04, 1.45, wz), parent, 0.55, false)
+		_box(Vector3(0.06, 0.85, 1.5), glass, Vector3(w * 0.5 + 0.04, 1.45, wz), parent, 0.55, false)
 
 func _regolith_berm(parent: Node3D, w: float, d: float) -> void:
 	## Exterior ring only — never a slab through the interior (that blocked upstairs).
@@ -587,7 +610,7 @@ func _omni(parent: Node3D, pos: Vector3, range_m: float, energy: float) -> void:
 
 func _sanity_log() -> void:
 	## Livability / realism checklist (console + design notes)
-	print("Sanity: MDA roof — panelized ~0.9m bays spanning short axis, center ridge")
+	print("Sanity: MDA roof — sealed continuous vault skin + smooth lifted crossbars")
 	print("Sanity: walls print-beaded; berms exterior-only; kitchen on +X; berth aisle clear")
 	print("Sanity: slide doors proximity-open; half-wall only behind hygiene")
 	print("Sanity: stair ~2.87m; player lab by stair; util/storage/storm haven stocked")
