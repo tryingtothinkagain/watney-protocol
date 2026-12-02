@@ -22,11 +22,17 @@ const STAND_HEIGHT := 1.7
 const CROUCH_HEIGHT := 1.15
 const CAM_STAND_Y := 1.55
 const CAM_CROUCH_Y := 1.05
-const SPAWN_LIVING := Vector3(0.0, 0.35, 2.2)
-const SPAWN_BASEMENT := Vector3(8.5, -2.55, 2.8)
+const SPAWN_LIVING := Vector3(0.0, 0.4, 2.2)
+const SPAWN_BASEMENT := Vector3(8.5, -2.5, 2.8)
+const SPAWN_STAIR_TOP := Vector3(9.5, 0.45, 4.2)
 
 func _ready() -> void:
 	_camera.current = true
+	# Stair climb: snap + allow steeper floor contact on the ramp
+	floor_snap_length = 0.25
+	floor_max_angle = deg_to_rad(55.0)
+	floor_block_on_wall = true
+	safe_margin = 0.08
 	_spawn_living()
 	Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
 	print("WalkCamera ready at ", global_position)
@@ -41,6 +47,8 @@ func _unhandled_input(event: InputEvent) -> void:
 				_spawn_living()
 			KEY_F2:
 				_spawn_basement()
+			KEY_F3:
+				_spawn_stair_top()
 			KEY_C:
 				_crouching = not _crouching
 				_apply_crouch()
@@ -117,3 +125,15 @@ func _spawn_basement() -> void:
 	_pivot.rotation = Vector3(0.0, _yaw, 0.0)
 	_crouching = false
 	_apply_crouch()
+
+func _spawn_stair_top() -> void:
+	for n in get_tree().get_nodes_in_group("review_living"):
+		n.visible = true
+	global_position = SPAWN_STAIR_TOP
+	velocity = Vector3.ZERO
+	_yaw = PI # face down the stair (−Z)
+	_pitch = 0.0
+	_pivot.rotation = Vector3(0.0, _yaw, 0.0)
+	_crouching = false
+	_apply_crouch()
+	print("WalkCamera stair-top spawn ", global_position)

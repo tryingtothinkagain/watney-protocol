@@ -1,16 +1,18 @@
-# Hab blockout sanity pass — 2026-12-02
+# Hab blockout sanity pass — floor / walls / stair
 
-## Looks sane / livable
+## Current focus
 
-- Roof matches MDA (video DqCpt5tnKUg @1:04): sealed continuous beaded vault skin (opaque/airproof) + smooth lifted crossbars underneath; wall print beads. Berms exterior-only.
-- Kitchen galley on +X wall; clear aisle into east berths/hygiene at z≈0.9. Half-wall only behind hygiene.
-- Slide doors proximity-open (WalkPlayer layer 2). Stair ~2.87 m to basement player lab.
-- Berths / wet-wall hygiene / lounge / teleops / mudroom / util / storage / storm haven stocked.
+- **Roof deleted** — walls-only shell; roof deferred on purpose.
+- Living deck has an open stair well (no floor slab over stairs).
+- Stair: visual treads + ramp collider; rails; basement landing under full run (~17×0.17 / 0.30).
+- **F3** spawns at stair top facing down the run.
 
-## Watch / next spruce
+## Still OK
 
-- Stair is ship-steep (acceptable for habitat; may soften later).
-- Neighbor habs H1/H3 are shells only (intentional).
-- Crew lab disciplines still TBD (ticket S2).
-- Hatch doors (airlock / tubes) still static blockers.
-- Walk-test: social → east aisle → berths 3/4; social → kitchen → stair → player lab.
+- Kitchen galley on +X clear of well; berth aisle; proximity slide doors.
+- Berms exterior-only.
+
+## Watch
+
+- Walk F3 → down ramp → basement → back up.
+- Exterior walls are plain verticals with bead cues only.

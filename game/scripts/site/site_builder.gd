@@ -14,7 +14,12 @@ const LAB_FLOOR := Color(0.35, 0.5, 0.38)
 const UTIL_FLOOR := Color(0.45, 0.42, 0.38)
 const LABEL_COLOR := Color(0.95, 0.92, 0.85)
 const STAIR_X := 9.5
-const STAIR_Z := 3.5
+const LIVING_Y := 0.12
+const BASEMENT_Y := -2.75
+const FLOOR_T := 0.14
+const STAIR_WIDTH := 1.5
+const STAIR_RISE := 0.17
+const STAIR_RUN := 0.30
 
 func _ready() -> void:
 	print("SiteBuilder: building blockout…")
@@ -105,111 +110,32 @@ func _build_hab_shell(name: String, origin: Vector3, living_size: Vector3, is_pl
 	root.position = origin
 	add_child(root)
 	var col := PLAYER_TINT if is_player else CONCRETE
-	_chapea_vault_shell(root, living_size.x, living_size.y, living_size.z, col, col.darkened(0.08))
+	_hab_walls_only(root, living_size.x, living_size.y, living_size.z, col)
 	_regolith_berm(root, living_size.x, living_size.z)
 	_airlock_node(root, living_size.z * 0.5)
+	# Basement slab under shell (structure cue, not a roof)
 	_box(Vector3(living_size.x + 2.5, 0.22, living_size.z + 2.5), CONCRETE_DARK, Vector3(0, -2.8, 0), root)
-	_label(name, Vector3(0, living_size.y + 1.6, 0), root, 48)
+	_label(name, Vector3(0, living_size.y + 0.6, 0), root, 48)
 
-func _chapea_vault_shell(
-	parent: Node3D, w: float, h: float, d: float, color: Color, rib_color: Color
-) -> void:
-	## Mars Dune Alpha (ICON/BIG CHAPEA) — see docs/art/SHELL_ROOF.md + video ref DqCpt5tnKUg @1:04.
-	## Walls print in place (beaded). Roof reads as ONE sealed opaque skin (airproof, no light leaks);
-	## smooth gray crossbars under the vault are the separately poured/lifted members.
+func _hab_walls_only(parent: Node3D, w: float, h: float, d: float, color: Color) -> void:
+	## Walls only — roof deleted on purpose until floor/stair pass is done.
 	var t := 0.28
-	var wall_h := h * 0.78
-	var skin := rib_color # continuous roof/wall shell color
-	var crossbar := Color(0.48, 0.46, 0.44) # smooth poured beam — not beaded
-	# Long side walls (±X)
-	_box(Vector3(t, wall_h, d * 0.96), color, Vector3(-w * 0.5, wall_h * 0.5, 0), parent)
-	_box(Vector3(t, wall_h, d * 0.96), color, Vector3(w * 0.5, wall_h * 0.5, 0), parent)
-	# Rear (−Z) / front (+Z) with airlock gap
-	_box(Vector3(w * 0.96, wall_h, t), color, Vector3(0, wall_h * 0.5, -d * 0.5), parent)
+	var wall_h := h
+	_box(Vector3(t, wall_h, d), color, Vector3(-w * 0.5, wall_h * 0.5, 0), parent)
+	_box(Vector3(t, wall_h, d), color, Vector3(w * 0.5, wall_h * 0.5, 0), parent)
+	_box(Vector3(w, wall_h, t), color, Vector3(0, wall_h * 0.5, -d * 0.5), parent)
 	var gap := 3.6
-	var side := (w * 0.96 - gap) * 0.5
+	var side := (w - gap) * 0.5
 	_box(Vector3(side, wall_h, t), color, Vector3(-gap * 0.5 - side * 0.5, wall_h * 0.5, d * 0.5), parent)
 	_box(Vector3(side, wall_h, t), color, Vector3(gap * 0.5 + side * 0.5, wall_h * 0.5, d * 0.5), parent)
-
-	# Continuous sealed vault skin — strips span FULL length (X); only segmented along Z for curvature.
-	# Overlap chords so no sky shows through (opaque enclosure).
-	var rise := h * 0.42
-	var half_d := d * 0.48
-	var arch_segs := 16
-	var skin_x := w * 0.94
-	var skin_thick := 0.28
-	for s in range(arch_segs):
-		var u0 := (float(s) / float(arch_segs)) * 2.0 - 1.0
-		var u1 := (float(s + 1) / float(arch_segs)) * 2.0 - 1.0
-		var um := (u0 + u1) * 0.5
-		var z := um * half_d
-		# Wall curves into vault (cos^2 ridge) — continuous from eaves
-		var wave := cos(um * PI * 0.5)
-		wave *= wave
-		var y := wall_h + rise * wave
-		var y0 := wall_h + rise * pow(cos(u0 * PI * 0.5), 2.0)
-		var y1 := wall_h + rise * pow(cos(u1 * PI * 0.5), 2.0)
-		var chord := absf(u1 - u0) * half_d * 1.12 # overlap → no gaps
-		var slope := (y1 - y0) / maxf(absf(u1 - u0) * half_d, 0.01)
-		var leaf := _box(Vector3(skin_x, skin_thick, chord), skin, Vector3(0, y, z), parent, 1.0, false)
-		leaf.rotation.x = atan(slope)
-		# Interior bead ridges follow the print layers around the curve (opaque, no alpha)
-		var bead := _box(
-			Vector3(skin_x * 0.98, 0.055, chord * 0.85),
-			skin.lightened(0.06),
-			Vector3(0, y - skin_thick * 0.55, z),
-			parent,
-			1.0,
-			false
-		)
-		bead.rotation.x = atan(slope)
-		# Exterior bead (soft-serve layers read from outside too)
-		var bead_out := _box(
-			Vector3(skin_x * 0.98, 0.05, chord * 0.85),
-			skin.lightened(0.04),
-			Vector3(0, y + skin_thick * 0.55, z),
-			parent,
-			1.0,
-			false
-		)
-		bead_out.rotation.x = atan(slope)
-
-	# Smooth crossbars — separately poured/lifted members under the skin (~3 ft bays)
-	var bay := 0.9
-	var n_bars := int(floor(w * 0.9 / bay))
-	var bar_span := float(n_bars) * bay
-	var bar_x0 := -bar_span * 0.5
-	for p in range(n_bars + 1):
-		var x := bar_x0 + float(p) * bay
-		# Follow vault underside as a few chord segments so the bar sits under the curve
-		var bar_segs := 8
-		for s in range(bar_segs):
-			var u0 := (float(s) / float(bar_segs)) * 2.0 - 1.0
-			var u1 := (float(s + 1) / float(bar_segs)) * 2.0 - 1.0
-			var um := (u0 + u1) * 0.5
-			var z := um * half_d
-			var wave := pow(cos(um * PI * 0.5), 2.0)
-			var y := wall_h + rise * wave - 0.22 # under skin
-			var y0 := wall_h + rise * pow(cos(u0 * PI * 0.5), 2.0) - 0.22
-			var y1 := wall_h + rise * pow(cos(u1 * PI * 0.5), 2.0) - 0.22
-			var chord := absf(u1 - u0) * half_d * 1.05
-			var slope := (y1 - y0) / maxf(absf(u1 - u0) * half_d, 0.01)
-			var bar := _box(Vector3(0.18, 0.14, chord), crossbar, Vector3(x, y, z), parent, 1.0, false)
-			bar.rotation.x = atan(slope)
-
-	# Eave bond where vault meets long walls (bearing ledge)
-	_box(Vector3(skin_x, 0.2, 0.35), crossbar.darkened(0.05), Vector3(0, wall_h + 0.05, -half_d), parent, 1.0, false)
-	_box(Vector3(skin_x, 0.2, 0.35), crossbar.darkened(0.05), Vector3(0, wall_h + 0.05, half_d), parent, 1.0, false)
-
-	# Dense horizontal print beads on long walls
-	var bead_h := 0.085
+	# Print-bead cues on long walls
+	var bead_h := 0.09
 	var n_beads := int(wall_h / bead_h)
 	for bi in range(n_beads):
 		var ly := bead_h * (float(bi) + 0.5)
 		var stripe := color.lightened(0.05 if (bi % 2) == 0 else 0.0)
-		_box(Vector3(0.07, bead_h * 0.72, d * 0.92), stripe, Vector3(-w * 0.5 - 0.03, ly, 0), parent, 1.0, false)
-		_box(Vector3(0.07, bead_h * 0.72, d * 0.92), stripe, Vector3(w * 0.5 + 0.03, ly, 0), parent, 1.0, false)
-	# Side windows punched in walls only (roof stays light-tight)
+		_box(Vector3(0.06, bead_h * 0.7, d * 0.96), stripe, Vector3(-w * 0.5 - 0.03, ly, 0), parent, 1.0, false)
+		_box(Vector3(0.06, bead_h * 0.7, d * 0.96), stripe, Vector3(w * 0.5 + 0.03, ly, 0), parent, 1.0, false)
 	var glass := Color(0.45, 0.62, 0.75)
 	for wz in [-d * 0.28, 0.0, d * 0.28]:
 		_box(Vector3(0.06, 0.85, 1.5), glass, Vector3(-w * 0.5 - 0.04, 1.45, wz), parent, 0.55, false)
@@ -311,19 +237,46 @@ func _wall_z_with_slide(
 
 func _floor(parent: Node3D, x0: float, x1: float, z0: float, z1: float, y: float, color: Color) -> void:
 	_box(
-		Vector3(absf(x1 - x0), 0.1, absf(z1 - z0)),
+		Vector3(absf(x1 - x0), FLOOR_T, absf(z1 - z0)),
 		color,
 		Vector3((x0 + x1) * 0.5, y, (z0 + z1) * 0.5),
 		parent
 	)
+
+func _stair_dims() -> Dictionary:
+	## Living walk top → basement walk top
+	var living_top := LIVING_Y + FLOOR_T * 0.5
+	var basement_top := BASEMENT_Y + FLOOR_T * 0.5
+	var drop := living_top - basement_top
+	var steps := int(ceili(drop / STAIR_RISE))
+	var rise := drop / float(steps)
+	var run := STAIR_RUN
+	var start_z := 4.65 # top tread at kitchen / airlock edge
+	var end_z := start_z - float(steps) * run
+	return {
+		"living_top": living_top,
+		"basement_top": basement_top,
+		"drop": drop,
+		"steps": steps,
+		"rise": rise,
+		"run": run,
+		"start_z": start_z,
+		"end_z": end_z,
+		"width": STAIR_WIDTH,
+	}
 
 func _build_h2_living() -> void:
 	var root := Node3D.new()
 	root.name = "H2_Living"
 	root.add_to_group("review_living")
 	add_child(root)
-	var y0 := 0.12
+	var y0 := LIVING_Y
 	var h := 2.55
+	var sd: Dictionary = _stair_dims()
+	var well_x0: float = STAIR_X - sd.width * 0.5 - 0.12
+	var well_x1: float = STAIR_X + sd.width * 0.5 + 0.12
+	var well_z0: float = sd.end_z - 0.15
+	var well_z1: float = sd.start_z + 0.2
 
 	_add_berth(root, -11.0, -4.6, -5.1, -2.4, true, "BERTH 1", y0, h)
 	_add_berth(root, -11.0, -4.6, -2.3, 0.3, true, "BERTH 2", y0, h)
@@ -335,16 +288,18 @@ func _build_h2_living() -> void:
 	_floor(root, -4.6, -2.15, -5.1, 0.3, y0, Color(0.48, 0.46, 0.44))
 	_floor(root, 2.15, 4.6, -5.1, 0.3, y0, Color(0.48, 0.46, 0.44))
 
-	_floor(root, -11.0, 11.0, 0.6, 4.8, y0, OPEN_FLOOR)
+	# Living deck with REAL stair-well hole (no slab over the stairs)
+	_floor(root, -11.0, well_x0, 0.6, 4.8, y0, OPEN_FLOOR) # west of well
+	_floor(root, well_x1, 11.0, 0.6, 4.8, y0, OPEN_FLOOR) # east of well
+	_floor(root, well_x0, well_x1, 0.6, well_z0, y0, OPEN_FLOOR) # south of well
+	_floor(root, well_x0, well_x1, well_z1, 5.4, y0, Color(0.5, 0.48, 0.45)) # north lip / mudroom edge
 	# Half-wall only behind hygiene — leave clear mouths into berth corridors (±x)
 	_box(Vector3(2.4, 0.9, 0.12), CONCRETE_DARK, Vector3(0, y0 + 0.45, 0.6), root)
 
-	_floor(root, -11.0, -0.3, 0.6, 4.8, y0, Color(0.55, 0.5, 0.4))
 	_box(Vector3(3.2, 0.4, 2.0), CONCRETE, Vector3(-7.5, y0 + 0.25, 3.2), root) # low table
 	_box(Vector3(2.4, 0.55, 0.7), Color(0.4, 0.35, 0.32), Vector3(-6.0, y0 + 0.35, 4.0), root) # sofa
 	_box(Vector3(0.7, 0.55, 1.6), Color(0.4, 0.35, 0.32), Vector3(-9.4, y0 + 0.35, 3.4), root)
 	_label("LOUNGE / REC", Vector3(-6.5, y0 + 1.5, 3.0), root, 34)
-	_floor(root, -11.0, -6.2, 0.6, 2.4, y0, Color(0.42, 0.46, 0.5))
 	_box(Vector3(4.6, 1.25, 0.12), CONCRETE_DARK, Vector3(-8.6, y0 + 0.62, 2.4), root)
 	_box(Vector3(0.12, 1.25, 1.7), CONCRETE_DARK, Vector3(-6.2, y0 + 0.62, 1.5), root)
 	_box(Vector3(2.4, 0.85, 0.7), STEEL, Vector3(-9.3, y0 + 0.45, 1.3), root) # consoles
@@ -352,38 +307,29 @@ func _build_h2_living() -> void:
 	_box(Vector3(0.9, 0.7, 0.08), Color(0.2, 0.55, 0.75), Vector3(-8.4, y0 + 1.15, 1.3), root, 0.85, false)
 	_label("TELEOPS\n(corner)", Vector3(-8.6, y0 + 2.0, 1.4), root, 30)
 
-	# Kitchen / dining — galley on +X wall; clear aisle at z≈0.9 into east berths
-	_floor(root, 0.3, 8.3, 0.6, 4.8, y0, Color(0.58, 0.52, 0.4))
-	_floor(root, 8.3, 11.0, 0.6, 2.15, y0, Color(0.58, 0.52, 0.4))
-	_floor(root, 8.3, 11.0, 4.85, 5.2, y0, Color(0.5, 0.48, 0.45))
-	# Galley on far +X wall — clear of stair (stair x≈8.8–10.2) and berth aisle
-	_box(Vector3(0.55, 0.95, 3.2), STEEL, Vector3(10.85, y0 + 0.48, 2.4), root)
-	_box(Vector3(0.4, 0.55, 3.0), STEEL.darkened(0.12), Vector3(10.9, y0 + 2.05, 2.4), root) # uppers
-	_box(Vector3(0.45, 0.12, 0.45), Color(0.55, 0.58, 0.6), Vector3(10.8, y0 + 1.05, 1.2), root) # sink
-	_box(Vector3(0.6, 1.5, 0.6), STEEL, Vector3(10.85, y0 + 0.75, 4.2), root) # fridge
-	_label("KITCHEN", Vector3(9.5, y0 + 1.7, 2.2), root, 30)
-	# Dining south of aisle, west of galley — not across corridor threshold
-	_box(Vector3(2.4, 0.35, 1.1), CONCRETE, Vector3(6.2, y0 + 0.25, 3.4), root)
-	_box(Vector3(0.4, 0.85, 0.4), CONCRETE_DARK, Vector3(5.3, y0 + 0.5, 2.95), root)
-	_box(Vector3(0.4, 0.85, 0.4), CONCRETE_DARK, Vector3(7.1, y0 + 0.5, 2.95), root)
-	_box(Vector3(0.4, 0.85, 0.4), CONCRETE_DARK, Vector3(5.3, y0 + 0.5, 3.85), root)
-	_box(Vector3(0.4, 0.85, 0.4), CONCRETE_DARK, Vector3(7.1, y0 + 0.5, 3.85), root)
-	_label("DINING", Vector3(6.2, y0 + 1.15, 3.4), root, 28)
-	_label("STAIR WELL ↓", Vector3(STAIR_X, y0 + 0.4, STAIR_Z), root, 24)
+	# Galley on far +X — clear of stair well
+	_box(Vector3(0.55, 0.95, 3.2), STEEL, Vector3(10.9, y0 + 0.48, 2.2), root)
+	_box(Vector3(0.4, 0.55, 3.0), STEEL.darkened(0.12), Vector3(10.95, y0 + 2.05, 2.2), root)
+	_box(Vector3(0.45, 0.12, 0.45), Color(0.55, 0.58, 0.6), Vector3(10.85, y0 + 1.05, 1.1), root)
+	_box(Vector3(0.6, 1.5, 0.6), STEEL, Vector3(10.9, y0 + 0.75, 4.5), root)
+	_label("KITCHEN", Vector3(10.0, y0 + 1.7, 2.0), root, 30)
+	_box(Vector3(2.2, 0.35, 1.0), CONCRETE, Vector3(6.0, y0 + 0.25, 3.5), root)
+	_box(Vector3(0.4, 0.85, 0.4), CONCRETE_DARK, Vector3(5.2, y0 + 0.5, 3.1), root)
+	_box(Vector3(0.4, 0.85, 0.4), CONCRETE_DARK, Vector3(6.8, y0 + 0.5, 3.1), root)
+	_box(Vector3(0.4, 0.85, 0.4), CONCRETE_DARK, Vector3(5.2, y0 + 0.5, 3.9), root)
+	_box(Vector3(0.4, 0.85, 0.4), CONCRETE_DARK, Vector3(6.8, y0 + 0.5, 3.9), root)
+	_label("DINING", Vector3(6.0, y0 + 1.15, 3.5), root, 28)
+	_label("STAIR WELL ↓", Vector3(STAIR_X, y0 + 0.55, (well_z0 + well_z1) * 0.5), root, 24)
 	_label("AISLE → berths", Vector3(3.5, y0 + 0.35, 0.95), root, 20)
 
 	_box(Vector3(0.08, 0.7, 3.8), Color(0.7, 0.65, 0.55), Vector3(0, y0 + 0.35, 2.7), root, 1.0, false)
-	# Overhead service duct along social spine (visual — don’t block standing height)
-	_box(Vector3(16.0, 0.22, 0.4), STEEL.lightened(0.15), Vector3(0, y0 + h - 0.2, 2.4), root, 1.0, false)
-	_box(Vector3(0.35, 0.18, 3.2), STEEL.lightened(0.1), Vector3(-4.0, y0 + h - 0.22, 2.4), root, 1.0, false)
 
 	_floor(root, -3.5, 3.5, 4.85, 5.4, y0, Color(0.4, 0.42, 0.45))
 	_label("→ AIRLOCK", Vector3(0, y0 + 1.15, 5.1), root, 26)
-	# Mudroom strip — dust / suit staging before social core
-	_box(Vector3(2.8, 0.04, 0.55), Color(0.35, 0.32, 0.3), Vector3(0, y0 + 0.08, 4.95), root, 1.0, false)
+	_box(Vector3(2.8, 0.04, 0.55), Color(0.35, 0.32, 0.3), Vector3(0, y0 + FLOOR_T * 0.5 + 0.02, 4.95), root, 1.0, false)
 	_box(Vector3(0.15, 1.6, 0.15), STEEL, Vector3(-1.5, y0 + 0.9, 5.15), root, 1.0, false)
 	_box(Vector3(0.15, 1.6, 0.15), STEEL, Vector3(1.5, y0 + 0.9, 5.15), root, 1.0, false)
-	_box(Vector3(0.5, 0.7, 0.35), STEEL.darkened(0.2), Vector3(-2.4, y0 + 0.4, 5.05), root) # suit locker
+	_box(Vector3(0.5, 0.7, 0.35), STEEL.darkened(0.2), Vector3(-2.4, y0 + 0.4, 5.05), root)
 	_box(Vector3(0.5, 0.7, 0.35), STEEL.darkened(0.2), Vector3(2.4, y0 + 0.4, 5.05), root)
 
 func _add_hygiene_pod(
@@ -466,8 +412,9 @@ func _build_h2_basement() -> void:
 	root.name = "H2_Basement"
 	root.add_to_group("review_basement")
 	add_child(root)
-	var y0 := -2.75
+	var y0 := BASEMENT_Y
 	var h := 2.35
+	var sd: Dictionary = _stair_dims()
 
 	_floor(root, -11.5, 11.5, -0.65, 0.65, y0, Color(0.4, 0.38, 0.36))
 	_door_marker(root, Vector3(-11.3, y0 + h * 0.42, 0.0), 1.1, h * 0.85, "HATCH", "x")
@@ -481,7 +428,7 @@ func _build_h2_basement() -> void:
 	_lab_bay(root, 1.0, 5.5, -5.1, -0.8, y0, h, Color(0.5, 0.42, 0.4), "CREW LAB C\n(TBD · S2)")
 	_lab_bay(root, 5.7, 11.0, -5.1, -0.8, y0, h, LAB_FLOOR, "PLAYER LAB\n(agronomy)")
 
-	_label("STAIR ↑", Vector3(STAIR_X, y0 + 0.5, STAIR_Z + 1.2), root, 24)
+	_label("STAIR ↑", Vector3(STAIR_X, y0 + 0.55, sd.end_z + 0.4), root, 24)
 
 	_floor(root, -11.0, -8.6, 0.8, 2.6, y0, Color(0.38, 0.36, 0.4))
 	_wall_z(root, 2.6, -11.0, -8.6, y0, h)
@@ -520,9 +467,17 @@ func _build_h2_basement() -> void:
 	# Overhead cable tray along spine (visual, no collide)
 	_box(Vector3(18.0, 0.08, 0.35), STEEL.lightened(0.2), Vector3(0, y0 + h - 0.25, 0.0), root, 1.0, false)
 
-	# Stair well landing pad (geometry from _build_stair_stack)
-	_floor(root, 8.4, 11.0, 2.2, 4.8, y0, Color(0.45, 0.43, 0.4))
-	_label("H2 BASEMENT", Vector3(0, -0.2, -5.7), root, 32)
+	# Stair landing — covers full stair footprint so bottom tread meets floor
+	_floor(
+		root,
+		STAIR_X - sd.width * 0.5 - 0.35,
+		STAIR_X + sd.width * 0.5 + 0.35,
+		sd.end_z - 0.4,
+		sd.start_z + 0.3,
+		y0,
+		Color(0.45, 0.43, 0.4)
+	)
+	_label("H2 BASEMENT", Vector3(0, y0 + h + 0.3, -5.7), root, 32)
 
 func _lab_bay(
 	parent: Node3D,
@@ -559,33 +514,61 @@ func _lab_bay(
 		_omni(parent, Vector3(cx, y0 + 2.0, z0 + 1.6), 3.5, 0.35) # grow light wash
 
 func _build_stair_stack() -> void:
-	## Ship-style stair: ~0.20 m rise, connects living y≈0.12 to basement y≈-2.75
+	## Visual treads + invisible ramp collider so CharacterBody3D can actually climb.
 	var root := Node3D.new()
 	root.name = "StairStack"
 	add_child(root)
-	var steps := 14
-	var rise := 0.205
-	var run := 0.27
-	var width := 1.45
-	var top_y := 0.12
-	var start_z := 4.55
+	var sd: Dictionary = _stair_dims()
+	var steps: int = sd.steps
+	var rise: float = sd.rise
+	var run: float = sd.run
+	var width: float = sd.width
+	var living_top: float = sd.living_top
+	var start_z: float = sd.start_z
+	var end_z: float = sd.end_z
+	var basement_top: float = sd.basement_top
+
+	# Walkable ramp (collision) — continuous plane from living to basement
+	var run_len: float = float(steps) * run
+	var ramp_angle := atan(sd.drop / run_len)
+	var ramp_len := sqrt(sd.drop * sd.drop + run_len * run_len)
+	var ramp := _box(
+		Vector3(width * 0.95, 0.08, ramp_len),
+		STEEL.darkened(0.25),
+		Vector3(STAIR_X, (living_top + basement_top) * 0.5 - 0.04, (start_z + end_z) * 0.5),
+		root,
+		1.0,
+		true
+	)
+	ramp.rotation.x = -ramp_angle
+
+	# Visual treads only — ramp owns collision (avoids step-edge snags)
 	for i in range(steps):
-		var y := top_y - float(i) * rise - rise * 0.5
+		var y := living_top - float(i) * rise - rise * 0.5
 		var z := start_z - float(i) * run - run * 0.5
-		_box(Vector3(width, rise, run), STEEL.lightened(0.1), Vector3(STAIR_X, y, z), root)
-		# High-vis nosing strip (visual only)
+		_box(Vector3(width, rise * 0.92, run * 0.92), STEEL.lightened(0.12), Vector3(STAIR_X, y, z), root, 1.0, false)
 		_box(
 			Vector3(width * 0.96, 0.02, 0.04),
 			Color(0.85, 0.7, 0.25),
-			Vector3(STAIR_X, y + rise * 0.5 + 0.01, z - run * 0.45),
+			Vector3(STAIR_X, y + rise * 0.5, z - run * 0.42),
 			root,
 			1.0,
 			false
 		)
-	# Handrail (visual)
-	_box(Vector3(0.06, 2.6, steps * run), CONCRETE_DARK, Vector3(STAIR_X - width * 0.55, -1.0, start_z - steps * run * 0.5), root, 1.0, false)
-	_box(Vector3(0.06, 2.6, steps * run), CONCRETE_DARK, Vector3(STAIR_X + width * 0.55, -1.0, start_z - steps * run * 0.5), root, 1.0, false)
-	_label("STAIR", Vector3(STAIR_X, 1.4, 4.7), root, 22)
+
+	# Side rails + well walls so you don't walk off into void
+	var mid_y := (living_top + basement_top) * 0.5
+	var mid_z := (start_z + end_z) * 0.5
+	_box(Vector3(0.08, sd.drop + 0.4, run_len + 0.2), CONCRETE_DARK, Vector3(STAIR_X - width * 0.55, mid_y, mid_z), root)
+	_box(Vector3(0.08, sd.drop + 0.4, run_len + 0.2), CONCRETE_DARK, Vector3(STAIR_X + width * 0.55, mid_y, mid_z), root)
+	_label("STAIR", Vector3(STAIR_X, living_top + 1.2, start_z + 0.15), root, 22)
+	print(
+		"Stair: steps=", steps,
+		" rise=", snappedf(rise, 0.001),
+		" run=", run,
+		" drop=", snappedf(sd.drop, 0.01),
+		" z ", snappedf(start_z, 0.01), "→", snappedf(end_z, 0.01)
+	)
 
 func _build_interior_lights() -> void:
 	var root := Node3D.new()
@@ -597,7 +580,7 @@ func _build_interior_lights() -> void:
 	_omni(root, Vector3(0, 2.3, -2.5), 5.0, 0.35) # berth corridor
 	_omni(root, Vector3(8.2, -1.4, -2.5), 6.0, 0.65) # player lab
 	_omni(root, Vector3(0, -1.3, 0), 8.0, 0.35) # basement spine
-	_omni(root, Vector3(STAIR_X, 0.2, STAIR_Z), 4.0, 0.45)
+	_omni(root, Vector3(STAIR_X, 0.2, 3.0), 5.0, 0.55)
 
 func _omni(parent: Node3D, pos: Vector3, range_m: float, energy: float) -> void:
 	var l := OmniLight3D.new()
@@ -609,11 +592,10 @@ func _omni(parent: Node3D, pos: Vector3, range_m: float, energy: float) -> void:
 	parent.add_child(l)
 
 func _sanity_log() -> void:
-	## Livability / realism checklist (console + design notes)
-	print("Sanity: MDA roof — sealed continuous vault skin + smooth lifted crossbars")
-	print("Sanity: walls print-beaded; berms exterior-only; kitchen on +X; berth aisle clear")
-	print("Sanity: slide doors proximity-open; half-wall only behind hygiene")
-	print("Sanity: stair ~2.87m; player lab by stair; util/storage/storm haven stocked")
+	print("Sanity: roof DELETED — walls-only shell until floor/stair signed off")
+	print("Sanity: living deck has open stair well; basement landing under full run")
+	print("Sanity: stair uses ramp collider + visual treads; rails on both sides")
+	print("Sanity: kitchen galley clear of well; slide doors still proximity-open")
 
 func _build_hud_hint() -> void:
 	var layer := CanvasLayer.new()
@@ -629,6 +611,6 @@ func _build_hud_hint() -> void:
 	panel.offset_bottom = -16
 	layer.add_child(panel)
 	var label := Label.new()
-	label.text = "WALK  ·  WASD  ·  mouse  ·  Shift  ·  C crouch  ·  Esc\nF1 living  ·  F2 basement  ·  doors auto-slide near you"
+	label.text = "WALK  ·  WASD  ·  mouse  ·  Shift  ·  C crouch  ·  Esc\nF1 living  ·  F2 basement  ·  F3 stair top  ·  doors slide"
 	label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	panel.add_child(label)
