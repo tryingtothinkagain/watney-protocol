@@ -18,7 +18,7 @@ Details in `docs/tickets/<id>.md`. Update status there and keep this index synce
 
 | ID | Title | Status |
 |----|-------|--------|
-| B1 | Time: pause, scale, bunk skip hooks | todo |
+| B1 | Time: pause, scale, bunk skip hooks | done |
 | B2 | Water + N/P/K ledger + conservation tests | todo |
 | B5 | Crop model v0 (one teaching crop) | todo |
 | C1 | Hab shell blockout (lab + bunk) | todo |
