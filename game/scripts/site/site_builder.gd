@@ -20,6 +20,14 @@ const FLOOR_T := 0.14
 const STAIR_WIDTH := 1.5
 const STAIR_RISE := 0.17
 const STAIR_RUN := 0.30
+## H2 clear interior (inner faces of the continuous printed shell)
+const H2_X0 := -11.0
+const H2_X1 := 11.0
+const H2_Z0 := -5.1
+const H2_Z1 := 5.5
+const WALL_T := 0.30
+const CORNER_R := 0.55
+const PRINT := Color(0.58, 0.42, 0.32) # lavacrete — shell + partitions same print
 
 func _ready() -> void:
 	print("SiteBuilder: building blockout…")
@@ -110,36 +118,113 @@ func _build_hab_shell(name: String, origin: Vector3, living_size: Vector3, is_pl
 	root.position = origin
 	add_child(root)
 	var col := PLAYER_TINT if is_player else CONCRETE
-	_hab_walls_only(root, living_size.x, living_size.y, living_size.z, col)
+	# Continuous printed shell: rounded corners, no segment gaps. Spans basement→living for H2.
+	var x0 := -living_size.x * 0.5 + WALL_T
+	var x1 := living_size.x * 0.5 - WALL_T
+	var z0 := -living_size.z * 0.5 + WALL_T
+	var z1 := living_size.z * 0.5 - WALL_T
+	var wall_y0 := BASEMENT_Y if is_player else 0.0
+	var wall_h := (living_size.y - wall_y0) if is_player else living_size.y
+	if is_player:
+		# Match H2 room clear so partitions meet the same inner faces
+		x0 = H2_X0
+		x1 = H2_X1
+		z0 = H2_Z0
+		z1 = H2_Z1
+		col = PRINT
+	_printed_shell(root, x0, x1, z0, z1, wall_y0, wall_h, col, 3.6)
 	_regolith_berm(root, living_size.x, living_size.z)
 	_airlock_node(root, living_size.z * 0.5)
-	# Basement slab under shell (structure cue, not a roof)
 	_box(Vector3(living_size.x + 2.5, 0.22, living_size.z + 2.5), CONCRETE_DARK, Vector3(0, -2.8, 0), root)
 	_label(name, Vector3(0, living_size.y + 0.6, 0), root, 48)
 
-func _hab_walls_only(parent: Node3D, w: float, h: float, d: float, color: Color) -> void:
-	## Walls only — roof deleted on purpose until floor/stair pass is done.
-	var t := 0.28
-	var wall_h := h
-	_box(Vector3(t, wall_h, d), color, Vector3(-w * 0.5, wall_h * 0.5, 0), parent)
-	_box(Vector3(t, wall_h, d), color, Vector3(w * 0.5, wall_h * 0.5, 0), parent)
-	_box(Vector3(w, wall_h, t), color, Vector3(0, wall_h * 0.5, -d * 0.5), parent)
-	var gap := 3.6
-	var side := (w - gap) * 0.5
-	_box(Vector3(side, wall_h, t), color, Vector3(-gap * 0.5 - side * 0.5, wall_h * 0.5, d * 0.5), parent)
-	_box(Vector3(side, wall_h, t), color, Vector3(gap * 0.5 + side * 0.5, wall_h * 0.5, d * 0.5), parent)
-	# Print-bead cues on long walls
+func _printed_shell(
+	parent: Node3D,
+	x0: float,
+	x1: float,
+	z0: float,
+	z1: float,
+	y0: float,
+	h: float,
+	color: Color,
+	airlock_gap: float
+) -> void:
+	## One continuous print loop. Straights meet fillet arcs — no corner gaps, no double walls.
+	var t := WALL_T
+	var r := minf(CORNER_R, minf(x1 - x0, z1 - z0) * 0.2)
+	# Wall midplanes sit half-thickness outside the clear volume
+	var wx0 := x0 - t * 0.5
+	var wx1 := x1 + t * 0.5
+	var wz0 := z0 - t * 0.5
+	var wz1 := z1 + t * 0.5
+	var yc := y0 + h * 0.5
+	# Straights shortened by r so fillets own the corners (overlap slightly to seal)
+	var overlap := 0.06
+	_box(Vector3(t, h, (z1 - z0) - 2.0 * r + overlap), color, Vector3(wx0, yc, (z0 + z1) * 0.5), parent)
+	_box(Vector3(t, h, (z1 - z0) - 2.0 * r + overlap), color, Vector3(wx1, yc, (z0 + z1) * 0.5), parent)
+	_box(Vector3((x1 - x0) - 2.0 * r + overlap, h, t), color, Vector3((x0 + x1) * 0.5, yc, wz0), parent)
+	# +Z face with airlock gap (straights still stop at corner fillets)
+	var gap := airlock_gap
+	var gap_half := gap * 0.5
+	var left_end := -gap_half
+	var right_start := gap_half
+	if left_end > x0 + r:
+		_box(
+			Vector3(left_end - (x0 + r) + overlap * 0.5, h, t),
+			color,
+			Vector3((x0 + r + left_end) * 0.5, yc, wz1),
+			parent
+		)
+	if x1 - r > right_start:
+		_box(
+			Vector3((x1 - r) - right_start + overlap * 0.5, h, t),
+			color,
+			Vector3((right_start + x1 - r) * 0.5, yc, wz1),
+			parent
+		)
+	# Gently rounded exterior corners (CHAPEA continuous print)
+	_shell_corner(parent, wx0 + r, wz0 + r, yc, h, r, t, PI, PI + PI * 0.5, color) # SW
+	_shell_corner(parent, wx1 - r, wz0 + r, yc, h, r, t, -PI * 0.5, 0.0, color) # SE
+	_shell_corner(parent, wx1 - r, wz1 - r, yc, h, r, t, 0.0, PI * 0.5, color) # NE
+	_shell_corner(parent, wx0 + r, wz1 - r, yc, h, r, t, PI * 0.5, PI, color) # NW
+	# Print beads wrap the long walls (visual)
 	var bead_h := 0.09
-	var n_beads := int(wall_h / bead_h)
+	var n_beads := int(h / bead_h)
 	for bi in range(n_beads):
-		var ly := bead_h * (float(bi) + 0.5)
+		var ly := y0 + bead_h * (float(bi) + 0.5)
 		var stripe := color.lightened(0.05 if (bi % 2) == 0 else 0.0)
-		_box(Vector3(0.06, bead_h * 0.7, d * 0.96), stripe, Vector3(-w * 0.5 - 0.03, ly, 0), parent, 1.0, false)
-		_box(Vector3(0.06, bead_h * 0.7, d * 0.96), stripe, Vector3(w * 0.5 + 0.03, ly, 0), parent, 1.0, false)
+		var bz := (z1 - z0) - 2.0 * r
+		_box(Vector3(0.05, bead_h * 0.7, bz), stripe, Vector3(wx0 - t * 0.5 - 0.02, ly, (z0 + z1) * 0.5), parent, 1.0, false)
+		_box(Vector3(0.05, bead_h * 0.7, bz), stripe, Vector3(wx1 + t * 0.5 + 0.02, ly, (z0 + z1) * 0.5), parent, 1.0, false)
+	# Windows in long walls only
 	var glass := Color(0.45, 0.62, 0.75)
-	for wz in [-d * 0.28, 0.0, d * 0.28]:
-		_box(Vector3(0.06, 0.85, 1.5), glass, Vector3(-w * 0.5 - 0.04, 1.45, wz), parent, 0.55, false)
-		_box(Vector3(0.06, 0.85, 1.5), glass, Vector3(w * 0.5 + 0.04, 1.45, wz), parent, 0.55, false)
+	for wz in [-2.5, 0.0, 2.5]:
+		if wz > z0 + r and wz < z1 - r:
+			_box(Vector3(0.05, 0.85, 1.4), glass, Vector3(wx0 - t * 0.5 - 0.02, y0 + 1.45, wz), parent, 0.55, false)
+			_box(Vector3(0.05, 0.85, 1.4), glass, Vector3(wx1 + t * 0.5 + 0.02, y0 + 1.45, wz), parent, 0.55, false)
+
+func _shell_corner(
+	parent: Node3D,
+	cx: float,
+	cz: float,
+	yc: float,
+	h: float,
+	r: float,
+	t: float,
+	a0: float,
+	a1: float,
+	color: Color
+) -> void:
+	var segs := 7
+	for i in range(segs):
+		var u0 := lerpf(a0, a1, float(i) / float(segs))
+		var u1 := lerpf(a0, a1, float(i + 1) / float(segs))
+		var um := (u0 + u1) * 0.5
+		var px := cx + cos(um) * r
+		var pz := cz + sin(um) * r
+		var chord := absf(u1 - u0) * r * 1.12 # overlap → sealed corner
+		var leaf := _box(Vector3(t, h, chord), color, Vector3(px, yc, pz), parent)
+		leaf.rotation.y = -um + PI * 0.5
 
 func _regolith_berm(parent: Node3D, w: float, d: float) -> void:
 	## Exterior ring only — never a slab through the interior (that blocked upstairs).
@@ -217,12 +302,17 @@ func _build_tube(id: String, a: Vector3, b: Vector3) -> void:
 	_label(id, Vector3(0, 1.9, 0), root, 36)
 
 func _wall_x(parent: Node3D, x: float, z0: float, z1: float, y0: float, h: float) -> void:
+	## Interior partition — same print as shell; skip zero-length
+	if absf(z1 - z0) < 0.05:
+		return
 	var zc := (z0 + z1) * 0.5
-	_box(Vector3(0.18, h, absf(z1 - z0)), CONCRETE_DARK, Vector3(x, y0 + h * 0.5, zc), parent)
+	_box(Vector3(WALL_T, h, absf(z1 - z0)), PRINT.darkened(0.04), Vector3(x, y0 + h * 0.5, zc), parent)
 
 func _wall_z(parent: Node3D, z: float, x0: float, x1: float, y0: float, h: float) -> void:
+	if absf(x1 - x0) < 0.05:
+		return
 	var xc := (x0 + x1) * 0.5
-	_box(Vector3(absf(x1 - x0), h, 0.18), CONCRETE_DARK, Vector3(xc, y0 + h * 0.5, z), parent)
+	_box(Vector3(absf(x1 - x0), h, WALL_T), PRINT.darkened(0.04), Vector3(xc, y0 + h * 0.5, z), parent)
 
 func _wall_z_with_slide(
 	parent: Node3D, z: float, x0: float, x1: float, y0: float, h: float, door_x: float, door_w: float = 1.05
@@ -344,16 +434,18 @@ func _add_hygiene_pod(
 	h: float
 ) -> void:
 	_floor(parent, x0, x1, z0, z1, y0, Color(0.48, 0.5, 0.54))
-	_wall_z(parent, z0, x0, x1, y0, h)
+	# South z0 is shell — do not double. Keep north + corridor door wall.
+	if absf(z0 - H2_Z0) > 0.05:
+		_wall_z(parent, z0, x0, x1, y0, h)
 	_wall_z(parent, z1, x0, x1, y0, h)
 	if door_on_plus_x:
-		_wall_x(parent, x0, z0, z1, y0, h)
+		_wall_x(parent, x0, z0, z1, y0, h) # wet-wall side (shared)
 		var door_z := (z0 + z1) * 0.5
 		_wall_x(parent, x1, z0, door_z - 0.5, y0, h)
 		_wall_x(parent, x1, door_z + 0.5, z1, y0, h)
 		_door_marker(parent, Vector3(x1, y0 + h * 0.42, door_z), 0.9, h * 0.82, "SLIDE", "x")
 	else:
-		_wall_x(parent, x1, z0, z1, y0, h)
+		_wall_x(parent, x1, z0, z1, y0, h) # wet-wall side (shared)
 		var door_z2 := (z0 + z1) * 0.5
 		_wall_x(parent, x0, z0, door_z2 - 0.5, y0, h)
 		_wall_x(parent, x0, door_z2 + 0.5, z1, y0, h)
@@ -379,16 +471,22 @@ func _add_berth(
 	h: float
 ) -> void:
 	_floor(parent, x0, x1, z0, z1, y0, Color(0.52, 0.48, 0.4))
-	_wall_z(parent, z0, x0, x1, y0, h)
-	_wall_z(parent, z1, x0, x1, y0, h)
+	# Perimeter faces are the continuous shell — never double them
+	if absf(z0 - H2_Z0) > 0.05:
+		_wall_z(parent, z0, x0, x1, y0, h)
+	_wall_z(parent, z1, x0, x1, y0, h) # shared berth/corridor or berth/berth
 	var door_z := (z0 + z1) * 0.5
 	if door_on_plus_x:
-		_wall_x(parent, x0, z0, z1, y0, h)
+		# West berths: x0 is shell; door on +x corridor
+		if absf(x0 - H2_X0) > 0.05:
+			_wall_x(parent, x0, z0, z1, y0, h)
 		_wall_x(parent, x1, z0, door_z - 0.5, y0, h)
 		_wall_x(parent, x1, door_z + 0.5, z1, y0, h)
 		_door_marker(parent, Vector3(x1, y0 + h * 0.42, door_z), 0.95, h * 0.82, "SLIDE", "x")
 	else:
-		_wall_x(parent, x1, z0, z1, y0, h)
+		# East berths: x1 is shell; door on -x corridor
+		if absf(x1 - H2_X1) > 0.05:
+			_wall_x(parent, x1, z0, z1, y0, h)
 		_wall_x(parent, x0, z0, door_z - 0.5, y0, h)
 		_wall_x(parent, x0, door_z + 0.5, z1, y0, h)
 		_door_marker(parent, Vector3(x0, y0 + h * 0.42, door_z), 0.95, h * 0.82, "SLIDE", "x")
@@ -432,7 +530,7 @@ func _build_h2_basement() -> void:
 
 	_floor(root, -11.0, -8.6, 0.8, 2.6, y0, Color(0.38, 0.36, 0.4))
 	_wall_z(root, 2.6, -11.0, -8.6, y0, h)
-	_wall_x(root, -11.0, 0.8, 2.6, y0, h)
+	# x=-11 is shell — no double
 	_wall_x(root, -8.6, 0.8, 2.6, y0, h)
 	_wall_z_with_slide(root, 0.8, -11.0, -8.6, y0, h, -9.8)
 	_label("UTIL\nCLOSET", Vector3(-9.8, y0 + h - 0.3, 1.7), root, 24)
@@ -491,9 +589,13 @@ func _lab_bay(
 	title: String
 ) -> void:
 	_floor(parent, x0, x1, z0, z1, y0, color)
-	_wall_z(parent, z0, x0, x1, y0, h)
-	_wall_x(parent, x0, z0, z1, y0, h)
-	_wall_x(parent, x1, z0, z1, y0, h)
+	# South / outer X are shell — partitions only where not on perimeter
+	if absf(z0 - H2_Z0) > 0.05:
+		_wall_z(parent, z0, x0, x1, y0, h)
+	if absf(x0 - H2_X0) > 0.05:
+		_wall_x(parent, x0, z0, z1, y0, h)
+	if absf(x1 - H2_X1) > 0.05:
+		_wall_x(parent, x1, z0, z1, y0, h)
 	_wall_z_with_slide(parent, z1, x0, x1, y0, h, (x0 + x1) * 0.5)
 	_label(title, Vector3((x0 + x1) * 0.5, y0 + h - 0.35, (z0 + z1) * 0.5), parent, 26)
 	# Bench + grow/work surface cues
@@ -592,10 +694,10 @@ func _omni(parent: Node3D, pos: Vector3, range_m: float, energy: float) -> void:
 	parent.add_child(l)
 
 func _sanity_log() -> void:
-	print("Sanity: roof DELETED — walls-only shell until floor/stair signed off")
-	print("Sanity: living deck has open stair well; basement landing under full run")
-	print("Sanity: stair uses ramp collider + visual treads; rails on both sides")
-	print("Sanity: kitchen galley clear of well; slide doors still proximity-open")
+	print("Sanity: continuous printed shell + rounded corners; no perimeter double-walls")
+	print("Sanity: interior partitions same print; meet shell inner faces")
+	print("Sanity: living stair well open; ramp stair; roof still deferred")
+	print("Sanity: kitchen clear of well; slide doors proximity-open")
 
 func _build_hud_hint() -> void:
 	var layer := CanvasLayer.new()

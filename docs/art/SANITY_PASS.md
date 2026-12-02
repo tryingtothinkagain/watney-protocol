@@ -1,18 +1,12 @@
-# Hab blockout sanity pass — floor / walls / stair
+# Hab blockout sanity pass — walls
 
-## Current focus
+## Walls
 
-- **Roof deleted** — walls-only shell; roof deferred on purpose.
-- Living deck has an open stair well (no floor slab over stairs).
-- Stair: visual treads + ramp collider; rails; basement landing under full run (~17×0.17 / 0.30).
-- **F3** spawns at stair top facing down the run.
+- Continuous printed shell (basement→living on H2): straights + overlapping corner fillets (~0.55 m), no segment gaps.
+- Same lavacrete print for shell and interior partitions.
+- Perimeter room faces use the shell — no doubled outer walls (berths, labs, util, hygiene south).
+- Roof still deferred.
 
-## Still OK
+## Floor / stair
 
-- Kitchen galley on +X clear of well; berth aisle; proximity slide doors.
-- Berms exterior-only.
-
-## Watch
-
-- Walk F3 → down ramp → basement → back up.
-- Exterior walls are plain verticals with bead cues only.
+- Open living stair well; ramp + treads; F3 = stair top.
