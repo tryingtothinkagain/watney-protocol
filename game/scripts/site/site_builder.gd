@@ -247,12 +247,16 @@ func _build_h2_living() -> void:
 	_box(Vector3(6.0, 0.9, 0.12), CONCRETE_DARK, Vector3(0, y0 + 0.45, 0.6), root)
 
 	_floor(root, -11.0, -0.3, 0.6, 4.8, y0, Color(0.55, 0.5, 0.4))
-	_box(Vector3(3.2, 0.4, 2.0), CONCRETE, Vector3(-7.5, y0 + 0.25, 3.2), root)
+	_box(Vector3(3.2, 0.4, 2.0), CONCRETE, Vector3(-7.5, y0 + 0.25, 3.2), root) # low table
+	_box(Vector3(2.4, 0.55, 0.7), Color(0.4, 0.35, 0.32), Vector3(-6.0, y0 + 0.35, 4.0), root) # sofa
+	_box(Vector3(0.7, 0.55, 1.6), Color(0.4, 0.35, 0.32), Vector3(-9.4, y0 + 0.35, 3.4), root)
 	_label("LOUNGE / REC", Vector3(-6.5, y0 + 1.5, 3.0), root, 34)
 	_floor(root, -11.0, -6.2, 0.6, 2.4, y0, Color(0.42, 0.46, 0.5))
 	_box(Vector3(4.6, 1.25, 0.12), CONCRETE_DARK, Vector3(-8.6, y0 + 0.62, 2.4), root)
 	_box(Vector3(0.12, 1.25, 1.7), CONCRETE_DARK, Vector3(-6.2, y0 + 0.62, 1.5), root)
-	_box(Vector3(2.4, 0.85, 0.7), STEEL, Vector3(-9.3, y0 + 0.45, 1.3), root)
+	_box(Vector3(2.4, 0.85, 0.7), STEEL, Vector3(-9.3, y0 + 0.45, 1.3), root) # consoles
+	_box(Vector3(0.9, 0.7, 0.08), Color(0.2, 0.55, 0.75), Vector3(-10.2, y0 + 1.15, 1.3), root, 0.85, false)
+	_box(Vector3(0.9, 0.7, 0.08), Color(0.2, 0.55, 0.75), Vector3(-8.4, y0 + 1.15, 1.3), root, 0.85, false)
 	_label("TELEOPS\n(corner)", Vector3(-8.6, y0 + 2.0, 1.4), root, 30)
 
 	# Kitchen / dining floors leave a hole for the stair well
@@ -302,6 +306,13 @@ func _add_hygiene_pod(
 		_wall_x(parent, x0, door_z2 + 0.5, z1, y0, h)
 		_door_marker(parent, Vector3(x0, y0 + h * 0.42, door_z2), 0.9, h * 0.82, "SLIDE")
 	_label(title, Vector3((x0 + x1) * 0.5, y0 + h - 0.25, (z0 + z1) * 0.5), parent, 26)
+	# Wet-wall fixtures — shared plumbing spine at x≈0 (opposite the door)
+	var wet_x := (x0 + 0.35) if door_on_plus_x else (x1 - 0.35)
+	var cz := (z0 + z1) * 0.5
+	_box(Vector3(0.55, 0.12, 0.55), STEEL, Vector3(wet_x, y0 + 0.95, cz - 1.1), parent) # sink
+	_box(Vector3(0.12, 0.55, 0.12), STEEL, Vector3(wet_x, y0 + 1.2, cz - 1.1), parent, 1.0, false)
+	_box(Vector3(0.7, 0.45, 0.55), STEEL.darkened(0.15), Vector3(wet_x, y0 + 0.3, cz + 0.9), parent) # toilet
+	_box(Vector3(0.85, 2.0, 0.08), Color(0.55, 0.58, 0.62), Vector3((x0 + x1) * 0.5, y0 + 1.1, z0 + 0.2), parent, 1.0, false) # shower panel
 
 func _add_berth(
 	parent: Node3D,
@@ -367,6 +378,10 @@ func _build_h2_basement() -> void:
 	_wall_x(root, -8.6, 0.8, 2.6, y0, h)
 	_wall_z_with_slide(root, 0.8, -11.0, -8.6, y0, h, -9.8)
 	_label("UTIL\nCLOSET", Vector3(-9.8, y0 + h - 0.3, 1.7), root, 24)
+	# ECLSS rack cues — keep aisle clear through slide door
+	_box(Vector3(0.85, 1.9, 0.55), STEEL, Vector3(-10.4, y0 + 1.0, 1.9), root)
+	_box(Vector3(0.85, 1.9, 0.55), Color(0.45, 0.5, 0.48), Vector3(-9.2, y0 + 1.0, 1.9), root)
+	_box(Vector3(0.35, 0.35, 0.35), Color(0.3, 0.55, 0.7), Vector3(-10.4, y0 + 2.05, 1.9), root, 1.0, false)
 
 	_floor(root, -8.2, -3.2, 0.8, 4.8, y0, Color(0.32, 0.34, 0.38))
 	_wall_z(root, 4.8, -8.2, -3.2, y0, h)
@@ -381,6 +396,15 @@ func _build_h2_basement() -> void:
 	_floor(root, -2.8, 8.2, 0.8, 4.8, y0, UTIL_FLOOR)
 	_wall_z(root, 4.8, -2.8, 8.2, y0, h)
 	_label("SHARED STORAGE / LIGHT WORKSHOP\n(open to spine — no door)", Vector3(2.5, y0 + 1.5, 2.8), root, 28)
+	# Shelving along south wall; leave center aisle
+	for i in range(5):
+		var sx := -1.6 + float(i) * 2.0
+		_box(Vector3(1.6, 1.8, 0.45), STEEL.darkened(0.1), Vector3(sx, y0 + 0.95, 4.35), root)
+		_box(Vector3(1.5, 0.05, 0.4), CONCRETE, Vector3(sx, y0 + 0.55, 4.35), root, 1.0, false)
+		_box(Vector3(1.5, 0.05, 0.4), CONCRETE, Vector3(sx, y0 + 1.15, 4.35), root, 1.0, false)
+	_box(Vector3(2.2, 0.85, 1.1), CONCRETE_DARK, Vector3(6.2, y0 + 0.5, 2.2), root) # workbench
+	# Overhead cable tray along spine (visual, no collide)
+	_box(Vector3(18.0, 0.08, 0.35), STEEL.lightened(0.2), Vector3(0, y0 + h - 0.25, 0.0), root, 1.0, false)
 
 	# Stair well landing pad (geometry from _build_stair_stack)
 	_floor(root, 8.4, 11.0, 2.2, 4.8, y0, Color(0.45, 0.43, 0.4))
@@ -459,10 +483,10 @@ func _omni(parent: Node3D, pos: Vector3, range_m: float, energy: float) -> void:
 
 func _sanity_log() -> void:
 	## Livability / realism checklist (console + design notes)
-	print("Sanity: berths have bed+locker cues; social open plan; teleops cornered from airlock")
-	print("Sanity: stair rise ~2.87m over 14×0.205m steps; player lab adjacent to stair")
-	print("Sanity: storage open to spine; util closet small; 4 lab bays; windows on long walls")
-	print("Sanity: watch clearances — if stuck, C crouch / check door gaps ~1.05m")
+	print("Sanity: berths bed+locker; hygiene sink/toilet/shower on wet wall; lounge seating")
+	print("Sanity: teleops cornered from airlock; kitchen+dining clear of stair well")
+	print("Sanity: stair ~2.87m / 14×0.205m; player lab by stair; util ECLSS racks")
+	print("Sanity: storage shelves + workbench; cable tray on spine; door gaps ~1.05m")
 
 func _build_hud_hint() -> void:
 	var layer := CanvasLayer.new()

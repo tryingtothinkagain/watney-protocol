@@ -2,10 +2,10 @@
 
 ## Looks sane / livable
 
-- Private berths with bed + locker cues; hygiene pair shares wet wall (real plumbing logic).
-- Open social core; kitchen/dining vs lounge split; teleops away from airlock dust path.
+- Private berths with bed + locker cues; hygiene pair shares wet wall with sink/toilet/shower cues.
+- Open social core; lounge seating; kitchen/dining vs lounge split; teleops screens cornered from airlock.
 - Real stair stack (~2.87 m) ties living kitchen well to basement; player lab next to stair.
-- Four lab bays; small util closet; storage open to spine.
+- Four lab bays; util closet with ECLSS rack cues; storage shelves + workbench; spine cable tray.
 - Vault shell + berms + side windows; interior OmniLights for walk lighting.
 
 ## Watch / next spruce
@@ -14,4 +14,4 @@
 - Door pockets still orange markers, not animated slides.
 - Neighbor habs H1/H3 are shells only (intentional).
 - Crew lab disciplines still TBD (ticket S2).
-- No ECLSS racks / cable trays yet — next furniture pass candidate.
+- Grow trays in player lab are placeholders — densify when sim hooks land.
