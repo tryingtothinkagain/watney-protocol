@@ -10,7 +10,7 @@ Details in `docs/tickets/<id>.md`. Update status there and keep this index synce
 |----|-------|--------|
 | A1 | Clean-slate repo spine | done |
 | A2 | Sim API contract draft (`docs/SIM_API.md`) | todo |
-| A3 | Headless test harness + HOW_TO_RUN | todo |
+| A3 | Headless test harness + HOW_TO_RUN | done |
 | A4 | Save format v0 stub | todo |
 | A5 | Provenance / decisions process | todo |
 
@@ -20,7 +20,7 @@ Details in `docs/tickets/<id>.md`. Update status there and keep this index synce
 |----|-------|--------|
 | B1 | Time: pause, scale, bunk skip hooks | todo |
 | B2 | Water + N/P/K ledger + conservation tests | todo |
-| B5 | Crop model v0 (one teaching crop) | todo |
+| B5 | Crop model v0 (one teaching crop) | done |
 | C1 | Hab shell blockout (lab + bunk) | todo |
 | C5 | Minimal instruments (enough to measure the slice) | todo |
 | D6 | Bunk skip + at least one alert interrupt | todo |
@@ -44,7 +44,7 @@ Details in `docs/tickets/<id>.md`. Update status there and keep this index synce
 |----|-------|--------|
 | D1 | Mail / protocol reading UI | todo |
 | D2 | Onboarding / first grant (director-shaped) | todo |
-| E1 | Lettuce (or chosen crop) science baseline from `research/` | todo |
+| E1 | Lettuce science baseline from `research/` | done |
 | E4 | Arrival + next-shipment calendar research note | todo |
 | S1 | Pre-resupply pressure design (ask director) | todo |
 
