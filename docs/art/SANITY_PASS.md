@@ -2,7 +2,7 @@
 
 ## Looks sane / livable
 
-- Roof matches MDA construction language: ~0.9 m crane-set panels spanning short axis to a center ridge; wall print beads + bay folds. Berms exterior-only.
+- Roof matches MDA (video DqCpt5tnKUg @1:04): sealed continuous beaded vault skin (opaque/airproof) + smooth lifted crossbars underneath; wall print beads. Berms exterior-only.
 - Kitchen galley on +X wall; clear aisle into east berths/hygiene at z≈0.9. Half-wall only behind hygiene.
 - Slide doors proximity-open (WalkPlayer layer 2). Stair ~2.87 m to basement player lab.
 - Berths / wet-wall hygiene / lounge / teleops / mudroom / util / storage / storm haven stocked.
