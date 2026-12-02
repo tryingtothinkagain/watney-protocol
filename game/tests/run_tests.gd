@@ -1,8 +1,10 @@
 extends SceneTree
 ## Headless test entrypoint. Run via HOW_TO_RUN.md (Windows Godot --headless -s).
-## B2: water + N/P/K conservation over named ledger accounts.
+## B2 conservation + C5 gated instrument observations.
 
 const SimScript = preload("res://scripts/sim/sim.gd")
+const Instruments = preload("res://scripts/instruments/m1_instruments.gd")
+const UnitsScript = preload("res://scripts/sim/units.gd")
 const EPS: float = 1e-9 ## provenance: assumed (SIM_API §5)
 
 var _passed: int = 0
@@ -29,6 +31,9 @@ func _initialize() -> void:
 	_run_b2_npk_conservation()
 	_run_b2_no_silent_deletion()
 	_run_b2_insufficient_rejects()
+	_run_c5_observation_gating()
+	_run_c5_instrument_payloads()
+	_run_c5_no_omniscient_debug()
 	print("Watney Protocol tests — %d passed, %d failed" % [_passed, _failed])
 	quit(0 if _failed == 0 else 1)
 
@@ -187,4 +192,77 @@ func _run_b2_insufficient_rejects() -> void:
 	assert_true(not r["ok"], "dose missing system fails")
 	r = sim.apply_command("nope", {})
 	assert_true(not r["ok"] and r["error"] == "unknown_command", "unknown_command")
+	sim.free()
+
+
+func _run_c5_observation_gating() -> void:
+	print("C5 observation gating")
+	var sim: Node = _new_sim()
+	sim.apply_command("system_create", {"system_id": "lab_nft_a", "kind": "nft"})
+	assert_true(sim.get_observation("clock") != null, "clock always readable")
+	assert_true(sim.get_observation("limits") != null, "limits always readable")
+	assert_true(sim.get_observation("sys/lab_nft_a/tank") == null, "tank gated without instrument")
+	assert_true(sim.get_observation("sys/lab_nft_a/atmosphere") == null, "atmosphere gated")
+	assert_true(sim.get_observation("sys/lab_nft_a/condensate") == null, "condensate gated")
+	assert_true(sim.get_observation("inv/summary") == null, "inventory gated")
+	assert_true(sim.get_observation("plant/p1") == null, "plant gated")
+
+	var act: Dictionary = Instruments.activate(sim, "tank_gauge", {"system_id": "lab_nft_a"})
+	assert_true(act["ok"], "activate tank_gauge")
+	var tank: Variant = sim.get_observation("sys/lab_nft_a/tank")
+	assert_true(tank != null and typeof(tank) == TYPE_DICTIONARY, "tank readable after grant")
+	assert_true(tank.has("water_L") and tank.has("ph"), "tank payload fields")
+	assert_true(not tank.has("N_mol") and not tank.has("sys.lab_nft_a.N_mol"), "tank has no raw moles")
+	sim.free()
+
+
+func _run_c5_instrument_payloads() -> void:
+	print("C5 instrument payloads")
+	var sim: Node = _new_sim()
+	sim.seed_tutorial_water(30.0)
+	sim.seed_tutorial_nutrient_mol(5.0)
+	sim.seed_cabin_co2_mol(1.0)
+	sim.apply_command("inventory_add_water", {"kg": 20.0})
+	sim.apply_command("inventory_add_nutrient", {"E": "N", "mol": 1.0})
+	sim.apply_command("system_create", {"system_id": "lab_nft_a", "kind": "nft"})
+	sim.apply_command("fill_system_water", {"system_id": "lab_nft_a", "kg": 10.0})
+	sim.apply_command("plant_sow", {"plant_id": "p1", "system_id": "lab_nft_a", "crop_id": "lettuce"})
+	sim.post_tissue_water("p1", 0.1)
+	sim.post_transpiration("lab_nft_a", 1.0)
+
+	assert_true(Instruments.activate(sim, "co2_meter", {"system_id": "lab_nft_a"})["ok"], "co2_meter")
+	var atmo: Dictionary = sim.get_observation("sys/lab_nft_a/atmosphere")
+	assert_true(atmo.has("co2_ppm") and not atmo.has("co2_mol"), "atmosphere exposes ppm not mol")
+	var expect_ppm: float = UnitsScript.co2_ppm(1.0, 1.0, 101325.0, 22.0)
+	assert_near(float(atmo["co2_ppm"]), expect_ppm, "co2_ppm matches units helper")
+
+	assert_true(Instruments.activate(sim, "condensate_panel", {"system_id": "lab_nft_a"})["ok"], "condensate_panel")
+	var cond: Dictionary = sim.get_observation("sys/lab_nft_a/condensate")
+	assert_near(float(cond["condensate_L"]), 1.0, "condensate_L from atm.condensate_kg")
+
+	assert_true(Instruments.activate(sim, "plant_inspector", {"plant_id": "p1"})["ok"], "plant_inspector")
+	var plant: Dictionary = sim.get_observation("plant/p1")
+	assert_true(plant["stage_display"] == "Sprouting", "stage_display mapping")
+	assert_near(float(plant["fresh_g"]), 100.0, "fresh_g = tissue*1000 at zero structure")
+	assert_true(not plant.has("N_mol"), "plant observation hides element moles")
+
+	assert_true(Instruments.activate(sim, "inventory_panel", {})["ok"], "inventory_panel")
+	var inv: Dictionary = sim.get_observation("inv/summary")
+	assert_near(float(inv["water_kg"]), 10.0, "inv summary water")
+	assert_near(float(inv["nutrient_N_mol"]), 1.0, "inv summary N")
+	sim.free()
+
+
+func _run_c5_no_omniscient_debug() -> void:
+	print("C5 no omniscient debug in play mode")
+	var sim: Node = _new_sim()
+	assert_true(sim.get_observation("debug/ledger") == null, "debug/ledger gated by default")
+	var bad: Dictionary = sim.apply_command("observe_grant", {
+		"path": "debug/ledger",
+		"instrument_id": "cheat",
+	})
+	assert_true(not bad["ok"] and bad["error"] == "gated", "cannot grant debug via instrument")
+	sim.debug_observations_enabled = true
+	var led: Variant = sim.get_observation("debug/ledger")
+	assert_true(led != null and led.has("accounts"), "debug/ledger only when explicitly enabled")
 	sim.free()

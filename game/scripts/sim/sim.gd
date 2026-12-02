@@ -1,13 +1,16 @@
 extends Node
-## Authoritative simulation (SIM_API). B2: water + N/P/K ledger; crop step is B5.
+## Authoritative simulation (SIM_API). B2 ledger + C5 gated observations.
 
 const LedgerScript = preload("res://scripts/sim/ledger.gd")
+const UnitsScript = preload("res://scripts/sim/units.gd")
 
 var _ledger: RefCounted = LedgerScript.new()
 var time_h: float = 0.0
 var paused: bool = false
 var time_scale: float = 1.0
 var _observe_grants: Dictionary = {} ## path -> instrument_id
+## When false, debug/* observations stay gated (SIM_API §6.3 ship builds).
+var debug_observations_enabled: bool = false
 
 
 func advance_time(hours: float) -> Dictionary:
@@ -25,13 +28,25 @@ func get_observation(path: String) -> Variant:
 		return {
 			"limitations": "Alpha ledger tracks water kg and elemental moles; EC unavailable; crop rates are B5."
 		}
-	if path == "debug/ledger":
-		return export_ledger()
 	if path.begins_with("debug/"):
+		if not debug_observations_enabled:
+			return null
+		if path == "debug/ledger":
+			return export_ledger()
+		if path.begins_with("debug/plant/"):
+			return _debug_plant_payload(path.trim_prefix("debug/plant/"))
 		return null
 	if _observe_grants.has(path):
 		return _observation_payload(path)
 	return null
+
+
+func is_path_granted(path: String) -> bool:
+	return _observe_grants.has(path)
+
+
+func granted_paths() -> Array:
+	return _observe_grants.keys()
 
 
 func apply_command(command: String, args: Dictionary = {}) -> Dictionary:
@@ -140,6 +155,14 @@ func seed_tutorial_nutrient_mol(mol: float) -> Dictionary:
 	if mol < 0.0:
 		return {"ok": false, "error": "invalid_args"}
 	_ledger.accounts["source.tutorial_mol"] = _ledger.get_num("source.tutorial_mol") + mol
+	return {"ok": true, "error": null}
+
+
+## Demo / scenario seed for cabin CO₂ (explicit account write, not silent).
+func seed_cabin_co2_mol(mol: float) -> Dictionary:
+	if mol < 0.0:
+		return {"ok": false, "error": "invalid_args"}
+	_ledger.accounts["atm.co2_mol"] = mol
 	return {"ok": true, "error": null}
 
 
@@ -367,21 +390,23 @@ func _cmd_plant_discard(args: Dictionary) -> Dictionary:
 func _cmd_observe_grant(args: Dictionary) -> Dictionary:
 	if not args.has("path") or not args.has("instrument_id"):
 		return _fail("observe_grant", "invalid_args")
-	_observe_grants[String(args["path"])] = String(args["instrument_id"])
-	return _ok("observe_grant", {"path": String(args["path"])})
+	var path: String = String(args["path"])
+	if path.begins_with("debug/"):
+		return _fail("observe_grant", "gated")
+	_observe_grants[path] = String(args["instrument_id"])
+	return _ok("observe_grant", {"path": path})
 
 
 func _observation_payload(path: String) -> Variant:
-	# Minimal payloads for granted paths; instruments (C5) enrich later.
-	if path.begins_with("sys/") and path.ends_with("/tank"):
-		var sid: String = path.split("/")[1]
-		var dens: float = _ledger.DENSITY_KG_PER_L
-		return {
-			"water_L": _ledger.get_num("sys.%s.water_kg" % sid) / dens,
-			"ph": _ledger.get_num("sys.%s.ph" % sid),
-			"pump_on": bool(_ledger.get_variant("sys.%s.pump_on" % sid)),
-			"light_on": bool(_ledger.get_variant("sys.%s.light_on" % sid)),
-		}
+	var parts: PackedStringArray = path.split("/")
+	if parts.size() == 3 and parts[0] == "sys" and parts[2] == "tank":
+		return _payload_tank(parts[1])
+	if parts.size() == 3 and parts[0] == "sys" and parts[2] == "atmosphere":
+		return _payload_atmosphere(parts[1])
+	if parts.size() == 3 and parts[0] == "sys" and parts[2] == "condensate":
+		return _payload_condensate(parts[1])
+	if parts.size() == 2 and parts[0] == "plant":
+		return _payload_plant(parts[1])
 	if path == "inv/summary":
 		return {
 			"water_kg": _ledger.get_num("inv.water_kg"),
@@ -389,4 +414,70 @@ func _observation_payload(path: String) -> Variant:
 			"nutrient_P_mol": _ledger.get_num("inv.nutrient_P_mol"),
 			"nutrient_K_mol": _ledger.get_num("inv.nutrient_K_mol"),
 		}
-	return {}
+	return null
+
+
+func _payload_tank(system_id: String) -> Variant:
+	var water_key: String = "sys.%s.water_kg" % system_id
+	if not _ledger.has_account(water_key):
+		return null
+	return {
+		"water_L": UnitsScript.water_L(_ledger.get_num(water_key), _ledger.DENSITY_KG_PER_L),
+		"ph": _ledger.get_num("sys.%s.ph" % system_id),
+		"pump_on": bool(_ledger.get_variant("sys.%s.pump_on" % system_id)),
+		"light_on": bool(_ledger.get_variant("sys.%s.light_on" % system_id)),
+	}
+
+
+func _payload_atmosphere(system_id: String) -> Variant:
+	var vol_key: String = "sys.%s.air_volume_m3" % system_id
+	if not _ledger.has_account(vol_key):
+		return null
+	var ppm: float = UnitsScript.co2_ppm(
+		_ledger.get_num("atm.co2_mol"),
+		_ledger.get_num(vol_key),
+		_ledger.get_num("sys.%s.pressure_Pa" % system_id),
+		_ledger.get_num("sys.%s.temp_C" % system_id)
+	)
+	return {"co2_ppm": ppm}
+
+
+func _payload_condensate(system_id: String) -> Variant:
+	## Condensate pool is cabin-global; path is still sys-scoped for panel placement.
+	if not _ledger.has_account("sys.%s.water_kg" % system_id):
+		return null
+	return {
+		"condensate_L": UnitsScript.water_L(
+			_ledger.get_num("atm.condensate_kg"),
+			_ledger.DENSITY_KG_PER_L
+		),
+	}
+
+
+func _payload_plant(plant_id: String) -> Variant:
+	var alive_key: String = "plant.%s.alive" % plant_id
+	if not _ledger.has_account(alive_key):
+		return null
+	var alive: bool = bool(_ledger.get_variant(alive_key))
+	var stage: String = String(_ledger.get_variant("plant.%s.stage" % plant_id))
+	var structural: float = _ledger.get_num("plant.%s.structural_kg" % plant_id)
+	var tissue: float = _ledger.get_num("plant.%s.tissue_water_kg" % plant_id)
+	return {
+		"plant_id": plant_id,
+		"crop_id": String(_ledger.get_variant("plant.%s.crop_id" % plant_id)),
+		"alive": alive,
+		"stage_display": UnitsScript.stage_display(alive, stage),
+		"fresh_g": UnitsScript.fresh_g(structural, tissue),
+		"stress_hours": _ledger.get_num("plant.%s.stress_hours" % plant_id),
+	}
+
+
+func _debug_plant_payload(plant_id: String) -> Variant:
+	var prefix: String = "plant.%s." % plant_id
+	if not _ledger.has_account(prefix + "structural_kg"):
+		return null
+	var out: Dictionary = {}
+	for k in _ledger.accounts.keys():
+		if String(k).begins_with(prefix):
+			out[String(k)] = _ledger.accounts[k]
+	return out
