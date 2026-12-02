@@ -13,13 +13,14 @@ const OPEN_FLOOR := Color(0.58, 0.52, 0.42)
 const LAB_FLOOR := Color(0.35, 0.5, 0.38)
 const UTIL_FLOOR := Color(0.45, 0.42, 0.38)
 const LABEL_COLOR := Color(0.95, 0.92, 0.85)
-const STAIR_X := 9.5
+const STAIR_X := 0.0 # center — private/common dividing wall (see user sketch)
 const LIVING_Y := 0.12
 const BASEMENT_Y := -2.75
 const FLOOR_T := 0.14
-const STAIR_WIDTH := 1.5
-const STAIR_RISE := 0.17
-const STAIR_RUN := 0.30
+const STAIR_WIDTH := 1.55
+const STAIR_RISE := 0.20
+const STAIR_RUN := 0.26
+const DIV_Z := 0.45 # wall between private (−Z) and common (+Z)
 ## H2 clear interior (inner faces of the continuous printed shell)
 const H2_X0 := -11.0
 const H2_X1 := 11.0
@@ -28,6 +29,10 @@ const H2_Z1 := 5.5
 const WALL_T := 0.30
 const CORNER_R := 0.55
 const PRINT := Color(0.58, 0.42, 0.32) # lavacrete — shell + partitions same print
+
+## All H2 print walls union into one CSG so the player sees no seams
+var _print_csg: CSGCombiner3D = null
+var _print_mat: StandardMaterial3D = null
 
 func _ready() -> void:
 	print("SiteBuilder: building blockout…")
@@ -50,6 +55,21 @@ func _mat(color: Color, rough: float = 0.9) -> StandardMaterial3D:
 	m.albedo_color = color
 	m.roughness = rough
 	return m
+
+func _ensure_print_mat() -> StandardMaterial3D:
+	if _print_mat == null:
+		_print_mat = _mat(PRINT, 0.92)
+	return _print_mat
+
+func _csg_box(size: Vector3, pos: Vector3, rot_y: float = 0.0) -> void:
+	if _print_csg == null:
+		return
+	var b := CSGBox3D.new()
+	b.size = size
+	b.position = pos
+	b.rotation.y = rot_y
+	b.material = _ensure_print_mat()
+	_print_csg.add_child(b)
 
 func _box(
 	size: Vector3,
@@ -126,13 +146,16 @@ func _build_hab_shell(name: String, origin: Vector3, living_size: Vector3, is_pl
 	var wall_y0 := BASEMENT_Y if is_player else 0.0
 	var wall_h := (living_size.y - wall_y0) if is_player else living_size.y
 	if is_player:
-		# Match H2 room clear so partitions meet the same inner faces
 		x0 = H2_X0
 		x1 = H2_X1
 		z0 = H2_Z0
 		z1 = H2_Z1
 		col = PRINT
-	_printed_shell(root, x0, x1, z0, z1, wall_y0, wall_h, col, 3.6)
+		_print_csg = CSGCombiner3D.new()
+		_print_csg.name = "PrintShellCSG"
+		_print_csg.use_collision = true
+		root.add_child(_print_csg)
+	_printed_shell(root, x0, x1, z0, z1, wall_y0, wall_h, col, 3.6, is_player)
 	_regolith_berm(root, living_size.x, living_size.z)
 	_airlock_node(root, living_size.z * 0.5)
 	_box(Vector3(living_size.x + 2.5, 0.22, living_size.z + 2.5), CONCRETE_DARK, Vector3(0, -2.8, 0), root)
@@ -147,47 +170,61 @@ func _printed_shell(
 	y0: float,
 	h: float,
 	color: Color,
-	airlock_gap: float
+	airlock_gap: float,
+	use_csg: bool
 ) -> void:
-	## One continuous print loop. Straights meet fillet arcs — no corner gaps, no double walls.
+	## Continuous print loop. H2 uses CSG union so seams disappear for the player.
 	var t := WALL_T
 	var r := minf(CORNER_R, minf(x1 - x0, z1 - z0) * 0.2)
-	# Wall midplanes sit half-thickness outside the clear volume
 	var wx0 := x0 - t * 0.5
 	var wx1 := x1 + t * 0.5
 	var wz0 := z0 - t * 0.5
 	var wz1 := z1 + t * 0.5
 	var yc := y0 + h * 0.5
-	# Straights shortened by r so fillets own the corners (overlap slightly to seal)
-	var overlap := 0.06
-	_box(Vector3(t, h, (z1 - z0) - 2.0 * r + overlap), color, Vector3(wx0, yc, (z0 + z1) * 0.5), parent)
-	_box(Vector3(t, h, (z1 - z0) - 2.0 * r + overlap), color, Vector3(wx1, yc, (z0 + z1) * 0.5), parent)
-	_box(Vector3((x1 - x0) - 2.0 * r + overlap, h, t), color, Vector3((x0 + x1) * 0.5, yc, wz0), parent)
-	# +Z face with airlock gap (straights still stop at corner fillets)
-	var gap := airlock_gap
-	var gap_half := gap * 0.5
-	var left_end := -gap_half
-	var right_start := gap_half
-	if left_end > x0 + r:
-		_box(
-			Vector3(left_end - (x0 + r) + overlap * 0.5, h, t),
-			color,
-			Vector3((x0 + r + left_end) * 0.5, yc, wz1),
-			parent
-		)
-	if x1 - r > right_start:
-		_box(
-			Vector3((x1 - r) - right_start + overlap * 0.5, h, t),
-			color,
-			Vector3((right_start + x1 - r) * 0.5, yc, wz1),
-			parent
-		)
-	# Gently rounded exterior corners (CHAPEA continuous print)
-	_shell_corner(parent, wx0 + r, wz0 + r, yc, h, r, t, PI, PI + PI * 0.5, color) # SW
-	_shell_corner(parent, wx1 - r, wz0 + r, yc, h, r, t, -PI * 0.5, 0.0, color) # SE
-	_shell_corner(parent, wx1 - r, wz1 - r, yc, h, r, t, 0.0, PI * 0.5, color) # NE
-	_shell_corner(parent, wx0 + r, wz1 - r, yc, h, r, t, PI * 0.5, PI, color) # NW
-	# Print beads wrap the long walls (visual)
+	var overlap := 0.08
+	if use_csg and _print_csg != null:
+		_csg_box(Vector3(t, h, (z1 - z0) - 2.0 * r + overlap), Vector3(wx0, yc, (z0 + z1) * 0.5))
+		_csg_box(Vector3(t, h, (z1 - z0) - 2.0 * r + overlap), Vector3(wx1, yc, (z0 + z1) * 0.5))
+		_csg_box(Vector3((x1 - x0) - 2.0 * r + overlap, h, t), Vector3((x0 + x1) * 0.5, yc, wz0))
+		var gap_half := airlock_gap * 0.5
+		if -gap_half > x0 + r:
+			_csg_box(
+				Vector3(-gap_half - (x0 + r) + overlap * 0.5, h, t),
+				Vector3((x0 + r - gap_half) * 0.5, yc, wz1)
+			)
+		if x1 - r > gap_half:
+			_csg_box(
+				Vector3((x1 - r) - gap_half + overlap * 0.5, h, t),
+				Vector3((gap_half + x1 - r) * 0.5, yc, wz1)
+			)
+		_shell_corner_csg(wx0 + r, wz0 + r, yc, h, r, t, PI, PI + PI * 0.5)
+		_shell_corner_csg(wx1 - r, wz0 + r, yc, h, r, t, -PI * 0.5, 0.0)
+		_shell_corner_csg(wx1 - r, wz1 - r, yc, h, r, t, 0.0, PI * 0.5)
+		_shell_corner_csg(wx0 + r, wz1 - r, yc, h, r, t, PI * 0.5, PI)
+	else:
+		_box(Vector3(t, h, (z1 - z0) - 2.0 * r + overlap), color, Vector3(wx0, yc, (z0 + z1) * 0.5), parent)
+		_box(Vector3(t, h, (z1 - z0) - 2.0 * r + overlap), color, Vector3(wx1, yc, (z0 + z1) * 0.5), parent)
+		_box(Vector3((x1 - x0) - 2.0 * r + overlap, h, t), color, Vector3((x0 + x1) * 0.5, yc, wz0), parent)
+		var gap_half2 := airlock_gap * 0.5
+		if -gap_half2 > x0 + r:
+			_box(
+				Vector3(-gap_half2 - (x0 + r) + overlap * 0.5, h, t),
+				color,
+				Vector3((x0 + r - gap_half2) * 0.5, yc, wz1),
+				parent
+			)
+		if x1 - r > gap_half2:
+			_box(
+				Vector3((x1 - r) - gap_half2 + overlap * 0.5, h, t),
+				color,
+				Vector3((gap_half2 + x1 - r) * 0.5, yc, wz1),
+				parent
+			)
+		_shell_corner_mesh(parent, wx0 + r, wz0 + r, yc, h, r, t, PI, PI + PI * 0.5, color)
+		_shell_corner_mesh(parent, wx1 - r, wz0 + r, yc, h, r, t, -PI * 0.5, 0.0, color)
+		_shell_corner_mesh(parent, wx1 - r, wz1 - r, yc, h, r, t, 0.0, PI * 0.5, color)
+		_shell_corner_mesh(parent, wx0 + r, wz1 - r, yc, h, r, t, PI * 0.5, PI, color)
+	# Beads / windows stay visual-only (do not break the union)
 	var bead_h := 0.09
 	var n_beads := int(h / bead_h)
 	for bi in range(n_beads):
@@ -196,34 +233,38 @@ func _printed_shell(
 		var bz := (z1 - z0) - 2.0 * r
 		_box(Vector3(0.05, bead_h * 0.7, bz), stripe, Vector3(wx0 - t * 0.5 - 0.02, ly, (z0 + z1) * 0.5), parent, 1.0, false)
 		_box(Vector3(0.05, bead_h * 0.7, bz), stripe, Vector3(wx1 + t * 0.5 + 0.02, ly, (z0 + z1) * 0.5), parent, 1.0, false)
-	# Windows in long walls only
 	var glass := Color(0.45, 0.62, 0.75)
 	for wz in [-2.5, 0.0, 2.5]:
 		if wz > z0 + r and wz < z1 - r:
 			_box(Vector3(0.05, 0.85, 1.4), glass, Vector3(wx0 - t * 0.5 - 0.02, y0 + 1.45, wz), parent, 0.55, false)
 			_box(Vector3(0.05, 0.85, 1.4), glass, Vector3(wx1 + t * 0.5 + 0.02, y0 + 1.45, wz), parent, 0.55, false)
 
-func _shell_corner(
-	parent: Node3D,
-	cx: float,
-	cz: float,
-	yc: float,
-	h: float,
-	r: float,
-	t: float,
-	a0: float,
-	a1: float,
-	color: Color
-) -> void:
-	var segs := 7
+func _shell_corner_csg(cx: float, cz: float, yc: float, h: float, r: float, t: float, a0: float, a1: float) -> void:
+	var segs := 8
 	for i in range(segs):
 		var u0 := lerpf(a0, a1, float(i) / float(segs))
 		var u1 := lerpf(a0, a1, float(i + 1) / float(segs))
 		var um := (u0 + u1) * 0.5
-		var px := cx + cos(um) * r
-		var pz := cz + sin(um) * r
-		var chord := absf(u1 - u0) * r * 1.12 # overlap → sealed corner
-		var leaf := _box(Vector3(t, h, chord), color, Vector3(px, yc, pz), parent)
+		_csg_box(
+			Vector3(t, h, absf(u1 - u0) * r * 1.15),
+			Vector3(cx + cos(um) * r, yc, cz + sin(um) * r),
+			-um + PI * 0.5
+		)
+
+func _shell_corner_mesh(
+	parent: Node3D, cx: float, cz: float, yc: float, h: float, r: float, t: float, a0: float, a1: float, color: Color
+) -> void:
+	var segs := 8
+	for i in range(segs):
+		var u0 := lerpf(a0, a1, float(i) / float(segs))
+		var u1 := lerpf(a0, a1, float(i + 1) / float(segs))
+		var um := (u0 + u1) * 0.5
+		var leaf := _box(
+			Vector3(t, h, absf(u1 - u0) * r * 1.15),
+			color,
+			Vector3(cx + cos(um) * r, yc, cz + sin(um) * r),
+			parent
+		)
 		leaf.rotation.y = -um + PI * 0.5
 
 func _regolith_berm(parent: Node3D, w: float, d: float) -> void:
@@ -302,17 +343,27 @@ func _build_tube(id: String, a: Vector3, b: Vector3) -> void:
 	_label(id, Vector3(0, 1.9, 0), root, 36)
 
 func _wall_x(parent: Node3D, x: float, z0: float, z1: float, y0: float, h: float) -> void:
-	## Interior partition — same print as shell; skip zero-length
+	## Interior partition — unions into print CSG when available (no visible seams)
 	if absf(z1 - z0) < 0.05:
 		return
 	var zc := (z0 + z1) * 0.5
-	_box(Vector3(WALL_T, h, absf(z1 - z0)), PRINT.darkened(0.04), Vector3(x, y0 + h * 0.5, zc), parent)
+	var size := Vector3(WALL_T, h, absf(z1 - z0))
+	var pos := Vector3(x, y0 + h * 0.5, zc)
+	if _print_csg != null:
+		_csg_box(size, pos)
+	else:
+		_box(size, PRINT.darkened(0.04), pos, parent)
 
 func _wall_z(parent: Node3D, z: float, x0: float, x1: float, y0: float, h: float) -> void:
 	if absf(x1 - x0) < 0.05:
 		return
 	var xc := (x0 + x1) * 0.5
-	_box(Vector3(absf(x1 - x0), h, WALL_T), PRINT.darkened(0.04), Vector3(xc, y0 + h * 0.5, z), parent)
+	var size := Vector3(absf(x1 - x0), h, WALL_T)
+	var pos := Vector3(xc, y0 + h * 0.5, z)
+	if _print_csg != null:
+		_csg_box(size, pos)
+	else:
+		_box(size, PRINT.darkened(0.04), pos, parent)
 
 func _wall_z_with_slide(
 	parent: Node3D, z: float, x0: float, x1: float, y0: float, h: float, door_x: float, door_w: float = 1.05
@@ -334,15 +385,15 @@ func _floor(parent: Node3D, x0: float, x1: float, z0: float, z1: float, y: float
 	)
 
 func _stair_dims() -> Dictionary:
-	## Living walk top → basement walk top
+	## Center stair: steps in common (+Z), run toward private (−Z) through dividing wall
 	var living_top := LIVING_Y + FLOOR_T * 0.5
 	var basement_top := BASEMENT_Y + FLOOR_T * 0.5
 	var drop := living_top - basement_top
 	var steps := int(ceili(drop / STAIR_RISE))
 	var rise := drop / float(steps)
 	var run := STAIR_RUN
-	var start_z := 4.65 # top tread at kitchen / airlock edge
-	var end_z := start_z - float(steps) * run
+	var start_z := 3.05 # top in common room
+	var end_z := start_z - float(steps) * run # lands near spine
 	return {
 		"living_top": living_top,
 		"basement_top": basement_top,
@@ -363,56 +414,55 @@ func _build_h2_living() -> void:
 	var y0 := LIVING_Y
 	var h := 2.55
 	var sd: Dictionary = _stair_dims()
-	var well_x0: float = STAIR_X - sd.width * 0.5 - 0.12
-	var well_x1: float = STAIR_X + sd.width * 0.5 + 0.12
-	var well_z0: float = sd.end_z - 0.15
-	var well_z1: float = sd.start_z + 0.2
+	var well_x0: float = STAIR_X - sd.width * 0.5 - 0.1
+	var well_x1: float = STAIR_X + sd.width * 0.5 + 0.1
+	var well_z0: float = sd.end_z - 0.1
+	var well_z1: float = sd.start_z + 0.15
 
 	_add_berth(root, -11.0, -4.6, -5.1, -2.4, true, "BERTH 1", y0, h)
 	_add_berth(root, -11.0, -4.6, -2.3, 0.3, true, "BERTH 2", y0, h)
 	_add_berth(root, 4.6, 11.0, -5.1, -2.4, false, "BERTH 3", y0, h)
 	_add_berth(root, 4.6, 11.0, -2.3, 0.3, false, "BERTH 4", y0, h)
-	_add_hygiene_pod(root, -2.15, -0.08, -5.1, 0.3, false, "HYGIENE W", y0, h)
-	_add_hygiene_pod(root, 0.08, 2.15, -5.1, 0.3, true, "HYGIENE E", y0, h)
-	_label("shared\nwet wall", Vector3(0, y0 + h - 0.15, -2.4), root, 22)
-	_floor(root, -4.6, -2.15, -5.1, 0.3, y0, Color(0.48, 0.46, 0.44))
-	_floor(root, 2.15, 4.6, -5.1, 0.3, y0, Color(0.48, 0.46, 0.44))
+	# Hygiene flank the center stair bay
+	_add_hygiene_pod(root, -3.5, -1.05, -5.1, 0.3, false, "HYGIENE W", y0, h)
+	_add_hygiene_pod(root, 1.05, 3.5, -5.1, 0.3, true, "HYGIENE E", y0, h)
+	_floor(root, -4.6, -3.5, -5.1, 0.3, y0, Color(0.48, 0.46, 0.44))
+	_floor(root, 3.5, 4.6, -5.1, 0.3, y0, Color(0.48, 0.46, 0.44))
 
-	# Living deck with REAL stair-well hole (no slab over the stairs)
-	_floor(root, -11.0, well_x0, 0.6, 4.8, y0, OPEN_FLOOR) # west of well
-	_floor(root, well_x1, 11.0, 0.6, 4.8, y0, OPEN_FLOOR) # east of well
-	_floor(root, well_x0, well_x1, 0.6, well_z0, y0, OPEN_FLOOR) # south of well
-	_floor(root, well_x0, well_x1, well_z1, 5.4, y0, Color(0.5, 0.48, 0.45)) # north lip / mudroom edge
-	# Half-wall only behind hygiene — leave clear mouths into berth corridors (±x)
-	_box(Vector3(2.4, 0.9, 0.12), CONCRETE_DARK, Vector3(0, y0 + 0.45, 0.6), root)
+	# Common deck — one open living/dining (no center divider); hole for center stair
+	_floor(root, -11.0, well_x0, DIV_Z + 0.15, 4.8, y0, OPEN_FLOOR)
+	_floor(root, well_x1, 11.0, DIV_Z + 0.15, 4.8, y0, OPEN_FLOOR)
+	_floor(root, well_x0, well_x1, well_z1, 5.4, y0, Color(0.5, 0.48, 0.45))
+	# Private-side floor around stair well (south of dividing wall)
+	_floor(root, well_x0, well_x1, well_z0, DIV_Z - 0.1, y0, Color(0.48, 0.46, 0.44))
 
-	_box(Vector3(3.2, 0.4, 2.0), CONCRETE, Vector3(-7.5, y0 + 0.25, 3.2), root) # low table
-	_box(Vector3(2.4, 0.55, 0.7), Color(0.4, 0.35, 0.32), Vector3(-6.0, y0 + 0.35, 4.0), root) # sofa
+	# Full dividing wall private↔common with center stair opening (matches sketch)
+	_wall_z(root, DIV_Z, H2_X0, well_x0, y0, h)
+	_wall_z(root, DIV_Z, well_x1, H2_X1, y0, h)
+
+	_box(Vector3(3.2, 0.4, 2.0), CONCRETE, Vector3(-7.5, y0 + 0.25, 3.2), root) # lounge table
+	_box(Vector3(2.4, 0.55, 0.7), Color(0.4, 0.35, 0.32), Vector3(-6.0, y0 + 0.35, 4.0), root)
 	_box(Vector3(0.7, 0.55, 1.6), Color(0.4, 0.35, 0.32), Vector3(-9.4, y0 + 0.35, 3.4), root)
 	_label("LOUNGE / REC", Vector3(-6.5, y0 + 1.5, 3.0), root, 34)
 	_box(Vector3(4.6, 1.25, 0.12), CONCRETE_DARK, Vector3(-8.6, y0 + 0.62, 2.4), root)
 	_box(Vector3(0.12, 1.25, 1.7), CONCRETE_DARK, Vector3(-6.2, y0 + 0.62, 1.5), root)
-	_box(Vector3(2.4, 0.85, 0.7), STEEL, Vector3(-9.3, y0 + 0.45, 1.3), root) # consoles
+	_box(Vector3(2.4, 0.85, 0.7), STEEL, Vector3(-9.3, y0 + 0.45, 1.3), root)
 	_box(Vector3(0.9, 0.7, 0.08), Color(0.2, 0.55, 0.75), Vector3(-10.2, y0 + 1.15, 1.3), root, 0.85, false)
 	_box(Vector3(0.9, 0.7, 0.08), Color(0.2, 0.55, 0.75), Vector3(-8.4, y0 + 1.15, 1.3), root, 0.85, false)
 	_label("TELEOPS\n(corner)", Vector3(-8.6, y0 + 2.0, 1.4), root, 30)
 
-	# Galley on far +X — clear of stair well
 	_box(Vector3(0.55, 0.95, 3.2), STEEL, Vector3(10.9, y0 + 0.48, 2.2), root)
 	_box(Vector3(0.4, 0.55, 3.0), STEEL.darkened(0.12), Vector3(10.95, y0 + 2.05, 2.2), root)
 	_box(Vector3(0.45, 0.12, 0.45), Color(0.55, 0.58, 0.6), Vector3(10.85, y0 + 1.05, 1.1), root)
 	_box(Vector3(0.6, 1.5, 0.6), STEEL, Vector3(10.9, y0 + 0.75, 4.5), root)
 	_label("KITCHEN", Vector3(10.0, y0 + 1.7, 2.0), root, 30)
-	_box(Vector3(2.2, 0.35, 1.0), CONCRETE, Vector3(6.0, y0 + 0.25, 3.5), root)
-	_box(Vector3(0.4, 0.85, 0.4), CONCRETE_DARK, Vector3(5.2, y0 + 0.5, 3.1), root)
-	_box(Vector3(0.4, 0.85, 0.4), CONCRETE_DARK, Vector3(6.8, y0 + 0.5, 3.1), root)
-	_box(Vector3(0.4, 0.85, 0.4), CONCRETE_DARK, Vector3(5.2, y0 + 0.5, 3.9), root)
-	_box(Vector3(0.4, 0.85, 0.4), CONCRETE_DARK, Vector3(6.8, y0 + 0.5, 3.9), root)
-	_label("DINING", Vector3(6.0, y0 + 1.15, 3.5), root, 28)
-	_label("STAIR WELL ↓", Vector3(STAIR_X, y0 + 0.55, (well_z0 + well_z1) * 0.5), root, 24)
-	_label("AISLE → berths", Vector3(3.5, y0 + 0.35, 0.95), root, 20)
-
-	_box(Vector3(0.08, 0.7, 3.8), Color(0.7, 0.65, 0.55), Vector3(0, y0 + 0.35, 2.7), root, 1.0, false)
+	_box(Vector3(2.2, 0.35, 1.0), CONCRETE, Vector3(6.5, y0 + 0.25, 3.5), root)
+	_box(Vector3(0.4, 0.85, 0.4), CONCRETE_DARK, Vector3(5.7, y0 + 0.5, 3.1), root)
+	_box(Vector3(0.4, 0.85, 0.4), CONCRETE_DARK, Vector3(7.3, y0 + 0.5, 3.1), root)
+	_box(Vector3(0.4, 0.85, 0.4), CONCRETE_DARK, Vector3(5.7, y0 + 0.5, 3.9), root)
+	_box(Vector3(0.4, 0.85, 0.4), CONCRETE_DARK, Vector3(7.3, y0 + 0.5, 3.9), root)
+	_label("DINING", Vector3(6.5, y0 + 1.15, 3.5), root, 28)
+	_label("STAIR ↓", Vector3(STAIR_X, y0 + 0.55, DIV_Z + 0.9), root, 24)
 
 	_floor(root, -3.5, 3.5, 4.85, 5.4, y0, Color(0.4, 0.42, 0.45))
 	_label("→ AIRLOCK", Vector3(0, y0 + 1.15, 5.1), root, 26)
@@ -694,10 +744,10 @@ func _omni(parent: Node3D, pos: Vector3, range_m: float, energy: float) -> void:
 	parent.add_child(l)
 
 func _sanity_log() -> void:
-	print("Sanity: continuous printed shell + rounded corners; no perimeter double-walls")
-	print("Sanity: interior partitions same print; meet shell inner faces")
-	print("Sanity: living stair well open; ramp stair; roof still deferred")
-	print("Sanity: kitchen clear of well; slide doors proximity-open")
+	print("Sanity: H2 walls CSG-unioned — reads as one continuous print, no seams")
+	print("Sanity: open living/dining (no center divider); full private/common wall")
+	print("Sanity: center stair at dividing wall; hygiene flanks stair bay")
+	print("Sanity: roof still deferred; slide doors proximity-open")
 
 func _build_hud_hint() -> void:
 	var layer := CanvasLayer.new()

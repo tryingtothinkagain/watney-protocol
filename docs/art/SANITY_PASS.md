@@ -1,12 +1,7 @@
-# Hab blockout sanity pass — walls
+# Hab blockout sanity — walls / stair
 
-## Walls
-
-- Continuous printed shell (basement→living on H2): straights + overlapping corner fillets (~0.55 m), no segment gaps.
-- Same lavacrete print for shell and interior partitions.
-- Perimeter room faces use the shell — no doubled outer walls (berths, labs, util, hygiene south).
-- Roof still deferred.
-
-## Floor / stair
-
-- Open living stair well; ramp + treads; F3 = stair top.
+- H2 print walls CSG-unioned (shell + partitions) → one continuous surface, no seams.
+- Living/dining open (center divider removed).
+- Full private↔common dividing wall with center stair opening.
+- Stair at x=0 through that wall; steps in common, run toward private; hygiene flanks the bay.
+- F3 = stair top. Roof still deferred.

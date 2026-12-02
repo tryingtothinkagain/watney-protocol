@@ -2,8 +2,8 @@
 
 ## Living
 - 4 berths; 2 hygiene **back-to-back** between berth pairs `{B|Hyg||Hyg|B}`
-- West: lounge/rec + teleops corner; East: kitchen/dining; airlock +Z
-- Stair at kitchen/east (`STAIR_X/Z`)
+- West: lounge/rec + teleops; East: kitchen/dining; open common (no L/D divider); airlock +Z
+- Stair at center private↔common wall (`STAIR_X=0`); hygiene flanks stair bay
 
 ## Basement
 - 4 labs: Crew A–C then **player agronomy next to stair**
