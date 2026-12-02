@@ -16,13 +16,14 @@ Or open `game/project.godot` in the editor and press **F5** (Play).
 
 ## Tests (headless)
 
-From PowerShell (this machine). Expect printed `PASS` lines and process exit code **0**:
+From PowerShell (this machine). Expect printed `PASS` lines and process exit code **0**.
+Point `--path` at **this checkout’s** `game` folder (primary or a git worktree):
 
 ```powershell
-& "D:\SteamLibrary\steamapps\common\Godot Engine\godot.windows.opt.tools.64.exe" --path "C:\Users\Samuel\Documents\Mars\Watney-Protocol\game" --headless -s res://tests/run_tests.gd
+& "D:\SteamLibrary\steamapps\common\Godot Engine\godot.windows.opt.tools.64.exe" --path "C:\Users\Samuel\Documents\Mars\Watney-Protocol-b2-worktree\game" --headless -s res://tests/run_tests.gd
 ```
 
-Script: `game/tests/run_tests.gd`. Non-zero exit means one or more asserts failed.
+Script: `game/tests/run_tests.gd` (A3 harness + B2 water/N/P/K conservation). Non-zero exit means one or more asserts failed.
 
 ## Archive
 
