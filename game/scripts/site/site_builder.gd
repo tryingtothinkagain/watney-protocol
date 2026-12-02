@@ -278,6 +278,12 @@ func _build_h2_living() -> void:
 
 	_floor(root, -3.5, 3.5, 4.85, 5.4, y0, Color(0.4, 0.42, 0.45))
 	_label("→ AIRLOCK", Vector3(0, y0 + 1.15, 5.1), root, 26)
+	# Mudroom strip — dust / suit staging before social core
+	_box(Vector3(2.8, 0.04, 0.55), Color(0.35, 0.32, 0.3), Vector3(0, y0 + 0.08, 4.95), root, 1.0, false)
+	_box(Vector3(0.15, 1.6, 0.15), STEEL, Vector3(-1.5, y0 + 0.9, 5.15), root, 1.0, false)
+	_box(Vector3(0.15, 1.6, 0.15), STEEL, Vector3(1.5, y0 + 0.9, 5.15), root, 1.0, false)
+	_box(Vector3(0.5, 0.7, 0.35), STEEL.darkened(0.2), Vector3(-2.4, y0 + 0.4, 5.05), root) # suit locker
+	_box(Vector3(0.5, 0.7, 0.35), STEEL.darkened(0.2), Vector3(2.4, y0 + 0.4, 5.05), root)
 
 func _add_hygiene_pod(
 	parent: Node3D,
@@ -391,6 +397,9 @@ func _build_h2_basement() -> void:
 	_wall_z(root, 0.8, -5.0, -3.2, y0, h)
 	_door_marker(root, Vector3(-5.5, y0 + h * 0.42, 0.8), 1.0, h * 0.85, "HATCH")
 	_label("STORM HAVEN", Vector3(-5.7, y0 + h - 0.25, 2.8), root, 28)
+	_box(Vector3(3.6, 0.45, 0.55), Color(0.3, 0.32, 0.36), Vector3(-5.7, y0 + 0.3, 4.2), root) # bunk shelf
+	_box(Vector3(0.9, 1.4, 0.5), STEEL, Vector3(-4.0, y0 + 0.8, 1.5), root) # emergency locker
+	_box(Vector3(0.9, 1.4, 0.5), Color(0.55, 0.25, 0.2), Vector3(-7.4, y0 + 0.8, 1.5), root) # med kit rack
 
 	# Open storage — exterior wall only, open to spine (no door)
 	_floor(root, -2.8, 8.2, 0.8, 4.8, y0, UTIL_FLOOR)
@@ -431,6 +440,7 @@ func _lab_bay(
 	var cx := (x0 + x1) * 0.5
 	var cz := (z0 + z1) * 0.5
 	_box(Vector3(absf(x1 - x0) - 0.8, 0.75, 0.55), STEEL, Vector3(cx, y0 + 0.45, z0 + 0.7), parent)
+	_box(Vector3(0.4, 0.7, 0.4), CONCRETE_DARK, Vector3(cx + absf(x1 - x0) * 0.28, y0 + 0.4, cz), parent) # stool
 	if title.contains("PLAYER"):
 		for i in range(3):
 			_box(
@@ -439,6 +449,8 @@ func _lab_bay(
 				Vector3(cx - 1.6 + float(i) * 1.6, y0 + 1.05, z0 + 1.6),
 				parent
 			)
+		_box(Vector3(0.9, 1.6, 0.35), Color(0.4, 0.45, 0.42), Vector3(x1 - 0.45, y0 + 0.9, cz), parent) # nutrient / tool rack
+		_omni(parent, Vector3(cx, y0 + 2.0, z0 + 1.6), 3.5, 0.35) # grow light wash
 
 func _build_stair_stack() -> void:
 	## Ship-style stair: ~0.20 m rise, connects living y≈0.12 to basement y≈-2.75
@@ -486,7 +498,8 @@ func _sanity_log() -> void:
 	print("Sanity: berths bed+locker; hygiene sink/toilet/shower on wet wall; lounge seating")
 	print("Sanity: teleops cornered from airlock; kitchen+dining clear of stair well")
 	print("Sanity: stair ~2.87m / 14×0.205m; player lab by stair; util ECLSS racks")
-	print("Sanity: storage shelves + workbench; cable tray on spine; door gaps ~1.05m")
+	print("Sanity: storage shelves + workbench; cable tray; mudroom + storm haven stocked")
+	print("Sanity: watch clearances — door gaps ~1.05m; mudroom poles leave center aisle")
 
 func _build_hud_hint() -> void:
 	var layer := CanvasLayer.new()
