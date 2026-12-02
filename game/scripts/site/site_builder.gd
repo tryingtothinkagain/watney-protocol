@@ -24,7 +24,10 @@ func _ready() -> void:
 	_build_tube("T23", Vector3(0, 0, 0), Vector3(26, 0, 2))
 	_build_h2_living()
 	_build_h2_basement()
+	_build_stair_stack() # always visible — connects decks for walking
+	_build_interior_lights()
 	_build_hud_hint()
+	_sanity_log()
 	print("SiteBuilder: done. children=", get_child_count())
 
 func _mat(color: Color, rough: float = 0.9) -> StandardMaterial3D:
@@ -144,6 +147,11 @@ func _chapea_vault_shell(
 		_box(Vector3(0.08, 0.07, d * 0.9), stripe, Vector3(w * 0.5 + 0.02, ly, 0), parent, 0.9, false)
 	_box(Vector3(w * 1.06, 0.14, 0.35), rib_color, Vector3(0, h * 0.78, -d * 0.48), parent, 1.0, false)
 	_box(Vector3(w * 1.06, 0.14, 0.35), rib_color, Vector3(0, h * 0.78, d * 0.48), parent, 1.0, false)
+	# Side windows — deep-set “glazing” (emissive, no collision)
+	var glass := Color(0.45, 0.62, 0.75)
+	for wz in [-d * 0.22, d * 0.08, d * 0.32]:
+		_box(Vector3(0.06, 0.9, 1.6), glass, Vector3(-w * 0.5 - 0.04, 1.55, wz), parent, 0.55, false)
+		_box(Vector3(0.06, 0.9, 1.6), glass, Vector3(w * 0.5 + 0.04, 1.55, wz), parent, 0.55, false)
 
 func _regolith_berm(parent: Node3D, w: float, d: float) -> void:
 	_box(Vector3(w + 5.5, 0.55, d + 5.0), MARS.darkened(0.05), Vector3(0, 0.12, 0), parent)
@@ -247,19 +255,25 @@ func _build_h2_living() -> void:
 	_box(Vector3(2.4, 0.85, 0.7), STEEL, Vector3(-9.3, y0 + 0.45, 1.3), root)
 	_label("TELEOPS\n(corner)", Vector3(-8.6, y0 + 2.0, 1.4), root, 30)
 
-	_floor(root, 0.3, 11.0, 0.6, 4.8, y0, Color(0.58, 0.52, 0.4))
-	_box(Vector3(5.0, 0.95, 0.75), STEEL, Vector3(6.5, y0 + 0.48, 1.5), root)
-	_label("KITCHEN", Vector3(6.5, y0 + 1.7, 1.5), root, 32)
-	_box(Vector3(3.0, 0.35, 1.4), CONCRETE, Vector3(5.5, y0 + 0.25, 3.3), root)
-	_label("DINING", Vector3(5.5, y0 + 1.2, 3.3), root, 30)
-	_box(Vector3(1.6, 0.25, 2.2), STEEL, Vector3(STAIR_X, y0 + 0.12, STAIR_Z), root)
-	_label("STAIR ↓", Vector3(STAIR_X, y0 + 1.25, STAIR_Z), root, 26)
+	# Kitchen / dining floors leave a hole for the stair well
+	_floor(root, 0.3, 8.3, 0.6, 4.8, y0, Color(0.58, 0.52, 0.4))
+	_floor(root, 8.3, 11.0, 0.6, 2.15, y0, Color(0.58, 0.52, 0.4))
+	_floor(root, 8.3, 11.0, 4.85, 5.2, y0, Color(0.5, 0.48, 0.45))
+	_box(Vector3(4.2, 0.95, 0.7), STEEL, Vector3(4.8, y0 + 0.48, 1.35), root)
+	_box(Vector3(0.7, 1.5, 0.7), STEEL, Vector3(7.2, y0 + 0.75, 1.2), root) # fridge blockout
+	_label("KITCHEN", Vector3(4.8, y0 + 1.7, 1.35), root, 30)
+	_box(Vector3(2.6, 0.35, 1.2), CONCRETE, Vector3(4.2, y0 + 0.25, 3.2), root)
+	_box(Vector3(0.4, 0.85, 0.4), CONCRETE_DARK, Vector3(3.3, y0 + 0.5, 2.7), root)
+	_box(Vector3(0.4, 0.85, 0.4), CONCRETE_DARK, Vector3(5.1, y0 + 0.5, 2.7), root)
+	_box(Vector3(0.4, 0.85, 0.4), CONCRETE_DARK, Vector3(3.3, y0 + 0.5, 3.7), root)
+	_box(Vector3(0.4, 0.85, 0.4), CONCRETE_DARK, Vector3(5.1, y0 + 0.5, 3.7), root)
+	_label("DINING", Vector3(4.2, y0 + 1.15, 3.2), root, 28)
+	_label("STAIR WELL ↓", Vector3(STAIR_X, y0 + 0.4, STAIR_Z), root, 24)
 
 	_box(Vector3(0.08, 0.7, 3.8), Color(0.7, 0.65, 0.55), Vector3(0, y0 + 0.35, 2.7), root, 1.0, false)
 
 	_floor(root, -3.5, 3.5, 4.85, 5.4, y0, Color(0.4, 0.42, 0.45))
-	_label("→ AIRLOCK (+Z)", Vector3(0, y0 + 1.15, 5.1), root, 28)
-	_label("H2 LIVING", Vector3(0, 4.0, -5.9), root, 36)
+	_label("→ AIRLOCK", Vector3(0, y0 + 1.15, 5.1), root, 26)
 
 func _add_hygiene_pod(
 	parent: Node3D,
@@ -314,7 +328,16 @@ func _add_berth(
 		_wall_x(parent, x0, z0, door_z - 0.5, y0, h)
 		_wall_x(parent, x0, door_z + 0.5, z1, y0, h)
 		_door_marker(parent, Vector3(x0, y0 + h * 0.42, door_z), 0.95, h * 0.82, "SLIDE")
-	_label(title, Vector3((x0 + x1) * 0.5, y0 + h - 0.2, (z0 + z1) * 0.5), parent, 32)
+	_label(title, Vector3((x0 + x1) * 0.5, y0 + h - 0.2, (z0 + z1) * 0.5), parent, 28)
+	# Bed + personal locker (livable cue)
+	var cx := (x0 + x1) * 0.5
+	var cz := (z0 + z1) * 0.5
+	var bed_along_z := absf(z1 - z0) > absf(x1 - x0)
+	if bed_along_z:
+		_box(Vector3(0.95, 0.4, minf(2.05, absf(z1 - z0) - 0.5)), Color(0.35, 0.32, 0.4), Vector3(cx, y0 + 0.28, cz), parent)
+	else:
+		_box(Vector3(minf(2.05, absf(x1 - x0) - 0.5), 0.4, 0.95), Color(0.35, 0.32, 0.4), Vector3(cx, y0 + 0.28, cz), parent)
+	_box(Vector3(0.45, 1.2, 0.45), STEEL, Vector3(x0 + 0.45, y0 + 0.7, z0 + 0.45), parent)
 
 func _build_h2_basement() -> void:
 	var root := Node3D.new()
@@ -336,8 +359,7 @@ func _build_h2_basement() -> void:
 	_lab_bay(root, 1.0, 5.5, -5.1, -0.8, y0, h, Color(0.5, 0.42, 0.4), "CREW LAB C\n(TBD · S2)")
 	_lab_bay(root, 5.7, 11.0, -5.1, -0.8, y0, h, LAB_FLOOR, "PLAYER LAB\n(agronomy)")
 
-	_box(Vector3(1.6, 0.2, 2.2), STEEL, Vector3(STAIR_X, y0 + 0.15, STAIR_Z), root)
-	_label("STAIR ↑\n(aligned)", Vector3(STAIR_X, y0 + 1.3, STAIR_Z), root, 26)
+	_label("STAIR ↑", Vector3(STAIR_X, y0 + 0.5, STAIR_Z + 1.2), root, 24)
 
 	_floor(root, -11.0, -8.6, 0.8, 2.6, y0, Color(0.38, 0.36, 0.4))
 	_wall_z(root, 2.6, -11.0, -8.6, y0, h)
@@ -360,9 +382,9 @@ func _build_h2_basement() -> void:
 	_wall_z(root, 4.8, -2.8, 8.2, y0, h)
 	_label("SHARED STORAGE / LIGHT WORKSHOP\n(open to spine — no door)", Vector3(2.5, y0 + 1.5, 2.8), root, 28)
 
+	# Stair well landing pad (geometry from _build_stair_stack)
 	_floor(root, 8.4, 11.0, 2.2, 4.8, y0, Color(0.45, 0.43, 0.4))
-	_label("STAIR WELL", Vector3(STAIR_X, y0 + 0.5, STAIR_Z), root, 22)
-	_label("H2 BASEMENT", Vector3(0, -0.2, -5.7), root, 36)
+	_label("H2 BASEMENT", Vector3(0, -0.2, -5.7), root, 32)
 
 func _lab_bay(
 	parent: Node3D,
@@ -380,7 +402,67 @@ func _lab_bay(
 	_wall_x(parent, x0, z0, z1, y0, h)
 	_wall_x(parent, x1, z0, z1, y0, h)
 	_wall_z_with_slide(parent, z1, x0, x1, y0, h, (x0 + x1) * 0.5)
-	_label(title, Vector3((x0 + x1) * 0.5, y0 + h - 0.35, (z0 + z1) * 0.5), parent, 28)
+	_label(title, Vector3((x0 + x1) * 0.5, y0 + h - 0.35, (z0 + z1) * 0.5), parent, 26)
+	# Bench + grow/work surface cues
+	var cx := (x0 + x1) * 0.5
+	var cz := (z0 + z1) * 0.5
+	_box(Vector3(absf(x1 - x0) - 0.8, 0.75, 0.55), STEEL, Vector3(cx, y0 + 0.45, z0 + 0.7), parent)
+	if title.contains("PLAYER"):
+		for i in range(3):
+			_box(
+				Vector3(1.4, 0.08, 0.7),
+				Color(0.2, 0.45, 0.28),
+				Vector3(cx - 1.6 + float(i) * 1.6, y0 + 1.05, z0 + 1.6),
+				parent
+			)
+
+func _build_stair_stack() -> void:
+	## Ship-style stair: ~0.20 m rise, connects living y≈0.12 to basement y≈-2.75
+	var root := Node3D.new()
+	root.name = "StairStack"
+	add_child(root)
+	var steps := 14
+	var rise := 0.205
+	var run := 0.27
+	var width := 1.45
+	var top_y := 0.12
+	var start_z := 4.55
+	for i in range(steps):
+		var y := top_y - float(i) * rise - rise * 0.5
+		var z := start_z - float(i) * run - run * 0.5
+		_box(Vector3(width, rise, run), STEEL.lightened(0.1), Vector3(STAIR_X, y, z), root)
+	# Handrail (visual)
+	_box(Vector3(0.06, 2.6, steps * run), CONCRETE_DARK, Vector3(STAIR_X - width * 0.55, -1.0, start_z - steps * run * 0.5), root, 1.0, false)
+	_box(Vector3(0.06, 2.6, steps * run), CONCRETE_DARK, Vector3(STAIR_X + width * 0.55, -1.0, start_z - steps * run * 0.5), root, 1.0, false)
+	_label("STAIR", Vector3(STAIR_X, 1.4, 4.7), root, 22)
+
+func _build_interior_lights() -> void:
+	var root := Node3D.new()
+	root.name = "InteriorLights"
+	add_child(root)
+	_omni(root, Vector3(0, 2.4, 2.5), 7.0, 0.55) # social
+	_omni(root, Vector3(-8.5, 2.3, 1.4), 4.0, 0.4) # teleops
+	_omni(root, Vector3(5.0, 2.4, 2.0), 5.0, 0.5) # kitchen
+	_omni(root, Vector3(0, 2.3, -2.5), 5.0, 0.35) # berth corridor
+	_omni(root, Vector3(8.2, -1.4, -2.5), 6.0, 0.65) # player lab
+	_omni(root, Vector3(0, -1.3, 0), 8.0, 0.35) # basement spine
+	_omni(root, Vector3(STAIR_X, 0.2, STAIR_Z), 4.0, 0.45)
+
+func _omni(parent: Node3D, pos: Vector3, range_m: float, energy: float) -> void:
+	var l := OmniLight3D.new()
+	l.position = pos
+	l.omni_range = range_m
+	l.light_energy = energy
+	l.light_color = Color(1.0, 0.95, 0.88)
+	l.shadow_enabled = false
+	parent.add_child(l)
+
+func _sanity_log() -> void:
+	## Livability / realism checklist (console + design notes)
+	print("Sanity: berths have bed+locker cues; social open plan; teleops cornered from airlock")
+	print("Sanity: stair rise ~2.87m over 14×0.205m steps; player lab adjacent to stair")
+	print("Sanity: storage open to spine; util closet small; 4 lab bays; windows on long walls")
+	print("Sanity: watch clearances — if stuck, C crouch / check door gaps ~1.05m")
 
 func _build_hud_hint() -> void:
 	var layer := CanvasLayer.new()
