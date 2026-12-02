@@ -72,23 +72,33 @@ func _csg_box(size: Vector3, pos: Vector3, rot_y: float = 0.0) -> void:
 	b.material = _ensure_print_mat()
 	_print_csg.add_child(b)
 
-func _csg_concave_corner(
+func _csg_cove(
 	ix: float, iz: float, y0: float, h: float, dir_x: float, dir_z: float, r: float = PART_R
 ) -> void:
-	## Scoop an interior L-corner (concave). (ix,iz) = inner-face intersection; dir_* = ±1 into room.
+	## ADD (R×R square − quarter-cylinder) into a reentrant corner.
+	## Flat faces sit on the walls; concave arc faces the room (cove molding).
 	if _print_csg == null or h < 0.05 or r < 0.05:
 		return
-	var c := CSGCylinder3D.new()
-	c.operation = CSGShape3D.OPERATION_SUBTRACTION
-	c.radius = r
-	c.height = h + 0.06
-	c.sides = 16
-	c.position = Vector3(ix + dir_x * r, y0 + h * 0.5, iz + dir_z * r)
-	c.material = _ensure_print_mat()
-	_print_csg.add_child(c)
+	var mat := _ensure_print_mat()
+	var nest := CSGCombiner3D.new()
+	nest.operation = CSGShape3D.OPERATION_UNION
+	var box := CSGBox3D.new()
+	box.size = Vector3(r, h, r)
+	box.position = Vector3(ix + dir_x * r * 0.5, y0 + h * 0.5, iz + dir_z * r * 0.5)
+	box.material = mat
+	nest.add_child(box)
+	var cyl := CSGCylinder3D.new()
+	cyl.operation = CSGShape3D.OPERATION_SUBTRACTION
+	cyl.radius = r
+	cyl.height = h + 0.04
+	cyl.sides = 16
+	cyl.position = Vector3(ix + dir_x * r, y0 + h * 0.5, iz + dir_z * r)
+	cyl.material = mat
+	nest.add_child(cyl)
+	_print_csg.add_child(nest)
 
 func _csg_bullnose(cx: float, cz: float, y0: float, h: float, r: float = PART_R) -> void:
-	## Convex free end (door jamb) — semicircle flush with wall faces when r = WALL_T/2
+	## Convex free end / outer L — semicircle flush with wall faces when r = WALL_T/2
 	if _print_csg == null or h < 0.05 or r < 0.05:
 		return
 	var c := CSGCylinder3D.new()
@@ -111,16 +121,25 @@ func _fillet_room_corners(
 	part_z0: bool,
 	part_z1: bool
 ) -> void:
-	## Concave fillets at all four corners of a rectangular room (shell or partition faces)
+	## Per-room L rule: cove on every inside corner; bullnose on partition–partition outsides.
 	var t2 := WALL_T * 0.5
 	var ix0 := (x0 + t2) if part_x0 else x0
 	var ix1 := (x1 - t2) if part_x1 else x1
 	var iz0 := (z0 + t2) if part_z0 else z0
 	var iz1 := (z1 - t2) if part_z1 else z1
-	_csg_concave_corner(ix0, iz0, y0, h, 1.0, 1.0)
-	_csg_concave_corner(ix1, iz0, y0, h, -1.0, 1.0)
-	_csg_concave_corner(ix0, iz1, y0, h, 1.0, -1.0)
-	_csg_concave_corner(ix1, iz1, y0, h, -1.0, -1.0)
+	_csg_cove(ix0, iz0, y0, h, 1.0, 1.0)
+	_csg_cove(ix1, iz0, y0, h, -1.0, 1.0)
+	_csg_cove(ix0, iz1, y0, h, 1.0, -1.0)
+	_csg_cove(ix1, iz1, y0, h, -1.0, -1.0)
+	# Outer L of a partition mass (not shell — shell has its own exterior rounds)
+	if part_x0 and part_z0:
+		_csg_bullnose(x0, z0, y0, h)
+	if part_x1 and part_z0:
+		_csg_bullnose(x1, z0, y0, h)
+	if part_x0 and part_z1:
+		_csg_bullnose(x0, z1, y0, h)
+	if part_x1 and part_z1:
+		_csg_bullnose(x1, z1, y0, h)
 
 func _box(
 	size: Vector3,
@@ -252,11 +271,11 @@ func _printed_shell(
 		_shell_corner_csg(wx1 - r, wz0 + r, yc, h, r, t, -PI * 0.5, 0.0)
 		_shell_corner_csg(wx1 - r, wz1 - r, yc, h, r, t, 0.0, PI * 0.5)
 		_shell_corner_csg(wx0 + r, wz1 - r, yc, h, r, t, PI * 0.5, PI)
-		# Inner (room-side) corners are concave scoops, not convex posts
-		_csg_concave_corner(x0, z0, y0, h, 1.0, 1.0, r)
-		_csg_concave_corner(x1, z0, y0, h, -1.0, 1.0, r)
-		_csg_concave_corner(x0, z1, y0, h, 1.0, -1.0, r)
-		_csg_concave_corner(x1, z1, y0, h, -1.0, -1.0, r)
+		# Inner (room-side) shell corners: ADD cove (□ − ¼cyl)
+		_csg_cove(x0, z0, y0, h, 1.0, 1.0, r)
+		_csg_cove(x1, z0, y0, h, -1.0, 1.0, r)
+		_csg_cove(x0, z1, y0, h, 1.0, -1.0, r)
+		_csg_cove(x1, z1, y0, h, -1.0, -1.0, r)
 	else:
 		_box(Vector3(t, h, (z1 - z0) - 2.0 * r + overlap), color, Vector3(wx0, yc, (z0 + z1) * 0.5), parent)
 		_box(Vector3(t, h, (z1 - z0) - 2.0 * r + overlap), color, Vector3(wx1, yc, (z0 + z1) * 0.5), parent)
@@ -820,7 +839,7 @@ func _omni(parent: Node3D, pos: Vector3, range_m: float, energy: float) -> void:
 	parent.add_child(l)
 
 func _sanity_log() -> void:
-	print("Sanity: H2 shell + partitions CSG-unioned; concave corners r=WALL_T/2; bullnose jambs")
+	print("Sanity: H2 CSG print; cove=□−¼cyl ADD; bullnose free/outer; r=WALL_T/2")
 	print("Sanity: original berth/hygiene layout; open living/dining; no half-wall stub")
 	print("Sanity: E–W stair centered in common near private line (top +X → down −X)")
 	print("Sanity: roof still deferred; slide doors proximity-open")
