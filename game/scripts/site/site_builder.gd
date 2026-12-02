@@ -121,7 +121,8 @@ func _fillet_room_corners(
 	part_z0: bool,
 	part_z1: bool
 ) -> void:
-	## Per-room L rule: cove on every inside corner; bullnose on partition–partition outsides.
+	## Inside coves only. No outer bullnose here — that grooved T far-faces (divots).
+	## T both-sides → _csg_t_into_*; free ends → _csg_bullnose at jambs; shell outers → bullnose.
 	var t2 := WALL_T * 0.5
 	var ix0 := (x0 + t2) if part_x0 else x0
 	var ix1 := (x1 - t2) if part_x1 else x1
@@ -131,15 +132,23 @@ func _fillet_room_corners(
 	_csg_cove(ix1, iz0, y0, h, -1.0, 1.0)
 	_csg_cove(ix0, iz1, y0, h, 1.0, -1.0)
 	_csg_cove(ix1, iz1, y0, h, -1.0, -1.0)
-	# Outer L of a partition mass (not shell — shell has its own exterior rounds)
-	if part_x0 and part_z0:
-		_csg_bullnose(x0, z0, y0, h)
-	if part_x1 and part_z0:
-		_csg_bullnose(x1, z0, y0, h)
-	if part_x0 and part_z1:
-		_csg_bullnose(x0, z1, y0, h)
-	if part_x1 and part_z1:
-		_csg_bullnose(x1, z1, y0, h)
+
+func _csg_t_into_z(stem_x: float, cross_z: float, y0: float, h: float, stem_from_minus_z: bool) -> void:
+	## Stem along X=stem_x butts into crossbar z=cross_z. BOTH reentrants get coves.
+	## Far face of crossbar stays flat (no bullnose mid-span).
+	var t2 := WALL_T * 0.5
+	var iz := (cross_z - t2) if stem_from_minus_z else (cross_z + t2)
+	var dir_z := -1.0 if stem_from_minus_z else 1.0
+	_csg_cove(stem_x - t2, iz, y0, h, -1.0, dir_z)
+	_csg_cove(stem_x + t2, iz, y0, h, 1.0, dir_z)
+
+func _csg_t_into_x(stem_z: float, cross_x: float, y0: float, h: float, stem_from_minus_x: bool) -> void:
+	## Stem along Z=stem_z butts into crossbar x=cross_x. BOTH reentrants get coves.
+	var t2 := WALL_T * 0.5
+	var ix := (cross_x - t2) if stem_from_minus_x else (cross_x + t2)
+	var dir_x := -1.0 if stem_from_minus_x else 1.0
+	_csg_cove(ix, stem_z - t2, y0, h, dir_x, -1.0)
+	_csg_cove(ix, stem_z + t2, y0, h, dir_x, 1.0)
 
 func _box(
 	size: Vector3,
@@ -253,52 +262,50 @@ func _printed_shell(
 	var yc := y0 + h * 0.5
 	var overlap := 0.08
 	if use_csg and _print_csg != null:
-		_csg_box(Vector3(t, h, (z1 - z0) - 2.0 * r + overlap), Vector3(wx0, yc, (z0 + z1) * 0.5))
-		_csg_box(Vector3(t, h, (z1 - z0) - 2.0 * r + overlap), Vector3(wx1, yc, (z0 + z1) * 0.5))
-		_csg_box(Vector3((x1 - x0) - 2.0 * r + overlap, h, t), Vector3((x0 + x1) * 0.5, yc, wz0))
+		# Full-length walls overlapping at corners; union bullnose (not ribbed segments)
+		_csg_box(Vector3(t, h, (z1 - z0) + overlap), Vector3(wx0, yc, (z0 + z1) * 0.5))
+		_csg_box(Vector3(t, h, (z1 - z0) + overlap), Vector3(wx1, yc, (z0 + z1) * 0.5))
+		_csg_box(Vector3((x1 - x0) + overlap, h, t), Vector3((x0 + x1) * 0.5, yc, wz0))
 		var gap_half := airlock_gap * 0.5
-		if -gap_half > x0 + r:
+		if -gap_half > x0:
 			_csg_box(
-				Vector3(-gap_half - (x0 + r) + overlap * 0.5, h, t),
-				Vector3((x0 + r - gap_half) * 0.5, yc, wz1)
+				Vector3(-gap_half - x0 + overlap * 0.5, h, t),
+				Vector3((x0 - gap_half) * 0.5, yc, wz1)
 			)
-		if x1 - r > gap_half:
+		if x1 > gap_half:
 			_csg_box(
-				Vector3((x1 - r) - gap_half + overlap * 0.5, h, t),
-				Vector3((gap_half + x1 - r) * 0.5, yc, wz1)
+				Vector3(x1 - gap_half + overlap * 0.5, h, t),
+				Vector3((gap_half + x1) * 0.5, yc, wz1)
 			)
-		_shell_corner_csg(wx0 + r, wz0 + r, yc, h, r, t, PI, PI + PI * 0.5)
-		_shell_corner_csg(wx1 - r, wz0 + r, yc, h, r, t, -PI * 0.5, 0.0)
-		_shell_corner_csg(wx1 - r, wz1 - r, yc, h, r, t, 0.0, PI * 0.5)
-		_shell_corner_csg(wx0 + r, wz1 - r, yc, h, r, t, PI * 0.5, PI)
+		# Exterior corners: convex bullnose, same r as interiors
+		_csg_bullnose(wx0, wz0, y0, h, r)
+		_csg_bullnose(wx1, wz0, y0, h, r)
+		_csg_bullnose(wx1, wz1, y0, h, r)
+		_csg_bullnose(wx0, wz1, y0, h, r)
 		# Inner (room-side) shell corners: ADD cove (□ − ¼cyl)
 		_csg_cove(x0, z0, y0, h, 1.0, 1.0, r)
 		_csg_cove(x1, z0, y0, h, -1.0, 1.0, r)
 		_csg_cove(x0, z1, y0, h, 1.0, -1.0, r)
 		_csg_cove(x1, z1, y0, h, -1.0, -1.0, r)
 	else:
-		_box(Vector3(t, h, (z1 - z0) - 2.0 * r + overlap), color, Vector3(wx0, yc, (z0 + z1) * 0.5), parent)
-		_box(Vector3(t, h, (z1 - z0) - 2.0 * r + overlap), color, Vector3(wx1, yc, (z0 + z1) * 0.5), parent)
-		_box(Vector3((x1 - x0) - 2.0 * r + overlap, h, t), color, Vector3((x0 + x1) * 0.5, yc, wz0), parent)
+		_box(Vector3(t, h, (z1 - z0) + overlap), color, Vector3(wx0, yc, (z0 + z1) * 0.5), parent)
+		_box(Vector3(t, h, (z1 - z0) + overlap), color, Vector3(wx1, yc, (z0 + z1) * 0.5), parent)
+		_box(Vector3((x1 - x0) + overlap, h, t), color, Vector3((x0 + x1) * 0.5, yc, wz0), parent)
 		var gap_half2 := airlock_gap * 0.5
-		if -gap_half2 > x0 + r:
+		if -gap_half2 > x0:
 			_box(
-				Vector3(-gap_half2 - (x0 + r) + overlap * 0.5, h, t),
+				Vector3(-gap_half2 - x0 + overlap * 0.5, h, t),
 				color,
-				Vector3((x0 + r - gap_half2) * 0.5, yc, wz1),
+				Vector3((x0 - gap_half2) * 0.5, yc, wz1),
 				parent
 			)
-		if x1 - r > gap_half2:
+		if x1 > gap_half2:
 			_box(
-				Vector3((x1 - r) - gap_half2 + overlap * 0.5, h, t),
+				Vector3(x1 - gap_half2 + overlap * 0.5, h, t),
 				color,
-				Vector3((gap_half2 + x1 - r) * 0.5, yc, wz1),
+				Vector3((gap_half2 + x1) * 0.5, yc, wz1),
 				parent
 			)
-		_shell_corner_mesh(parent, wx0 + r, wz0 + r, yc, h, r, t, PI, PI + PI * 0.5, color)
-		_shell_corner_mesh(parent, wx1 - r, wz0 + r, yc, h, r, t, -PI * 0.5, 0.0, color)
-		_shell_corner_mesh(parent, wx1 - r, wz1 - r, yc, h, r, t, 0.0, PI * 0.5, color)
-		_shell_corner_mesh(parent, wx0 + r, wz1 - r, yc, h, r, t, PI * 0.5, PI, color)
 	# Beads / windows stay visual-only (do not break the union)
 	var bead_h := 0.09
 	var n_beads := int(h / bead_h)
@@ -498,15 +505,21 @@ func _build_h2_living() -> void:
 	var well_z0: float = STAIR_Z - sd.width * 0.5 - 0.1
 	var well_z1: float = STAIR_Z + sd.width * 0.5 + 0.1
 
-	_add_berth(root, -11.0, -4.6, -5.1, -2.4, true, "BERTH 1", y0, h)
-	_add_berth(root, -11.0, -4.6, -2.3, 0.3, true, "BERTH 2", y0, h)
-	_add_berth(root, 4.6, 11.0, -5.1, -2.4, false, "BERTH 3", y0, h)
-	_add_berth(root, 4.6, 11.0, -2.3, 0.3, false, "BERTH 4", y0, h)
-	_add_hygiene_pod(root, -2.15, -0.08, -5.1, 0.3, false, "HYGIENE W", y0, h)
-	_add_hygiene_pod(root, 0.08, 2.15, -5.1, 0.3, true, "HYGIENE E", y0, h)
+	# Abut on shared edges so corridor / hygiene-north crossbars are continuous (no divot)
+	const BERTH_DIV_Z := -2.35
+	_add_berth(root, -11.0, -4.6, -5.1, BERTH_DIV_Z, true, "BERTH 1", y0, h)
+	_add_berth(root, -11.0, -4.6, BERTH_DIV_Z, 0.3, true, "BERTH 2", y0, h)
+	_add_berth(root, 4.6, 11.0, -5.1, BERTH_DIV_Z, false, "BERTH 3", y0, h)
+	_add_berth(root, 4.6, 11.0, BERTH_DIV_Z, 0.3, false, "BERTH 4", y0, h)
+	_add_hygiene_pod(root, -2.15, 0.0, -5.1, 0.3, false, "HYGIENE W", y0, h)
+	_add_hygiene_pod(root, 0.0, 2.15, -5.1, 0.3, true, "HYGIENE E", y0, h)
 	_label("shared\nwet wall", Vector3(0, y0 + h - 0.15, -2.4), root, 22)
 	_floor(root, -4.6, -2.15, -5.1, 0.3, y0, Color(0.48, 0.46, 0.44))
 	_floor(root, 2.15, 4.6, -5.1, 0.3, y0, Color(0.48, 0.46, 0.44))
+	# Explicit T both-sides (guarantees two coves; far face of crossbar stays flat)
+	_csg_t_into_z(0.0, 0.3, y0, h, true) # wet wall → hygiene north (toward stair)
+	_csg_t_into_x(BERTH_DIV_Z, -4.6, y0, h, true) # west berth divider → corridor wall
+	_csg_t_into_x(BERTH_DIV_Z, 4.6, y0, h, false) # east berth divider → corridor wall
 
 	# Common deck + E–W stair well (open living/dining)
 	_floor(root, -11.0, 11.0, 0.6, well_z0, y0, OPEN_FLOOR)
@@ -839,7 +852,7 @@ func _omni(parent: Node3D, pos: Vector3, range_m: float, energy: float) -> void:
 	parent.add_child(l)
 
 func _sanity_log() -> void:
-	print("Sanity: H2 CSG print; cove=□−¼cyl ADD; bullnose free/outer; r=WALL_T/2")
+	print("Sanity: H2 CSG; cove=□−¼cyl; T both sides; shell bullnose union; no mid-face divots")
 	print("Sanity: original berth/hygiene layout; open living/dining; no half-wall stub")
 	print("Sanity: E–W stair centered in common near private line (top +X → down −X)")
 	print("Sanity: roof still deferred; slide doors proximity-open")
