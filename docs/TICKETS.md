@@ -44,7 +44,7 @@ Details in `docs/tickets/<id>.md`. Update status there and keep this index synce
 |----|-------|--------|
 | D1 | Mail / protocol reading UI | todo |
 | D2 | Onboarding / first grant (director-shaped) | todo |
-| E1 | Lettuce (or chosen crop) science baseline from `research/` | todo |
+| E1 | Lettuce science baseline from `research/` | done |
 | E4 | Arrival + next-shipment calendar research note | todo |
 | S1 | Pre-resupply pressure design (ask director) | todo |
 
