@@ -5,8 +5,8 @@
 - Private berths with bed + locker cues; hygiene pair shares wet wall with sink/toilet/shower cues.
 - Open social core; lounge seating; kitchen/dining vs lounge split; teleops screens cornered from airlock.
 - Real stair stack (~2.87 m) ties living kitchen well to basement; player lab next to stair.
-- Four lab bays; util closet with ECLSS rack cues; storage shelves + workbench; spine cable tray.
-- Vault shell + berms + side windows; interior OmniLights for walk lighting.
+- Four lab bays with under-bench storage; util ECLSS racks; storage shelves + workbench; spine cable tray.
+- Overhead service duct in living (visual); vault shell + berms + side windows; OmniLights.
 
 ## Watch / next spruce
 

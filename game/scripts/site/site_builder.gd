@@ -277,6 +277,9 @@ func _build_h2_living() -> void:
 	_label("STAIR WELL ↓", Vector3(STAIR_X, y0 + 0.4, STAIR_Z), root, 24)
 
 	_box(Vector3(0.08, 0.7, 3.8), Color(0.7, 0.65, 0.55), Vector3(0, y0 + 0.35, 2.7), root, 1.0, false)
+	# Overhead service duct along social spine (visual — don’t block standing height)
+	_box(Vector3(16.0, 0.22, 0.4), STEEL.lightened(0.15), Vector3(0, y0 + h - 0.2, 2.4), root, 1.0, false)
+	_box(Vector3(0.35, 0.18, 3.2), STEEL.lightened(0.1), Vector3(-4.0, y0 + h - 0.22, 2.4), root, 1.0, false)
 
 	_floor(root, -3.5, 3.5, 4.85, 5.4, y0, Color(0.4, 0.42, 0.45))
 	_label("→ AIRLOCK", Vector3(0, y0 + 1.15, 5.1), root, 26)
@@ -446,6 +449,7 @@ func _lab_bay(
 	var cx := (x0 + x1) * 0.5
 	var cz := (z0 + z1) * 0.5
 	_box(Vector3(absf(x1 - x0) - 0.8, 0.75, 0.55), STEEL, Vector3(cx, y0 + 0.45, z0 + 0.7), parent)
+	_box(Vector3(absf(x1 - x0) - 1.0, 0.35, 0.5), STEEL.darkened(0.2), Vector3(cx, y0 + 0.2, z0 + 0.7), parent) # under-bench
 	_box(Vector3(0.4, 0.7, 0.4), CONCRETE_DARK, Vector3(cx + absf(x1 - x0) * 0.28, y0 + 0.4, cz), parent) # stool
 	if title.contains("PLAYER"):
 		for i in range(3):
