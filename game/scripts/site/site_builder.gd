@@ -27,8 +27,8 @@ const H2_X1 := 11.0
 const H2_Z0 := -5.1
 const H2_Z1 := 5.5
 const WALL_T := 0.30
-const CORNER_R := 0.55
-const PART_R := 0.28 ## interior partition corner / jamb radius
+const CORNER_R := WALL_T * 0.5 ## exterior + interior fillet radius = half wall width
+const PART_R := WALL_T * 0.5
 const PRINT := Color(0.58, 0.42, 0.32) # lavacrete — shell + partitions same print
 
 ## All H2 print walls union into one CSG so the player sees no seams
@@ -72,8 +72,23 @@ func _csg_box(size: Vector3, pos: Vector3, rot_y: float = 0.0) -> void:
 	b.material = _ensure_print_mat()
 	_print_csg.add_child(b)
 
-func _csg_round_post(cx: float, cz: float, y0: float, h: float, r: float = PART_R) -> void:
-	## Vertical cylinder — unions into print so partition corners/jambs read rounded
+func _csg_concave_corner(
+	ix: float, iz: float, y0: float, h: float, dir_x: float, dir_z: float, r: float = PART_R
+) -> void:
+	## Scoop an interior L-corner (concave). (ix,iz) = inner-face intersection; dir_* = ±1 into room.
+	if _print_csg == null or h < 0.05 or r < 0.05:
+		return
+	var c := CSGCylinder3D.new()
+	c.operation = CSGShape3D.OPERATION_SUBTRACTION
+	c.radius = r
+	c.height = h + 0.06
+	c.sides = 16
+	c.position = Vector3(ix + dir_x * r, y0 + h * 0.5, iz + dir_z * r)
+	c.material = _ensure_print_mat()
+	_print_csg.add_child(c)
+
+func _csg_bullnose(cx: float, cz: float, y0: float, h: float, r: float = PART_R) -> void:
+	## Convex free end (door jamb) — semicircle flush with wall faces when r = WALL_T/2
 	if _print_csg == null or h < 0.05 or r < 0.05:
 		return
 	var c := CSGCylinder3D.new()
@@ -83,6 +98,29 @@ func _csg_round_post(cx: float, cz: float, y0: float, h: float, r: float = PART_
 	c.position = Vector3(cx, y0 + h * 0.5, cz)
 	c.material = _ensure_print_mat()
 	_print_csg.add_child(c)
+
+func _fillet_room_corners(
+	x0: float,
+	x1: float,
+	z0: float,
+	z1: float,
+	y0: float,
+	h: float,
+	part_x0: bool,
+	part_x1: bool,
+	part_z0: bool,
+	part_z1: bool
+) -> void:
+	## Concave fillets at all four corners of a rectangular room (shell or partition faces)
+	var t2 := WALL_T * 0.5
+	var ix0 := (x0 + t2) if part_x0 else x0
+	var ix1 := (x1 - t2) if part_x1 else x1
+	var iz0 := (z0 + t2) if part_z0 else z0
+	var iz1 := (z1 - t2) if part_z1 else z1
+	_csg_concave_corner(ix0, iz0, y0, h, 1.0, 1.0)
+	_csg_concave_corner(ix1, iz0, y0, h, -1.0, 1.0)
+	_csg_concave_corner(ix0, iz1, y0, h, 1.0, -1.0)
+	_csg_concave_corner(ix1, iz1, y0, h, -1.0, -1.0)
 
 func _box(
 	size: Vector3,
@@ -214,6 +252,11 @@ func _printed_shell(
 		_shell_corner_csg(wx1 - r, wz0 + r, yc, h, r, t, -PI * 0.5, 0.0)
 		_shell_corner_csg(wx1 - r, wz1 - r, yc, h, r, t, 0.0, PI * 0.5)
 		_shell_corner_csg(wx0 + r, wz1 - r, yc, h, r, t, PI * 0.5, PI)
+		# Inner (room-side) corners are concave scoops, not convex posts
+		_csg_concave_corner(x0, z0, y0, h, 1.0, 1.0, r)
+		_csg_concave_corner(x1, z0, y0, h, -1.0, 1.0, r)
+		_csg_concave_corner(x0, z1, y0, h, 1.0, -1.0, r)
+		_csg_concave_corner(x1, z1, y0, h, -1.0, -1.0, r)
 	else:
 		_box(Vector3(t, h, (z1 - z0) - 2.0 * r + overlap), color, Vector3(wx0, yc, (z0 + z1) * 0.5), parent)
 		_box(Vector3(t, h, (z1 - z0) - 2.0 * r + overlap), color, Vector3(wx1, yc, (z0 + z1) * 0.5), parent)
@@ -356,7 +399,7 @@ func _build_tube(id: String, a: Vector3, b: Vector3) -> void:
 	_label(id, Vector3(0, 1.9, 0), root, 36)
 
 func _wall_x(parent: Node3D, x: float, z0: float, z1: float, y0: float, h: float) -> void:
-	## Interior partition — unions into print CSG; rounded posts at ends
+	## Interior partition — unions into print CSG (corners filleted separately)
 	if absf(z1 - z0) < 0.05:
 		return
 	var zc := (z0 + z1) * 0.5
@@ -364,8 +407,6 @@ func _wall_x(parent: Node3D, x: float, z0: float, z1: float, y0: float, h: float
 	var pos := Vector3(x, y0 + h * 0.5, zc)
 	if _print_csg != null:
 		_csg_box(size, pos)
-		_csg_round_post(x, z0, y0, h)
-		_csg_round_post(x, z1, y0, h)
 	else:
 		_box(size, PRINT.darkened(0.04), pos, parent)
 
@@ -377,8 +418,6 @@ func _wall_z(parent: Node3D, z: float, x0: float, x1: float, y0: float, h: float
 	var pos := Vector3(xc, y0 + h * 0.5, z)
 	if _print_csg != null:
 		_csg_box(size, pos)
-		_csg_round_post(x0, z, y0, h)
-		_csg_round_post(x1, z, y0, h)
 	else:
 		_box(size, PRINT.darkened(0.04), pos, parent)
 
@@ -391,6 +430,8 @@ func _wall_z_with_slide(
 		_wall_z(parent, z, x0, left_end, y0, h)
 	if x1 > right_start + 0.05:
 		_wall_z(parent, z, right_start, x1, y0, h)
+	_csg_bullnose(left_end, z, y0, h)
+	_csg_bullnose(right_start, z, y0, h)
 	_door_marker(parent, Vector3(door_x, y0 + h * 0.42, z), door_w * 0.9, h * 0.82, "SLIDE", "z")
 
 func _floor(parent: Node3D, x0: float, x1: float, z0: float, z1: float, y: float, color: Color) -> void:
@@ -498,8 +539,8 @@ func _add_hygiene_pod(
 	h: float
 ) -> void:
 	_floor(parent, x0, x1, z0, z1, y0, Color(0.48, 0.5, 0.54))
-	# South z0 is shell — do not double. Keep north + corridor door wall.
-	if absf(z0 - H2_Z0) > 0.05:
+	var part_z0 := absf(z0 - H2_Z0) > 0.05
+	if part_z0:
 		_wall_z(parent, z0, x0, x1, y0, h)
 	_wall_z(parent, z1, x0, x1, y0, h)
 	if door_on_plus_x:
@@ -507,13 +548,19 @@ func _add_hygiene_pod(
 		var door_z := (z0 + z1) * 0.5
 		_wall_x(parent, x1, z0, door_z - 0.5, y0, h)
 		_wall_x(parent, x1, door_z + 0.5, z1, y0, h)
+		_csg_bullnose(x1, door_z - 0.5, y0, h)
+		_csg_bullnose(x1, door_z + 0.5, y0, h)
 		_door_marker(parent, Vector3(x1, y0 + h * 0.42, door_z), 0.9, h * 0.82, "SLIDE", "x")
+		_fillet_room_corners(x0, x1, z0, z1, y0, h, true, true, part_z0, true)
 	else:
 		_wall_x(parent, x1, z0, z1, y0, h) # wet-wall side (shared)
 		var door_z2 := (z0 + z1) * 0.5
 		_wall_x(parent, x0, z0, door_z2 - 0.5, y0, h)
 		_wall_x(parent, x0, door_z2 + 0.5, z1, y0, h)
+		_csg_bullnose(x0, door_z2 - 0.5, y0, h)
+		_csg_bullnose(x0, door_z2 + 0.5, y0, h)
 		_door_marker(parent, Vector3(x0, y0 + h * 0.42, door_z2), 0.9, h * 0.82, "SLIDE", "x")
+		_fillet_room_corners(x0, x1, z0, z1, y0, h, true, true, part_z0, true)
 	_label(title, Vector3((x0 + x1) * 0.5, y0 + h - 0.25, (z0 + z1) * 0.5), parent, 26)
 	# Wet-wall fixtures — shared plumbing spine at x≈0 (opposite the door)
 	var wet_x := (x0 + 0.35) if door_on_plus_x else (x1 - 0.35)
@@ -535,25 +582,33 @@ func _add_berth(
 	h: float
 ) -> void:
 	_floor(parent, x0, x1, z0, z1, y0, Color(0.52, 0.48, 0.4))
-	# Perimeter faces are the continuous shell — never double them
-	if absf(z0 - H2_Z0) > 0.05:
+	var part_z0 := absf(z0 - H2_Z0) > 0.05
+	var part_x0 := absf(x0 - H2_X0) > 0.05
+	var part_x1 := absf(x1 - H2_X1) > 0.05
+	if part_z0:
 		_wall_z(parent, z0, x0, x1, y0, h)
 	_wall_z(parent, z1, x0, x1, y0, h) # shared berth/corridor or berth/berth
 	var door_z := (z0 + z1) * 0.5
 	if door_on_plus_x:
 		# West berths: x0 is shell; door on +x corridor
-		if absf(x0 - H2_X0) > 0.05:
+		if part_x0:
 			_wall_x(parent, x0, z0, z1, y0, h)
 		_wall_x(parent, x1, z0, door_z - 0.5, y0, h)
 		_wall_x(parent, x1, door_z + 0.5, z1, y0, h)
+		_csg_bullnose(x1, door_z - 0.5, y0, h)
+		_csg_bullnose(x1, door_z + 0.5, y0, h)
 		_door_marker(parent, Vector3(x1, y0 + h * 0.42, door_z), 0.95, h * 0.82, "SLIDE", "x")
+		_fillet_room_corners(x0, x1, z0, z1, y0, h, part_x0, true, part_z0, true)
 	else:
 		# East berths: x1 is shell; door on -x corridor
-		if absf(x1 - H2_X1) > 0.05:
+		if part_x1:
 			_wall_x(parent, x1, z0, z1, y0, h)
 		_wall_x(parent, x0, z0, door_z - 0.5, y0, h)
 		_wall_x(parent, x0, door_z + 0.5, z1, y0, h)
+		_csg_bullnose(x0, door_z - 0.5, y0, h)
+		_csg_bullnose(x0, door_z + 0.5, y0, h)
 		_door_marker(parent, Vector3(x0, y0 + h * 0.42, door_z), 0.95, h * 0.82, "SLIDE", "x")
+		_fillet_room_corners(x0, x1, z0, z1, y0, h, true, part_x1, part_z0, true)
 	_label(title, Vector3((x0 + x1) * 0.5, y0 + h - 0.2, (z0 + z1) * 0.5), parent, 28)
 	# Bed + personal locker (livable cue)
 	var cx := (x0 + x1) * 0.5
@@ -597,6 +652,7 @@ func _build_h2_basement() -> void:
 	# x=-11 is shell — no double
 	_wall_x(root, -8.6, 0.8, 2.6, y0, h)
 	_wall_z_with_slide(root, 0.8, -11.0, -8.6, y0, h, -9.8)
+	_fillet_room_corners(-11.0, -8.6, 0.8, 2.6, y0, h, false, true, true, true)
 	_label("UTIL\nCLOSET", Vector3(-9.8, y0 + h - 0.3, 1.7), root, 24)
 	# ECLSS rack cues — keep aisle clear through slide door
 	_box(Vector3(0.85, 1.9, 0.55), STEEL, Vector3(-10.4, y0 + 1.0, 1.9), root)
@@ -609,7 +665,10 @@ func _build_h2_basement() -> void:
 	_wall_x(root, -3.2, 0.8, 4.8, y0, h)
 	_wall_z(root, 0.8, -8.2, -6.0, y0, h)
 	_wall_z(root, 0.8, -5.0, -3.2, y0, h)
+	_csg_bullnose(-6.0, 0.8, y0, h)
+	_csg_bullnose(-5.0, 0.8, y0, h)
 	_door_marker(root, Vector3(-5.5, y0 + h * 0.42, 0.8), 1.0, h * 0.85, "HATCH")
+	_fillet_room_corners(-8.2, -3.2, 0.8, 4.8, y0, h, true, true, true, true)
 	_label("STORM HAVEN", Vector3(-5.7, y0 + h - 0.25, 2.8), root, 28)
 	_box(Vector3(3.6, 0.45, 0.55), Color(0.3, 0.32, 0.36), Vector3(-5.7, y0 + 0.3, 4.2), root) # bunk shelf
 	_box(Vector3(0.9, 1.4, 0.5), STEEL, Vector3(-4.0, y0 + 0.8, 1.5), root) # emergency locker
@@ -653,14 +712,17 @@ func _lab_bay(
 	title: String
 ) -> void:
 	_floor(parent, x0, x1, z0, z1, y0, color)
-	# South / outer X are shell — partitions only where not on perimeter
-	if absf(z0 - H2_Z0) > 0.05:
+	var part_z0 := absf(z0 - H2_Z0) > 0.05
+	var part_x0 := absf(x0 - H2_X0) > 0.05
+	var part_x1 := absf(x1 - H2_X1) > 0.05
+	if part_z0:
 		_wall_z(parent, z0, x0, x1, y0, h)
-	if absf(x0 - H2_X0) > 0.05:
+	if part_x0:
 		_wall_x(parent, x0, z0, z1, y0, h)
-	if absf(x1 - H2_X1) > 0.05:
+	if part_x1:
 		_wall_x(parent, x1, z0, z1, y0, h)
 	_wall_z_with_slide(parent, z1, x0, x1, y0, h, (x0 + x1) * 0.5)
+	_fillet_room_corners(x0, x1, z0, z1, y0, h, part_x0, part_x1, part_z0, true)
 	_label(title, Vector3((x0 + x1) * 0.5, y0 + h - 0.35, (z0 + z1) * 0.5), parent, 26)
 	# Bench + grow/work surface cues
 	var cx := (x0 + x1) * 0.5
@@ -758,7 +820,7 @@ func _omni(parent: Node3D, pos: Vector3, range_m: float, energy: float) -> void:
 	parent.add_child(l)
 
 func _sanity_log() -> void:
-	print("Sanity: H2 shell + interior partitions CSG-unioned; rounded corners/jambs")
+	print("Sanity: H2 shell + partitions CSG-unioned; concave corners r=WALL_T/2; bullnose jambs")
 	print("Sanity: original berth/hygiene layout; open living/dining; no half-wall stub")
 	print("Sanity: E–W stair centered in common near private line (top +X → down −X)")
 	print("Sanity: roof still deferred; slide doors proximity-open")
