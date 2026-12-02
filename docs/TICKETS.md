@@ -11,7 +11,7 @@ Details in `docs/tickets/<id>.md`. Update status there and keep this index synce
 | A1 | Clean-slate repo spine | done |
 | A2 | Sim API contract draft (`docs/SIM_API.md`) | done |
 | A3 | Headless test harness + HOW_TO_RUN | todo |
-| A4 | Save format v0 stub | todo |
+| A4 | Save format v0 stub | done |
 | A5 | Provenance / decisions process | todo |
 
 ## M1 — Vertical slice
