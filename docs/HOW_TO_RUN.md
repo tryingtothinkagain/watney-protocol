@@ -1,18 +1,28 @@
-# How to run
+﻿# How to run
 
-## Godot
+## Godot (this machine)
 
-1. Install Godot **4.4+** (standard or .NET build is fine; Alpha starts GDScript-first).
-2. Open `game/project.godot`.
-3. Press Play. Expected for M0: empty main scene stub loads without errors.
+Executable (Godot **4.4+**; this install is Steam **4.7.2**):
 
-## Tests (once harness exists)
+`D:\SteamLibrary\steamapps\common\Godot Engine\godot.windows.opt.tools.64.exe`
 
-Document the exact headless command here when ticket **A3** lands. Placeholder:
+**Run the game:**
 
-```text
-godot --path game --headless -s res://tests/run_tests.gd
+```powershell
+& "D:\SteamLibrary\steamapps\common\Godot Engine\godot.windows.opt.tools.64.exe" --path "C:\Users\Samuel\Documents\Mars\Watney-Protocol\game"
 ```
+
+Or open `game/project.godot` in the editor and press **F5** (Play).
+
+## Tests (headless)
+
+From PowerShell (this machine). Expect printed `PASS` lines and process exit code **0**:
+
+```powershell
+& "D:\SteamLibrary\steamapps\common\Godot Engine\godot.windows.opt.tools.64.exe" --path "C:\Users\Samuel\Documents\Mars\Watney-Protocol\game" --headless -s res://tests/run_tests.gd
+```
+
+Script: `game/tests/run_tests.gd`. Non-zero exit means one or more asserts failed.
 
 ## Archive
 
