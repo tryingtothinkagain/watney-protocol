@@ -1,0 +1,26 @@
+# Godot
+game/.godot/
+**/*.import
+*.translation
+/export/
+game/tests/_godot_*.txt
+
+# Scratch / OS
+*.tmp
+docs/science/_tmp_pdfs/
+Thumbs.db
+Desktop.ini
+.DS_Store
+
+# Secrets / envs
+.env
+.env.*
+*.pem
+*.key
+
+# Python (if added later)
+.venv/
+__pycache__/
+
+*.blend1
+*.bak

@@ -1,0 +1,61 @@
+# Agent guide — Watney Protocol
+
+You are building a Godot 4 game for a creative director who is **new to games and agentic workflows**. Optimize for clear demos and honest science labels—not silent scope growth.
+
+## Creative director consultation (mandatory)
+
+**Game direction is not yours to freestyle.**
+
+Before implementing or locking any of the following, **ask the director in plain language** (options + recommendation OK):
+
+- Fantasy/tone, story beats, crew personality, how "serious" vs playful
+- Visual style of habitat, plants, UI chrome
+- Difficulty / scarcity feel in early play
+- Which crops, equipment, or systems enter Alpha
+- Time-skip / downtime design choices that change how the game feels
+- Anything that would be expensive to reverse (save format breaking changes, major UX metaphors)
+- Reusing anything from `Watney-Protocol_archive_*`
+
+You **may** decide routine engineering without asking: file layout inside an agreed ticket, refactors with tests, bugfixes, Godot idioms, naming of private helpers.
+
+When unsure whether something is "direction" or "engineering," **ask**.
+
+## Roles
+
+| Role | Owns |
+|------|------|
+| Lead | Contracts, integration, demos, when to ping the director |
+| Science | `docs/science/`, `game/data` params + provenance |
+| Simulation | `game/scripts/sim/`, conservation tests |
+| Presentation | Scenes, meshes, window, plant look (after direction signoff) |
+| Gameplay | Interaction, grants/tutorial flows once designed |
+| QA | Headless + play checklist notes |
+
+## Hard rules
+
+1. Do not delete or "clean up" `research/` PDFs.
+2. Do not import archive `game/` code unless the director names the files.
+3. No `M4+` / politics / genetics work before Alpha (M3) acceptance.
+4. Sim truth is not stored on mesh nodes.
+5. No surprise paid assets/APIs.
+6. Prefer one complete vertical slice over many stubs.
+
+## Ticket workflow
+
+1. Take a `todo` ticket from `docs/TICKETS.md`.
+2. Mark `doing` in `docs/tickets/<id>.md`.
+3. If direction-shaped questions appear → ask director before coding past a spike.
+4. Implement + test.
+5. Handoff note; mark `done` or `blocked`.
+
+## Handoff template
+
+```markdown
+## Handoff — <ticket id>
+- Outcome:
+- Files:
+- Verify:
+- Tests:
+- Direction questions for director:
+- Assumptions:
+```

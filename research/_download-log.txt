@@ -1,0 +1,49 @@
+Download started 2026-10-30T15:59:27.7308276-04:00
+exit=0 size=1050524 file=Wheeler_2020_NASA-TM-20205008832_Vertical_Farming.pdf url=https://ntrs.nasa.gov/api/citations/20205008832/downloads/NASA%20TM-2020-5008832%20NASA%27s%20Contributions%20to%20Vertical%20Farming.pdf
+exit=0 size=0 file=Wheeler_2017_OpenAgriculture_Agriculture_for_Space.pdf url=https://www.degruyter.com/document/doi/10.1515/opag-2017-0002/pdf
+WARN small file, may be HTML error page: Wheeler_2017_OpenAgriculture_Agriculture_for_Space.pdf
+exit=0 size=259962 file=Wheeler_2024_Frontiers_Vertical_Farming_Efficiency.pdf url=https://www.frontiersin.org/articles/10.3389/fsci.2024.1465403/pdf
+exit=0 size=2473176 file=Monje_2021_NASA_Space_Crop_Production_Goals.pdf url=https://ntrs.nasa.gov/api/citations/20210023770/downloads/Monje_ASA_SpaceCropProduction_Goals_Challenges.pdf
+exit=0 size=441760 file=Volk_Cullingford_1992_Crop_Growth_Lunar_Farm.pdf url=https://ntrs.nasa.gov/api/citations/19930004806/downloads/19930004806.pdf
+exit=0 size=110453 file=Wheeler_2022_NTRS_Space_Agriculture_Essay.pdf url=https://ntrs.nasa.gov/api/citations/20220003933/downloads/Space%20Agriculture%20Essay%20Rev%204.pdf
+exit=0 size=1121566 file=Stutte_2003_NASA_Autonomous_Control_Hydroponic_Chamber.pdf url=https://ntrs.nasa.gov/api/citations/20030062824/downloads/20030062824.pdf
+exit=0 size=1408098 file=CELSS_1988_NASA_Nutrient_Delivery_Workshop.pdf url=https://ntrs.nasa.gov/api/citations/19880004472/downloads/19880004472.pdf
+exit=0 size=0 file=Massa_2017_OpenAgriculture_VEG-01_ISS.pdf url=https://www.degruyter.com/document/doi/10.1515/opag-2017-0003/pdf
+WARN small file, may be HTML error page: Massa_2017_OpenAgriculture_VEG-01_ISS.pdf
+exit=0 size=2922916 file=Lunn_2024_npjMicrogravity_Nitrogen_Accountancy_Space_Agriculture.pdf url=https://www.nature.com/articles/s41526-024-00428-x.pdf
+exit=0 size=6461207 file=FAO_2013_Greenhouse_Vegetable_Crops_i3284e.pdf url=https://www.fao.org/3/i3284e/i3284e.pdf
+exit=0 size=83919 file=KState_Marr_Hydroponic_Systems_MF1169.pdf url=https://www.ksre.k-state.edu/historicpublications/pubs/MF1169.pdf
+exit=0 size=795873 file=UF_IFAS_HS1274_Hydroponic_Water_Nutrient_Management.pdf url=https://edis.ifas.ufl.edu/publication/HS1274/pdf
+exit=22 size=0 file=VT_SPES-463_NFT_Hydroponic_Systems.pdf url=https://www.pubs.ext.vt.edu/content/dam/pubs_ext_vt_edu/SPES/spes-463/SPES-463.pdf
+exit=0 size=2962519 file=Cornell_CEA_Hydroponic_Lettuce_Handbook.pdf url=https://cpb-us-e1.wpmucdn.com/blogs.cornell.edu/dist/8/8824/files/2019/06/Cornell-CEA-Lettuce-Handbook-.pdf
+exit=0 size=5247961 file=Levri_2003_NASA-TM-2003-212278_ESM_Guidelines.pdf url=https://ntrs.nasa.gov/api/citations/20040021355/downloads/20040021355.pdf
+exit=0 size=3134809 file=Ewert_2022_NASA-TP-2015-218570-REV2_BVAD.pdf url=https://ntrs.nasa.gov/api/citations/20210024855/downloads/BVAD_2.15.22-final.pdf
+exit=0 size=1279049 file=Hanford_2004_NASA-CR-2004-208941_ALS_BVAD.pdf url=https://spacearchitect.org/pubs/NASA-CR-2004-208941.pdf
+exit=0 size=263661 file=Jones_2019_ICES_High_Reliability_More_Than_Spares.pdf url=https://ntrs.nasa.gov/api/citations/20190027319/downloads/20190027319.pdf
+exit=0 size=464096 file=Jones_2021_ICES_Redundancy_How_Many_Spares.pdf url=https://ntrs.nasa.gov/api/citations/20210010767/downloads/139%20Redundancy%20How%20many%20spares%20FINAL.pdf
+exit=0 size=585455 file=Lange_2012_Reliability_Impacts_Life_Support_Architecture.pdf url=https://ntrs.nasa.gov/api/citations/20120006481/downloads/20120006481.pdf
+exit=0 size=129698 file=Gondolph_2007_Foods_Mars_ESM_Seed_Processor.pdf url=https://ntrs.nasa.gov/api/citations/20070031842/downloads/20070031842.pdf
+exit=0 size=902963 file=Zeidler_2020_CEAS_Crop_Cultivation_ESM.pdf url=https://link.springer.com/content/pdf/10.1007/s12567-020-00317-5.pdf
+exit=0 size=2047125 file=Drake_2009_NASA-SP-2009-566_DRA5.pdf url=https://ntrs.nasa.gov/api/citations/20090012109/downloads/20090012109.pdf
+exit=0 size=15768250 file=Drake_2008_DRA5_Executive_Summary.pdf url=https://ntrs.nasa.gov/api/citations/20090010571/downloads/20090010571.pdf
+exit=0 size=8198359 file=Drake_2010_IEEE_DRA5_Summary_Paper.pdf url=https://ntrs.nasa.gov/api/citations/20090040343/downloads/20090040343.pdf
+exit=0 size=2475533 file=Hoffman_Kaplan_1997_NASA-SP-6107_Mars_Reference_Mission.pdf url=https://ntrs.nasa.gov/api/citations/19980037039/downloads/19980037039_Update.pdf
+exit=0 size=805128 file=MEPAG_2020_Mars_Science_Goals.pdf url=https://www.lpi.usra.edu/mepag/about/MEPAGGoals_2020_MainText_Final.pdf
+exit=0 size=187713 file=MEPAG_2020_Goals_Hierarchical_Summary.pdf url=https://www.lpi.usra.edu/mepag/reports/reports/MEPAGGoals_2020_Summary_Final.pdf
+exit=22 size=0 file=NASA_Moon_to_Mars_Architecture_Definition_Document.pdf url=https://www.nasa.gov/wp-content/uploads/2024/01/rev-b-add-final-release-2024-1-12.pdf
+exit=0 size=1402373 file=Cannon_2019_Icarus_MGS-1_Mars_Global_Simulant.pdf url=https://cdn.shopify.com/s/files/1/0398/9268/0862/files/Cannon_MGS-1c.pdf?v=1593618500
+exit=0 size=806534 file=Cannon_2021_MGS-1_Fact_Sheet.pdf url=https://cdn.shopify.com/s/files/1/0398/9268/0862/files/mgs-1-spec-sheet-Nov2021.pdf?v=1637075679
+exit=0 size=309511 file=Hecht_2009_LPSC_Perchlorate_Martian_Soil.pdf url=https://www.lpi.usra.edu/meetings/lpsc2009/pdf/2420.pdf
+exit=0 size=24841 file=Allen_1998_LPSC_JSC_Mars-1_Simulant.pdf url=https://www.lpi.usra.edu/meetings/LPSC98/pdf/1690.pdf
+exit=0 size=79756 file=Peters_2008_LPSC_Mojave_Mars_Simulant.pdf url=https://www.lpi.usra.edu/meetings/lpsc2008/pdf/1779.pdf
+exit=0 size=3415492 file=Tanaka_2014_USGS-SIM-3292_Geologic_Map_of_Mars_Pamphlet.pdf url=https://pubs.usgs.gov/sim/3292/pdf/sim3292_pamphlet.pdf
+exit=0 size=36137826 file=Tanaka_2014_USGS-SIM-3292_Geologic_Map_Sheet.pdf url=https://pubs.usgs.gov/sim/3292/pdf/sim3292_map.pdf
+exit=0 size=809770 file=Tanaka_2014_USGS-SIM-3292_Description_of_Map_Units.pdf url=https://pubs.usgs.gov/sim/3292/pdf/sim3292_dmu_with_locality_images.pdf
+exit=0 size=3133088 file=Ehlmann_Edwards_2014_Mineralogy_of_the_Martian_Surface.pdf url=https://web.gps.caltech.edu/classes/ge140a/Stable_Isotope_W19/Problem_Sets_files/Ehlmann%20%26%20Edwards%202014.pdf
+exit=22 size=0 file=Piqueux_2019_GRL_Widespread_Shallow_Water_Ice.pdf url=https://agupubs.onlinelibrary.wiley.com/doi/pdfdirect/10.1029/2019GL083947
+exit=22 size=0 file=Smith_2001_Science_MOLA_Global_Topography.pdf url=https://www.science.org/doi/pdf/10.1126/science.1059412
+Download finished 2026-10-30T16:01:41.5042654-04:00
+--- later add ---
+exit=0 size=3925228 file=Ho_2022_npjMicrogravity_Extension_of_ESM_Mars.pdf url=https://www.nature.com/articles/s41526-022-00214-7.pdf
+exit=22 size=0 file=Ho_2022_npjMicrogravity_Extension_of_ESM_Mars_SI.pdf url=https://static-content.springer.com/esm/art%3A10.1038%2Fs41526-022-00214-7/MediaObjects/41526_2022_214_MOESM1_ESM.pdf
+
