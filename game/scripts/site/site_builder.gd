@@ -16,6 +16,7 @@ const LABEL_COLOR := Color(0.95, 0.92, 0.85)
 ## E–W stair in center common near private/common line (constant Z, run along X)
 const STAIR_Z := 1.35
 const LIVING_Y := 0.12
+const LIVING_WALL_H := 2.55
 const BASEMENT_Y := -2.75
 const FLOOR_T := 0.14
 const STAIR_WIDTH := 1.25
@@ -257,7 +258,7 @@ func _build_hab_shell(name: String, origin: Vector3, living_size: Vector3, is_pl
 	var z0 := -living_size.z * 0.5 + WALL_T
 	var z1 := living_size.z * 0.5 - WALL_T
 	var wall_y0 := BASEMENT_Y if is_player else 0.0
-	var wall_h := (living_size.y - wall_y0) if is_player else living_size.y
+	var wall_h := ((LIVING_Y + LIVING_WALL_H) - wall_y0) if is_player else living_size.y
 	if is_player:
 		x0 = H2_X0
 		x1 = H2_X1
@@ -562,7 +563,7 @@ func _build_h2_living() -> void:
 	root.add_to_group("review_living")
 	add_child(root)
 	var y0 := LIVING_Y
-	var h := 2.55
+	var h := LIVING_WALL_H
 	var sd: Dictionary = _stair_dims()
 	var well_x0: float = sd.start_x
 	var well_x1: float = sd.end_x + 0.15
@@ -767,14 +768,14 @@ func _build_h2_basement() -> void:
 	_draw_tunnel_rect(root, H2_X0, 1.0, basement_top, hall_w, BASEMENT_DOOR_H, "TUNNEL W")
 	_draw_tunnel_rect(root, H2_X1, -1.0, basement_top, hall_w, BASEMENT_DOOR_H, "TUNNEL E")
 
-	# South labs abut on shared dividers; LAB_N is a continuous floor-to-ceiling crossbar closing above doors
-	const LAB_DIVS := [-4.1, 0.9, 5.6]
+	# South labs: 4 equal bays (5.275 m clear interior width each); middle B|C divider aligned at x = 0.0
+	const LAB_DIVS := [-5.575, 0.0, 5.575]
 	const LAB_DOOR_HALF := 0.525
 	var lab_doors := [
-		(-11.0 + LAB_DIVS[0]) * 0.5,
-		(LAB_DIVS[0] + LAB_DIVS[1]) * 0.5,
-		(LAB_DIVS[1] + LAB_DIVS[2]) * 0.5,
-		(LAB_DIVS[2] + 11.0) * 0.5,
+		(H2_X0 + (LAB_DIVS[0] - t2)) * 0.5,
+		((LAB_DIVS[0] + t2) + (LAB_DIVS[1] - t2)) * 0.5,
+		((LAB_DIVS[1] + t2) + (LAB_DIVS[2] - t2)) * 0.5,
+		((LAB_DIVS[2] + t2) + H2_X1) * 0.5,
 	]
 	var lab_jamb := LAB_DOOR_HALF + PART_R
 	var seg_start := wx0
