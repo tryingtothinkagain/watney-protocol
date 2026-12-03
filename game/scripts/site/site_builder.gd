@@ -806,11 +806,8 @@ func _build_h2_basement() -> void:
 	_csg_outer_l(-3.2, 4.8, y0, h)
 	_label("STORM HAVEN", Vector3(-5.7, y0 + h - 0.25, 2.8), root, 28)
 
-	# Open storage — freestanding north divider wall; bullnose both free ends
-	_floor(root, -2.8, 8.2, 0.8, 4.8, y0, UTIL_FLOOR)
-	_wall_z(root, 4.8, -2.8, 8.2, y0, h)
-	_csg_bullnose(-2.8, 4.8, y0, h)
-	_csg_bullnose(8.2, 4.8, y0, h)
+	# Open storage — uses outer north shell wall directly (no inner parallel divider)
+	_floor(root, -2.8, 8.2, 0.8, H2_Z1, y0, UTIL_FLOOR)
 	_label("SHARED STORAGE / LIGHT WORKSHOP\n(open to spine — no door)", Vector3(2.5, y0 + 1.5, 2.8), root, 28)
 
 	# Stair landing — W–E footprint
