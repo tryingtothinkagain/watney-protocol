@@ -43,8 +43,6 @@ func _ready() -> void:
 	_build_hab_shell("H1", Vector3(-26, 0, 2), Vector3(20, 3.4, 10), false)
 	_build_hab_shell("H2 PLAYER", Vector3(0, 0, 0), Vector3(24, 3.5, 11.5), true)
 	_build_hab_shell("H3", Vector3(26, 0, 2), Vector3(20, 3.4, 10), false)
-	_build_tube("T12", Vector3(-26, 0, 2), Vector3(0, 0, 0))
-	_build_tube("T23", Vector3(0, 0, 0), Vector3(26, 0, 2))
 	_build_h2_living()
 	_build_h2_basement()
 	_build_stair_stack() # always visible — connects decks for walking
@@ -472,17 +470,21 @@ func _door_marker(
 	else:
 		_label(kind, pos + Vector3(0, height * 0.52, 0.2), parent, 26)
 
-func _build_tube(id: String, a: Vector3, b: Vector3) -> void:
-	var mid := (a + b) * 0.5
-	var delta := b - a
-	var length := maxf(Vector2(delta.x, delta.z).length() - 20.0, 3.5)
-	var root := Node3D.new()
-	root.position = Vector3(mid.x, -2.0, mid.z)
-	root.rotation.y = atan2(delta.x, delta.z)
-	add_child(root)
-	_box(Vector3(2.2, 2.0, length), STEEL, Vector3.ZERO, root)
-	_box(Vector3(3.4, 0.35, length + 1.5), MARS.darkened(0.15), Vector3(0, 1.25, 0), root)
-	_label(id, Vector3(0, 1.9, 0), root, 36)
+func _draw_tunnel_rect(parent: Node3D, wall_x: float, inward_sign: float, base_y: float, width: float, height: float, title: String) -> void:
+	## Flat non-colliding rectangle drawn on the basement end wall to mark future tunnel opening
+	var x_face := wall_x + inward_sign * 0.015
+	var x_frame := wall_x + inward_sign * 0.025
+	var cy := base_y + height * 0.5
+	var border := 0.055
+	var frame_col := Color(0.88, 0.72, 0.28)
+	_box(Vector3(0.01, height, width), Color(0.22, 0.24, 0.28), Vector3(x_face, cy, 0.0), parent, 0.55, false)
+	# Top & bottom horizontal bars
+	_box(Vector3(0.02, border, width), frame_col, Vector3(x_frame, base_y + height - border * 0.5, 0.0), parent, 1.0, false)
+	_box(Vector3(0.02, border, width), frame_col, Vector3(x_frame, base_y + border * 0.5, 0.0), parent, 1.0, false)
+	# Left & right vertical bars
+	_box(Vector3(0.02, height, border), frame_col, Vector3(x_frame, cy, -width * 0.5 + border * 0.5), parent, 1.0, false)
+	_box(Vector3(0.02, height, border), frame_col, Vector3(x_frame, cy, width * 0.5 - border * 0.5), parent, 1.0, false)
+	_label(title, Vector3(wall_x + inward_sign * 0.12, cy, 0.0), parent, 26)
 
 func _wall_x(parent: Node3D, x: float, z0: float, z1: float, y0: float, h: float) -> void:
 	## Interior partition — unions into print CSG (corners filleted separately)
@@ -744,21 +746,28 @@ func _build_h2_basement() -> void:
 	root.add_to_group("review_basement")
 	add_child(root)
 	var y0 := BASEMENT_Y
-	var h := 2.35
+	var h := LIVING_Y - y0 # floor-to-ceiling: meets underside of living floor slab seamlessly
+	var basement_top := BASEMENT_Y + FLOOR_T * 0.5
+	const BASEMENT_DOOR_H := 2.10
+	var door_top_y := basement_top + BASEMENT_DOOR_H
+	var door_open_h := door_top_y - y0
+	var header_h := (y0 + h) - door_top_y
+	var door_cy := basement_top + BASEMENT_DOOR_H * 0.5
 	var sd: Dictionary = _stair_dims()
 	var t2 := WALL_T * 0.5
 	var wx0 := H2_X0 - t2
 	var wx1 := H2_X1 + t2
 	var wz0 := H2_Z0 - t2
+	var wz1 := H2_Z1 + t2
 
-	_floor(root, -11.5, 11.5, -0.65, 0.65, y0, Color(0.4, 0.38, 0.36))
-	_door_marker(root, Vector3(-11.3, y0 + h * 0.42, 0.0), 1.1, h * 0.85, "HATCH", "x")
-	_label("TUBE W", Vector3(-9.8, y0 + h - 0.2, 0.0), root, 26)
-	_door_marker(root, Vector3(11.3, y0 + h * 0.42, 0.0), 1.1, h * 0.85, "HATCH", "x")
-	_label("TUBE E", Vector3(9.8, y0 + h - 0.2, 0.0), root, 26)
-
-	# Labs abut on shared dividers; LAB_N is a continuous crossbar (no spine divots)
 	const LAB_Z := -0.8
+	const NORTH_Z := 0.8
+	var hall_w := (NORTH_Z - t2) - (LAB_Z + t2) # 1.30 m clear basement hallway diameter
+	_floor(root, H2_X0, H2_X1, LAB_Z + t2, NORTH_Z - t2, y0, Color(0.4, 0.38, 0.36))
+	_draw_tunnel_rect(root, H2_X0, 1.0, basement_top, hall_w, BASEMENT_DOOR_H, "TUNNEL W")
+	_draw_tunnel_rect(root, H2_X1, -1.0, basement_top, hall_w, BASEMENT_DOOR_H, "TUNNEL E")
+
+	# South labs abut on shared dividers; LAB_N is a continuous floor-to-ceiling crossbar closing above doors
 	const LAB_DIVS := [-4.1, 0.9, 5.6]
 	const LAB_DOOR_HALF := 0.525
 	var lab_doors := [
@@ -767,19 +776,19 @@ func _build_h2_basement() -> void:
 		(LAB_DIVS[1] + LAB_DIVS[2]) * 0.5,
 		(LAB_DIVS[2] + 11.0) * 0.5,
 	]
-	# Continuous LAB_N crossbar segments between slide doors (pull back by PART_R for bullnose clear width)
 	var lab_jamb := LAB_DOOR_HALF + PART_R
 	var seg_start := wx0
-	for dx in lab_doors:
+	for dx: float in lab_doors:
 		_wall_z(root, LAB_Z, seg_start, dx - lab_jamb, y0, h)
-		_csg_bullnose(dx - lab_jamb, LAB_Z, y0, h)
-		_csg_bullnose(dx + lab_jamb, LAB_Z, y0, h)
-		_door_marker(root, Vector3(dx, y0 + h * 0.42, LAB_Z), LAB_DOOR_HALF * 1.8, h * 0.82, "SLIDE", "z")
+		_wall_z(root, LAB_Z, dx - lab_jamb, dx + lab_jamb, door_top_y, header_h)
+		_csg_bullnose(dx - lab_jamb, LAB_Z, y0, door_open_h)
+		_csg_bullnose(dx + lab_jamb, LAB_Z, y0, door_open_h)
+		_door_marker(root, Vector3(dx, door_cy, LAB_Z), LAB_DOOR_HALF * 1.8, BASEMENT_DOOR_H, "SLIDE", "z")
 		seg_start = dx + lab_jamb
 	_wall_z(root, LAB_Z, seg_start, wx1, y0, h)
 
-	# Lab dividers (embed into SHELL_S, end cleanly at LAB_N centerline)
-	for div_x in LAB_DIVS:
+	# Lab dividers (floor-to-ceiling; embed into SHELL_S and LAB_N centerlines)
+	for div_x: float in LAB_DIVS:
 		_wall_x(root, div_x, wz0, LAB_Z, y0, h)
 		_csg_t_into_z(div_x, LAB_Z, y0, h, true) # T:LAB_N|LAB_DIV (/SPINE flat)
 		_csg_t_into_z(div_x, wz0, y0, h, false) # T:SHELL_S|LAB_DIV
@@ -794,40 +803,54 @@ func _build_h2_basement() -> void:
 
 	_label("STAIR ↑", Vector3(sd.end_x + 0.4, y0 + 0.55, STAIR_Z), root, 24)
 
-	# Utility closet — embed into SHELL_W; T coves both sides; east corners L_OUT
-	_floor(root, -11.0, -8.6, 0.8, 2.6, y0, Color(0.38, 0.36, 0.4))
-	_wall_z(root, 2.6, wx0, -8.6, y0, h)
-	_wall_x(root, -8.6, 0.8, 2.6, y0, h)
-	_wall_z_with_slide(root, 0.8, wx0, -8.6, y0, h, -9.8)
-	_fillet_room_corners(-11.0, -8.6, 0.8, 2.6, y0, h, false, true, true, true)
-	_csg_t_into_x(0.8, wx0, y0, h, false) # T:SHELL_W|UTIL_S (/SPINE + /UTIL)
-	_csg_t_into_x(2.6, wx0, y0, h, false) # T:SHELL_W|UTIL_N (/UTIL + /NW)
-	_csg_outer_l(-8.6, 0.8, y0, h)
-	_csg_outer_l(-8.6, 2.6, y0, h)
-	_label("UTIL\nCLOSET", Vector3(-9.8, y0 + h - 0.3, 1.7), root, 24)
+	# North-west rooms merge directly with SHELL_N (wz1) and share a continuous south wall (NORTH_Z)
+	# NW corner: Storm Haven (−11.0..−6.7); East of it: Medical Room (−6.7..−2.4)
+	const NORTH_DIV_X := -6.7
+	const MED_EAST_X := -2.4
+	var storm_door_x := (H2_X0 + NORTH_DIV_X) * 0.5
+	var med_door_x := (NORTH_DIV_X + MED_EAST_X) * 0.5
+	var storm_jamb := 0.5 + PART_R
+	var med_jamb := LAB_DOOR_HALF + PART_R
 
-	# Storm haven — freestanding L_IN + L_OUT at all 4 corners
-	_floor(root, -8.2, -3.2, 0.8, 4.8, y0, Color(0.32, 0.34, 0.38))
-	_wall_z(root, 4.8, -8.2, -3.2, y0, h)
-	_wall_x(root, -8.2, 0.8, 4.8, y0, h)
-	_wall_x(root, -3.2, 0.8, 4.8, y0, h)
-	var storm_jamb_l := -6.0 - PART_R
-	var storm_jamb_r := -5.0 + PART_R
-	_wall_z(root, 0.8, -8.2, storm_jamb_l, y0, h)
-	_wall_z(root, 0.8, storm_jamb_r, -3.2, y0, h)
-	_csg_bullnose(storm_jamb_l, 0.8, y0, h)
-	_csg_bullnose(storm_jamb_r, 0.8, y0, h)
-	_door_marker(root, Vector3(-5.5, y0 + h * 0.42, 0.8), 1.0, h * 0.85, "HATCH")
-	_fillet_room_corners(-8.2, -3.2, 0.8, 4.8, y0, h, true, true, true, true)
-	_csg_outer_l(-8.2, 0.8, y0, h)
-	_csg_outer_l(-3.2, 0.8, y0, h)
-	_csg_outer_l(-8.2, 4.8, y0, h)
-	_csg_outer_l(-3.2, 4.8, y0, h)
-	_label("STORM HAVEN", Vector3(-5.7, y0 + h - 0.25, 2.8), root, 28)
+	# Continuous NORTH_Z crossbar from SHELL_W to MED_EAST_X, closing above both doors
+	_wall_z(root, NORTH_Z, wx0, storm_door_x - storm_jamb, y0, h)
+	_wall_z(root, NORTH_Z, storm_door_x - storm_jamb, storm_door_x + storm_jamb, door_top_y, header_h)
+	_csg_bullnose(storm_door_x - storm_jamb, NORTH_Z, y0, door_open_h)
+	_csg_bullnose(storm_door_x + storm_jamb, NORTH_Z, y0, door_open_h)
+	_door_marker(root, Vector3(storm_door_x, door_cy, NORTH_Z), 1.0, BASEMENT_DOOR_H, "HATCH", "z")
 
-	# Open storage — uses outer north shell wall directly (no inner parallel divider)
-	_floor(root, -2.8, 8.2, 0.8, H2_Z1, y0, UTIL_FLOOR)
-	_label("SHARED STORAGE / LIGHT WORKSHOP\n(open to spine — no door)", Vector3(2.5, y0 + 1.5, 2.8), root, 28)
+	_wall_z(root, NORTH_Z, storm_door_x + storm_jamb, med_door_x - med_jamb, y0, h)
+	_wall_z(root, NORTH_Z, med_door_x - med_jamb, med_door_x + med_jamb, door_top_y, header_h)
+	_csg_bullnose(med_door_x - med_jamb, NORTH_Z, y0, door_open_h)
+	_csg_bullnose(med_door_x + med_jamb, NORTH_Z, y0, door_open_h)
+	_door_marker(root, Vector3(med_door_x, door_cy, NORTH_Z), LAB_DOOR_HALF * 1.8, BASEMENT_DOOR_H, "SLIDE", "z")
+
+	_wall_z(root, NORTH_Z, med_door_x + med_jamb, MED_EAST_X, y0, h)
+
+	# North-room vertical partitions (embed into NORTH_Z and SHELL_N)
+	_wall_x(root, NORTH_DIV_X, NORTH_Z, wz1, y0, h)
+	_wall_x(root, MED_EAST_X, NORTH_Z, wz1, y0, h)
+
+	# T-junctions & outer L corner for north rooms
+	_csg_t_into_x(NORTH_Z, wx0, y0, h, false) # T:SHELL_W|NORTH_Z (/SPINE + /STORM_HAVEN)
+	_csg_t_into_z(NORTH_DIV_X, NORTH_Z, y0, h, false) # T:NORTH_Z|DIV (/STORM_HAVEN + /MEDICAL; /SPINE flat)
+	_csg_t_into_z(NORTH_DIV_X, wz1, y0, h, true) # T:SHELL_N|DIV (/STORM_HAVEN + /MEDICAL)
+	_csg_t_into_z(MED_EAST_X, wz1, y0, h, true) # T:SHELL_N|MED_E (/MEDICAL + /STORAGE)
+	_csg_outer_l(MED_EAST_X, NORTH_Z, y0, h) # Medical SE outer L corner facing hallway/storage
+
+	# Storm Haven (NW corner)
+	_floor(root, H2_X0, NORTH_DIV_X, NORTH_Z, H2_Z1, y0, Color(0.32, 0.34, 0.38))
+	_fillet_room_corners(H2_X0, NORTH_DIV_X, NORTH_Z, H2_Z1, y0, h, false, true, true, false)
+	_label("STORM HAVEN", Vector3((H2_X0 + NORTH_DIV_X) * 0.5, y0 + h - 0.35, (NORTH_Z + H2_Z1) * 0.5), root, 28)
+
+	# Medical Room (east of Storm Haven)
+	_floor(root, NORTH_DIV_X, MED_EAST_X, NORTH_Z, H2_Z1, y0, Color(0.42, 0.48, 0.50))
+	_fillet_room_corners(NORTH_DIV_X, MED_EAST_X, NORTH_Z, H2_Z1, y0, h, true, true, true, false)
+	_label("MEDICAL ROOM", Vector3((NORTH_DIV_X + MED_EAST_X) * 0.5, y0 + h - 0.35, (NORTH_Z + H2_Z1) * 0.5), root, 28)
+
+	# Open storage — spans east of Medical Room to east/north shell walls
+	_floor(root, MED_EAST_X, H2_X1, NORTH_Z, H2_Z1, y0, UTIL_FLOOR)
+	_label("SHARED STORAGE / LIGHT WORKSHOP\n(open to spine — no door)", Vector3(4.2, y0 + 1.5, 3.1), root, 28)
 
 	# Stair landing — W–E footprint
 	_floor(
@@ -882,10 +905,17 @@ func _build_stair_stack() -> void:
 	var ramp_len := sqrt(sd.drop * sd.drop + run_len * run_len)
 	var mid_y := (living_top + basement_top) * 0.5
 	var mid_x := (start_x + end_x) * 0.5
+	# Offset ramp center along its exact surface normal so top-west corner meets (start_x, living_top) flush
+	var ramp_t := 0.08
+	var ramp_pos := Vector3(
+		mid_x - sin(ramp_angle) * ramp_t * 0.5,
+		mid_y - cos(ramp_angle) * ramp_t * 0.5 + 0.004,
+		z
+	)
 	var ramp := _box(
-		Vector3(ramp_len, 0.06, width * 0.94),
+		Vector3(ramp_len, ramp_t, width * 0.94),
 		STEEL.darkened(0.32),
-		Vector3(mid_x, mid_y - 0.05, z),
+		ramp_pos,
 		root,
 		1.0,
 		true

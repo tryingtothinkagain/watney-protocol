@@ -30,9 +30,10 @@ func _ready() -> void:
 	_camera.current = true
 	# Stair climb: snap + allow steep ship's-stair ramp contact
 	floor_snap_length = 0.35
-	floor_max_angle = deg_to_rad(65.0)
+	floor_max_angle = deg_to_rad(70.0)
+	floor_constant_speed = true
 	floor_block_on_wall = true
-	safe_margin = 0.08
+	safe_margin = 0.01
 	_spawn_living()
 	Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
 	print("WalkCamera ready at ", global_position)
