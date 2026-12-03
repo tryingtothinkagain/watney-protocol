@@ -18,9 +18,9 @@ const STAIR_Z := 1.35
 const LIVING_Y := 0.12
 const BASEMENT_Y := -2.75
 const FLOOR_T := 0.14
-const STAIR_WIDTH := 1.5
-const STAIR_RISE := 0.18
-const STAIR_RUN := 0.28
+const STAIR_WIDTH := 1.25
+const STAIR_RISE := 0.24
+const STAIR_RUN := 0.16
 ## H2 clear interior (inner faces of the continuous printed shell)
 const H2_X0 := -11.0
 const H2_X1 := 11.0
@@ -305,20 +305,39 @@ func _printed_shell(
 		_csg_box(Vector3(t, h, span_z), Vector3(wx0, yc, (wz0 + wz1) * 0.5))
 		_csg_box(Vector3(t, h, span_z), Vector3(wx1, yc, (wz0 + wz1) * 0.5))
 		_csg_box(Vector3(span_x, h, t), Vector3((wx0 + wx1) * 0.5, yc, wz0))
-		# North segments flanking airlock gap (pull back by r so clear opening = airlock_gap)
+		# North wall: solid continuous piece on basement level; airlock opening on ground floor only
 		var gap_jamb := gap_half + r
-		if -gap_jamb > wx0:
-			_csg_box(
-				Vector3((-gap_jamb) - wx0, h, t),
-				Vector3((wx0 + (-gap_jamb)) * 0.5, yc, wz1)
-			)
-			_csg_bullnose(-gap_jamb, wz1, y0, h, r)
-		if wx1 > gap_jamb:
-			_csg_box(
-				Vector3(wx1 - gap_jamb, h, t),
-				Vector3((gap_jamb + wx1) * 0.5, yc, wz1)
-			)
-			_csg_bullnose(gap_jamb, wz1, y0, h, r)
+		var split_y := LIVING_Y
+		if y0 < split_y and (y0 + h) > split_y:
+			var base_h := split_y - y0
+			_csg_box(Vector3(span_x, base_h, t), Vector3((wx0 + wx1) * 0.5, y0 + base_h * 0.5, wz1))
+			var upper_h := (y0 + h) - split_y
+			var upper_yc := split_y + upper_h * 0.5
+			if -gap_jamb > wx0:
+				_csg_box(
+					Vector3((-gap_jamb) - wx0, upper_h, t),
+					Vector3((wx0 + (-gap_jamb)) * 0.5, upper_yc, wz1)
+				)
+				_csg_bullnose(-gap_jamb, wz1, split_y, upper_h, r)
+			if wx1 > gap_jamb:
+				_csg_box(
+					Vector3(wx1 - gap_jamb, upper_h, t),
+					Vector3((gap_jamb + wx1) * 0.5, upper_yc, wz1)
+				)
+				_csg_bullnose(gap_jamb, wz1, split_y, upper_h, r)
+		else:
+			if -gap_jamb > wx0:
+				_csg_box(
+					Vector3((-gap_jamb) - wx0, h, t),
+					Vector3((wx0 + (-gap_jamb)) * 0.5, yc, wz1)
+				)
+				_csg_bullnose(-gap_jamb, wz1, y0, h, r)
+			if wx1 > gap_jamb:
+				_csg_box(
+					Vector3(wx1 - gap_jamb, h, t),
+					Vector3((gap_jamb + wx1) * 0.5, yc, wz1)
+				)
+				_csg_bullnose(gap_jamb, wz1, y0, h, r)
 		# Exterior L_OUT corners: bullnose at exact centerline intersections
 		_csg_bullnose(wx0, wz0, y0, h, r)
 		_csg_bullnose(wx1, wz0, y0, h, r)
@@ -843,7 +862,7 @@ func _lab_bay(
 		_omni(parent, Vector3((x0 + x1) * 0.5, y0 + 2.0, z0 + 1.6), 3.5, 0.35) # grow light wash
 
 func _build_stair_stack() -> void:
-	## W–E stair: visual treads + ramp collider (descends west −X → east +X)
+	## Steep W–E ship's stair: open steel treads, sloped stringers/handrails + ramp collider
 	var root := Node3D.new()
 	root.name = "StairStack"
 	add_child(root)
@@ -861,39 +880,74 @@ func _build_stair_stack() -> void:
 	var run_len: float = float(steps) * run
 	var ramp_angle := atan(sd.drop / run_len)
 	var ramp_len := sqrt(sd.drop * sd.drop + run_len * run_len)
+	var mid_y := (living_top + basement_top) * 0.5
+	var mid_x := (start_x + end_x) * 0.5
 	var ramp := _box(
-		Vector3(ramp_len, 0.08, width * 0.95),
-		STEEL.darkened(0.25),
-		Vector3((start_x + end_x) * 0.5, (living_top + basement_top) * 0.5 - 0.04, z),
+		Vector3(ramp_len, 0.06, width * 0.94),
+		STEEL.darkened(0.32),
+		Vector3(mid_x, mid_y - 0.05, z),
 		root,
 		1.0,
 		true
 	)
-	# −X end higher (west top); descending eastward (+X)
+	# −X end higher (west top); descending eastward (+X); invisible collider for open-riser treads
 	ramp.rotation.z = -ramp_angle
+	ramp.mesh = null
 
+	var tread_d := run * 1.15
+	var tread_t := 0.045
 	for i in range(steps):
-		var y := living_top - float(i) * rise - rise * 0.5
-		var x := start_x + float(i) * run + run * 0.5
-		_box(Vector3(run * 0.92, rise * 0.92, width), STEEL.lightened(0.12), Vector3(x, y, z), root, 1.0, false)
+		var step_top := living_top - (float(i) + 0.5) * rise
+		var x := start_x + (float(i) + 0.5) * run
 		_box(
-			Vector3(0.04, 0.02, width * 0.96),
+			Vector3(tread_d, tread_t, width),
+			STEEL.lightened(0.14),
+			Vector3(x, step_top - tread_t * 0.5, z),
+			root,
+			1.0,
+			false
+		)
+		_box(
+			Vector3(0.035, 0.015, width * 0.96),
 			Color(0.85, 0.7, 0.25),
-			Vector3(x + run * 0.42, y + rise * 0.5, z),
+			Vector3(x + tread_d * 0.42, step_top + 0.005, z),
 			root,
 			1.0,
 			false
 		)
 
-	var mid_y := (living_top + basement_top) * 0.5
-	var mid_x := (start_x + end_x) * 0.5
-	_box(Vector3(run_len + 0.2, sd.drop + 0.4, 0.08), CONCRETE_DARK, Vector3(mid_x, mid_y, z - width * 0.55), root)
-	_box(Vector3(run_len + 0.2, sd.drop + 0.4, 0.08), CONCRETE_DARK, Vector3(mid_x, mid_y, z + width * 0.55), root)
+	# Sloped ship's-stair stringers, handrails, and stanchions on both sides
+	for side: float in [-1.0, 1.0]:
+		var sz: float = z + side * (width * 0.5 + 0.04)
+		var stringer := _box(
+			Vector3(ramp_len + 0.12, 0.22, 0.07),
+			STEEL.darkened(0.18),
+			Vector3(mid_x, mid_y - 0.04, sz),
+			root,
+			1.0,
+			true
+		)
+		stringer.rotation.z = -ramp_angle
+		var rail := _box(
+			Vector3(ramp_len + 0.12, 0.05, 0.05),
+			Color(0.82, 0.68, 0.28),
+			Vector3(mid_x, mid_y + 0.88, sz),
+			root,
+			1.0,
+			true
+		)
+		rail.rotation.z = -ramp_angle
+		for frac: float in [0.06, 0.5, 0.94]:
+			var px := lerpf(start_x, end_x, frac)
+			var py := lerpf(living_top, basement_top, frac)
+			_box(Vector3(0.04, 0.92, 0.04), STEEL, Vector3(px, py + 0.44, sz), root, 1.0, false)
+
 	_label("STAIR", Vector3(start_x - 0.2, living_top + 1.2, z), root, 22)
 	print(
-		"Stair W–E: steps=", steps,
+		"Stair W–E ship: steps=", steps,
 		" rise=", snappedf(rise, 0.001),
 		" run=", run,
+		" angle=", snappedf(rad_to_deg(ramp_angle), 0.1), "deg",
 		" drop=", snappedf(sd.drop, 0.01),
 		" x ", snappedf(start_x, 0.01), "→", snappedf(end_x, 0.01),
 		" z=", z
