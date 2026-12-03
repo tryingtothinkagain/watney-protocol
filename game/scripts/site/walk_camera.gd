@@ -24,7 +24,7 @@ const CAM_STAND_Y := 1.55
 const CAM_CROUCH_Y := 1.05
 const SPAWN_LIVING := Vector3(0.0, 0.4, 2.8)
 const SPAWN_BASEMENT := Vector3(0.0, -2.5, 0.2)
-const SPAWN_STAIR_TOP := Vector3(1.9, 0.45, 1.35)
+const SPAWN_STAIR_TOP := Vector3(-2.75, 0.45, 1.35)
 
 func _ready() -> void:
 	_camera.current = true
@@ -131,7 +131,7 @@ func _spawn_stair_top() -> void:
 		n.visible = true
 	global_position = SPAWN_STAIR_TOP
 	velocity = Vector3.ZERO
-	_yaw = PI * 0.5 # face down the stair (−X, west)
+	_yaw = -PI * 0.5 # face down the stair (+X, east)
 	_pitch = 0.0
 	_pivot.rotation = Vector3(0.0, _yaw, 0.0)
 	_crouching = false

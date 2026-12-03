@@ -227,7 +227,11 @@ func _label(text: String, pos: Vector3, parent: Node3D = self, size_px: int = 48
 	return l
 
 func _build_ground() -> void:
-	_box(Vector3(100, 0.4, 60), MARS, Vector3(0, -0.2, 0))
+	# Cut H2 footprint out of Mars terrain so basement + stairwell are unobstructed
+	_box(Vector3(50.0 + H2_X0, 0.4, 60.0), MARS, Vector3((-50.0 + H2_X0) * 0.5, -0.2, 0.0))
+	_box(Vector3(50.0 - H2_X1, 0.4, 60.0), MARS, Vector3((H2_X1 + 50.0) * 0.5, -0.2, 0.0))
+	_box(Vector3(H2_X1 - H2_X0, 0.4, 30.0 + H2_Z0), MARS, Vector3((H2_X0 + H2_X1) * 0.5, -0.2, (-30.0 + H2_Z0) * 0.5))
+	_box(Vector3(H2_X1 - H2_X0, 0.4, 30.0 - H2_Z1), MARS, Vector3((H2_X0 + H2_X1) * 0.5, -0.2, (H2_Z1 + 30.0) * 0.5))
 	var sun := DirectionalLight3D.new()
 	sun.rotation_degrees = Vector3(-55, 20, 0)
 	sun.light_energy = 1.3
@@ -508,7 +512,7 @@ func _floor(parent: Node3D, x0: float, x1: float, z0: float, z1: float, y: float
 	)
 
 func _stair_dims() -> Dictionary:
-	## East–West stair: centered in common near private/common line; run westward (−X)
+	## West–East stair: centered in common near private/common line; descends west (−X) → east (+X)
 	var living_top := LIVING_Y + FLOOR_T * 0.5
 	var basement_top := BASEMENT_Y + FLOOR_T * 0.5
 	var drop := living_top - basement_top
@@ -516,8 +520,8 @@ func _stair_dims() -> Dictionary:
 	var rise := drop / float(steps)
 	var run := STAIR_RUN
 	var run_len := float(steps) * run
-	var start_x := run_len * 0.5 ## top just east of center; spans ≈ −2.2…+2.2
-	var end_x := start_x - run_len
+	var start_x := -run_len * 0.5 ## top west (−X); spans ≈ −2.24…+2.24
+	var end_x := start_x + run_len
 	return {
 		"living_top": living_top,
 		"basement_top": basement_top,
@@ -539,8 +543,8 @@ func _build_h2_living() -> void:
 	var y0 := LIVING_Y
 	var h := 2.55
 	var sd: Dictionary = _stair_dims()
-	var well_x0: float = sd.end_x - 0.15
-	var well_x1: float = sd.start_x + 0.2
+	var well_x0: float = sd.start_x
+	var well_x1: float = sd.end_x + 0.15
 	var well_z0: float = STAIR_Z - sd.width * 0.5 - 0.1
 	var well_z1: float = STAIR_Z + sd.width * 0.5 + 0.1
 
@@ -615,9 +619,11 @@ func _build_h2_living() -> void:
 	_floor(root, -4.6, -2.15, -5.1, 0.3, y0, Color(0.48, 0.46, 0.44))
 	_floor(root, 2.15, 4.6, -5.1, 0.3, y0, Color(0.48, 0.46, 0.44))
 
-	# Common deck + E–W stair well (open living/dining; flush to hallway mouths at z=0.3)
+	# Common deck + W–E stair well opening (flush to hallway mouths at z=0.3 and north wall at H2_Z1)
 	_floor(root, -11.0, 11.0, 0.3, well_z0, y0, OPEN_FLOOR)
 	_floor(root, -11.0, 11.0, well_z1, 4.8, y0, OPEN_FLOOR)
+	_floor(root, -11.0, -3.5, 4.8, H2_Z1, y0, OPEN_FLOOR)
+	_floor(root, 3.5, 11.0, 4.8, H2_Z1, y0, OPEN_FLOOR)
 	_floor(root, -11.0, well_x0, well_z0, well_z1, y0, OPEN_FLOOR)
 	_floor(root, well_x1, 11.0, well_z0, well_z1, y0, OPEN_FLOOR)
 
@@ -645,7 +651,7 @@ func _build_h2_living() -> void:
 	_label("DINING", Vector3(5.5, y0 + 1.15, 3.6), root, 28)
 	_label("STAIR ↓", Vector3((sd.start_x + sd.end_x) * 0.5, y0 + 0.55, STAIR_Z), root, 22)
 
-	_floor(root, -3.5, 3.5, 4.85, 5.4, y0, Color(0.4, 0.42, 0.45))
+	_floor(root, -3.5, 3.5, 4.8, H2_Z1, y0, Color(0.4, 0.42, 0.45))
 	_label("→ AIRLOCK", Vector3(0, y0 + 1.15, 5.1), root, 26)
 	_box(Vector3(2.8, 0.04, 0.55), Color(0.35, 0.32, 0.3), Vector3(0, y0 + FLOOR_T * 0.5 + 0.02, 4.95), root, 1.0, false)
 	_box(Vector3(0.15, 1.6, 0.15), STEEL, Vector3(-1.5, y0 + 0.9, 5.15), root, 1.0, false)
@@ -780,10 +786,6 @@ func _build_h2_basement() -> void:
 	_csg_outer_l(-8.6, 0.8, y0, h)
 	_csg_outer_l(-8.6, 2.6, y0, h)
 	_label("UTIL\nCLOSET", Vector3(-9.8, y0 + h - 0.3, 1.7), root, 24)
-	# ECLSS rack cues — keep aisle clear through slide door
-	_box(Vector3(0.85, 1.9, 0.55), STEEL, Vector3(-10.4, y0 + 1.0, 1.9), root)
-	_box(Vector3(0.85, 1.9, 0.55), Color(0.45, 0.5, 0.48), Vector3(-9.2, y0 + 1.0, 1.9), root)
-	_box(Vector3(0.35, 0.35, 0.35), Color(0.3, 0.55, 0.7), Vector3(-10.4, y0 + 2.05, 1.9), root, 1.0, false)
 
 	# Storm haven — freestanding L_IN + L_OUT at all 4 corners
 	_floor(root, -8.2, -3.2, 0.8, 4.8, y0, Color(0.32, 0.34, 0.38))
@@ -803,9 +805,6 @@ func _build_h2_basement() -> void:
 	_csg_outer_l(-8.2, 4.8, y0, h)
 	_csg_outer_l(-3.2, 4.8, y0, h)
 	_label("STORM HAVEN", Vector3(-5.7, y0 + h - 0.25, 2.8), root, 28)
-	_box(Vector3(3.6, 0.45, 0.55), Color(0.3, 0.32, 0.36), Vector3(-5.7, y0 + 0.3, 4.2), root) # bunk shelf
-	_box(Vector3(0.9, 1.4, 0.5), STEEL, Vector3(-4.0, y0 + 0.8, 1.5), root) # emergency locker
-	_box(Vector3(0.9, 1.4, 0.5), Color(0.55, 0.25, 0.2), Vector3(-7.4, y0 + 0.8, 1.5), root) # med kit rack
 
 	# Open storage — freestanding north divider wall; bullnose both free ends
 	_floor(root, -2.8, 8.2, 0.8, 4.8, y0, UTIL_FLOOR)
@@ -813,21 +812,12 @@ func _build_h2_basement() -> void:
 	_csg_bullnose(-2.8, 4.8, y0, h)
 	_csg_bullnose(8.2, 4.8, y0, h)
 	_label("SHARED STORAGE / LIGHT WORKSHOP\n(open to spine — no door)", Vector3(2.5, y0 + 1.5, 2.8), root, 28)
-	# Shelving along south wall; leave center aisle
-	for i in range(5):
-		var sx := -1.6 + float(i) * 2.0
-		_box(Vector3(1.6, 1.8, 0.45), STEEL.darkened(0.1), Vector3(sx, y0 + 0.95, 4.35), root)
-		_box(Vector3(1.5, 0.05, 0.4), CONCRETE, Vector3(sx, y0 + 0.55, 4.35), root, 1.0, false)
-		_box(Vector3(1.5, 0.05, 0.4), CONCRETE, Vector3(sx, y0 + 1.15, 4.35), root, 1.0, false)
-	_box(Vector3(2.2, 0.85, 1.1), CONCRETE_DARK, Vector3(6.2, y0 + 0.5, 2.2), root) # workbench
-	# Overhead cable tray along spine (visual, no collide)
-	_box(Vector3(18.0, 0.08, 0.35), STEEL.lightened(0.2), Vector3(0, y0 + h - 0.25, 0.0), root, 1.0, false)
 
-	# Stair landing — E–W footprint
+	# Stair landing — W–E footprint
 	_floor(
 		root,
-		sd.end_x - 0.35,
-		sd.start_x + 0.35,
+		minf(sd.start_x, sd.end_x) - 0.35,
+		maxf(sd.start_x, sd.end_x) + 0.85,
 		STAIR_Z - sd.width * 0.5 - 0.25,
 		STAIR_Z + sd.width * 0.5 + 0.25,
 		y0,
@@ -852,25 +842,11 @@ func _lab_bay(
 	var part_x1 := absf(x1 - H2_X1) > 0.05
 	_fillet_room_corners(x0, x1, z0, z1, y0, h, part_x0, part_x1, part_z0, true)
 	_label(title, Vector3((x0 + x1) * 0.5, y0 + h - 0.35, (z0 + z1) * 0.5), parent, 26)
-	# Bench + grow/work surface cues
-	var cx := (x0 + x1) * 0.5
-	var cz := (z0 + z1) * 0.5
-	_box(Vector3(absf(x1 - x0) - 0.8, 0.75, 0.55), STEEL, Vector3(cx, y0 + 0.45, z0 + 0.7), parent)
-	_box(Vector3(absf(x1 - x0) - 1.0, 0.35, 0.5), STEEL.darkened(0.2), Vector3(cx, y0 + 0.2, z0 + 0.7), parent) # under-bench
-	_box(Vector3(0.4, 0.7, 0.4), CONCRETE_DARK, Vector3(cx + absf(x1 - x0) * 0.28, y0 + 0.4, cz), parent) # stool
 	if title.contains("PLAYER"):
-		for i in range(3):
-			_box(
-				Vector3(1.4, 0.08, 0.7),
-				Color(0.2, 0.45, 0.28),
-				Vector3(cx - 1.6 + float(i) * 1.6, y0 + 1.05, z0 + 1.6),
-				parent
-			)
-		_box(Vector3(0.9, 1.6, 0.35), Color(0.4, 0.45, 0.42), Vector3(x1 - 0.45, y0 + 0.9, cz), parent) # nutrient / tool rack
-		_omni(parent, Vector3(cx, y0 + 2.0, z0 + 1.6), 3.5, 0.35) # grow light wash
+		_omni(parent, Vector3((x0 + x1) * 0.5, y0 + 2.0, z0 + 1.6), 3.5, 0.35) # grow light wash
 
 func _build_stair_stack() -> void:
-	## E–W stair: visual treads + ramp collider (run along −X)
+	## W–E stair: visual treads + ramp collider (descends west −X → east +X)
 	var root := Node3D.new()
 	root.name = "StairStack"
 	add_child(root)
@@ -896,17 +872,17 @@ func _build_stair_stack() -> void:
 		1.0,
 		true
 	)
-	# +X end higher (east top); descending westward
-	ramp.rotation.z = ramp_angle
+	# −X end higher (west top); descending eastward (+X)
+	ramp.rotation.z = -ramp_angle
 
 	for i in range(steps):
 		var y := living_top - float(i) * rise - rise * 0.5
-		var x := start_x - float(i) * run - run * 0.5
+		var x := start_x + float(i) * run + run * 0.5
 		_box(Vector3(run * 0.92, rise * 0.92, width), STEEL.lightened(0.12), Vector3(x, y, z), root, 1.0, false)
 		_box(
 			Vector3(0.04, 0.02, width * 0.96),
 			Color(0.85, 0.7, 0.25),
-			Vector3(x - run * 0.42, y + rise * 0.5, z),
+			Vector3(x + run * 0.42, y + rise * 0.5, z),
 			root,
 			1.0,
 			false
@@ -916,9 +892,9 @@ func _build_stair_stack() -> void:
 	var mid_x := (start_x + end_x) * 0.5
 	_box(Vector3(run_len + 0.2, sd.drop + 0.4, 0.08), CONCRETE_DARK, Vector3(mid_x, mid_y, z - width * 0.55), root)
 	_box(Vector3(run_len + 0.2, sd.drop + 0.4, 0.08), CONCRETE_DARK, Vector3(mid_x, mid_y, z + width * 0.55), root)
-	_label("STAIR", Vector3(start_x + 0.2, living_top + 1.2, z), root, 22)
+	_label("STAIR", Vector3(start_x - 0.2, living_top + 1.2, z), root, 22)
 	print(
-		"Stair E–W: steps=", steps,
+		"Stair W–E: steps=", steps,
 		" rise=", snappedf(rise, 0.001),
 		" run=", run,
 		" drop=", snappedf(sd.drop, 0.01),
@@ -950,7 +926,7 @@ func _omni(parent: Node3D, pos: Vector3, range_m: float, energy: float) -> void:
 func _sanity_log() -> void:
 	print("Sanity: H2 CSG; cove=□−¼cyl; T both sides; shell bullnose union; no mid-face divots")
 	print("Sanity: original berth/hygiene layout; open living/dining; no half-wall stub")
-	print("Sanity: E–W stair centered in common near private line (top +X → down −X)")
+	print("Sanity: W–E stair descends west (−X) → east (+X) with clear stairwell opening; basement props cleared")
 	print("Sanity: roof still deferred; slide doors proximity-open")
 
 func _build_hud_hint() -> void:
