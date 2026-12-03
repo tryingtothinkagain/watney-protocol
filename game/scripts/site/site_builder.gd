@@ -301,19 +301,20 @@ func _printed_shell(
 		_csg_box(Vector3(t, h, span_z), Vector3(wx0, yc, (wz0 + wz1) * 0.5))
 		_csg_box(Vector3(t, h, span_z), Vector3(wx1, yc, (wz0 + wz1) * 0.5))
 		_csg_box(Vector3(span_x, h, t), Vector3((wx0 + wx1) * 0.5, yc, wz0))
-		# North segments flanking airlock gap
-		if -gap_half > wx0:
+		# North segments flanking airlock gap (pull back by r so clear opening = airlock_gap)
+		var gap_jamb := gap_half + r
+		if -gap_jamb > wx0:
 			_csg_box(
-				Vector3((-gap_half) - wx0, h, t),
-				Vector3((wx0 + (-gap_half)) * 0.5, yc, wz1)
+				Vector3((-gap_jamb) - wx0, h, t),
+				Vector3((wx0 + (-gap_jamb)) * 0.5, yc, wz1)
 			)
-			_csg_bullnose(-gap_half, wz1, y0, h, r)
-		if wx1 > gap_half:
+			_csg_bullnose(-gap_jamb, wz1, y0, h, r)
+		if wx1 > gap_jamb:
 			_csg_box(
-				Vector3(wx1 - gap_half, h, t),
-				Vector3((gap_half + wx1) * 0.5, yc, wz1)
+				Vector3(wx1 - gap_jamb, h, t),
+				Vector3((gap_jamb + wx1) * 0.5, yc, wz1)
 			)
-			_csg_bullnose(gap_half, wz1, y0, h, r)
+			_csg_bullnose(gap_jamb, wz1, y0, h, r)
 		# Exterior L_OUT corners: bullnose at exact centerline intersections
 		_csg_bullnose(wx0, wz0, y0, h, r)
 		_csg_bullnose(wx1, wz0, y0, h, r)
@@ -486,8 +487,10 @@ func _wall_z(parent: Node3D, z: float, x0: float, x1: float, y0: float, h: float
 func _wall_z_with_slide(
 	parent: Node3D, z: float, x0: float, x1: float, y0: float, h: float, door_x: float, door_w: float = 1.05
 ) -> void:
-	var left_end := door_x - door_w * 0.5
-	var right_start := door_x + door_w * 0.5
+	# Pull wall ends back by PART_R so clear opening between bullnose tips == door_w
+	var jamb_half := door_w * 0.5 + PART_R
+	var left_end := door_x - jamb_half
+	var right_start := door_x + jamb_half
 	if left_end > x0 + 0.05:
 		_wall_z(parent, z, x0, left_end, y0, h)
 	if x1 > right_start + 0.05:
@@ -549,35 +552,37 @@ func _build_h2_living() -> void:
 	var b1_door_z := (H2_Z0 + BERTH_DIV_Z) * 0.5
 	var b2_door_z := (BERTH_DIV_Z + 0.3) * 0.5
 	var hyg_door_z := (H2_Z0 + 0.3) * 0.5
+	# Pull door jamb centers back by PART_R so clear opening with bullnose == 1.0 m
+	var door_jamb := 0.5 + PART_R
 
 	# Continuous walls (no duplicate boxes, no mid-span seams; embed into shell centerlines)
 	_wall_z(root, BERTH_DIV_Z, wx0, -4.6, y0, h) # B1/B2 divider
 	_wall_z(root, 0.3, wx0, -4.6, y0, h) # B2 north
-	_wall_x(root, -4.6, wz0, b1_door_z - 0.5, y0, h) # CORR_W south
-	_wall_x(root, -4.6, b1_door_z + 0.5, b2_door_z - 0.5, y0, h) # CORR_W mid (spans divider)
-	_wall_x(root, -4.6, b2_door_z + 0.5, 0.3, y0, h) # CORR_W north
+	_wall_x(root, -4.6, wz0, b1_door_z - door_jamb, y0, h) # CORR_W south
+	_wall_x(root, -4.6, b1_door_z + door_jamb, b2_door_z - door_jamb, y0, h) # CORR_W mid (spans divider)
+	_wall_x(root, -4.6, b2_door_z + door_jamb, 0.3, y0, h) # CORR_W north
 
 	_wall_z(root, BERTH_DIV_Z, 4.6, wx1, y0, h) # B3/B4 divider
 	_wall_z(root, 0.3, 4.6, wx1, y0, h) # B4 north
-	_wall_x(root, 4.6, wz0, b1_door_z - 0.5, y0, h) # CORR_E south
-	_wall_x(root, 4.6, b1_door_z + 0.5, b2_door_z - 0.5, y0, h) # CORR_E mid (spans divider)
-	_wall_x(root, 4.6, b2_door_z + 0.5, 0.3, y0, h) # CORR_E north
+	_wall_x(root, 4.6, wz0, b1_door_z - door_jamb, y0, h) # CORR_E south
+	_wall_x(root, 4.6, b1_door_z + door_jamb, b2_door_z - door_jamb, y0, h) # CORR_E mid (spans divider)
+	_wall_x(root, 4.6, b2_door_z + door_jamb, 0.3, y0, h) # CORR_E north
 
 	_wall_z(root, 0.3, -2.15, 2.15, y0, h) # HYG_N continuous crossbar
 	_wall_x(root, 0.0, wz0, 0.3, y0, h) # shared wet wall
-	_wall_x(root, -2.15, wz0, hyg_door_z - 0.5, y0, h) # HW_W south
-	_wall_x(root, -2.15, hyg_door_z + 0.5, 0.3, y0, h) # HW_W north
-	_wall_x(root, 2.15, wz0, hyg_door_z - 0.5, y0, h) # HE_E south
-	_wall_x(root, 2.15, hyg_door_z + 0.5, 0.3, y0, h) # HE_E north
+	_wall_x(root, -2.15, wz0, hyg_door_z - door_jamb, y0, h) # HW_W south
+	_wall_x(root, -2.15, hyg_door_z + door_jamb, 0.3, y0, h) # HW_W north
+	_wall_x(root, 2.15, wz0, hyg_door_z - door_jamb, y0, h) # HE_E south
+	_wall_x(root, 2.15, hyg_door_z + door_jamb, 0.3, y0, h) # HE_E north
 
 	# Door jambs (JAMB = BULLNOSE at exact wall ends)
 	for cx in [-4.6, 4.6]:
 		for dz in [b1_door_z, b2_door_z]:
-			_csg_bullnose(cx, dz - 0.5, y0, h)
-			_csg_bullnose(cx, dz + 0.5, y0, h)
+			_csg_bullnose(cx, dz - door_jamb, y0, h)
+			_csg_bullnose(cx, dz + door_jamb, y0, h)
 	for cx in [-2.15, 2.15]:
-		_csg_bullnose(cx, hyg_door_z - 0.5, y0, h)
-		_csg_bullnose(cx, hyg_door_z + 0.5, y0, h)
+		_csg_bullnose(cx, hyg_door_z - door_jamb, y0, h)
+		_csg_bullnose(cx, hyg_door_z + door_jamb, y0, h)
 
 	# All 12 living T-junctions: BOTH reentrants coved, far face FLAT
 	_csg_t_into_x(BERTH_DIV_Z, wx0, y0, h, false) # T:SHELL_W|B1_B2_DIV
@@ -737,14 +742,15 @@ func _build_h2_basement() -> void:
 		(LAB_DIVS[1] + LAB_DIVS[2]) * 0.5,
 		(LAB_DIVS[2] + 11.0) * 0.5,
 	]
-	# Continuous LAB_N crossbar segments between slide doors (embed into SHELL_W / SHELL_E)
+	# Continuous LAB_N crossbar segments between slide doors (pull back by PART_R for bullnose clear width)
+	var lab_jamb := LAB_DOOR_HALF + PART_R
 	var seg_start := wx0
 	for dx in lab_doors:
-		_wall_z(root, LAB_Z, seg_start, dx - LAB_DOOR_HALF, y0, h)
-		_csg_bullnose(dx - LAB_DOOR_HALF, LAB_Z, y0, h)
-		_csg_bullnose(dx + LAB_DOOR_HALF, LAB_Z, y0, h)
+		_wall_z(root, LAB_Z, seg_start, dx - lab_jamb, y0, h)
+		_csg_bullnose(dx - lab_jamb, LAB_Z, y0, h)
+		_csg_bullnose(dx + lab_jamb, LAB_Z, y0, h)
 		_door_marker(root, Vector3(dx, y0 + h * 0.42, LAB_Z), LAB_DOOR_HALF * 1.8, h * 0.82, "SLIDE", "z")
-		seg_start = dx + LAB_DOOR_HALF
+		seg_start = dx + lab_jamb
 	_wall_z(root, LAB_Z, seg_start, wx1, y0, h)
 
 	# Lab dividers (embed into SHELL_S, end cleanly at LAB_N centerline)
@@ -784,10 +790,12 @@ func _build_h2_basement() -> void:
 	_wall_z(root, 4.8, -8.2, -3.2, y0, h)
 	_wall_x(root, -8.2, 0.8, 4.8, y0, h)
 	_wall_x(root, -3.2, 0.8, 4.8, y0, h)
-	_wall_z(root, 0.8, -8.2, -6.0, y0, h)
-	_wall_z(root, 0.8, -5.0, -3.2, y0, h)
-	_csg_bullnose(-6.0, 0.8, y0, h)
-	_csg_bullnose(-5.0, 0.8, y0, h)
+	var storm_jamb_l := -6.0 - PART_R
+	var storm_jamb_r := -5.0 + PART_R
+	_wall_z(root, 0.8, -8.2, storm_jamb_l, y0, h)
+	_wall_z(root, 0.8, storm_jamb_r, -3.2, y0, h)
+	_csg_bullnose(storm_jamb_l, 0.8, y0, h)
+	_csg_bullnose(storm_jamb_r, 0.8, y0, h)
 	_door_marker(root, Vector3(-5.5, y0 + h * 0.42, 0.8), 1.0, h * 0.85, "HATCH")
 	_fillet_room_corners(-8.2, -3.2, 0.8, 4.8, y0, h, true, true, true, true)
 	_csg_outer_l(-8.2, 0.8, y0, h)
