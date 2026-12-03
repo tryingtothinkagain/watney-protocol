@@ -7,6 +7,7 @@ extends CharacterBody3D
 @export var sprint_mult: float = 1.65
 @export var crouch_mult: float = 0.55
 @export var look_sens: float = 0.0024
+@export var turn_speed: float = 2.2
 @export var jump_velocity: float = 3.2
 
 @onready var _pivot: Node3D = $Pivot
@@ -59,6 +60,15 @@ func _unhandled_input(event: InputEvent) -> void:
 		_pivot.rotation = Vector3(_pitch, _yaw, 0.0)
 
 func _physics_process(delta: float) -> void:
+	var turn := 0.0
+	if Input.is_key_pressed(KEY_Q) or Input.is_key_pressed(KEY_LEFT):
+		turn += 1.0
+	if Input.is_key_pressed(KEY_E) or Input.is_key_pressed(KEY_RIGHT):
+		turn -= 1.0
+	if turn != 0.0:
+		_yaw += turn * turn_speed * delta
+		_pivot.rotation = Vector3(_pitch, _yaw, 0.0)
+
 	var grav: float = float(ProjectSettings.get_setting("physics/3d/default_gravity"))
 	if not is_on_floor():
 		velocity.y -= grav * delta
