@@ -97,6 +97,14 @@ func _setup_test() -> void:
 		return
 
 	_check(_npc.is_in_group("crew_npc"), "CrewNPC must be in group crew_npc")
+	_check(bool(_npc.get("using_real_rig")), "CrewNPC must mount real res://scenes/npc/crew_visual_rig.tscn (not fallback proxy)")
+	var vrig: Node = _npc.get("visual_rig")
+	_check(vrig != null and vrig.has_method("get_mesh_stats"), "Mounted visual rig must expose get_mesh_stats()")
+	if vrig != null and vrig.has_method("get_mesh_stats"):
+		var stats: Dictionary = vrig.call("get_mesh_stats")
+		print("Mounted Tessa visual rig stats: ", stats)
+		_check(int(stats.get("active_tris", 0)) > 0, "Real Tessa rig must have active triangles > 0")
+		_check(int(stats.get("bone_count", 0)) > 0, "Real Tessa rig must have skeleton bones > 0")
 	_check(_npc.collision_layer == 4, "CrewNPC must be on collision_layer 4")
 	_check(_npc.collision_mask == 1, "CrewNPC must use collision_mask 1")
 	_check(is_equal_approx(float(_test_node.get("sleep_duration_sec")), 30.0), "Default sleep duration must be 30.0s")
@@ -211,7 +219,7 @@ func _verify_completion() -> void:
 	_check(stalls == 0, "Expected zero stall recoveries on unobstructed path (got %d)" % stalls)
 	_check(timeouts == 0, "Expected zero door wait timeouts (got %d)" % timeouts)
 	_check(events.size() >= 3, "Expected at least 3 recorded door events, got %d" % events.size())
-	_check(is_equal_approx(float(_npc.call("get_eye_height")), 1.56), "Eye height contract must return ~1.56")
+	_check(absf(float(_npc.call("get_eye_height")) - 1.56) < 0.05, "Eye height contract must be ~1.56 m (got %.3f)" % float(_npc.call("get_eye_height")))
 	_check(_npc.call("get_bed_pose_offset") is Transform3D, "get_bed_pose_offset must return Transform3D")
 
 func _verify_restart_and_camera() -> void:

@@ -314,28 +314,73 @@ func _physics_process(delta: float) -> void:
 
 func _process_wake(step: Dictionary, delta: float, hold_dt: float) -> void:
 	_step_elapsed += hold_dt
-	var trans_sec := maxf(float(step.get("transition_sec", 1.4)), 0.05)
 	var stand_pos: Vector3 = step.get("stand_pos", _wake_start_pos) as Vector3
 	var stand_yaw := float(step.get("stand_yaw", _wake_start_yaw))
 
-	if not _wake_stood_up:
-		var t := clampf(_step_elapsed / trans_sec, 0.0, 1.0)
-		var smooth_t := t * t * (3.0 - 2.0 * t)
-		_npc.global_position = _wake_start_pos.lerp(stand_pos, smooth_t)
-		_npc.rotation.y = lerp_angle(_wake_start_yaw, stand_yaw, smooth_t)
-		if _npc.has_method("set_visual_local_transform"):
-			_npc.call("set_visual_local_transform", _wake_start_vis_xf.interpolate_with(Transform3D.IDENTITY, smooth_t))
-		if t >= 1.0:
-			_wake_stood_up = true
-			_npc.global_position = stand_pos
-			_npc.rotation.y = stand_yaw
+	if step.has("sit_pos"):
+		# Two-phase wake synced with Tessa's wake_groggy animation:
+		# 0..stir_sec: stir supine on bed; stir_sec..sit_sec: swing legs out to sit on bed edge;
+		# sit_sec..stand_start_sec: sit rubbing eyes; stand_start_sec..stand_end_sec: stand beside bed.
+		var sit_pos: Vector3 = step["sit_pos"] as Vector3
+		var sit_yaw := float(step.get("sit_yaw", stand_yaw))
+		var stir_sec := float(step.get("stir_sec", 0.65))
+		var sit_sec := float(step.get("sit_sec", 2.05))
+		var stand_start_sec := float(step.get("stand_start_sec", 3.25))
+		var stand_end_sec := float(step.get("stand_end_sec", 4.25))
+
+		if _step_elapsed <= stir_sec:
+			_npc.global_position = _wake_start_pos
+			_npc.rotation.y = _wake_start_yaw
+			if _npc.has_method("set_visual_local_transform"):
+				_npc.call("set_visual_local_transform", _wake_start_vis_xf)
+		elif _step_elapsed <= sit_sec:
+			var t1 := clampf((_step_elapsed - stir_sec) / maxf(sit_sec - stir_sec, 0.05), 0.0, 1.0)
+			var s1 := t1 * t1 * (3.0 - 2.0 * t1)
+			_npc.global_position = _wake_start_pos.lerp(sit_pos, s1)
+			_npc.rotation.y = lerp_angle(_wake_start_yaw, sit_yaw, s1)
+			if _npc.has_method("set_visual_local_transform"):
+				_npc.call("set_visual_local_transform", _wake_start_vis_xf.interpolate_with(Transform3D.IDENTITY, s1))
+		elif _step_elapsed <= stand_start_sec:
+			_npc.global_position = sit_pos
+			_npc.rotation.y = sit_yaw
 			if _npc.has_method("set_visual_local_transform"):
 				_npc.call("set_visual_local_transform", Transform3D.IDENTITY)
-			if _npc.has_method("set_physics_enabled"):
-				_npc.call("set_physics_enabled", true)
+		elif not _wake_stood_up:
+			var t2 := clampf((_step_elapsed - stand_start_sec) / maxf(stand_end_sec - stand_start_sec, 0.05), 0.0, 1.0)
+			var s2 := t2 * t2 * (3.0 - 2.0 * t2)
+			_npc.global_position = sit_pos.lerp(stand_pos, s2)
+			_npc.rotation.y = lerp_angle(sit_yaw, stand_yaw, s2)
+			if _npc.has_method("set_visual_local_transform"):
+				_npc.call("set_visual_local_transform", Transform3D.IDENTITY)
+			if t2 >= 1.0:
+				_wake_stood_up = true
+				_npc.global_position = stand_pos
+				_npc.rotation.y = stand_yaw
+				if _npc.has_method("set_physics_enabled"):
+					_npc.call("set_physics_enabled", true)
+		else:
+			_apply_gravity_only(delta)
+			_turn_toward_yaw(stand_yaw, default_turn_speed, delta)
 	else:
-		_apply_gravity_only(delta)
-		_turn_toward_yaw(stand_yaw, default_turn_speed, delta)
+		var trans_sec := maxf(float(step.get("transition_sec", 1.4)), 0.05)
+		if not _wake_stood_up:
+			var t := clampf(_step_elapsed / trans_sec, 0.0, 1.0)
+			var smooth_t := t * t * (3.0 - 2.0 * t)
+			_npc.global_position = _wake_start_pos.lerp(stand_pos, smooth_t)
+			_npc.rotation.y = lerp_angle(_wake_start_yaw, stand_yaw, smooth_t)
+			if _npc.has_method("set_visual_local_transform"):
+				_npc.call("set_visual_local_transform", _wake_start_vis_xf.interpolate_with(Transform3D.IDENTITY, smooth_t))
+			if t >= 1.0:
+				_wake_stood_up = true
+				_npc.global_position = stand_pos
+				_npc.rotation.y = stand_yaw
+				if _npc.has_method("set_visual_local_transform"):
+					_npc.call("set_visual_local_transform", Transform3D.IDENTITY)
+				if _npc.has_method("set_physics_enabled"):
+					_npc.call("set_physics_enabled", true)
+		else:
+			_apply_gravity_only(delta)
+			_turn_toward_yaw(stand_yaw, default_turn_speed, delta)
 
 	if _step_elapsed >= float(step.get("duration", 4.5)):
 		if not _wake_stood_up:

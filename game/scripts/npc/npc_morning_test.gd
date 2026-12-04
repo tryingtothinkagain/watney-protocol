@@ -11,11 +11,13 @@ const CREW_NPC_SCENE := preload("res://scenes/npc/crew_npc.tscn")
 ## Floor top = LIVING_Y (0.12) + FLOOR_T * 0.5 (0.07) = 0.19 m
 const FLOOR_TOP := 0.19
 
-## BERTH 1 (00603ca equalized layout): x in [-11.0, -4.6], z in [-5.1, -2.475], door at (-4.6, -3.375)
-## Platform bed (1.18 x 1.94 m) in far outer & South corner: center (-10.34, -4.06), mattress top y = 0.69
-## Head/pillows at North (+Z, z = -3.36); feet at South (-Z, z = -5.03) -> bed_yaw = 0.0
-const B1_BED_POS := Vector3(-10.34, 0.69, -4.06)
+## BERTH 1 (137fe81 polished equalized layout): x in [-11.0, -4.6], z in [-5.1, -2.475], door at (-4.6, -3.375)
+## Platform bed (1.18 x 1.94 m) in far outer & South corner: center (-10.34, -4.06),
+## pillow-top y = 0.703, duvet y = 0.718, folded cuff y = 0.742, throw y = 0.746, east pillow x = -10.08 z = -3.36
+## Aligned to east/inboard pillow at (-10.02, 0.730, -4.08) so torso clears central lumbar cushion & duvet cuff
+const B1_BED_POS := Vector3(-10.02, 0.730, -4.08)
 const B1_BED_YAW := 0.0 # local +Z -> +Z (head/pillows North); local -Z -> -Z (feet South)
+const B1_BED_SIT_POS := Vector3(-9.58, FLOOR_TOP, -3.72)
 const B1_BEDSIDE_POS := Vector3(-9.25, FLOOR_TOP, -3.55)
 const B1_BEDSIDE_YAW := -PI * 0.5 # face +X straight down North walkway toward berth door
 const B1_DOOR_POS := Vector3(-4.60, FLOOR_TOP, -3.375)
@@ -93,7 +95,12 @@ func build_morning_routine_steps() -> Array[Dictionary]:
 			"type": "wake",
 			"label": "Waking up groggy",
 			"duration": wake_duration_sec,
-			"transition_sec": 1.4,
+			"stir_sec": 0.65,
+			"sit_sec": 2.05,
+			"stand_start_sec": 3.25,
+			"stand_end_sec": 4.25,
+			"sit_pos": B1_BED_SIT_POS,
+			"sit_yaw": B1_BEDSIDE_YAW,
 			"stand_pos": B1_BEDSIDE_POS,
 			"stand_yaw": B1_BEDSIDE_YAW,
 			"state": "wake_groggy",
@@ -130,6 +137,7 @@ func build_morning_routine_steps() -> Array[Dictionary]:
 			"duration": shower_duration_sec,
 			"state": "shower",
 			"face_yaw": SHOWER_FACE_YAW,
+			"outfit_on_start": "shower_wrap",
 			"outfit_on_exit": "shower_wrap",
 			"fx_id": "shower_spray",
 		},
@@ -224,9 +232,9 @@ func _create_shower_fx(head_pos: Vector3) -> Node3D:
 	spray.initial_velocity_min = 1.6
 	spray.initial_velocity_max = 2.1
 	var drop_mesh := BoxMesh.new()
-	drop_mesh.size = Vector3(0.010, 0.075, 0.010)
+	drop_mesh.size = Vector3(0.005, 0.085, 0.005)
 	var drop_mat := StandardMaterial3D.new()
-	drop_mat.albedo_color = Color(0.76, 0.90, 0.98, 0.55)
+	drop_mat.albedo_color = Color(0.80, 0.92, 0.99, 0.38)
 	drop_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 	drop_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	drop_mesh.material = drop_mat
@@ -234,29 +242,44 @@ func _create_shower_fx(head_pos: Vector3) -> Node3D:
 	spray.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	fx_root.add_child(spray)
 
-	# Soft rising warm steam wisps
+	# Soft rising warm steam wisps (radial-gradient billboard quads, zero faceted geometry)
 	var steam := CPUParticles3D.new()
 	steam.name = "SteamWisps"
-	steam.position = Vector3(-0.18, -0.90, 0.0)
+	steam.position = Vector3(-0.18, -0.85, 0.0)
 	steam.emitting = false
-	steam.amount = 14
-	steam.lifetime = 1.8
+	steam.amount = 16
+	steam.lifetime = 2.0
 	steam.emission_shape = CPUParticles3D.EMISSION_SHAPE_BOX
-	steam.emission_box_extents = Vector3(0.28, 0.25, 0.28)
+	steam.emission_box_extents = Vector3(0.28, 0.28, 0.28)
 	steam.direction = Vector3(0.0, 1.0, 0.0)
-	steam.spread = 28.0
-	steam.gravity = Vector3(0.0, 0.12, 0.0)
-	steam.initial_velocity_min = 0.18
-	steam.initial_velocity_max = 0.35
-	var steam_mesh := SphereMesh.new()
-	steam_mesh.radius = 0.12
-	steam_mesh.height = 0.22
-	steam_mesh.radial_segments = 8
-	steam_mesh.rings = 4
+	steam.spread = 32.0
+	steam.gravity = Vector3(0.0, 0.14, 0.0)
+	steam.initial_velocity_min = 0.14
+	steam.initial_velocity_max = 0.30
+	var grad := Gradient.new()
+	grad.colors = PackedColorArray([
+		Color(0.95, 0.97, 1.0, 0.28),
+		Color(0.95, 0.97, 1.0, 0.10),
+		Color(0.95, 0.97, 1.0, 0.0),
+	])
+	grad.offsets = PackedFloat32Array([0.0, 0.52, 1.0])
+	var grad_tex := GradientTexture2D.new()
+	grad_tex.gradient = grad
+	grad_tex.fill = GradientTexture2D.FILL_RADIAL
+	grad_tex.fill_from = Vector2(0.5, 0.5)
+	grad_tex.fill_to = Vector2(0.5, 0.0)
+	grad_tex.width = 64
+	grad_tex.height = 64
+	var steam_mesh := QuadMesh.new()
+	steam_mesh.size = Vector2(0.46, 0.46)
 	var steam_mat := StandardMaterial3D.new()
-	steam_mat.albedo_color = Color(0.92, 0.95, 0.98, 0.16)
+	steam_mat.albedo_texture = grad_tex
+	steam_mat.albedo_color = Color(1.0, 1.0, 1.0, 0.72)
 	steam_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 	steam_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	steam_mat.billboard_mode = BaseMaterial3D.BILLBOARD_ENABLED
+	steam_mat.billboard_keep_scale = true
+	steam_mat.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
 	steam_mesh.material = steam_mat
 	steam.mesh = steam_mesh
 	steam.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
