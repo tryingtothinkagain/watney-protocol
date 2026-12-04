@@ -1887,10 +1887,13 @@ func _build_tunnel(x0: float, x1: float, tunnel_name: String, label_text: String
 	var st := SurfaceTool.new()
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
 
-	# Circular brick barrel (inner vault + solid outer shell)
+	# Circular brick barrel (inner vault + solid outer shell); embed 2 cm into each hab's
+	# 3D-printed exterior wall so the printed shell itself forms the tunnel end caps with zero seam.
+	var bx0 := x0 - 0.02
+	var bx1 := x1 + 0.02
 	for ix in range(x_segs):
-		var xa := lerpf(x0, x1, float(ix) / float(x_segs))
-		var xb := lerpf(x0, x1, float(ix + 1) / float(x_segs))
+		var xa := lerpf(bx0, bx1, float(ix) / float(x_segs))
+		var xb := lerpf(bx0, bx1, float(ix + 1) / float(x_segs))
 		for ia in range(a_segs):
 			var aa := lerpf(a_start, a_end, float(ia) / float(a_segs))
 			var ab := lerpf(a_start, a_end, float(ia + 1) / float(a_segs))
@@ -1918,22 +1921,6 @@ func _build_tunnel(x0: float, x1: float, tunnel_name: String, label_text: String
 				Vector3(xb, yc + r_out * sa, r_out * ca), -na
 			)
 
-	# End portal brick bulkhead collars framing the 1.00 x 2.10 m sliding hatch openings
-	var dh := TUNNEL_DOOR_W * 0.5
-	var y_top_door := y_floor + TUNNEL_DOOR_H
-	var collar_r := r_in + 0.06
-	var y_collar_top := yc + collar_r
-	var x_w := x0 + 0.004
-	var x_e := x1 - 0.004
-	# West bulkhead collar (faces +X into tunnel)
-	_st_flat_quad(st, Vector3(x_w, y_floor, -collar_r), Vector3(x_w, y_floor, -dh), Vector3(x_w, y_top_door, -dh), Vector3(x_w, y_top_door, -collar_r), Vector3(1.0, 0.0, 0.0))
-	_st_flat_quad(st, Vector3(x_w, y_floor, dh), Vector3(x_w, y_floor, collar_r), Vector3(x_w, y_top_door, collar_r), Vector3(x_w, y_top_door, dh), Vector3(1.0, 0.0, 0.0))
-	_st_flat_quad(st, Vector3(x_w, y_top_door, -collar_r), Vector3(x_w, y_top_door, collar_r), Vector3(x_w, y_collar_top, collar_r), Vector3(x_w, y_collar_top, -collar_r), Vector3(1.0, 0.0, 0.0))
-	# East bulkhead collar (faces -X into tunnel)
-	_st_flat_quad(st, Vector3(x_e, y_floor, -dh), Vector3(x_e, y_floor, -collar_r), Vector3(x_e, y_top_door, -collar_r), Vector3(x_e, y_top_door, -dh), Vector3(-1.0, 0.0, 0.0))
-	_st_flat_quad(st, Vector3(x_e, y_floor, collar_r), Vector3(x_e, y_floor, dh), Vector3(x_e, y_top_door, dh), Vector3(x_e, y_top_door, collar_r), Vector3(-1.0, 0.0, 0.0))
-	_st_flat_quad(st, Vector3(x_e, y_top_door, collar_r), Vector3(x_e, y_top_door, -collar_r), Vector3(x_e, y_collar_top, -collar_r), Vector3(x_e, y_collar_top, collar_r), Vector3(-1.0, 0.0, 0.0))
-
 	var mi_barrel := MeshInstance3D.new()
 	mi_barrel.name = "TunnelBrickBarrel"
 	mi_barrel.mesh = st.commit()
@@ -1959,7 +1946,7 @@ func _build_tunnel(x0: float, x1: float, tunnel_name: String, label_text: String
 	var tunnel_warm := Color(1.0, 0.92, 0.80)
 	var fx_tw := _ceiling_panel_fixture(root, Vector3(lerpf(x0, x1, 0.30), crown_y, 0.0), Vector2(1.05, 0.24), 1.05, 7.5, tunnel_warm)
 	var fx_te := _ceiling_panel_fixture(root, Vector3(lerpf(x0, x1, 0.70), crown_y, 0.0), Vector2(1.05, 0.24), 1.05, 7.5, tunnel_warm)
-	_add_switch_panel(root, Vector3(x_w + 0.008, -1.33, 0.68), PI * 0.5, "TUNNEL", [
+	_add_switch_panel(root, Vector3(x0 + 0.008, -1.33, 0.68), PI * 0.5, "TUNNEL", [
 		{"label": "WEST", "fx": fx_tw},
 		{"label": "EAST", "fx": fx_te},
 	])
