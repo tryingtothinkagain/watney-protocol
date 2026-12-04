@@ -5,6 +5,7 @@ const SlideDoorScript := preload("res://scripts/site/slide_door.gd")
 const LightSwitchScript := preload("res://scripts/site/light_switch.gd")
 const LavacreteShader := preload("res://shaders/lavacrete.gdshader")
 const HabFloorShader := preload("res://shaders/hab_floor.gdshader")
+const TunnelBrickShader := preload("res://shaders/tunnel_brick.gdshader")
 
 const MARS := Color(0.55, 0.32, 0.18)
 const CONCRETE := Color(0.62, 0.58, 0.52)
@@ -37,41 +38,92 @@ const WALL_T := 0.30
 const CORNER_R := WALL_T * 0.5 ## exterior + interior fillet radius = half wall width
 const PART_R := WALL_T * 0.5
 const PRINT := Color(0.58, 0.42, 0.32) # lavacrete — shell + partitions same print
+const HAB_SPACING_X := 30.0 ## Center-to-center spacing for aligned H1 (-30), H2 (0), H3 (+30)
+const TUNNEL_R_IN := 1.32 ## Circular brick tunnel inner radius (2.34 m headroom, 1.68 m flat floor)
+const TUNNEL_R_OUT := 1.50
+const TUNNEL_Y_C := -1.66
+const TUNNEL_DOOR_W := 1.00
+const TUNNEL_DOOR_H := 2.10
+const SPINE_FLOOR_COL := Color(0.38, 0.37, 0.36)
 
-## All H2 print walls union into one CSG so the player sees no seams
+## All H2-class print walls union into one CSG per hab so the player sees no seams
 var _print_csg: CSGCombiner3D = null
+var _print_csgs: Array[CSGCombiner3D] = []
 var _print_mat: Material = null
 var _roof_print_mat: Material = null
+var _tunnel_brick_mat: Material = null
 var _floor_mats: Dictionary = {}
+var _std_mats: Dictionary = {}
 var _cove_keys: Dictionary = {}
 var _bullnose_keys: Dictionary = {}
-var _stair_bounce_up: OmniLight3D = null
-var _stair_bounce_down: OmniLight3D = null
-var _stair_from_basement: Array = []
-var _stair_from_living: Array = []
+var _stair_bounces: Array[Dictionary] = []
 
 func _ready() -> void:
 	print("SiteBuilder: building blockout…")
 	_build_ground()
-	_build_hab_shell("H1", Vector3(-26, 0, 2), Vector3(20, 3.4, 10), false)
-	_build_hab_shell("H2 PLAYER", Vector3(0, 0, 0), Vector3(24, 3.5, 11.5), true)
-	_build_hab_shell("H3", Vector3(26, 0, 2), Vector3(20, 3.4, 10), false)
-	_build_h2_living()
-	_build_h2_roof()
-	_build_h2_basement()
-	_trim_csg_to_roof()
-	_build_stair_stack() # always visible — connects decks for walking
-	_build_interior_lights()
+	_build_hab_instance("H1", -HAB_SPACING_X, false, true)
+	_build_hab_instance("H2 PLAYER", 0.0, true, true)
+	_build_hab_instance("H3", HAB_SPACING_X, true, false)
+	var ox := H2_X1 + WALL_T # outer E/W shell offset from hab center (11.30 m)
+	_build_tunnel(-HAB_SPACING_X + ox, -ox, "Tunnel_H1_H2", "← H1  ·  TUNNEL  ·  H2 →")
+	_build_tunnel(ox, HAB_SPACING_X - ox, "Tunnel_H2_H3", "← H2  ·  TUNNEL  ·  H3 →")
 	_build_hud_hint()
 	_sanity_log()
 	print("SiteBuilder: done. children=", get_child_count())
 	call_deferred("_bake_static_shell")
 
+func _build_hab_instance(hab_name: String, offset_x: float, has_west_tunnel: bool, has_east_tunnel: bool) -> void:
+	var hab_root := Node3D.new()
+	hab_root.name = hab_name.replace(" ", "_")
+	hab_root.position = Vector3(offset_x, 0.0, 0.0)
+	add_child(hab_root)
+	_cove_keys.clear()
+	_bullnose_keys.clear()
+	_print_csg = null
+	_build_hab_shell(hab_root, hab_name, Vector3(24, 3.5, 11.5))
+	var living_root := _build_h2_living(hab_root)
+	_build_h2_roof(hab_root)
+	var basement_root := _build_h2_basement(hab_root, has_west_tunnel, has_east_tunnel)
+	_trim_csg_to_roof()
+	_cut_csg_tunnel_portals(has_west_tunnel, has_east_tunnel)
+	if _print_csg != null:
+		_print_csgs.append(_print_csg)
+	var stair_root := _build_stair_stack(hab_root)
+	_build_interior_lights(hab_root)
+	_batch_static_boxes(living_root)
+	_batch_static_boxes(basement_root)
+	_batch_static_boxes(stair_root)
+	var shell_root := hab_root.get_node_or_null("ShellProps") as Node3D
+	if shell_root != null:
+		_batch_static_boxes(shell_root)
+
 func _mat(color: Color, rough: float = 0.9) -> StandardMaterial3D:
+	var key := "%d_%d_%d_%d_%d" % [
+		roundi(color.r * 255.0),
+		roundi(color.g * 255.0),
+		roundi(color.b * 255.0),
+		roundi(color.a * 255.0),
+		roundi(rough * 100.0),
+	]
+	if _std_mats.has(key):
+		return _std_mats[key]
 	var m := StandardMaterial3D.new()
 	m.albedo_color = color
 	m.roughness = rough
+	if color.a < 0.99:
+		m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	_std_mats[key] = m
 	return m
+
+func _ensure_tunnel_brick_mat() -> Material:
+	if _tunnel_brick_mat == null:
+		var sm := ShaderMaterial.new()
+		sm.shader = TunnelBrickShader
+		sm.set_shader_parameter("y_center", TUNNEL_Y_C)
+		sm.set_shader_parameter("z_center", 0.0)
+		sm.set_shader_parameter("tunnel_radius", TUNNEL_R_IN)
+		_tunnel_brick_mat = sm
+	return _tunnel_brick_mat
 
 func _ensure_print_mat() -> Material:
 	if _print_mat == null:
@@ -280,10 +332,7 @@ func _box(
 	mi.mesh = mesh
 	var c := color
 	c.a = alpha
-	var mat := _mat(c)
-	if alpha < 0.99:
-		mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	mi.material_override = mat
+	mi.material_override = _mat(c)
 	mi.position = pos
 	parent.add_child(mi)
 	if collide:
@@ -311,24 +360,45 @@ func _label(text: String, pos: Vector3, parent: Node3D = self, size_px: int = 48
 	return l
 
 func _build_ground() -> void:
-	# Cut H2 footprint out past the exterior shell face so grade never overlaps basement walls
-	# (inner clear is H2_*; outer face is ± WALL_T beyond that). Keep a 2 cm air gap.
-	var gx0 := H2_X0 - WALL_T - 0.02
-	var gx1 := H2_X1 + WALL_T + 0.02
-	var gz0 := H2_Z0 - WALL_T - 0.02
-	var gz1 := H2_Z1 + WALL_T + 0.02
-	# Grade top sits just below living floor / wall daylight line to avoid coplanar flicker
-	var ground_h := 0.36
-	var ground_yc := -0.22 # top at -0.04
-	_box(Vector3(50.0 + gx0, ground_h, 60.0), MARS, Vector3((-50.0 + gx0) * 0.5, ground_yc, 0.0))
-	_box(Vector3(50.0 - gx1, ground_h, 60.0), MARS, Vector3((gx1 + 50.0) * 0.5, ground_yc, 0.0))
-	_box(Vector3(gx1 - gx0, ground_h, 30.0 + gz0), MARS, Vector3((gx0 + gx1) * 0.5, ground_yc, (-30.0 + gz0) * 0.5))
-	_box(Vector3(gx1 - gx0, ground_h, 30.0 - gz1), MARS, Vector3((gx0 + gx1) * 0.5, ground_yc, (gz1 + 30.0) * 0.5))
+	# Cut all 3 aligned hab footprints (H1=-30, H2=0, H3=+30) past exterior shell faces so Mars grade
+	# never overlaps any basement wall, while keeping solid overburden ground above both tunnels.
+	var half_x := H2_X1 + WALL_T + 0.02 # 11.32 m
+	var gz0 := H2_Z0 - WALL_T - 0.02 # -5.42 m
+	var gz1 := H2_Z1 + WALL_T + 0.02 # +5.82 m
+	var world_x0 := -85.0
+	var world_x1 := 85.0
+	var world_z0 := -45.0
+	var world_z1 := 45.0
+	# Grade top at -0.02, bottom at -0.14 (clears buried circular tunnel outer crown at -0.16!)
+	var ground_h := 0.12
+	var ground_yc := -0.08
+	var g_root := Node3D.new()
+	g_root.name = "MarsGround"
+	add_child(g_root)
+	# Full-width south & north aprons
+	_box(Vector3(world_x1 - world_x0, ground_h, gz0 - world_z0), MARS, Vector3((world_x0 + world_x1) * 0.5, ground_yc, (world_z0 + gz0) * 0.5), g_root)
+	_box(Vector3(world_x1 - world_x0, ground_h, world_z1 - gz1), MARS, Vector3((world_x0 + world_x1) * 0.5, ground_yc, (gz1 + world_z1) * 0.5), g_root)
+	# Mid-band strips flanking H1, H2, H3 (and spanning over the H1-H2 and H2-H3 buried tunnels)
+	var mid_zc := (gz0 + gz1) * 0.5
+	var mid_dz := gz1 - gz0
+	var x_strips := [
+		[world_x0, -HAB_SPACING_X - half_x],
+		[-HAB_SPACING_X + half_x, -half_x],
+		[half_x, HAB_SPACING_X - half_x],
+		[HAB_SPACING_X + half_x, world_x1],
+	]
+	for s: Array in x_strips:
+		var sx0: float = float(s[0])
+		var sx1: float = float(s[1])
+		_box(Vector3(sx1 - sx0, ground_h, mid_dz), MARS, Vector3((sx0 + sx1) * 0.5, ground_yc, mid_zc), g_root)
+	_batch_static_boxes(g_root)
 	var sun := DirectionalLight3D.new()
 	sun.rotation_degrees = Vector3(-55, 20, 0)
 	sun.light_energy = 1.3
 	sun.light_indirect_energy = 0.0
 	sun.shadow_enabled = true
+	sun.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_2_SPLITS
+	sun.directional_shadow_max_distance = 120.0
 	sun.shadow_bias = 0.03
 	sun.shadow_normal_bias = 1.5
 	sun.light_bake_mode = Light3D.BAKE_DISABLED
@@ -363,36 +433,23 @@ func _build_ground() -> void:
 	env.environment = e
 	add_child(env)
 
-func _build_hab_shell(name: String, origin: Vector3, living_size: Vector3, is_player: bool) -> void:
+func _build_hab_shell(hab_root: Node3D, hab_name: String, living_size: Vector3) -> void:
 	var root := Node3D.new()
-	root.name = name.replace(" ", "_")
-	root.position = origin
-	add_child(root)
-	var col := PLAYER_TINT if is_player else CONCRETE
-	# Continuous printed shell: rounded corners, no segment gaps. Spans basement→living for H2.
-	var x0 := -living_size.x * 0.5 + WALL_T
-	var x1 := living_size.x * 0.5 - WALL_T
-	var z0 := -living_size.z * 0.5 + WALL_T
-	var z1 := living_size.z * 0.5 - WALL_T
-	var wall_y0 := (BASEMENT_Y - 0.10) if is_player else 0.0
-	# Extend H2 printed shell above max roof crown; _trim_csg_to_roof() sculpts it cleanly into the vault
-	var wall_h := ((LIVING_Y + LIVING_WALL_H + ROOF_WALL_EXTRA_H) - wall_y0) if is_player else living_size.y
-	if is_player:
-		x0 = H2_X0
-		x1 = H2_X1
-		z0 = H2_Z0
-		z1 = H2_Z1
-		col = PRINT
-		_print_csg = CSGCombiner3D.new()
-		_print_csg.name = "PrintShellCSG"
-		_print_csg.use_collision = true
-		_print_csg.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_DOUBLE_SIDED
-		root.add_child(_print_csg)
-	_printed_shell(root, x0, x1, z0, z1, wall_y0, wall_h, col, 3.6, is_player)
+	root.name = "ShellProps"
+	hab_root.add_child(root)
+	# Continuous printed shell: rounded corners, no segment gaps. Spans basement→living→vault.
+	var wall_y0 := BASEMENT_Y - 0.10
+	var wall_h := (LIVING_Y + LIVING_WALL_H + ROOF_WALL_EXTRA_H) - wall_y0
+	_print_csg = CSGCombiner3D.new()
+	_print_csg.name = "PrintShellCSG"
+	_print_csg.use_collision = true
+	_print_csg.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_DOUBLE_SIDED
+	hab_root.add_child(_print_csg)
+	_printed_shell(root, H2_X0, H2_X1, H2_Z0, H2_Z1, wall_y0, wall_h, PRINT, 3.6, true)
 	_regolith_berm(root, living_size.x, living_size.z)
 	_airlock_node(root, living_size.z * 0.5)
 	_box(Vector3(living_size.x + 2.5, 0.22, living_size.z + 2.5), CONCRETE_DARK, Vector3(0, -2.8, 0), root)
-	_label(name, Vector3(0, (5.1 if is_player else living_size.y + 0.6), 0), root, 48)
+	_label(hab_name, Vector3(0, 5.1, 0), root, 48)
 
 func _printed_shell(
 	parent: Node3D,
@@ -789,11 +846,11 @@ func _stair_dims() -> Dictionary:
 		"width": STAIR_WIDTH,
 	}
 
-func _build_h2_living() -> void:
+func _build_h2_living(hab_root: Node3D) -> Node3D:
 	var root := Node3D.new()
 	root.name = "H2_Living"
 	root.add_to_group("review_living")
-	add_child(root)
+	hab_root.add_child(root)
 	var y0 := LIVING_Y
 	var h := LIVING_WALL_H
 	var wall_h := LIVING_WALL_H + ROOF_WALL_EXTRA_H
@@ -988,6 +1045,7 @@ func _build_h2_living() -> void:
 	seal_mi.gi_mode = GeometryInstance3D.GI_MODE_DISABLED
 	seal_mi.position = Vector3(0.0, ftop + 2.20, H2_Z1 - 0.05)
 	root.add_child(seal_mi)
+	return root
 
 func _add_hygiene_pod(
 	parent: Node3D,
@@ -1147,11 +1205,11 @@ func _add_berth(
 	_box(Vector3(0.5, 0.08, minf(1.6, absf(z1 - z0) - 0.6)), CONCRETE, Vector3(desk_x, y0 + 0.85, cz), parent)
 	_box(Vector3(0.08, 0.45, 0.55), Color(0.25, 0.35, 0.55), Vector3(desk_x, y0 + 1.15, cz), parent, 0.9, false) # tablet / screen
 
-func _build_h2_basement() -> void:
+func _build_h2_basement(hab_root: Node3D, has_west_tunnel: bool, has_east_tunnel: bool) -> Node3D:
 	var root := Node3D.new()
 	root.name = "H2_Basement"
 	root.add_to_group("review_basement")
-	add_child(root)
+	hab_root.add_child(root)
 	var y0 := BASEMENT_Y
 	var h := LIVING_Y - y0 # floor-to-ceiling: meets underside of living floor slab seamlessly
 	var basement_top := BASEMENT_Y + FLOOR_T * 0.5
@@ -1168,10 +1226,15 @@ func _build_h2_basement() -> void:
 	const LAB_Z := -0.8
 	const NORTH_Z := 0.8
 	var hall_w := (NORTH_Z - t2) - (LAB_Z + t2) # 1.30 m clear basement hallway diameter
-	const SPINE_FLOOR_COL := Color(0.38, 0.37, 0.36)
 	_floor(root, H2_X0, H2_X1, LAB_Z + t2, NORTH_Z - t2, y0, SPINE_FLOOR_COL, 2)
-	_draw_tunnel_rect(root, H2_X0, 1.0, basement_top, hall_w, BASEMENT_DOOR_H, "TUNNEL W")
-	_draw_tunnel_rect(root, H2_X1, -1.0, basement_top, hall_w, BASEMENT_DOOR_H, "TUNNEL E")
+	if has_west_tunnel:
+		_add_prefab_door(root, Vector2(wx0, 0.0), basement_top, TUNNEL_DOOR_W, TUNNEL_DOOR_H, "HATCH", "x", 1.0)
+	else:
+		_draw_tunnel_rect(root, H2_X0, 1.0, basement_top, hall_w, BASEMENT_DOOR_H, "TUNNEL W")
+	if has_east_tunnel:
+		_add_prefab_door(root, Vector2(wx1, 0.0), basement_top, TUNNEL_DOOR_W, TUNNEL_DOOR_H, "HATCH", "x", 1.0)
+	else:
+		_draw_tunnel_rect(root, H2_X1, -1.0, basement_top, hall_w, BASEMENT_DOOR_H, "TUNNEL E")
 
 	# South labs: 4 equal bays (5.275 m clear interior width each); middle B|C divider aligned at x = 0.0
 	const LAB_DIVS := [-5.575, 0.0, 5.575]
@@ -1277,7 +1340,8 @@ func _build_h2_basement() -> void:
 		# Flared bearing capital pad directly under steel girder
 		_box(Vector3(0.56, 0.10, 0.56), Color(0.38, 0.36, 0.34), Vector3(col_x, BASEMENT_CEIL_Y - 0.14, 2.35), root, 1.0, false)
 	_label("SHARED STORAGE / LIGHT WORKSHOP\n(open to spine — no door)", Vector3(4.2, y0 + 1.5, 3.1), root, 28)
-	_label("H2 BASEMENT", Vector3(0, y0 + h + 0.3, -5.7), root, 32)
+	_label("BASEMENT", Vector3(0, y0 + h + 0.3, -5.7), root, 32)
+	return root
 
 func _lab_bay(
 	parent: Node3D,
@@ -1297,11 +1361,11 @@ func _lab_bay(
 	_fillet_room_corners(x0, x1, z0, z1, y0, h, part_x0, part_x1, part_z0, true)
 	_label(title, Vector3((x0 + x1) * 0.5, BASEMENT_CEIL_Y - 0.30, (z0 + z1) * 0.5), parent, 26)
 
-func _build_stair_stack() -> void:
+func _build_stair_stack(hab_root: Node3D) -> Node3D:
 	## Steep W–E ship's stair: open steel treads, sloped stringers/handrails + ramp collider
 	var root := Node3D.new()
 	root.name = "StairStack"
-	add_child(root)
+	hab_root.add_child(root)
 	var sd: Dictionary = _stair_dims()
 	var steps: int = sd.steps
 	var rise: float = sd.rise
@@ -1395,6 +1459,7 @@ func _build_stair_stack() -> void:
 		" x ", snappedf(start_x, 0.01), "→", snappedf(end_x, 0.01),
 		" z=", z
 	)
+	return root
 
 const ROOF_PANEL_COUNT := 24
 
@@ -1478,7 +1543,7 @@ func _panel_normal(rise: float, z: float, u: float, half_w: float, is_top: bool)
 		return Vector3(-dx, 1.0, -dz).normalized()
 	return Vector3(dx, -1.0, dz).normalized()
 
-func _build_h2_roof() -> void:
+func _build_h2_roof(hab_root: Node3D) -> void:
 	## Authentic CHAPEA roof: 24 narrow (~0.94 m / 3 ft) 3D-printed lavacrete arched panels
 	## spanning north-south side-by-side with stepped bay heights, continuous recessed dark
 	## joint seals, hidden double-sided photon-tight barrier liner, and seamless spandrels.
@@ -1486,7 +1551,7 @@ func _build_h2_roof() -> void:
 	root.name = "H2_Roof"
 	root.add_to_group("review_living")
 	root.add_to_group("review_roof")
-	add_child(root)
+	hab_root.add_child(root)
 
 	var t2 := WALL_T * 0.5
 	var wx0 := H2_X0 - t2
@@ -1779,19 +1844,195 @@ func _trim_csg_to_roof() -> void:
 		cutter.material = mat
 		_print_csg.add_child(cutter)
 
-func _build_interior_lights() -> void:
+func _cut_csg_tunnel_portals(has_west_tunnel: bool, has_east_tunnel: bool) -> void:
+	## Subtract basement tunnel portal openings through SHELL_W and/or SHELL_E
+	if _print_csg == null:
+		return
+	var basement_top := BASEMENT_Y + FLOOR_T * 0.5
+	var t2 := WALL_T * 0.5
+	var mat := _ensure_print_mat()
+	if has_west_tunnel:
+		var cut_w := CSGBox3D.new()
+		cut_w.operation = CSGShape3D.OPERATION_SUBTRACTION
+		cut_w.size = Vector3(WALL_T + 0.16, TUNNEL_DOOR_H, TUNNEL_DOOR_W)
+		cut_w.position = Vector3(H2_X0 - t2, basement_top + TUNNEL_DOOR_H * 0.5, 0.0)
+		cut_w.material = mat
+		_print_csg.add_child(cut_w)
+	if has_east_tunnel:
+		var cut_e := CSGBox3D.new()
+		cut_e.operation = CSGShape3D.OPERATION_SUBTRACTION
+		cut_e.size = Vector3(WALL_T + 0.16, TUNNEL_DOOR_H, TUNNEL_DOOR_W)
+		cut_e.position = Vector3(H2_X1 + t2, basement_top + TUNNEL_DOOR_H * 0.5, 0.0)
+		cut_e.material = mat
+		_print_csg.add_child(cut_e)
+
+func _build_tunnel(x0: float, x1: float, tunnel_name: String, label_text: String) -> void:
+	## Subterranean circular tunnel with a flat concrete floor and prefabbed Martian concrete brick walls
+	var root := Node3D.new()
+	root.name = tunnel_name
+	root.add_to_group("review_basement")
+	add_child(root)
+
+	var yc := TUNNEL_Y_C
+	var r_in := TUNNEL_R_IN
+	var r_out := TUNNEL_R_OUT
+	var y_floor := BASEMENT_Y + FLOOR_T * 0.5 # -2.68 m, flush with basement spinal hallway
+	var dy_floor := y_floor - yc
+	var half_chord := sqrt(maxf(0.01, r_in * r_in - dy_floor * dy_floor))
+	var a_start := atan2(dy_floor, half_chord)
+	var a_end := PI - a_start
+
+	var x_segs := 16
+	var a_segs := 32
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+
+	# Circular brick barrel (inner vault + solid outer shell)
+	for ix in range(x_segs):
+		var xa := lerpf(x0, x1, float(ix) / float(x_segs))
+		var xb := lerpf(x0, x1, float(ix + 1) / float(x_segs))
+		for ia in range(a_segs):
+			var aa := lerpf(a_start, a_end, float(ia) / float(a_segs))
+			var ab := lerpf(a_start, a_end, float(ia + 1) / float(a_segs))
+			var ca := cos(aa)
+			var sa := sin(aa)
+			var cb := cos(ab)
+			var sb := sin(ab)
+
+			var na := Vector3(0.0, -sa, -ca)
+			var nb := Vector3(0.0, -sb, -cb)
+			# Inner circular brick lining (normals point inward)
+			_st_smooth_quad(
+				st,
+				Vector3(xa, yc + r_in * sa, r_in * ca), na,
+				Vector3(xb, yc + r_in * sa, r_in * ca), na,
+				Vector3(xb, yc + r_in * sb, r_in * cb), nb,
+				Vector3(xa, yc + r_in * sb, r_in * cb), nb
+			)
+			# Outer photon-tight shell (normals point outward)
+			_st_smooth_quad(
+				st,
+				Vector3(xa, yc + r_out * sa, r_out * ca), -na,
+				Vector3(xa, yc + r_out * sb, r_out * cb), -nb,
+				Vector3(xb, yc + r_out * sb, r_out * cb), -nb,
+				Vector3(xb, yc + r_out * sa, r_out * ca), -na
+			)
+
+	# End portal brick bulkhead collars framing the 1.00 x 2.10 m sliding hatch openings
+	var dh := TUNNEL_DOOR_W * 0.5
+	var y_top_door := y_floor + TUNNEL_DOOR_H
+	var collar_r := r_in + 0.06
+	var y_collar_top := yc + collar_r
+	var x_w := x0 + 0.004
+	var x_e := x1 - 0.004
+	# West bulkhead collar (faces +X into tunnel)
+	_st_flat_quad(st, Vector3(x_w, y_floor, -collar_r), Vector3(x_w, y_top_door, -collar_r), Vector3(x_w, y_top_door, -dh), Vector3(x_w, y_floor, -dh), Vector3(1.0, 0.0, 0.0))
+	_st_flat_quad(st, Vector3(x_w, y_floor, dh), Vector3(x_w, y_top_door, dh), Vector3(x_w, y_top_door, collar_r), Vector3(x_w, y_floor, collar_r), Vector3(1.0, 0.0, 0.0))
+	_st_flat_quad(st, Vector3(x_w, y_top_door, -collar_r), Vector3(x_w, y_collar_top, -collar_r), Vector3(x_w, y_collar_top, collar_r), Vector3(x_w, y_top_door, collar_r), Vector3(1.0, 0.0, 0.0))
+	# East bulkhead collar (faces -X into tunnel)
+	_st_flat_quad(st, Vector3(x_e, y_floor, -dh), Vector3(x_e, y_top_door, -dh), Vector3(x_e, y_top_door, -collar_r), Vector3(x_e, y_floor, -collar_r), Vector3(-1.0, 0.0, 0.0))
+	_st_flat_quad(st, Vector3(x_e, y_floor, collar_r), Vector3(x_e, y_top_door, collar_r), Vector3(x_e, y_top_door, dh), Vector3(x_e, y_floor, dh), Vector3(-1.0, 0.0, 0.0))
+	_st_flat_quad(st, Vector3(x_e, y_top_door, collar_r), Vector3(x_e, y_collar_top, collar_r), Vector3(x_e, y_collar_top, -collar_r), Vector3(x_e, y_top_door, -collar_r), Vector3(-1.0, 0.0, 0.0))
+
+	var mi_barrel := MeshInstance3D.new()
+	mi_barrel.name = "TunnelBrickBarrel"
+	mi_barrel.mesh = st.commit()
+	mi_barrel.material_override = _ensure_tunnel_brick_mat()
+	mi_barrel.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_DOUBLE_SIDED
+	root.add_child(mi_barrel)
+	mi_barrel.create_trimesh_collision()
+
+	# Flat poured concrete floor extending flush into both hab shell door thresholds
+	_floor(root, x0 - WALL_T * 0.5, x1 + WALL_T * 0.5, -half_chord - 0.14, half_chord + 0.14, BASEMENT_Y, SPINE_FLOOR_COL, 2)
+
+	# Concrete curb / utility toe-kick rails along both floor-to-arch junctions
+	var t_len := x1 - x0
+	var t_mid := (x0 + x1) * 0.5
+	var curb_col := Color(0.32, 0.31, 0.30)
+	var pipe_col := Color(0.42, 0.45, 0.48)
+	for side: float in [-1.0, 1.0]:
+		_box(Vector3(t_len, 0.12, 0.10), curb_col, Vector3(t_mid, y_floor + 0.06, side * (half_chord - 0.03)), root, 1.0, true)
+		_box(Vector3(t_len, 0.045, 0.045), pipe_col, Vector3(t_mid, y_floor + 0.15, side * (half_chord - 0.01)), root, 1.0, false)
+
+	# Overhead crown industrial LED strip fixtures + light switch panel
+	var crown_y := yc + r_in - 0.045
+	var tunnel_warm := Color(1.0, 0.92, 0.80)
+	var fx_tw := _ceiling_panel_fixture(root, Vector3(lerpf(x0, x1, 0.30), crown_y, 0.0), Vector2(1.05, 0.24), 1.05, 7.5, tunnel_warm)
+	var fx_te := _ceiling_panel_fixture(root, Vector3(lerpf(x0, x1, 0.70), crown_y, 0.0), Vector2(1.05, 0.24), 1.05, 7.5, tunnel_warm)
+	_add_switch_panel(root, Vector3(x_w + 0.008, -1.33, 0.68), PI * 0.5, "TUNNEL", [
+		{"label": "WEST", "fx": fx_tw},
+		{"label": "EAST", "fx": fx_te},
+	])
+	_label(label_text, Vector3(t_mid, crown_y - 0.28, 0.0), root, 22)
+	_batch_static_boxes(root)
+
+func _batch_static_boxes(container: Node3D) -> void:
+	## Merge static BoxMesh children under container by (material, cast_shadow, gi_mode) into
+	## single batched ArrayMeshes while preserving all StaticBody3D collision shapes in place.
+	if container == null:
+		return
+	var groups: Dictionary = {}
+	_collect_batchable_boxes(container, Transform3D.IDENTITY, groups)
+	for key: String in groups.keys():
+		var entries: Array = groups[key]
+		if entries.size() < 2:
+			continue
+		var first_mi: MeshInstance3D = entries[0]["mi"]
+		var st := SurfaceTool.new()
+		st.begin(Mesh.PRIMITIVE_TRIANGLES)
+		for entry: Dictionary in entries:
+			var mi: MeshInstance3D = entry["mi"]
+			var xf: Transform3D = entry["xf"]
+			var bm := mi.mesh as BoxMesh
+			var arrays := bm.get_mesh_arrays()
+			var verts: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
+			var norms: PackedVector3Array = arrays[Mesh.ARRAY_NORMAL]
+			var idxs: PackedInt32Array = arrays[Mesh.ARRAY_INDEX]
+			var normal_basis := xf.basis.inverse().transposed()
+			for idx: int in idxs:
+				st.set_normal((normal_basis * norms[idx]).normalized())
+				st.add_vertex(xf * verts[idx])
+			mi.mesh = null
+		var merged := MeshInstance3D.new()
+		merged.name = "BatchedBoxes_" + key
+		merged.mesh = st.commit()
+		merged.material_override = first_mi.material_override
+		merged.cast_shadow = first_mi.cast_shadow
+		merged.gi_mode = first_mi.gi_mode
+		container.add_child(merged)
+
+func _collect_batchable_boxes(node: Node, parent_xf: Transform3D, groups: Dictionary) -> void:
+	for child: Node in node.get_children():
+		if not (child is Node3D):
+			continue
+		if child.get_script() != null:
+			continue # skip animated/interactive subtrees (SlideDoor, LightSwitch)
+		var c3d := child as Node3D
+		var cur_xf := parent_xf * c3d.transform
+		if child is MeshInstance3D:
+			var mi := child as MeshInstance3D
+			if mi.visible and mi.mesh is BoxMesh and mi.material_override is StandardMaterial3D:
+				var sm := mi.material_override as StandardMaterial3D
+				if not sm.emission_enabled:
+					var key := "%d_%d_%d" % [sm.get_instance_id(), mi.cast_shadow, mi.gi_mode]
+					if not groups.has(key):
+						groups[key] = []
+					(groups[key] as Array).append({"mi": mi, "xf": cur_xf})
+		_collect_batchable_boxes(child, cur_xf, groups)
+
+func _build_interior_lights(hab_root: Node3D) -> void:
 	## 1:1 fixture-matched warm ~5500K lighting across every room and common zone,
 	## wired 1:1 to interactive physical wall switch panels (1 panel per small room,
 	## 1 switch per upstairs hallway, East + West panels for Common, plus Basement Spine & Storage).
 	var up_root := Node3D.new()
 	up_root.name = "InteriorLightsUpstairs"
 	up_root.add_to_group("review_living")
-	add_child(up_root)
+	hab_root.add_child(up_root)
 
 	var down_root := Node3D.new()
 	down_root.name = "InteriorLightsBasement"
 	down_root.add_to_group("review_basement")
-	add_child(down_root)
+	hab_root.add_child(down_root)
 
 	var warm_5500k := Color(1.0, 0.955, 0.89) # warm-alive ~5500K sunlit white
 	var berth_warm := Color(1.0, 0.92, 0.82) # cozy warm residential white
@@ -1883,7 +2124,7 @@ func _build_interior_lights() -> void:
 	# --- DYNAMIC SHADOW-CASTING STAIRWELL PORTAL BOUNCE (ZERO WALL/FLOOR LEAKAGE!) ---
 	# Driven in real time by actual lit lights on the opposite floor: softly pours warm
 	# terracotta-bounced indirect light up/down the open staircase while respecting every solid wall & closed door.
-	_stair_from_basement = [
+	var stair_from_basement := [
 		[fx_sp2["light"], 1.0],
 		[fx_sp3["light"], 1.0],
 		[fx_st_w["light"], 0.9],
@@ -1891,7 +2132,7 @@ func _build_interior_lights() -> void:
 		[fx_sp4["light"], 0.25],
 		[fx_st_e["light"], 0.35],
 	]
-	_stair_from_living = [
+	var stair_from_living := [
 		[fx_center["light"], 1.0],
 		[fx_w_common["light"], 0.65],
 		[fx_airlock["light"], 0.45],
@@ -1901,39 +2142,50 @@ func _build_interior_lights() -> void:
 		[fx_kitchen["light"], 0.2],
 	]
 	var bounce_tint := Color(1.0, 0.87, 0.74) # warm reflected lavacrete bounce color
-	_stair_bounce_up = _omni_fixture_light(up_root, Vector3(0.35, 1.32, STAIR_Z), 14.5, 0.0, bounce_tint)
-	_stair_bounce_up.omni_attenuation = 1.15
-	_stair_bounce_up.shadow_blur = 3.0
-	_stair_bounce_down = _omni_fixture_light(down_root, Vector3(0.45, -0.78, STAIR_Z), 11.5, 0.0, bounce_tint)
-	_stair_bounce_down.omni_attenuation = 1.15
-	_stair_bounce_down.shadow_blur = 3.0
+	var bounce_up := _omni_fixture_light(up_root, Vector3(0.35, 1.32, STAIR_Z), 14.5, 0.0, bounce_tint)
+	bounce_up.omni_attenuation = 1.15
+	bounce_up.shadow_blur = 1.6
+	var bounce_down := _omni_fixture_light(down_root, Vector3(0.45, -0.78, STAIR_Z), 11.5, 0.0, bounce_tint)
+	bounce_down.omni_attenuation = 1.15
+	bounce_down.shadow_blur = 1.6
+	_stair_bounces.append({
+		"up": bounce_up,
+		"down": bounce_down,
+		"from_basement": stair_from_basement,
+		"from_living": stair_from_living,
+	})
 	_update_stair_bounce()
+	_batch_static_boxes(up_root)
+	_batch_static_boxes(down_root)
 
 func _update_stair_bounce() -> void:
-	if _stair_bounce_up != null:
-		var sum_b := 0.0
-		var max_b := 0.0
-		for pair: Array in _stair_from_basement:
-			var l: Light3D = pair[0]
-			var w: float = float(pair[1])
-			max_b += w
-			if l != null and l.visible:
-				sum_b += w
-		var frac_b := clampf(sum_b / maxf(0.01, max_b), 0.0, 1.0)
-		_stair_bounce_up.light_energy = 0.56 * frac_b
-		_stair_bounce_up.visible = frac_b > 0.001
-	if _stair_bounce_down != null:
-		var sum_u := 0.0
-		var max_u := 0.0
-		for pair: Array in _stair_from_living:
-			var l: Light3D = pair[0]
-			var w: float = float(pair[1])
-			max_u += w
-			if l != null and l.visible:
-				sum_u += w
-		var frac_u := clampf(sum_u / maxf(0.01, max_u), 0.0, 1.0)
-		_stair_bounce_down.light_energy = 0.48 * frac_u
-		_stair_bounce_down.visible = frac_u > 0.001
+	for entry: Dictionary in _stair_bounces:
+		var b_up: OmniLight3D = entry["up"]
+		var b_down: OmniLight3D = entry["down"]
+		if b_up != null:
+			var sum_b := 0.0
+			var max_b := 0.0
+			for pair: Array in entry["from_basement"]:
+				var l: Light3D = pair[0]
+				var w: float = float(pair[1])
+				max_b += w
+				if l != null and l.visible:
+					sum_b += w
+			var frac_b := clampf(sum_b / maxf(0.01, max_b), 0.0, 1.0)
+			b_up.light_energy = 0.56 * frac_b
+			b_up.visible = frac_b > 0.001
+		if b_down != null:
+			var sum_u := 0.0
+			var max_u := 0.0
+			for pair: Array in entry["from_living"]:
+				var l: Light3D = pair[0]
+				var w: float = float(pair[1])
+				max_u += w
+				if l != null and l.visible:
+					sum_u += w
+			var frac_u := clampf(sum_u / maxf(0.01, max_u), 0.0, 1.0)
+			b_down.light_energy = 0.48 * frac_u
+			b_down.visible = frac_u > 0.001
 
 func _pendant_fixture(parent: Node3D, pos: Vector3, len_x: float, energy: float, range_m: float, col: Color) -> Dictionary:
 	## Suspended horizontal E-W brushed-aluminum architectural LED bar + 1:1 shadow-casting bulb
@@ -2012,8 +2264,11 @@ func _omni_fixture_light(parent: Node3D, pos: Vector3, range_m: float, energy: f
 	l.omni_shadow_mode = OmniLight3D.SHADOW_CUBE
 	l.shadow_bias = 0.012
 	l.shadow_normal_bias = 0.25
-	l.shadow_blur = 1.15
-	l.distance_fade_enabled = false
+	l.shadow_blur = 0.85
+	l.distance_fade_enabled = true
+	l.distance_fade_begin = 24.0
+	l.distance_fade_shadow = 15.0
+	l.distance_fade_length = 5.0
 	parent.add_child(l)
 	return l
 
@@ -2132,38 +2387,40 @@ func _add_switch_panel(parent: Node3D, pos: Vector3, facing_yaw: float, title: S
 		sw.toggled.connect(func(_on: bool) -> void: _update_stair_bounce())
 
 func _bake_static_shell() -> void:
-	## Convert PrintShellCSG into a pure static MeshInstance3D for faster rendering and crisp SHADOW_CUBE occlusion
+	## Convert each hab's PrintShellCSG into a pure static MeshInstance3D for fast rendering and crisp occlusion
 	await get_tree().process_frame
-	if _print_csg != null and is_instance_valid(_print_csg):
-		var csg_parent := _print_csg.get_parent()
-		var baked_mesh: Mesh = _print_csg.bake_static_mesh()
-		var baked_shape: Shape3D = _print_csg.bake_collision_shape()
-		if baked_mesh != null and csg_parent != null:
-			var mi := MeshInstance3D.new()
-			mi.name = "PrintShellBaked"
-			mi.mesh = baked_mesh
-			mi.material_override = _ensure_print_mat()
-			mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_DOUBLE_SIDED
-			mi.transform = _print_csg.transform
-			if baked_shape != null:
-				var body := StaticBody3D.new()
-				body.collision_layer = 1
-				body.collision_mask = 0
-				var cs := CollisionShape3D.new()
-				cs.shape = baked_shape
-				body.add_child(cs)
-				mi.add_child(body)
-			csg_parent.add_child(mi)
-			_print_csg.visible = false
-			_print_csg.use_collision = false
-			_print_csg.queue_free()
-			_print_csg = null
+	for csg: CSGCombiner3D in _print_csgs:
+		if csg != null and is_instance_valid(csg):
+			var csg_parent := csg.get_parent()
+			var baked_mesh: Mesh = csg.bake_static_mesh()
+			var baked_shape: Shape3D = csg.bake_collision_shape()
+			if baked_mesh != null and csg_parent != null:
+				var mi := MeshInstance3D.new()
+				mi.name = "PrintShellBaked"
+				mi.mesh = baked_mesh
+				mi.material_override = _ensure_print_mat()
+				mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_DOUBLE_SIDED
+				mi.transform = csg.transform
+				if baked_shape != null:
+					var body := StaticBody3D.new()
+					body.collision_layer = 1
+					body.collision_mask = 0
+					var cs := CollisionShape3D.new()
+					cs.shape = baked_shape
+					body.add_child(cs)
+					mi.add_child(body)
+				csg_parent.add_child(mi)
+				csg.visible = false
+				csg.use_collision = false
+				csg.queue_free()
+	_print_csgs.clear()
+	_print_csg = null
 
 func _sanity_log() -> void:
-	print("Sanity: H2 CSG; lavacrete shader (walls + 24 narrow N-S CHAPEA roof spans, photon-tight)")
-	print("Sanity: ISRU precast basalt-concrete floor planks + 2 printed basement columns + steel girders")
-	print("Sanity: 27 warm 5500K fixtures wired 1:1 to interactive wall light switches (Click / F)")
-	print("Sanity: F1 living · F2 basement cutaway · F3 stair top · F4 roof toggle")
+	print("Sanity: 3 aligned H2-class habs (H1=-30, H2=0, H3=+30) + 2 circular brick basement tunnels")
+	print("Sanity: ISRU precast basalt-concrete floor planks + lavacrete walls & 24-span CHAPEA vaulted roofs")
+	print("Sanity: Static box batching + distance-faded SHADOW_CUBE lights + 1440p fullscreen adaptive VSync")
+	print("Sanity: F1 living · F2 basement cutaway · F3 stair top · F4 roof toggle · F11 fullscreen")
 
 func _build_hud_hint() -> void:
 	var layer := CanvasLayer.new()
@@ -2175,10 +2432,10 @@ func _build_hud_hint() -> void:
 	panel.anchor_bottom = 1.0
 	panel.offset_left = 16
 	panel.offset_top = -120
-	panel.offset_right = 560
+	panel.offset_right = 620
 	panel.offset_bottom = -16
 	layer.add_child(panel)
 	var label := Label.new()
-	label.text = "WALK  ·  WASD  ·  mouse or Q/E/←/→ turn  ·  Click / F light switch  ·  Shift  ·  C crouch  ·  Esc\nF1 living  ·  F2 basement  ·  F3 stair top  ·  F4 roof toggle  ·  doors slide"
+	label.text = "WALK  ·  WASD  ·  mouse or Q/E/←/→ turn  ·  Click / F light switch  ·  Shift  ·  C crouch  ·  Esc\nF1 living  ·  F2 basement  ·  F3 stair top  ·  F4 roof toggle  ·  F11 fullscreen  ·  tunnels connect H1–H2–H3"
 	label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	panel.add_child(label)

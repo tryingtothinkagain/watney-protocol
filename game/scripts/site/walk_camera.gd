@@ -99,6 +99,12 @@ func _unhandled_input(event: InputEvent) -> void:
 			KEY_F4:
 				for n in get_tree().get_nodes_in_group("review_roof"):
 					n.visible = not n.visible
+			KEY_F11:
+				var cur_mode := DisplayServer.window_get_mode()
+				if cur_mode == DisplayServer.WINDOW_MODE_FULLSCREEN or cur_mode == DisplayServer.WINDOW_MODE_EXCLUSIVE_FULLSCREEN:
+					DisplayServer.window_set_mode(DisplayServer.WINDOW_MODE_WINDOWED)
+				else:
+					DisplayServer.window_set_mode(DisplayServer.WINDOW_MODE_FULLSCREEN)
 			KEY_C:
 				_crouching = not _crouching
 				_apply_crouch()

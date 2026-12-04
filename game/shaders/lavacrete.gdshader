@@ -102,8 +102,11 @@ void fragment() {
 	// Subtle per-course mineral mix variation + broad Martian dust mottling
 	float course_var = (hash21(vec2(layer_id, 17.3)) - 0.5) * 0.07;
 	float macro = vnoise3(v_world_pos * 0.45);
-	float fine = vnoise3(v_world_pos * 14.0);
-	float micro = vnoise3(v_world_pos * 42.0);
+	vec2 surf_uv = (roof_mode == 1)
+		? vec2(v_world_pos.x, v_world_pos.z)
+		: vec2(v_world_pos.x + v_world_pos.z * 1.13, v_world_pos.y);
+	float fine = vnoise2(surf_uv * 14.0);
+	float micro = vnoise2(surf_uv * 42.0);
 
 	// Subtle floor-base contact darkening near both living (0.19) and basement (-2.68) decks
 	float floor_band = 0.0;
@@ -119,12 +122,10 @@ void fragment() {
 	col = mix(groove_color, col * (0.97 + 0.06 * bead), mix(1.0, groove, bead_mask * detail_fade));
 	col *= mix(1.0, 0.84, floor_band * bead_mask);
 
-	// Cheap horizontal + vertical grain perturbation
-	vec3 g_off = vec3(
-		vnoise3(v_world_pos * 18.0 + vec3(5.2, 0.0, 0.0)) - 0.5,
-		vnoise3(v_world_pos * 18.0 + vec3(0.0, 7.1, 0.0)) - 0.5,
-		vnoise3(v_world_pos * 18.0 + vec3(0.0, 0.0, 9.4)) - 0.5
-	) * grain_strength * detail_fade;
+	// Lightweight 2D mineral grain normal perturbation (avoids 3 extra 3D noise evals per fragment)
+	float gn1 = vnoise2(surf_uv * 18.0 + vec2(5.2, 3.1)) - 0.5;
+	float gn2 = vnoise2(surf_uv * 18.0 + vec2(-4.7, 8.9)) - 0.5;
+	vec3 g_off = vec3(gn1, gn2, (gn1 - gn2) * 0.7) * grain_strength * detail_fade;
 
 	vec3 perturbed_wn = normalize(wn - bead_axis * bead_slope * bead_mask + g_off);
 	NORMAL = normalize((VIEW_MATRIX * vec4(perturbed_wn, 0.0)).xyz);

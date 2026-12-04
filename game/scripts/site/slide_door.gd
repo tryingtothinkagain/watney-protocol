@@ -34,30 +34,38 @@ func setup(panel: Node3D, open_dir: Vector3, travel: float, trigger_size: Vector
 	area.body_entered.connect(_on_enter)
 	area.body_exited.connect(_on_exit)
 	add_child(area)
+	set_process(false)
 
 func _on_enter(body: Node3D) -> void:
 	if body is CharacterBody3D:
 		_bodies_near += 1
 		_want_open = true
 		_leave_timer = 0.0
+		set_process(true)
 
 func _on_exit(body: Node3D) -> void:
 	if body is CharacterBody3D:
 		_bodies_near = maxi(_bodies_near - 1, 0)
 		if _bodies_near == 0:
 			_leave_timer = close_delay
+			set_process(true)
 
 func _process(delta: float) -> void:
 	if _panel == null:
+		set_process(false)
 		return
 	if _bodies_near == 0 and _leave_timer > 0.0:
 		_leave_timer -= delta
 		if _leave_timer <= 0.0:
 			_want_open = false
 	var target := 1.0 if _want_open else 0.0
+	var prev_t := _open_t
 	var step := delta / maxf(open_seconds, 0.05)
 	if _open_t < target:
 		_open_t = minf(_open_t + step, target)
 	elif _open_t > target:
 		_open_t = maxf(_open_t - step, target)
-	_panel.position = _closed_pos.lerp(_open_pos, _open_t)
+	if _open_t != prev_t:
+		_panel.position = _closed_pos.lerp(_open_pos, _open_t)
+	elif _leave_timer <= 0.0 and is_equal_approx(_open_t, target):
+		set_process(false)
