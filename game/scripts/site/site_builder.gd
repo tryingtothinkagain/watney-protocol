@@ -57,6 +57,7 @@ func _ready() -> void:
 	_build_hud_hint()
 	_sanity_log()
 	print("SiteBuilder: done. children=", get_child_count())
+	call_deferred("_setup_voxel_gi")
 
 func _mat(color: Color, rough: float = 0.9) -> StandardMaterial3D:
 	var m := StandardMaterial3D.new()
@@ -313,6 +314,8 @@ func _build_ground() -> void:
 	sun.shadow_enabled = true
 	sun.shadow_bias = 0.03
 	sun.shadow_normal_bias = 1.5
+	# Exterior Mars sun never injects into indoor VoxelGI (keeps darkened interior 100% pitch black)
+	sun.light_bake_mode = Light3D.BAKE_DISABLED
 	add_child(sun)
 	var env := WorldEnvironment.new()
 	var e := Environment.new()
@@ -670,6 +673,7 @@ func _add_prefab_door(
 	door_root.add_child(door)
 	var leaf := _box(Vector3(leaf_w, leaf_h, leaf_t), leaf_col, Vector3.ZERO, door, 1.0, true)
 	leaf.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_DOUBLE_SIDED
+	leaf.gi_mode = GeometryInstance3D.GI_MODE_DYNAMIC
 	# Recessed vertical pull handles on both sides of the leaf near the strike edge
 	for face: float in [-1.0, 1.0]:
 		_box(
@@ -952,6 +956,7 @@ func _build_h2_living() -> void:
 	seal_m.emission_energy_multiplier = 1.6
 	seal_mi.material_override = seal_m
 	seal_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	seal_mi.gi_mode = GeometryInstance3D.GI_MODE_DISABLED
 	seal_mi.position = Vector3(0.0, ftop + 2.20, H2_Z1 - 0.05)
 	root.add_child(seal_mi)
 
@@ -1066,6 +1071,8 @@ func _add_hygiene_stall_divider(
 	door_node.position = Vector3(door_cx, floor_top + 0.05 + leaf_h * 0.5, track_z)
 	parent.add_child(door_node)
 	var leaf := _box(Vector3(leaf_w, leaf_h, leaf_t), hdpe_col, Vector3.ZERO, door_node, 1.0, true)
+	leaf.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_DOUBLE_SIDED
+	leaf.gi_mode = GeometryInstance3D.GI_MODE_DYNAMIC
 	# Ribbed polymer stiffening battens + bolted utility grab handle
 	for by: float in [-0.58, 0.0, 0.58]:
 		_box(Vector3(leaf_w - 0.05, 0.035, leaf_t + 0.012), hdpe_col.darkened(0.14), Vector3(0.0, by, 0.0), leaf, 1.0, false)
@@ -1924,13 +1931,15 @@ func _ceiling_panel_fixture(parent: Node3D, pos: Vector3, size_xz: Vector2, ener
 	return {"light": l, "diffusers": diffs}
 
 func _fixture_bar(parent: Node3D, pos: Vector3, size: Vector3, col: Color, emission_mult: float = 1.9) -> MeshInstance3D:
-	## Anodized aluminum fixture housing + glowing frosted diffuser (shadow casting OFF so it never blocks its own bulb)
+	## Anodized aluminum fixture housing + glowing frosted diffuser (shadow & static GI OFF so
+	## toggling a switch off drops VoxelGI to pure 0 with zero baked-in glow!)
 	var bezel := MeshInstance3D.new()
 	var bbm := BoxMesh.new()
 	bbm.size = Vector3(size.x + 0.05, size.y * 0.72, size.z + 0.05)
 	bezel.mesh = bbm
 	bezel.material_override = _mat(Color(0.24, 0.25, 0.28), 0.50)
 	bezel.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	bezel.gi_mode = GeometryInstance3D.GI_MODE_DISABLED
 	bezel.position = pos + Vector3(0.0, size.y * 0.18, 0.0)
 	parent.add_child(bezel)
 
@@ -1946,19 +1955,21 @@ func _fixture_bar(parent: Node3D, pos: Vector3, size: Vector3, col: Color, emiss
 	m.roughness = 0.28
 	mi.material_override = m
 	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	mi.gi_mode = GeometryInstance3D.GI_MODE_DISABLED
 	mi.position = pos - Vector3(0.0, size.y * 0.12, 0.0)
 	parent.add_child(mi)
 	return mi
 
 func _omni_fixture_light(parent: Node3D, pos: Vector3, range_m: float, energy: float, col: Color) -> OmniLight3D:
-	## Exact linear SHADOW_CUBE (eliminates dual-paraboloid warp leaks through large floor/wall slabs),
-	## tight shadow bias, and never fades shadows out early so zero light leaks through solid walls/floors.
+	## Exact linear SHADOW_CUBE + BAKE_DYNAMIC for real-time VoxelGI multi-bounce reflection!
 	var l := OmniLight3D.new()
 	l.position = pos
 	l.omni_range = range_m
 	l.omni_attenuation = 1.12
-	l.light_energy = energy * 1.18
+	l.light_energy = energy * 1.12
 	l.light_color = col
+	l.light_indirect_energy = 1.15
+	l.light_bake_mode = Light3D.BAKE_DYNAMIC
 	l.shadow_enabled = true
 	l.omni_shadow_mode = OmniLight3D.SHADOW_CUBE
 	l.shadow_bias = 0.012
@@ -1989,6 +2000,7 @@ func _add_switch_panel(parent: Node3D, pos: Vector3, facing_yaw: float, title: S
 	plate.mesh = pm
 	plate.material_override = _mat(Color(0.22, 0.23, 0.25), 0.55)
 	plate.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	plate.gi_mode = GeometryInstance3D.GI_MODE_DISABLED
 	plate.position = Vector3(0.0, 0.0, plate_d * 0.5)
 	panel_root.add_child(plate)
 
@@ -2031,6 +2043,7 @@ func _add_switch_panel(parent: Node3D, pos: Vector3, facing_yaw: float, title: S
 		rec.mesh = rm
 		rec.material_override = recess_mat
 		rec.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		rec.gi_mode = GeometryInstance3D.GI_MODE_DISABLED
 		rec.position = Vector3(0.0, 0.0, 0.003)
 		sw.add_child(rec)
 
@@ -2044,6 +2057,7 @@ func _add_switch_panel(parent: Node3D, pos: Vector3, facing_yaw: float, title: S
 		paddle.mesh = pad_m
 		paddle.material_override = rocker_mat
 		paddle.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		paddle.gi_mode = GeometryInstance3D.GI_MODE_DISABLED
 		paddle.position = Vector3(0.0, 0.0, 0.004)
 		pivot.add_child(paddle)
 
@@ -2057,6 +2071,7 @@ func _add_switch_panel(parent: Node3D, pos: Vector3, facing_yaw: float, title: S
 		lmat.roughness = 0.25
 		led.material_override = lmat
 		led.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		led.gi_mode = GeometryInstance3D.GI_MODE_DISABLED
 		led.position = Vector3(0.0, 0.041, 0.004)
 		sw.add_child(led)
 
@@ -2076,6 +2091,78 @@ func _add_switch_panel(parent: Node3D, pos: Vector3, facing_yaw: float, title: S
 		for d in fx["diffusers"]:
 			diffs.append(d)
 		sw.setup(sw_label, fx["light"], diffs, pivot, lmat, true)
+
+func _setup_voxel_gi() -> void:
+	## Convert PrintShellCSG into a pure static MeshInstance3D (for native VoxelGI voxelization
+	## + faster rendering) and bake real-time 2-bounce VoxelGI inside H2 (~9 cm cubic voxels).
+	## Dynamic lights re-inject into the voxel grid every frame, so turning off upstairs lights
+	## while basement lights stay on naturally bounces dim warm indirect light up the stairwell!
+	await get_tree().process_frame
+	var t0 := Time.get_ticks_msec()
+	if _print_csg != null and is_instance_valid(_print_csg):
+		var csg_parent := _print_csg.get_parent()
+		var baked_mesh: Mesh = _print_csg.bake_static_mesh()
+		var baked_shape: Shape3D = _print_csg.bake_collision_shape()
+		if baked_mesh != null and csg_parent != null:
+			var mi := MeshInstance3D.new()
+			mi.name = "PrintShellBaked"
+			mi.mesh = baked_mesh
+			mi.material_override = _ensure_print_mat()
+			mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_DOUBLE_SIDED
+			mi.gi_mode = GeometryInstance3D.GI_MODE_STATIC
+			mi.transform = _print_csg.transform
+			if baked_shape != null:
+				var body := StaticBody3D.new()
+				body.collision_layer = 1
+				body.collision_mask = 0
+				var cs := CollisionShape3D.new()
+				cs.shape = baked_shape
+				body.add_child(cs)
+				mi.add_child(body)
+			csg_parent.add_child(mi)
+			_print_csg.visible = false
+			_print_csg.use_collision = false
+			_print_csg.queue_free()
+			_print_csg = null
+			await get_tree().process_frame
+
+	var vgi := VoxelGI.new()
+	vgi.name = "H2_VoxelGI"
+	vgi.position = Vector3(0.0, 0.72, 0.20)
+	vgi.size = Vector3(23.2, 7.6, 11.8)
+	vgi.subdiv = VoxelGI.SUBDIV_256
+	add_child(vgi)
+
+	# Temporarily swap ShaderMaterials to matching StandardMaterial3D albedos during synchronous
+	# CPU VoxelGI.bake() so voxels capture true lavacrete terracotta & basalt floor reflectance
+	var saved_mats: Array = []
+	_swap_shaders_for_voxel_bake(self, saved_mats)
+	vgi.bake(self, false)
+	for pair: Array in saved_mats:
+		(pair[0] as MeshInstance3D).material_override = pair[1]
+
+	if vgi.data != null:
+		vgi.data.interior = true
+		vgi.data.use_two_bounces = true
+		vgi.data.energy = 1.25
+		vgi.data.dynamic_range = 2.0
+		vgi.data.propagation = 0.60
+		vgi.data.bias = 1.6
+		vgi.data.normal_bias = 0.6
+	var dt := Time.get_ticks_msec() - t0
+	print("VoxelGI: baked H2 (SUBDIV_256, true lavacrete/floor albedo, 2-bounce interior GI) in ", dt, " ms")
+
+func _swap_shaders_for_voxel_bake(node: Node, saved: Array) -> void:
+	if node is MeshInstance3D:
+		var mi := node as MeshInstance3D
+		if mi.material_override is ShaderMaterial:
+			var sm := mi.material_override as ShaderMaterial
+			var bc: Variant = sm.get_shader_parameter("base_color")
+			var col: Color = bc if bc is Color else PRINT
+			saved.append([mi, sm])
+			mi.material_override = _mat(col, 0.85)
+	for ch in node.get_children():
+		_swap_shaders_for_voxel_bake(ch, saved)
 
 func _sanity_log() -> void:
 	print("Sanity: H2 CSG; lavacrete shader (walls + 24 narrow N-S CHAPEA roof spans, photon-tight)")
