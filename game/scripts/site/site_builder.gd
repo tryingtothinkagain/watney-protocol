@@ -680,7 +680,8 @@ func _build_h2_living() -> void:
 	# Berth doors shifted off-center toward north of each berth so south end forms a cozy alcove
 	const B1_DOOR_Z := -3.25
 	const B2_DOOR_Z := -0.60
-	var hyg_door_z := (H2_Z0 + 0.3) * 0.5
+	# Hygiene door slightly north of center, centered in the middle low-privacy sink vestibule
+	const HYG_DOOR_Z := -2.25
 	var door_jamb := 0.5 # crisp rough opening for prefabbed door cassette
 	var living_top := y0 + FLOOR_T * 0.5
 	const LIVING_DOOR_H := 2.10
@@ -706,12 +707,12 @@ func _build_h2_living() -> void:
 
 	_wall_z(root, 0.3, -2.15, 2.15, y0, h) # HYG_N continuous crossbar
 	_wall_x(root, 0.0, wz0, 0.3, y0, h) # shared wet wall
-	_wall_x(root, -2.15, wz0, hyg_door_z - door_jamb, y0, h) # HW_W south
-	_wall_x(root, -2.15, hyg_door_z - door_jamb, hyg_door_z + door_jamb, door_top_y, header_h)
-	_wall_x(root, -2.15, hyg_door_z + door_jamb, 0.3, y0, h) # HW_W north
-	_wall_x(root, 2.15, wz0, hyg_door_z - door_jamb, y0, h) # HE_E south
-	_wall_x(root, 2.15, hyg_door_z - door_jamb, hyg_door_z + door_jamb, door_top_y, header_h)
-	_wall_x(root, 2.15, hyg_door_z + door_jamb, 0.3, y0, h) # HE_E north
+	_wall_x(root, -2.15, wz0, HYG_DOOR_Z - door_jamb, y0, h) # HW_W south
+	_wall_x(root, -2.15, HYG_DOOR_Z - door_jamb, HYG_DOOR_Z + door_jamb, door_top_y, header_h)
+	_wall_x(root, -2.15, HYG_DOOR_Z + door_jamb, 0.3, y0, h) # HW_W north
+	_wall_x(root, 2.15, wz0, HYG_DOOR_Z - door_jamb, y0, h) # HE_E south
+	_wall_x(root, 2.15, HYG_DOOR_Z - door_jamb, HYG_DOOR_Z + door_jamb, door_top_y, header_h)
+	_wall_x(root, 2.15, HYG_DOOR_Z + door_jamb, 0.3, y0, h) # HE_E north
 
 	# All 12 living T-junctions: BOTH reentrants coved, far face FLAT
 	_csg_t_into_x(BERTH_DIV_Z, wx0, y0, h, false) # T:SHELL_W|B1_B2_DIV
@@ -738,8 +739,8 @@ func _build_h2_living() -> void:
 	_add_berth(root, -11.0, -4.6, BERTH_DIV_Z, 0.3, true, B2_DOOR_Z, "BERTH 2", y0, h)
 	_add_berth(root, 4.6, 11.0, -5.1, BERTH_DIV_Z, false, B1_DOOR_Z, "BERTH 3", y0, h)
 	_add_berth(root, 4.6, 11.0, BERTH_DIV_Z, 0.3, false, B2_DOOR_Z, "BERTH 4", y0, h)
-	_add_hygiene_pod(root, -2.15, 0.0, -5.1, 0.3, false, "HYGIENE W", y0, h)
-	_add_hygiene_pod(root, 0.0, 2.15, -5.1, 0.3, true, "HYGIENE E", y0, h)
+	_add_hygiene_pod(root, -2.15, 0.0, -5.1, 0.3, false, HYG_DOOR_Z, "HYGIENE W", y0, h)
+	_add_hygiene_pod(root, 0.0, 2.15, -5.1, 0.3, true, HYG_DOOR_Z, "HYGIENE E", y0, h)
 	_label("shared\nwet wall", Vector3(0, y0 + h - 0.15, -2.4), root, 22)
 	_floor(root, -4.6, -2.15, -5.1, 0.3, y0, Color(0.48, 0.46, 0.44))
 	_floor(root, 2.15, 4.6, -5.1, 0.3, y0, Color(0.48, 0.46, 0.44))
@@ -791,24 +792,122 @@ func _add_hygiene_pod(
 	z0: float,
 	z1: float,
 	door_on_plus_x: bool,
+	door_z: float,
 	title: String,
 	y0: float,
 	h: float
 ) -> void:
 	_floor(parent, x0, x1, z0, z1, y0, Color(0.48, 0.5, 0.54))
 	var part_z0 := absf(z0 - H2_Z0) > 0.05
-	var door_z := (z0 + z1) * 0.5
+	var floor_top := y0 + FLOOR_T * 0.5
+	var t2 := WALL_T * 0.5
 	var door_x := x1 if door_on_plus_x else x0
-	_add_prefab_door(parent, Vector2(door_x, door_z), y0 + FLOOR_T * 0.5, 1.0, 2.10, "SLIDE", "x", 1.0)
+	_add_prefab_door(parent, Vector2(door_x, door_z), floor_top, 1.0, 2.10, "SLIDE", "x", 1.0)
 	_fillet_room_corners(x0, x1, z0, z1, y0, h, true, true, part_z0, true)
-	_label(title, Vector3((x0 + x1) * 0.5, y0 + h - 0.25, (z0 + z1) * 0.5), parent, 26)
-	# Wet-wall fixtures — shared plumbing spine at x≈0 (opposite the door)
-	var wet_x := (x0 + 0.35) if door_on_plus_x else (x1 - 0.35)
-	var cz := (z0 + z1) * 0.5
-	_box(Vector3(0.55, 0.12, 0.55), STEEL, Vector3(wet_x, y0 + 0.95, cz - 1.1), parent) # sink
-	_box(Vector3(0.12, 0.55, 0.12), STEEL, Vector3(wet_x, y0 + 1.2, cz - 1.1), parent, 1.0, false)
-	_box(Vector3(0.7, 0.45, 0.55), STEEL.darkened(0.15), Vector3(wet_x, y0 + 0.3, cz + 0.9), parent) # toilet
-	_box(Vector3(0.85, 2.0, 0.08), Color(0.55, 0.58, 0.62), Vector3((x0 + x1) * 0.5, y0 + 1.1, z0 + 0.2), parent, 1.0, false) # shower panel
+
+	# 3-zone hygiene split: South = Shower (-5.1..-3.35), Center = Sink/Mirror (-3.35..-1.25), North = Toilet (-1.25..+0.15)
+	const SHOWER_Z := -3.35
+	const TOILET_Z := -1.25
+	var wet_wall_x := (x0 + t2) if door_on_plus_x else (x1 - t2)
+	var corr_wall_x := (x1 - t2) if door_on_plus_x else (x0 + t2)
+	var to_corr := 1.0 if door_on_plus_x else -1.0
+	var mid_x := (wet_wall_x + corr_wall_x) * 0.5
+
+	_add_hygiene_stall_divider(parent, wet_wall_x, corr_wall_x, to_corr, SHOWER_Z, 1.0, floor_top, true)
+	_add_hygiene_stall_divider(parent, wet_wall_x, corr_wall_x, to_corr, TOILET_Z, -1.0, floor_top, false)
+
+	_label(title, Vector3(mid_x, y0 + h - 0.22, door_z), parent, 24)
+	_label("SHOWER", Vector3(mid_x, y0 + h - 0.28, (z0 + SHOWER_Z) * 0.5), parent, 20)
+	_label("TOILET", Vector3(mid_x, y0 + h - 0.28, (TOILET_Z + (z1 - t2)) * 0.5), parent, 20)
+
+	# Center low-privacy vanity along shared wet wall (x≈0)
+	var fix_x := wet_wall_x + to_corr * 0.24
+	_box(Vector3(0.46, 0.12, 1.15), STEEL.lightened(0.08), Vector3(fix_x, floor_top + 0.86, door_z), parent) # sink counter
+	_box(Vector3(0.10, 0.28, 0.08), STEEL.lightened(0.2), Vector3(wet_wall_x + to_corr * 0.08, floor_top + 1.04, door_z), parent, 1.0, false) # faucet
+	_box(Vector3(0.03, 0.72, 0.92), Color(0.66, 0.72, 0.76), Vector3(wet_wall_x + to_corr * 0.02, floor_top + 1.52, door_z), parent, 1.0, false) # metal mirror
+
+	# South enclosed shower fixtures (plumbed off shared wet wall)
+	_box(Vector3(0.08, 1.90, 0.45), STEEL.lightened(0.14), Vector3(wet_wall_x + to_corr * 0.05, floor_top + 1.05, -4.25), parent, 1.0, false) # shower riser
+	_box(Vector3(0.50, 0.015, 0.50), Color(0.32, 0.34, 0.38), Vector3(mid_x, floor_top + 0.008, -4.25), parent, 1.0, false) # floor drain grate
+
+	# North enclosed toilet cubicle fixtures (plumbed off shared wet wall)
+	_box(Vector3(0.62, 0.44, 0.46), STEEL.darkened(0.1), Vector3(wet_wall_x + to_corr * 0.33, floor_top + 0.22, -0.55), parent) # vacuum toilet
+	_box(Vector3(0.06, 0.05, 0.65), STEEL.lightened(0.2), Vector3(wet_wall_x + to_corr * 0.05, floor_top + 0.82, -0.55), parent, 1.0, false) # grab bar
+
+func _add_hygiene_stall_divider(
+	parent: Node3D,
+	wet_wall_x: float,
+	corr_wall_x: float,
+	to_corr: float,
+	div_z: float,
+	vest_dir: float,
+	floor_top: float,
+	has_curb: bool
+) -> void:
+	## Thin, zero-shader-cost Mars interior stall divider:
+	## recycled lander-aluminum fixed bulkhead rigidly embedded into the wet wall +
+	## exposed overhead steel rail with a face-mounted opaque ribbed-HDPE sliding door.
+	var span_x := absf(corr_wall_x - wet_wall_x) # 1.85 m
+	var div_h := 2.26 # stops shy of ceiling for shared HVAC airflow
+	var wing_w := 0.94
+	var panel_t := 0.044
+	var alu_col := Color(0.62, 0.65, 0.68) # brushed recycled lander aluminum
+	var rail_col := Color(0.24, 0.26, 0.29) # raw steel channel/track
+	var hdpe_col := Color(0.76, 0.77, 0.74) # opaque matte recycled HDPE polymer
+
+	# Rigid recycled-aluminum fixed panel embedded 3 cm into wet wall
+	var embed := 0.03
+	var wing_cx := wet_wall_x + to_corr * (wing_w - embed) * 0.5
+	_box(Vector3(wing_w + embed, div_h, panel_t), alu_col, Vector3(wing_cx, floor_top + div_h * 0.5, div_z), parent, 1.0, true)
+	# Heavy wall-anchor cleat clamping panel into lavacrete wet wall
+	_box(Vector3(0.055, div_h + 0.02, panel_t + 0.04), rail_col, Vector3(wet_wall_x + to_corr * 0.025, floor_top + div_h * 0.5, div_z), parent, 1.0, false)
+	# Vertical aluminum stiffener edge at stall doorway jamb
+	var jamb_x := wet_wall_x + to_corr * wing_w
+	_box(Vector3(0.04, div_h, panel_t + 0.02), rail_col, Vector3(jamb_x, floor_top + div_h * 0.5, div_z), parent, 1.0, false)
+	# Horizontal lander-panel stiffener ribs across both faces
+	for ry: float in [0.68, 1.48]:
+		_box(Vector3(wing_w - 0.08, 0.045, panel_t + 0.024), alu_col.darkened(0.14), Vector3(wet_wall_x + to_corr * wing_w * 0.5, floor_top + ry, div_z), parent, 1.0, false)
+
+	# Corridor-wall strike receiver U-channel bolted into lavacrete
+	var strike_w := 0.042
+	_box(Vector3(strike_w, div_h, panel_t + 0.035), rail_col, Vector3(corr_wall_x - to_corr * strike_w * 0.5, floor_top + div_h * 0.5, div_z), parent, 1.0, true)
+
+	# Exposed overhead barn-door steel rail across full room width on the vestibule face
+	var track_z := div_z + vest_dir * (panel_t * 0.5 + 0.044)
+	var track_y := floor_top + 2.10
+	_box(Vector3(span_x, 0.048, 0.036), rail_col, Vector3((wet_wall_x + corr_wall_x) * 0.5, track_y, track_z), parent, 1.0, false)
+
+	# Clear doorway opening between fixed aluminum wing and corridor strike channel (~0.87 m)
+	var clear_x0 := jamb_x
+	var clear_x1 := corr_wall_x - to_corr * strike_w
+	var door_cx := (clear_x0 + clear_x1) * 0.5
+	var clear_w := absf(clear_x1 - clear_x0)
+
+	if has_curb:
+		_box(Vector3(clear_w, 0.055, 0.075), alu_col.darkened(0.18), Vector3(door_cx, floor_top + 0.028, div_z), parent, 1.0, false)
+
+	# Face-mounted janky opaque ribbed-HDPE sliding door hung from exposed top rollers
+	var leaf_w := clear_w + 0.07
+	var leaf_h := 2.00
+	var leaf_t := 0.034
+	var door_node: Node3D = SlideDoorScript.new()
+	door_node.name = "StallSlideDoor"
+	door_node.open_seconds = 0.45
+	door_node.position = Vector3(door_cx, floor_top + 0.05 + leaf_h * 0.5, track_z)
+	parent.add_child(door_node)
+	var leaf := _box(Vector3(leaf_w, leaf_h, leaf_t), hdpe_col, Vector3.ZERO, door_node, 1.0, true)
+	# Ribbed polymer stiffening battens + bolted utility grab handle
+	for by: float in [-0.58, 0.0, 0.58]:
+		_box(Vector3(leaf_w - 0.05, 0.035, leaf_t + 0.012), hdpe_col.darkened(0.14), Vector3(0.0, by, 0.0), leaf, 1.0, false)
+	var handle_x := to_corr * (clear_w * 0.5 - 0.10)
+	for face: float in [-1.0, 1.0]:
+		_box(Vector3(0.026, 0.28, 0.026), rail_col, Vector3(handle_x, -0.04, face * (leaf_t * 0.5 + 0.013)), leaf, 1.0, false)
+	# Two visible bolted hanger straps + roller wheels hooking onto overhead steel rail
+	for hx: float in [-leaf_w * 0.34, leaf_w * 0.34]:
+		_box(Vector3(0.04, 0.14, leaf_t + 0.018), rail_col, Vector3(hx, leaf_h * 0.5 + 0.02, 0.0), leaf, 1.0, false)
+		_box(Vector3(0.055, 0.055, 0.052), alu_col.darkened(0.1), Vector3(hx, leaf_h * 0.5 + 0.07, 0.0), leaf, 1.0, false)
+	# Slide toward the wet wall (-to_corr), parking directly in front of the rigid aluminum wing
+	door_node.call("setup", leaf, Vector3(-to_corr, 0.0, 0.0), clear_w + 0.02, Vector3(clear_w + 0.35, 2.2, 1.15))
 
 func _add_berth(
 	parent: Node3D,

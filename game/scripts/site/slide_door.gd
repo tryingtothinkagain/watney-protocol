@@ -13,7 +13,7 @@ var _open_t: float = 0.0
 var _leave_timer: float = 0.0
 var _want_open: bool = false
 
-func setup(panel: Node3D, open_dir: Vector3, travel: float) -> void:
+func setup(panel: Node3D, open_dir: Vector3, travel: float, trigger_size: Vector3 = Vector3.ZERO) -> void:
 	_panel = panel
 	_closed_pos = panel.position
 	_open_pos = _closed_pos + open_dir.normalized() * travel
@@ -25,7 +25,10 @@ func setup(panel: Node3D, open_dir: Vector3, travel: float) -> void:
 	area.monitorable = false
 	var shape := CollisionShape3D.new()
 	var box := BoxShape3D.new()
-	box.size = Vector3(maxf(travel * 1.4, 1.6), 2.5, maxf(travel * 1.4, 1.6))
+	if trigger_size != Vector3.ZERO:
+		box.size = trigger_size
+	else:
+		box.size = Vector3(maxf(travel * 1.4, 1.6), 2.5, maxf(travel * 1.4, 1.6))
 	shape.shape = box
 	area.add_child(shape)
 	area.body_entered.connect(_on_enter)
