@@ -451,25 +451,159 @@ func _door_marker(
 	kind: String,
 	face_axis: String = "z"
 ) -> void:
-	## face_axis: thin axis of the leaf ("x" or "z"). SLIDE doors proximity-open.
+	## Static exterior hatch marker (used for exterior airlock node)
 	var col := DOOR if kind == "SLIDE" else STEEL
 	var leaf_size := Vector3(width, height, 0.08) if face_axis == "z" else Vector3(0.08, height, width)
-	var leaf := _box(leaf_size, col, pos, parent)
-	if kind == "SLIDE":
-		var pocket_size := Vector3(0.12, height, 0.32) if face_axis == "z" else Vector3(0.32, height, 0.12)
-		var pocket_off := Vector3(width * 0.55, 0, 0.1) if face_axis == "z" else Vector3(0.1, 0, width * 0.55)
-		_box(pocket_size, CONCRETE_DARK, pos + pocket_off, parent)
-		var door: Node3D = SlideDoorScript.new()
-		door.name = "SlideDoor"
-		parent.add_child(door)
-		door.global_position = leaf.global_position
-		# Reparent leaf under door root for local slide motion
-		leaf.reparent(door)
-		leaf.position = Vector3.ZERO
-		var open_dir := Vector3(1, 0, 0) if face_axis == "z" else Vector3(0, 0, 1)
-		door.call("setup", leaf, open_dir, width * 0.92)
-	else:
-		_label(kind, pos + Vector3(0, height * 0.52, 0.2), parent, 26)
+	_box(leaf_size, col, pos, parent)
+	_label(kind, pos + Vector3(0, height * 0.52, 0.2), parent, 26)
+
+func _add_prefab_door(
+	parent: Node3D,
+	center_xz: Vector2,
+	floor_top: float,
+	open_w: float,
+	open_h: float,
+	kind: String,
+	face_axis: String = "z",
+	slide_sign: float = 1.0
+) -> void:
+	## Unified prefabbed door cassette inserted into the printed wall opening:
+	## casing/moulding wraps both jambs + top on both wall faces; leaf seals flush when closed
+	## and retracts completely inside the 0.30 m wall pocket along slide_sign when open.
+	var door_root := Node3D.new()
+	door_root.name = "PrefabDoor_%s" % kind
+	door_root.position = Vector3(center_xz.x, floor_top, center_xz.y)
+	door_root.rotation.y = 0.0 if face_axis == "z" else -PI * 0.5
+	parent.add_child(door_root)
+
+	var jamb_t := 0.055
+	var clear_w := open_w - 2.0 * jamb_t
+	var head_t := 0.08
+	var clear_h := open_h - head_t
+	var trim_over := PART_R + 0.03 # wraps past curved bullnose onto flat wall face
+	var jamb_u_w := jamb_t + trim_over
+	var jamb_u_off := clear_w * 0.5 + jamb_u_w * 0.5
+	var total_w := clear_w + 2.0 * jamb_u_w
+	var trim_proud := 0.03
+	var head_outer_h := head_t + 0.04
+	var frame_col := Color(0.26, 0.28, 0.31) if kind == "SLIDE" else Color(0.22, 0.24, 0.27)
+	var accent_col := Color(0.16, 0.18, 0.20)
+	var leaf_col := DOOR if kind == "SLIDE" else STEEL.lightened(0.06)
+
+	# Outer casing/moulding on both wall faces (left & right jambs)
+	for side: float in [-1.0, 1.0]:
+		for face: float in [-1.0, 1.0]:
+			_box(
+				Vector3(jamb_u_w, open_h + 0.04, trim_proud),
+				frame_col,
+				Vector3(side * jamb_u_off, (open_h + 0.04) * 0.5, face * (WALL_T * 0.5 + trim_proud * 0.5)),
+				door_root,
+				1.0,
+				false
+			)
+
+	# Unified top header moulding + track beam capping both side casings
+	_box(
+		Vector3(total_w, head_outer_h, WALL_T + trim_proud * 2.0),
+		frame_col,
+		Vector3(0.0, clear_h + head_outer_h * 0.5, 0.0),
+		door_root,
+		1.0,
+		true
+	)
+	# Dark recessed top track rail under header soffit
+	_box(
+		Vector3(clear_w + 0.04, 0.02, 0.08),
+		accent_col,
+		Vector3(0.0, clear_h + 0.005, 0.0),
+		door_root,
+		1.0,
+		false
+	)
+
+	# Strike-side inner jamb liner (solid) + gasket receiver + bullnose backfill
+	var strike_dir := -slide_sign
+	_box(
+		Vector3(jamb_t, clear_h, WALL_T + 0.01),
+		frame_col.darkened(0.08),
+		Vector3(strike_dir * (clear_w * 0.5 + jamb_t * 0.5), clear_h * 0.5, 0.0),
+		door_root,
+		1.0,
+		true
+	)
+	_box(
+		Vector3(0.014, clear_h, 0.072),
+		accent_col,
+		Vector3(strike_dir * (clear_w * 0.5 + 0.004), clear_h * 0.5, 0.0),
+		door_root,
+		1.0,
+		false
+	)
+	_box(
+		Vector3(PART_R, clear_h, WALL_T - 0.02),
+		frame_col.darkened(0.14),
+		Vector3(strike_dir * (open_w * 0.5 + PART_R * 0.5), clear_h * 0.5, 0.0),
+		door_root,
+		1.0,
+		false
+	)
+
+	# Pocket-side split inner jamb cheeks flanking the 0.075 m door pocket slot
+	var slot_half := 0.038
+	var cheek_d := (WALL_T + 0.01) * 0.5 - slot_half
+	for face: float in [-1.0, 1.0]:
+		var cz := face * (slot_half + cheek_d * 0.5)
+		_box(
+			Vector3(jamb_t, clear_h, cheek_d),
+			frame_col.darkened(0.08),
+			Vector3(slide_sign * (clear_w * 0.5 + jamb_t * 0.5), clear_h * 0.5, cz),
+			door_root,
+			1.0,
+			true
+		)
+		_box(
+			Vector3(PART_R, clear_h, cheek_d - 0.01),
+			frame_col.darkened(0.14),
+			Vector3(slide_sign * (open_w * 0.5 + PART_R * 0.5), clear_h * 0.5, cz),
+			door_root,
+			1.0,
+			false
+		)
+
+	# Brushed steel floor threshold plate
+	_box(
+		Vector3(clear_w + 0.02, 0.012, WALL_T + 0.03),
+		STEEL.lightened(0.1),
+		Vector3(0.0, 0.006, 0.0),
+		door_root,
+		1.0,
+		false
+	)
+
+	# Sliding door leaf: wider than clear_w by 0.05 m so it seals flush into both jamb channels when closed
+	var leaf_w := clear_w + 0.05
+	var leaf_h := clear_h + 0.02
+	var leaf_t := 0.052
+	var door: Node3D = SlideDoorScript.new()
+	door.name = "SlideDoor"
+	door.position = Vector3(0.0, clear_h * 0.5 + 0.005, 0.0)
+	door_root.add_child(door)
+	var leaf := _box(Vector3(leaf_w, leaf_h, leaf_t), leaf_col, Vector3.ZERO, door, 1.0, true)
+	# Recessed vertical pull handles on both sides of the leaf near the strike edge
+	for face: float in [-1.0, 1.0]:
+		_box(
+			Vector3(0.032, 0.34, 0.018),
+			accent_col,
+			Vector3(strike_dir * (clear_w * 0.5 - 0.085), -0.04, face * (leaf_t * 0.5 + 0.009)),
+			leaf,
+			1.0,
+			false
+		)
+	if kind == "HATCH":
+		# Horizontal reinforcement stripe + header label for bulkhead hatch
+		_box(Vector3(leaf_w - 0.06, 0.07, leaf_t + 0.008), Color(0.82, 0.65, 0.22), Vector3(0.0, 0.05, 0.0), leaf, 1.0, false)
+		_label("HATCH", Vector3(0.0, clear_h + head_outer_h + 0.14, WALL_T * 0.5 + 0.06), door_root, 24)
+	door.call("setup", leaf, Vector3(slide_sign, 0.0, 0.0), clear_w + 0.02)
 
 func _draw_tunnel_rect(parent: Node3D, wall_x: float, inward_sign: float, base_y: float, width: float, height: float, title: String) -> void:
 	## Flat non-colliding rectangle drawn on the basement end wall to mark future tunnel opening
@@ -509,21 +643,6 @@ func _wall_z(parent: Node3D, z: float, x0: float, x1: float, y0: float, h: float
 		_csg_box(size, pos)
 	else:
 		_box(size, PRINT.darkened(0.04), pos, parent)
-
-func _wall_z_with_slide(
-	parent: Node3D, z: float, x0: float, x1: float, y0: float, h: float, door_x: float, door_w: float = 1.05
-) -> void:
-	# Pull wall ends back by PART_R so clear opening between bullnose tips == door_w
-	var jamb_half := door_w * 0.5 + PART_R
-	var left_end := door_x - jamb_half
-	var right_start := door_x + jamb_half
-	if left_end > x0 + 0.05:
-		_wall_z(parent, z, x0, left_end, y0, h)
-	if x1 > right_start + 0.05:
-		_wall_z(parent, z, right_start, x1, y0, h)
-	_csg_bullnose(left_end, z, y0, h)
-	_csg_bullnose(right_start, z, y0, h)
-	_door_marker(parent, Vector3(door_x, y0 + h * 0.42, z), door_w * 0.9, h * 0.82, "SLIDE", "z")
 
 func _floor(parent: Node3D, x0: float, x1: float, z0: float, z1: float, y: float, color: Color) -> void:
 	_box(
@@ -696,7 +815,7 @@ func _add_hygiene_pod(
 	var part_z0 := absf(z0 - H2_Z0) > 0.05
 	var door_z := (z0 + z1) * 0.5
 	var door_x := x1 if door_on_plus_x else x0
-	_door_marker(parent, Vector3(door_x, y0 + h * 0.42, door_z), 0.9, h * 0.82, "SLIDE", "x")
+	_add_prefab_door(parent, Vector2(door_x, door_z), y0 + FLOOR_T * 0.5, 1.0, 2.10, "SLIDE", "x", 1.0)
 	_fillet_room_corners(x0, x1, z0, z1, y0, h, true, true, part_z0, true)
 	_label(title, Vector3((x0 + x1) * 0.5, y0 + h - 0.25, (z0 + z1) * 0.5), parent, 26)
 	# Wet-wall fixtures — shared plumbing spine at x≈0 (opposite the door)
@@ -724,7 +843,8 @@ func _add_berth(
 	var part_x1 := absf(x1 - H2_X1) > 0.05
 	var door_z := (z0 + z1) * 0.5
 	var door_x := x1 if door_on_plus_x else x0
-	_door_marker(parent, Vector3(door_x, y0 + h * 0.42, door_z), 0.95, h * 0.82, "SLIDE", "x")
+	var slide_sign := 1.0 if absf(z0 - H2_Z0) < 0.05 else -1.0 # retract into shared mid-wall
+	_add_prefab_door(parent, Vector2(door_x, door_z), y0 + FLOOR_T * 0.5, 1.0, 2.10, "SLIDE", "x", slide_sign)
 	_fillet_room_corners(x0, x1, z0, z1, y0, h, part_x0, part_x1, part_z0, true)
 	_label(title, Vector3((x0 + x1) * 0.5, y0 + h - 0.2, (z0 + z1) * 0.5), parent, 28)
 	# Bed + personal locker (livable cue)
@@ -753,7 +873,6 @@ func _build_h2_basement() -> void:
 	var door_top_y := basement_top + BASEMENT_DOOR_H
 	var door_open_h := door_top_y - y0
 	var header_h := (y0 + h) - door_top_y
-	var door_cy := basement_top + BASEMENT_DOOR_H * 0.5
 	var sd: Dictionary = _stair_dims()
 	var t2 := WALL_T * 0.5
 	var wx0 := H2_X0 - t2
@@ -784,7 +903,7 @@ func _build_h2_basement() -> void:
 		_wall_z(root, LAB_Z, dx - lab_jamb, dx + lab_jamb, door_top_y, header_h)
 		_csg_bullnose(dx - lab_jamb, LAB_Z, y0, door_open_h)
 		_csg_bullnose(dx + lab_jamb, LAB_Z, y0, door_open_h)
-		_door_marker(root, Vector3(dx, door_cy, LAB_Z), LAB_DOOR_HALF * 1.8, BASEMENT_DOOR_H, "SLIDE", "z")
+		_add_prefab_door(root, Vector2(dx, LAB_Z), basement_top, LAB_DOOR_HALF * 2.0, BASEMENT_DOOR_H, "SLIDE", "z", 1.0)
 		seg_start = dx + lab_jamb
 	_wall_z(root, LAB_Z, seg_start, wx1, y0, h)
 
@@ -818,13 +937,13 @@ func _build_h2_basement() -> void:
 	_wall_z(root, NORTH_Z, storm_door_x - storm_jamb, storm_door_x + storm_jamb, door_top_y, header_h)
 	_csg_bullnose(storm_door_x - storm_jamb, NORTH_Z, y0, door_open_h)
 	_csg_bullnose(storm_door_x + storm_jamb, NORTH_Z, y0, door_open_h)
-	_door_marker(root, Vector3(storm_door_x, door_cy, NORTH_Z), 1.0, BASEMENT_DOOR_H, "HATCH", "z")
+	_add_prefab_door(root, Vector2(storm_door_x, NORTH_Z), basement_top, 1.0, BASEMENT_DOOR_H, "HATCH", "z", 1.0)
 
 	_wall_z(root, NORTH_Z, storm_door_x + storm_jamb, med_door_x - med_jamb, y0, h)
 	_wall_z(root, NORTH_Z, med_door_x - med_jamb, med_door_x + med_jamb, door_top_y, header_h)
 	_csg_bullnose(med_door_x - med_jamb, NORTH_Z, y0, door_open_h)
 	_csg_bullnose(med_door_x + med_jamb, NORTH_Z, y0, door_open_h)
-	_door_marker(root, Vector3(med_door_x, door_cy, NORTH_Z), LAB_DOOR_HALF * 1.8, BASEMENT_DOOR_H, "SLIDE", "z")
+	_add_prefab_door(root, Vector2(med_door_x, NORTH_Z), basement_top, LAB_DOOR_HALF * 2.0, BASEMENT_DOOR_H, "SLIDE", "z", 1.0)
 
 	_wall_z(root, NORTH_Z, med_door_x + med_jamb, MED_EAST_X, y0, h)
 
