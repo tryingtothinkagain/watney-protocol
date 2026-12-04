@@ -1089,7 +1089,8 @@ func _add_hygiene_pod(
 	_box(Vector3(0.03, 0.72, 0.92), Color(0.66, 0.72, 0.76), Vector3(wet_wall_x + to_corr * 0.02, floor_top + 1.52, door_z), parent, 1.0, false) # metal mirror
 
 	# South enclosed shower fixtures (plumbed off shared wet wall)
-	_box(Vector3(0.08, 1.90, 0.45), STEEL.lightened(0.14), Vector3(wet_wall_x + to_corr * 0.05, floor_top + 1.05, -4.25), parent, 1.0, false) # shower riser
+	var riser := _box(Vector3(0.08, 1.90, 0.45), STEEL.lightened(0.14), Vector3(wet_wall_x + to_corr * 0.05, floor_top + 1.05, -4.25), parent, 1.0, false) # shower riser
+	riser.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	_box(Vector3(0.50, 0.015, 0.50), Color(0.32, 0.34, 0.38), Vector3(mid_x, floor_top + 0.008, -4.25), parent, 1.0, false) # floor drain grate
 
 	# North enclosed toilet cubicle fixtures (plumbed off shared wet wall)
@@ -1423,31 +1424,80 @@ func _build_stair_stack(hab_root: Node3D) -> Node3D:
 			false
 		)
 
-	# Sloped ship's-stair stringers, handrails, and stanchions on both sides
+	# Sloped ship's-stair stringers, handrails, and stanchions on both sides.
+	# Visual sloped rails/stringers have collide=false so the player capsule never floor-snaps or
+	# wedges on the 56.2deg tilted ends; strictly vertical guard colliders handle side containment.
 	for side: float in [-1.0, 1.0]:
 		var sz: float = z + side * (width * 0.5 + 0.04)
 		var stringer := _box(
-			Vector3(ramp_len + 0.12, 0.22, 0.07),
+			Vector3(ramp_len, 0.22, 0.07),
 			STEEL.darkened(0.18),
 			Vector3(mid_x, mid_y - 0.04, sz),
 			root,
 			1.0,
-			true
+			false
 		)
 		stringer.rotation.z = -ramp_angle
 		var rail := _box(
-			Vector3(ramp_len + 0.12, 0.05, 0.05),
+			Vector3(ramp_len, 0.05, 0.05),
 			Color(0.82, 0.68, 0.28),
 			Vector3(mid_x, mid_y + 0.88, sz),
 			root,
 			1.0,
-			true
+			false
 		)
 		rail.rotation.z = -ramp_angle
 		for frac: float in [0.06, 0.5, 0.94]:
 			var px := lerpf(start_x, end_x, frac)
 			var py := lerpf(living_top, basement_top, frac)
 			_box(Vector3(0.04, 0.92, 0.04), STEEL, Vector3(px, py + 0.44, sz), root, 1.0, false)
+		# Clean vertical side-guide collider inset 8 cm from top/bottom landings (zero end snag)
+		var guide_len := maxf(0.4, run_len - 0.16)
+		var guide_h: float = float(sd.drop) + 0.65
+		var guide := _box(
+			Vector3(guide_len, guide_h, 0.06),
+			STEEL,
+			Vector3(mid_x, basement_top + guide_h * 0.5, sz + side * 0.02),
+			root,
+			1.0,
+			true
+		)
+		guide.mesh = null
+
+	# Ground-floor stairwell safety guardrail along the NORTH and EAST edges of the floor opening
+	# (West side remains open for stair entry; South side backs onto the private/common wall)
+	var well_x0: float = start_x
+	var well_x1: float = end_x + 0.15
+	var well_z0: float = z - width * 0.5 - 0.10
+	var well_z1: float = z + width * 0.5 + 0.10
+	var guard_h := 1.02
+	var guard_z_n := well_z1 + 0.025
+	var guard_x_e := well_x1 + 0.025
+	var rail_col := Color(0.82, 0.68, 0.28)
+	var post_col := STEEL.darkened(0.08)
+
+	# North safety rail (x from well_x0 to guard_x_e along z = guard_z_n)
+	var n_len := guard_x_e - well_x0 + 0.045
+	var n_cx := (well_x0 + guard_x_e) * 0.5
+	_box(Vector3(n_len, 0.05, 0.05), rail_col, Vector3(n_cx, living_top + guard_h, guard_z_n), root, 1.0, false)
+	_box(Vector3(n_len, 0.032, 0.032), post_col, Vector3(n_cx, living_top + guard_h * 0.52, guard_z_n), root, 1.0, false)
+	_box(Vector3(n_len, 0.10, 0.035), STEEL.darkened(0.22), Vector3(n_cx, living_top + 0.05, guard_z_n), root, 1.0, false)
+	for px: float in [well_x0, (well_x0 + guard_x_e) * 0.5, guard_x_e]:
+		_box(Vector3(0.045, guard_h, 0.045), post_col, Vector3(px, living_top + guard_h * 0.5, guard_z_n), root, 1.0, false)
+	var n_col := _box(Vector3(n_len, guard_h + 0.08, 0.08), post_col, Vector3(n_cx, living_top + (guard_h + 0.08) * 0.5, guard_z_n), root, 1.0, true)
+	n_col.mesh = null
+
+	# East safety rail (z from well_z0 - 0.025 to guard_z_n along x = guard_x_e)
+	var e_z0 := well_z0 - 0.025
+	var e_len := guard_z_n - e_z0 + 0.045
+	var e_cz := (e_z0 + guard_z_n) * 0.5
+	_box(Vector3(0.05, 0.05, e_len), rail_col, Vector3(guard_x_e, living_top + guard_h, e_cz), root, 1.0, false)
+	_box(Vector3(0.032, 0.032, e_len), post_col, Vector3(guard_x_e, living_top + guard_h * 0.52, e_cz), root, 1.0, false)
+	_box(Vector3(0.035, 0.10, e_len), STEEL.darkened(0.22), Vector3(guard_x_e, living_top + 0.05, e_cz), root, 1.0, false)
+	for pz: float in [e_z0, (e_z0 + guard_z_n) * 0.5]:
+		_box(Vector3(0.045, guard_h, 0.045), post_col, Vector3(guard_x_e, living_top + guard_h * 0.5, pz), root, 1.0, false)
+	var e_col := _box(Vector3(0.08, guard_h + 0.08, e_len), post_col, Vector3(guard_x_e, living_top + (guard_h + 0.08) * 0.5, e_cz), root, 1.0, true)
+	e_col.mesh = null
 
 	_label("STAIR", Vector3(start_x - 0.2, living_top + 1.2, z), root, 22)
 	print(
@@ -2027,24 +2077,22 @@ func _build_interior_lights(hab_root: Node3D) -> void:
 	var par_warm := Color(1.0, 0.94, 0.92) # bright 5500K agronomy work light + subtle warmth
 	var storm_warm := Color(1.0, 0.90, 0.76) # calm sheltered warm white
 
-	# --- UPSTAIRS COMMON (7 suspended E-W linear pendant fixtures) ---
+	# --- UPSTAIRS COMMON (6 suspended linear pendants; single N-S center fixture) ---
 	var fx_teleops := _pendant_fixture(up_root, Vector3(-8.3, 2.74, 1.85), 1.45, 1.45, 9.5, warm_5500k)
 	var fx_lounge := _pendant_fixture(up_root, Vector3(-7.2, 2.74, 4.15), 1.55, 1.55, 9.5, warm_5500k)
 	var fx_w_common := _pendant_fixture(up_root, Vector3(-3.2, 2.92, 2.75), 1.45, 1.45, 9.5, warm_5500k)
-	var fx_center := _pendant_fixture(up_root, Vector3(0.0, 3.04, 1.90), 1.65, 1.65, 10.0, warm_5500k)
-	var fx_airlock := _pendant_fixture(up_root, Vector3(0.0, 2.76, 4.55), 1.45, 1.35, 8.5, warm_5500k)
+	var fx_center := _pendant_fixture(up_root, Vector3(0.0, 3.04, 3.00), 2.20, 1.85, 10.5, warm_5500k, true)
 	var fx_dining := _pendant_fixture(up_root, Vector3(4.8, 2.88, 3.30), 1.55, 1.55, 9.5, warm_5500k)
 	var fx_kitchen := _pendant_fixture(up_root, Vector3(8.6, 2.74, 2.80), 1.55, 1.60, 9.5, warm_5500k)
 
-	# Common West Panel (4 switches) & Common East Panel (3 switches) beside hallway mouths
+	# Common West Panel (3 switches) & Common East Panel (3 switches) beside hallway mouths
 	_add_switch_panel(up_root, Vector3(-5.25, 1.42, 0.455), 0.0, "COMMON WEST", [
 		{"label": "TELEOPS", "fx": fx_teleops},
 		{"label": "LOUNGE", "fx": fx_lounge},
 		{"label": "W COMMON", "fx": fx_w_common},
-		{"label": "CENTER", "fx": fx_center},
 	])
 	_add_switch_panel(up_root, Vector3(5.25, 1.42, 0.455), 0.0, "COMMON EAST", [
-		{"label": "AIRLOCK", "fx": fx_airlock},
+		{"label": "CENTER", "fx": fx_center},
 		{"label": "DINING", "fx": fx_dining},
 		{"label": "KITCHEN", "fx": fx_kitchen},
 	])
@@ -2065,15 +2113,28 @@ func _build_interior_lights(hab_root: Node3D) -> void:
 	_add_switch_panel(up_root, Vector3(4.755, 1.42, -4.05), PI * 0.5, "BERTH 3", [{"label": "BERTH 3", "fx": fx_b3}])
 	_add_switch_panel(up_root, Vector3(4.755, 1.42, -1.40), PI * 0.5, "BERTH 4", [{"label": "BERTH 4", "fx": fx_b4}])
 
+	var stall_soft := Color(1.0, 0.95, 0.88)
 	var fx_hyg_w := _pendant_fixture(up_root, Vector3(-1.08, 2.74, -2.25), 0.90, 1.25, 6.0, clean_5500k)
 	var mir_w := _fixture_bar(up_root, Vector3(-0.20, 2.06, -2.30), Vector3(0.07, 0.04, 0.68), clean_5500k, 1.9)
 	(fx_hyg_w["diffusers"] as Array).append(mir_w)
-	_add_switch_panel(up_root, Vector3(-1.995, 1.42, -1.52), PI * 0.5, "HYGIENE W", [{"label": "HYGIENE W", "fx": fx_hyg_w}])
+	var fx_shw_w := _wall_sconce_fixture(up_root, Vector3(-WALL_T * 0.5, 2.36, -4.25), -1.0, 0.32, 0.42, 3.6, stall_soft)
+	var fx_toi_w := _wall_sconce_fixture(up_root, Vector3(-WALL_T * 0.5, 2.36, -0.55), -1.0, 0.32, 0.42, 3.6, stall_soft)
+	_add_switch_panel(up_root, Vector3(-1.995, 1.42, -1.52), PI * 0.5, "HYGIENE W", [
+		{"label": "VANITY", "fx": fx_hyg_w},
+		{"label": "SHOWER", "fx": fx_shw_w},
+		{"label": "TOILET", "fx": fx_toi_w},
+	])
 
 	var fx_hyg_e := _pendant_fixture(up_root, Vector3(1.08, 2.74, -2.25), 0.90, 1.25, 6.0, clean_5500k)
 	var mir_e := _fixture_bar(up_root, Vector3(0.20, 2.06, -2.30), Vector3(0.07, 0.04, 0.68), clean_5500k, 1.9)
 	(fx_hyg_e["diffusers"] as Array).append(mir_e)
-	_add_switch_panel(up_root, Vector3(1.995, 1.42, -1.52), -PI * 0.5, "HYGIENE E", [{"label": "HYGIENE E", "fx": fx_hyg_e}])
+	var fx_shw_e := _wall_sconce_fixture(up_root, Vector3(WALL_T * 0.5, 2.36, -4.25), 1.0, 0.32, 0.42, 3.6, stall_soft)
+	var fx_toi_e := _wall_sconce_fixture(up_root, Vector3(WALL_T * 0.5, 2.36, -0.55), 1.0, 0.32, 0.42, 3.6, stall_soft)
+	_add_switch_panel(up_root, Vector3(1.995, 1.42, -1.52), -PI * 0.5, "HYGIENE E", [
+		{"label": "VANITY", "fx": fx_hyg_e},
+		{"label": "SHOWER", "fx": fx_shw_e},
+		{"label": "TOILET", "fx": fx_toi_e},
+	])
 
 	# --- BASEMENT FLUSH CEILING PANELS (flush under BASEMENT_CEIL_Y = -0.15 m) ---
 	var b_fix_y := BASEMENT_CEIL_Y - 0.02
@@ -2120,13 +2181,12 @@ func _build_interior_lights(hab_root: Node3D) -> void:
 		[fx_st_e["light"], 0.35],
 	]
 	var stair_from_living := [
-		[fx_center["light"], 1.0],
+		[fx_center["light"], 1.2],
 		[fx_w_common["light"], 0.65],
-		[fx_airlock["light"], 0.45],
-		[fx_dining["light"], 0.45],
-		[fx_lounge["light"], 0.2],
-		[fx_teleops["light"], 0.2],
-		[fx_kitchen["light"], 0.2],
+		[fx_dining["light"], 0.50],
+		[fx_lounge["light"], 0.25],
+		[fx_teleops["light"], 0.20],
+		[fx_kitchen["light"], 0.20],
 	]
 	var bounce_tint := Color(1.0, 0.87, 0.74) # warm reflected lavacrete bounce color
 	var bounce_up := _omni_fixture_light(up_root, Vector3(0.35, 1.32, STAIR_Z), 14.5, 0.0, bounce_tint)
@@ -2174,15 +2234,16 @@ func _update_stair_bounce() -> void:
 			b_down.light_energy = 0.48 * frac_u
 			b_down.visible = frac_u > 0.001
 
-func _pendant_fixture(parent: Node3D, pos: Vector3, len_x: float, energy: float, range_m: float, col: Color) -> Dictionary:
-	## Suspended horizontal E-W brushed-aluminum architectural LED bar + 1:1 shadow-casting bulb
+func _pendant_fixture(parent: Node3D, pos: Vector3, bar_len: float, energy: float, range_m: float, col: Color, along_z: bool = false) -> Dictionary:
+	## Suspended horizontal brushed-aluminum architectural LED bar (E-W or N-S) + 1:1 shadow-casting bulb
 	var soffit_y := _roof_inner_y(pos.x, pos.z)
 	var py := minf(pos.y, soffit_y - 0.18)
 	var bar_pos := Vector3(pos.x, py, pos.z)
 	var rod_mat := _mat(Color(0.32, 0.34, 0.37), 0.45)
-	for rx_off: float in [-len_x * 0.36, len_x * 0.36]:
-		var rx := pos.x + rx_off
-		var top_y := _roof_inner_y(rx, pos.z) + 0.03
+	for off: float in [-bar_len * 0.36, bar_len * 0.36]:
+		var rx := pos.x + (0.0 if along_z else off)
+		var rz := pos.z + (off if along_z else 0.0)
+		var top_y := _roof_inner_y(rx, rz) + 0.03
 		var rod_h := maxf(0.06, top_y - py)
 		var rod := MeshInstance3D.new()
 		var cm := CylinderMesh.new()
@@ -2193,10 +2254,46 @@ func _pendant_fixture(parent: Node3D, pos: Vector3, len_x: float, energy: float,
 		rod.mesh = cm
 		rod.material_override = rod_mat
 		rod.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-		rod.position = Vector3(rx, py + rod_h * 0.5, pos.z)
+		rod.position = Vector3(rx, py + rod_h * 0.5, rz)
 		parent.add_child(rod)
-	var diff := _fixture_bar(parent, bar_pos, Vector3(len_x, 0.045, 0.14), col, 2.0)
+	var bar_sz := Vector3(0.14, 0.045, bar_len) if along_z else Vector3(bar_len, 0.045, 0.14)
+	var diff := _fixture_bar(parent, bar_pos, bar_sz, col, 2.0)
 	var l := _omni_fixture_light(parent, bar_pos - Vector3(0.0, 0.10, 0.0), range_m, energy, col)
+	var diffs: Array[MeshInstance3D] = [diff]
+	return {"light": l, "diffusers": diffs}
+
+func _wall_sconce_fixture(parent: Node3D, wall_pos: Vector3, inward_x: float, len_z: float, energy: float, range_m: float, col: Color) -> Dictionary:
+	## Compact wet-rated wall bulkhead sconce mounted on an E/W wall face (inward_x = -1 or +1)
+	var bezel := MeshInstance3D.new()
+	var bbm := BoxMesh.new()
+	bbm.size = Vector3(0.042, 0.088, len_z + 0.045)
+	bezel.mesh = bbm
+	bezel.material_override = _mat(Color(0.24, 0.25, 0.28), 0.50)
+	bezel.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	bezel.gi_mode = GeometryInstance3D.GI_MODE_DISABLED
+	bezel.position = wall_pos + Vector3(inward_x * 0.021, 0.0, 0.0)
+	parent.add_child(bezel)
+
+	var diff := MeshInstance3D.new()
+	var dbm := BoxMesh.new()
+	dbm.size = Vector3(0.036, 0.056, len_z)
+	diff.mesh = dbm
+	var m := StandardMaterial3D.new()
+	m.albedo_color = col.lerp(Color.WHITE, 0.50)
+	m.emission_enabled = true
+	m.emission = col
+	m.emission_energy_multiplier = 1.45
+	m.roughness = 0.30
+	diff.material_override = m
+	diff.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	diff.gi_mode = GeometryInstance3D.GI_MODE_DISABLED
+	diff.position = wall_pos + Vector3(inward_x * 0.042, 0.0, 0.0)
+	parent.add_child(diff)
+
+	var l := _omni_fixture_light(parent, wall_pos + Vector3(inward_x * 0.22, -0.04, 0.0), range_m, energy, col)
+	l.distance_fade_begin = 14.0
+	l.distance_fade_shadow = 10.0
+	l.distance_fade_length = 4.0
 	var diffs: Array[MeshInstance3D] = [diff]
 	return {"light": l, "diffusers": diffs}
 
@@ -2249,9 +2346,9 @@ func _omni_fixture_light(parent: Node3D, pos: Vector3, range_m: float, energy: f
 	l.light_bake_mode = Light3D.BAKE_DYNAMIC
 	l.shadow_enabled = true
 	l.omni_shadow_mode = OmniLight3D.SHADOW_CUBE
-	l.shadow_bias = 0.012
-	l.shadow_normal_bias = 0.25
-	l.shadow_blur = 0.85
+	l.shadow_bias = 0.04
+	l.shadow_normal_bias = 1.6
+	l.shadow_blur = 1.0
 	l.distance_fade_enabled = true
 	l.distance_fade_begin = 24.0
 	l.distance_fade_shadow = 15.0
