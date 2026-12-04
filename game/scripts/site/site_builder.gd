@@ -69,6 +69,7 @@ func _ready() -> void:
 	_build_tunnel(-HAB_SPACING_X + ox, -ox, "Tunnel_H1_H2", "← H1  ·  TUNNEL  ·  H2 →")
 	_build_tunnel(ox, HAB_SPACING_X - ox, "Tunnel_H2_H3", "← H2  ·  TUNNEL  ·  H3 →")
 	_build_hud_hint()
+	_mount_npc_morning_test()
 	_sanity_log()
 	print("SiteBuilder: done. children=", get_child_count())
 	call_deferred("_bake_static_shell")
@@ -3427,6 +3428,14 @@ func _build_hud_hint() -> void:
 	panel.offset_bottom = -16
 	layer.add_child(panel)
 	var label := Label.new()
-	label.text = "WALK  ·  WASD  ·  mouse or Q/E/←/→ turn  ·  Click / F light switch  ·  Shift  ·  C crouch  ·  Esc\nF1 living  ·  F2 basement  ·  F3 stair top  ·  F4 roof  ·  F5 cutaway  ·  F11 fullscreen"
+	label.text = "WALK  ·  WASD  ·  mouse or Q/E/←/→ turn  ·  Click / F light switch  ·  Shift  ·  C crouch  ·  Esc\nF1 living  ·  F2 basement  ·  F3 stair top  ·  F4 roof  ·  F5 cutaway  ·  F6 watch NPC  ·  F7 restart test  ·  F11 fullscreen"
 	label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	panel.add_child(label)
+
+func _mount_npc_morning_test() -> void:
+	var test_script := load("res://scripts/npc/npc_morning_test.gd") as Script
+	if test_script == null:
+		return
+	var test_node := Node3D.new()
+	test_node.set_script(test_script)
+	add_child(test_node)
