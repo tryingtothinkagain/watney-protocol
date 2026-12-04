@@ -906,9 +906,9 @@ func _build_h2_living(hab_root: Node3D) -> Node3D:
 	var wx0 := H2_X0 - t2
 	var wx1 := H2_X1 + t2
 	var wz0 := H2_Z0 - t2
-	const BERTH_DIV_Z := -2.35
-	# Berth doors shifted off-center toward north of each berth so south end forms a cozy alcove
-	const B1_DOOR_Z := -3.25
+	const BERTH_DIV_Z := -2.475 # exact midpoint between SHELL_S (-5.10) and B2_N inner face (+0.15) -> 2.475 m clear each
+	# Berth doors shifted identically toward north of each equalized berth (0.25 m from north wall)
+	const B1_DOOR_Z := -3.375
 	const B2_DOOR_Z := -0.60
 	# Hygiene door slightly north of center, centered in the middle low-privacy sink vestibule
 	const HYG_DOOR_Z := -2.25
@@ -1528,6 +1528,120 @@ func _add_hygiene_stall_divider(
 	# Slide toward the wet wall (-to_corr), parking directly in front of the rigid aluminum wing
 	door_node.call("setup", leaf, Vector3(-to_corr, 0.0, 0.0), clear_w + 0.02, Vector3(clear_w + 0.35, 2.2, 1.15))
 
+func _fill_bookshelf_row_x(
+	parent: Node3D,
+	x_center: float,
+	span_x: float,
+	shelf_top_y: float,
+	z_center: float,
+	book_depth: float,
+	seed_idx: int
+) -> void:
+	## Populate one horizontal shelf bay (running along X, spines facing +Z) with varied books/binders
+	var palette: Array[Color] = [
+		Color(0.46, 0.24, 0.20), # brick cloth
+		Color(0.24, 0.34, 0.44), # navy binder
+		Color(0.32, 0.42, 0.34), # sage linen
+		Color(0.56, 0.46, 0.30), # ochre handbook
+		Color(0.34, 0.33, 0.36), # charcoal manual
+		Color(0.62, 0.58, 0.50), # off-white technical manual
+		Color(0.42, 0.30, 0.38), # plum paperback
+	]
+	var x_cur := x_center - span_x * 0.5 + 0.02
+	var x_end := x_center + span_x * 0.5 - 0.02
+	var idx := seed_idx
+	while x_cur < x_end - 0.04:
+		# Occasional natural breathing gap between book clusters
+		if idx % 7 == 5 and x_cur < x_end - 0.14:
+			x_cur += 0.075
+			idx += 1
+			continue
+		var bw := 0.028 + float((idx * 13) % 5) * 0.008 # 2.8 - 6.0 cm thick
+		if x_cur + bw > x_end:
+			break
+		var bh := 0.18 + float((idx * 17) % 6) * 0.018 # 18 - 27 cm tall
+		var bd := book_depth * (0.78 + float((idx * 7) % 3) * 0.08)
+		var col: Color = palette[(idx * 3 + seed_idx) % palette.size()]
+		var z_off := (book_depth - bd) * 0.45
+		_prop_box(Vector3(bw - 0.003, bh, bd), col, Vector3(x_cur + bw * 0.5, shelf_top_y + bh * 0.5, z_center - z_off), parent, 0.84, false, false)
+		x_cur += bw + 0.003
+		idx += 1
+
+func _fill_bookshelf_row_z(
+	parent: Node3D,
+	x_center: float,
+	book_depth: float,
+	shelf_top_y: float,
+	z_center: float,
+	span_z: float,
+	in_dir: float,
+	seed_idx: int
+) -> void:
+	## Populate one shelf bay running along Z (spines facing in_dir along X)
+	var palette: Array[Color] = [
+		Color(0.46, 0.24, 0.20),
+		Color(0.24, 0.34, 0.44),
+		Color(0.32, 0.42, 0.34),
+		Color(0.56, 0.46, 0.30),
+		Color(0.34, 0.33, 0.36),
+		Color(0.62, 0.58, 0.50),
+	]
+	var z_cur := z_center - span_z * 0.5 + 0.02
+	var z_end := z_center + span_z * 0.5 - 0.02
+	var idx := seed_idx
+	while z_cur < z_end - 0.04:
+		if idx % 6 == 4 and z_cur < z_end - 0.11:
+			z_cur += 0.055
+			idx += 1
+			continue
+		var bw := 0.026 + float((idx * 11) % 4) * 0.008
+		if z_cur + bw > z_end:
+			break
+		var bh := 0.17 + float((idx * 13) % 5) * 0.016
+		var bd := book_depth * (0.80 + float((idx * 5) % 3) * 0.07)
+		var col: Color = palette[(idx * 5 + seed_idx) % palette.size()]
+		var x_off := -in_dir * (book_depth - bd) * 0.42
+		_prop_box(Vector3(bd, bh, bw - 0.003), col, Vector3(x_center + x_off, shelf_top_y + bh * 0.5, z_cur + bw * 0.5), parent, 0.84, false, false)
+		z_cur += bw + 0.003
+		idx += 1
+
+func _build_berth_bookcase(
+	parent: Node3D,
+	x_center: float,
+	width_x: float,
+	depth_z: float,
+	height_y: float,
+	ftop: float,
+	z_back: float,
+	frame_c: Color,
+	wood_c: Color,
+	seed_idx: int
+) -> void:
+	## Tall residential-grade crew bookcase flush against the South wall (facing +Z)
+	var zc := z_back + depth_z * 0.5
+	var side_t := 0.032
+	var shelf_t := 0.026
+	# Solid back panel + side cheeks + toe-kick base + top crown
+	_prop_box(Vector3(width_x, height_y, 0.024), frame_c.darkened(0.08), Vector3(x_center, ftop + height_y * 0.5, z_back + 0.012), parent, 0.62, true, true)
+	for sx: float in [-1.0, 1.0]:
+		_prop_box(Vector3(side_t, height_y, depth_z), frame_c, Vector3(x_center + sx * (width_x * 0.5 - side_t * 0.5), ftop + height_y * 0.5, zc), parent, 0.54, true, true)
+	_prop_box(Vector3(width_x - side_t * 2.0, 0.07, depth_z - 0.04), frame_c.darkened(0.10), Vector3(x_center, ftop + 0.035, zc - 0.01), parent, 0.55, false, false)
+	_prop_box(Vector3(width_x, 0.034, depth_z + 0.01), wood_c, Vector3(x_center, ftop + height_y - 0.017, zc + 0.005), parent, 0.58, false, true)
+	# 5 shelf tiers (bottom base + 4 interior shelves)
+	var inner_w := width_x - side_t * 2.0 - 0.008
+	var shelf_ys: Array[float] = [0.08, 0.42, 0.76, 1.12, 1.48]
+	for si in range(shelf_ys.size()):
+		var sy: float = shelf_ys[si]
+		_prop_box(Vector3(inner_w, shelf_t, depth_z - 0.026), wood_c.darkened(0.04), Vector3(x_center, ftop + sy, zc + 0.012), parent, 0.60, false, false)
+		var top_y := ftop + sy + shelf_t * 0.5
+		if si == 0:
+			# Bottom shelf: twin woven stowage bins
+			for bx: float in [-inner_w * 0.24, inner_w * 0.24]:
+				_prop_box(Vector3(inner_w * 0.42, 0.24, depth_z - 0.07), Color(0.36, 0.35, 0.33), Vector3(x_center + bx, top_y + 0.12, zc + 0.01), parent, 0.88, false, false)
+				_prop_box(Vector3(0.11, 0.025, 0.015), Color(0.66, 0.68, 0.70), Vector3(x_center + bx, top_y + 0.15, z_back + depth_z - 0.022), parent, 0.34, false, false)
+		else:
+			_fill_bookshelf_row_x(parent, x_center, inner_w - 0.02, top_y, zc + 0.02, depth_z - 0.11, seed_idx + si * 5)
+
 func _add_berth(
 	parent: Node3D,
 	x0: float,
@@ -1548,60 +1662,162 @@ func _add_berth(
 	_add_prefab_door(parent, Vector2(door_x, door_z), y0 + FLOOR_T * 0.5, 1.0, 2.10, "SLIDE", "x", -1.0)
 	_fillet_room_corners(x0, x1, z0, z1, y0, h + ROOF_WALL_EXTRA_H, part_x0, part_x1, part_z0, true)
 	_label(title, Vector3((x0 + x1) * 0.5, y0 + h - 0.2, (z0 + z1) * 0.5), parent, 28)
-	# Crew Berth: raised platform bunk with under-bed drawers, tall personal wardrobe, workstation desk + monitor + stool, overhead shelf
+
+	# Clear interior coordinate frame (equalized 6.25 m E-W x 2.475 m N-S in all 4 berths):
+	#   d  = distance inward from far outer wall (SHELL_W in B1/B2, SHELL_E in B3/B4)
+	#   dz = distance north from inner South wall (in_z0 -> in_z1 = 2.475 m)
+	# North wall (door side) stays completely clean for a straight shot from doorway to bed;
+	# Bed sits at far outer + South wall (head North), corner nightstand/bookshelf in North-outer corner,
+	# and Chest of Drawers + Bookshelf · Desk (with overhead bookshelf) · Bookshelf run along the South wall.
 	var ftop := y0 + FLOOR_T * 0.5
-	var cx := (x0 + x1) * 0.5
-	var bed_z := z0 + (0.78 if not part_z0 else 0.94)
-	var bed_w := minf(2.05, absf(x1 - x0) - 1.15)
+	var out_x := x0 if door_on_plus_x else x1
+	var in_dir := 1.0 if door_on_plus_x else -1.0
+	var in_z0 := z0 + (WALL_T * 0.5 if part_z0 else 0.0)
+	var in_z1 := z1 - WALL_T * 0.5
+
 	var frame_c := Color(0.24, 0.26, 0.29)
-	var sheet_c := Color(0.70, 0.68, 0.64)
-	var duvet_c := Color(0.32, 0.39, 0.46)
+	var wood_c := Color(0.50, 0.42, 0.34)
+	var sheet_c := Color(0.74, 0.72, 0.68)
+	var duvet_c := Color(0.30, 0.38, 0.45)
 	var handle_c := Color(0.68, 0.70, 0.73)
+	var lamp_warm := Color(1.0, 0.86, 0.64)
 
-	# Platform bed frame + 2 built-in under-bed drawers + headboard + mattress + duvet + pillow
-	_prop_box(Vector3(bed_w, 0.34, 0.96), frame_c, Vector3(cx, ftop + 0.17, bed_z), parent, 0.50, true, true)
-	for side_d: float in [-0.48, 0.48]:
-		_prop_box(Vector3(0.84, 0.24, 0.025), frame_c.lightened(0.10), Vector3(cx + side_d, ftop + 0.17, bed_z + 0.49), parent, 0.48, false, false)
-		_prop_box(Vector3(0.16, 0.022, 0.025), handle_c, Vector3(cx + side_d, ftop + 0.22, bed_z + 0.51), parent, 0.30, false, false)
-	_prop_box(Vector3(bed_w - 0.06, 0.16, 0.90), sheet_c, Vector3(cx, ftop + 0.42, bed_z), parent, 0.92, false, true)
-	_prop_box(Vector3(bed_w * 0.66, 0.175, 0.92), duvet_c, Vector3(cx + (0.28 if door_on_plus_x else -0.28), ftop + 0.425, bed_z), parent, 0.94, false, true)
-	var head_dir := -1.0 if door_on_plus_x else 1.0
-	_prop_box(Vector3(0.36, 0.11, 0.58), Color(0.80, 0.78, 0.74), Vector3(cx + head_dir * (bed_w * 0.5 - 0.28), ftop + 0.54, bed_z), parent, 0.94, false, false)
-	_prop_box(Vector3(0.06, 0.56, 0.96), Color(0.42, 0.36, 0.31), Vector3(cx + head_dir * (bed_w * 0.5 - 0.02), ftop + 0.62, bed_z), parent, 0.68, false, true)
+	# --- 1. PLATFORM BED against far outer wall & South wall, head at North ---
+	# d in [0.07, 1.25] (1.18 m wide), dz in [0.07, 2.01] (1.94 m long) — clear of 0.15 m corner coves
+	var bed_w := 1.18
+	var bed_l := 1.94
+	var bed_cx := out_x + in_dir * 0.66
+	var bed_cz := in_z0 + 1.04
+	_prop_box(Vector3(bed_w, 0.34, bed_l), frame_c, Vector3(bed_cx, ftop + 0.17, bed_cz), parent, 0.50, true, true)
+	# Twin built-in under-bed storage drawers facing inboard toward room center
+	var drawer_x := out_x + in_dir * (0.66 + bed_w * 0.5 + 0.012)
+	for side_dz: float in [-0.46, 0.46]:
+		_prop_box(Vector3(0.024, 0.24, 0.84), frame_c.lightened(0.10), Vector3(drawer_x, ftop + 0.17, bed_cz + side_dz), parent, 0.48, false, false)
+		_prop_box(Vector3(0.022, 0.022, 0.16), handle_c, Vector3(drawer_x + in_dir * 0.016, ftop + 0.22, bed_cz + side_dz), parent, 0.30, false, false)
+	# Mattress + folded duvet (covering South 66%) + top cuff + twin pillows + North headboard
+	_prop_box(Vector3(bed_w - 0.06, 0.16, bed_l - 0.06), sheet_c, Vector3(bed_cx, ftop + 0.42, bed_cz), parent, 0.92, false, true)
+	var duvet_l := bed_l * 0.66
+	var duvet_cz := in_z0 + 0.09 + duvet_l * 0.5
+	_prop_box(Vector3(bed_w - 0.02, 0.175, duvet_l), duvet_c, Vector3(bed_cx, ftop + 0.425, duvet_cz), parent, 0.94, false, true)
+	_prop_box(Vector3(bed_w - 0.01, 0.04, 0.20), duvet_c.lightened(0.12), Vector3(bed_cx, ftop + 0.515, duvet_cz + duvet_l * 0.5 - 0.09), parent, 0.94, false, false)
+	for px_off: float in [-0.26, 0.26]:
+		_prop_box(Vector3(0.46, 0.11, 0.34), Color(0.82, 0.80, 0.76), Vector3(bed_cx + px_off, ftop + 0.54, in_z0 + 1.74), parent, 0.94, false, false)
+	_prop_box(Vector3(bed_w, 0.56, 0.055), wood_c.darkened(0.06), Vector3(bed_cx, ftop + 0.62, in_z0 + 1.985), parent, 0.62, true, true)
 
-	# Tall personal crew wardrobe / gear locker tucked cleanly into outer corner
-	var out_dir := -1.0 if door_on_plus_x else 1.0
-	var out_wall_x := x0 if door_on_plus_x else x1
-	var locker_x := out_wall_x - out_dir * 0.30
-	var locker_z := z0 + (0.45 if not part_z0 else 0.60)
-	_prop_box(Vector3(0.56, 1.88, 0.54), frame_c.lightened(0.06), Vector3(locker_x, ftop + 0.94, locker_z), parent, 0.48, true, true)
-	_prop_box(Vector3(0.52, 1.24, 0.025), frame_c.lightened(0.14), Vector3(locker_x, ftop + 1.22, locker_z + 0.28), parent, 0.46, false, false)
-	_prop_box(Vector3(0.52, 0.50, 0.025), frame_c.lightened(0.12), Vector3(locker_x, ftop + 0.30, locker_z + 0.28), parent, 0.46, false, false)
-	_prop_box(Vector3(0.025, 0.20, 0.025), handle_c, Vector3(locker_x - out_dir * 0.18, ftop + 1.05, locker_z + 0.30), parent, 0.28, false, false)
+	# --- 2. NORTH-OUTER CORNER NIGHTSTAND / BOOKSHELF (dz in [2.04, 2.43], d in [0.10, 1.24]) ---
+	var corner_z0 := in_z0 + 2.04
+	var corner_z1 := in_z1 - 0.045
+	var corner_dz := corner_z1 - corner_z0 # ~0.39 m
+	var corner_zc := (corner_z0 + corner_z1) * 0.5
+	# Corner bedside bookcase tower in far North-outer corner (d in [0.10, 0.58], facing inboard toward door)
+	var cb_w := 0.46
+	var cb_h := 1.48
+	var cb_cx := out_x + in_dir * (0.10 + cb_w * 0.5)
+	_prop_box(Vector3(0.024, cb_h, corner_dz), frame_c.darkened(0.08), Vector3(out_x + in_dir * 0.112, ftop + cb_h * 0.5, corner_zc), parent, 0.60, true, true)
+	for cz_s: float in [corner_z0 + 0.014, corner_z1 - 0.014]:
+		_prop_box(Vector3(cb_w, cb_h, 0.028), frame_c, Vector3(cb_cx, ftop + cb_h * 0.5, cz_s), parent, 0.54, true, true)
+	_prop_box(Vector3(cb_w, 0.03, corner_dz + 0.01), wood_c, Vector3(cb_cx, ftop + cb_h - 0.015, corner_zc), parent, 0.58, false, true)
+	# Lower enclosed bedside cabinet behind headboard + 3 open book tiers visible straight from doorway
+	_prop_box(Vector3(cb_w - 0.03, 0.58, corner_dz - 0.04), frame_c.lightened(0.06), Vector3(cb_cx + in_dir * 0.01, ftop + 0.30, corner_zc), parent, 0.52, false, false)
+	var cb_shelves: Array[float] = [0.60, 0.89, 1.18]
+	for ci in range(cb_shelves.size()):
+		var csy: float = cb_shelves[ci]
+		_prop_box(Vector3(cb_w - 0.03, 0.024, corner_dz - 0.056), wood_c.darkened(0.04), Vector3(cb_cx + in_dir * 0.01, ftop + csy, corner_zc), parent, 0.60, false, false)
+		_fill_bookshelf_row_z(parent, cb_cx + in_dir * 0.04, cb_w - 0.14, ftop + csy + 0.012, corner_zc, corner_dz - 0.08, in_dir, 3 + ci * 7)
+	# Connected bedside nightstand right beside headboard (d in [0.56, 1.24], height 0.62 m)
+	var ns_w := 0.68
+	var ns_h := 0.62
+	var ns_cx := out_x + in_dir * (0.56 + ns_w * 0.5)
+	_prop_box(Vector3(ns_w, ns_h - 0.03, corner_dz - 0.02), frame_c, Vector3(ns_cx, ftop + (ns_h - 0.03) * 0.5, corner_zc), parent, 0.52, true, true)
+	_prop_box(Vector3(ns_w + 0.02, 0.034, corner_dz), wood_c, Vector3(ns_cx, ftop + ns_h - 0.017, corner_zc), parent, 0.56, false, true)
+	# Drawer front + brushed handle facing inboard
+	var ns_face_x := out_x + in_dir * (0.56 + ns_w + 0.01)
+	_prop_box(Vector3(0.022, 0.22, corner_dz - 0.08), frame_c.lightened(0.10), Vector3(ns_face_x, ftop + 0.44, corner_zc), parent, 0.48, false, false)
+	_prop_box(Vector3(0.02, 0.02, 0.12), handle_c, Vector3(ns_face_x + in_dir * 0.016, ftop + 0.45, corner_zc), parent, 0.30, false, false)
+	# Warm bedside reading lamp + stacked paperback + mug on nightstand top
+	var lamp_x := out_x + in_dir * 0.84
+	_prop_box(Vector3(0.11, 0.022, 0.11), frame_c.darkened(0.12), Vector3(lamp_x, ftop + ns_h + 0.011, corner_zc), parent, 0.38, false, false)
+	_prop_box(Vector3(0.022, 0.20, 0.022), handle_c, Vector3(lamp_x, ftop + ns_h + 0.11, corner_zc), parent, 0.30, false, false)
+	_emissive_box(Vector3(0.15, 0.14, 0.15), Color(0.92, 0.84, 0.70), lamp_warm, 1.05, Vector3(lamp_x, ftop + ns_h + 0.24, corner_zc), parent)
+	_prop_box(Vector3(0.16, 0.026, 0.22), Color(0.28, 0.38, 0.46), Vector3(out_x + in_dir * 1.08, ftop + ns_h + 0.013, corner_zc - 0.02), parent, 0.85, false, false)
+	_prop_box(Vector3(0.14, 0.022, 0.19), Color(0.56, 0.44, 0.30), Vector3(out_x + in_dir * 1.08, ftop + ns_h + 0.037, corner_zc - 0.02), parent, 0.85, false, false, 0.12)
 
-	# Personal workstation desk + monitor + keyboard + stool + overhead stowage shelf along outer wall
-	var desk_x := out_wall_x - out_dir * 0.32
-	var desk_z := z1 - 1.02
+	# --- 3. SOUTH WALL FURNITURE RUN (d in [1.34, 5.44], all against in_z0 facing North) ---
+	# 3a. Chest of Drawers beside the bed (d in [1.34, 2.24], 0.90 m wide x 0.50 m deep x 0.94 m tall)
+	var dr_w := 0.90
+	var dr_d := 0.50
+	var dr_h := 0.94
+	var dr_cx := out_x + in_dir * 1.79
+	var dr_cz := in_z0 + 0.02 + dr_d * 0.5
+	_prop_box(Vector3(dr_w, dr_h - 0.035, dr_d), frame_c, Vector3(dr_cx, ftop + (dr_h - 0.035) * 0.5, dr_cz), parent, 0.52, true, true)
+	_prop_box(Vector3(dr_w + 0.03, 0.038, dr_d + 0.02), wood_c, Vector3(dr_cx, ftop + dr_h - 0.019, dr_cz + 0.008), parent, 0.56, false, true)
+	for di in range(4):
+		var dy := ftop + 0.15 + float(di) * 0.205
+		_prop_box(Vector3(dr_w - 0.06, 0.175, 0.024), frame_c.lightened(0.10), Vector3(dr_cx, dy, in_z0 + 0.02 + dr_d + 0.012), parent, 0.48, false, false)
+		for hx: float in [-0.20, 0.20]:
+			_prop_box(Vector3(0.14, 0.02, 0.022), handle_c, Vector3(dr_cx + hx, dy + 0.02, in_z0 + 0.02 + dr_d + 0.032), parent, 0.28, false, false)
+	# Personal tray & datapad resting neatly on dresser top
+	_prop_box(Vector3(0.28, 0.02, 0.18), Color(0.32, 0.31, 0.30), Vector3(dr_cx - in_dir * 0.20, ftop + dr_h + 0.01, dr_cz), parent, 0.72, false, false)
+	_prop_box(Vector3(0.22, 0.014, 0.15), Color(0.16, 0.18, 0.21), Vector3(dr_cx + in_dir * 0.16, ftop + dr_h + 0.007, dr_cz + 0.04), parent, 0.38, false, false, 0.18)
+
+	# 3b. Unified Bookshelf · Desk (with Overhead Bookshelf) · Bookshelf wall unit (d in [2.36, 5.44])
+	var shelf_w := 0.82
+	var shelf_d := 0.36
+	var shelf_h := 1.90
+	var b1_cx := out_x + in_dir * (2.36 + shelf_w * 0.5) # d = 2.77
+	var desk_cx := out_x + in_dir * 3.90 # d in [3.18, 4.62], 1.44 m wide
+	var b2_cx := out_x + in_dir * (4.62 + shelf_w * 0.5) # d = 5.03
+	_build_berth_bookcase(parent, b1_cx, shelf_w, shelf_d, shelf_h, ftop, in_z0 + 0.02, frame_c, wood_c, 11)
+	_build_berth_bookcase(parent, b2_cx, shelf_w, shelf_d, shelf_h, ftop, in_z0 + 0.02, frame_c, wood_c, 29)
+
+	# Workstation Desk bridged cleanly between the two tall bookcases
+	var desk_w := 1.44
+	var desk_d := 0.62
 	var desk_h := 0.75
-	_prop_box(Vector3(0.54, 0.04, 1.28), Color(0.50, 0.43, 0.36), Vector3(desk_x, ftop + desk_h, desk_z), parent, 0.58, true, true)
-	for lz: float in [desk_z - 0.56, desk_z + 0.56]:
-		_prop_box(Vector3(0.04, desk_h, 0.04), frame_c, Vector3(desk_x - out_dir * 0.22, ftop + desk_h * 0.5, lz), parent, 0.42, false, false)
-		_prop_box(Vector3(0.46, 0.04, 0.04), frame_c, Vector3(desk_x, ftop + desk_h - 0.04, lz), parent, 0.42, false, false)
-	# Personal display monitor + keyboard facing into room
-	var mon_x := desk_x + out_dir * 0.16
-	_prop_box(Vector3(0.03, 0.34, 0.56), Color(0.15, 0.16, 0.18), Vector3(mon_x, ftop + desk_h + 0.28, desk_z), parent, 0.36, false, true)
-	_emissive_box(Vector3(0.008, 0.29, 0.51), Color(0.14, 0.26, 0.38), Color(0.16, 0.42, 0.62), 0.75, Vector3(mon_x - out_dir * 0.017, ftop + desk_h + 0.28, desk_z), parent)
-	_prop_box(Vector3(0.04, 0.16, 0.04), frame_c, Vector3(mon_x + out_dir * 0.02, ftop + desk_h + 0.09, desk_z), parent, 0.40, false, false)
-	_prop_box(Vector3(0.14, 0.018, 0.34), Color(0.19, 0.20, 0.22), Vector3(desk_x - out_dir * 0.08, ftop + desk_h + 0.028, desk_z), parent, 0.50, false, false)
-	# Overhead stowage shelf with safety rail
-	_prop_box(Vector3(0.32, 0.035, 1.24), Color(0.44, 0.42, 0.40), Vector3(out_wall_x - out_dir * 0.20, ftop + 1.56, desk_z), parent, 0.60, false, true)
-	_prop_box(Vector3(0.02, 0.03, 1.24), handle_c, Vector3(out_wall_x - out_dir * 0.35, ftop + 1.62, desk_z), parent, 0.35, false, false)
-	# Compact tucked desk stool
-	var st_x := desk_x - out_dir * 0.46
-	_prop_box(Vector3(0.36, 0.045, 0.36), Color(0.36, 0.35, 0.34), Vector3(st_x, ftop + 0.46, desk_z), parent, 0.82, false, true)
-	for sx: float in [-0.14, 0.14]:
-		for sz: float in [-0.14, 0.14]:
-			_prop_box(Vector3(0.028, 0.44, 0.028), frame_c, Vector3(st_x + sx, ftop + 0.22, desk_z + sz), parent, 0.40, false, false)
+	var desk_cz := in_z0 + 0.02 + desk_d * 0.5
+	_prop_box(Vector3(desk_w, 0.042, desk_d), wood_c, Vector3(desk_cx, ftop + desk_h, desk_cz), parent, 0.56, true, true)
+	# Back modesty panel + steel end frames + 3-drawer under-desk pedestal on outer side
+	_prop_box(Vector3(desk_w - 0.06, 0.34, 0.025), frame_c.darkened(0.05), Vector3(desk_cx, ftop + desk_h - 0.19, in_z0 + 0.045), parent, 0.55, false, false)
+	for lx: float in [-desk_w * 0.5 + 0.04, desk_w * 0.5 - 0.04]:
+		_prop_box(Vector3(0.04, desk_h, 0.04), frame_c, Vector3(desk_cx + lx, ftop + desk_h * 0.5, in_z0 + desk_d - 0.04), parent, 0.40, false, false)
+		_prop_box(Vector3(0.04, 0.04, desk_d - 0.06), frame_c, Vector3(desk_cx + lx, ftop + 0.04, desk_cz), parent, 0.40, false, false)
+	var ped_cx := out_x + in_dir * 3.39
+	_prop_box(Vector3(0.38, desk_h - 0.06, desk_d - 0.08), frame_c, Vector3(ped_cx, ftop + (desk_h - 0.06) * 0.5, desk_cz - 0.02), parent, 0.50, true, false)
+	for pi in range(3):
+		var py := ftop + 0.14 + float(pi) * 0.205
+		_prop_box(Vector3(0.34, 0.175, 0.02), frame_c.lightened(0.11), Vector3(ped_cx, py, in_z0 + desk_d - 0.04), parent, 0.46, false, false)
+		_prop_box(Vector3(0.10, 0.018, 0.02), handle_c, Vector3(ped_cx, py + 0.02, in_z0 + desk_d - 0.022), parent, 0.28, false, false)
+	# Widescreen personal monitor (facing North +Z), keyboard, mouse, desk lamp & notebook
+	var mon_cx := desk_cx + in_dir * 0.12
+	var mon_z := in_z0 + 0.18
+	_prop_box(Vector3(0.60, 0.35, 0.03), Color(0.14, 0.15, 0.17), Vector3(mon_cx, ftop + desk_h + 0.28, mon_z), parent, 0.36, false, true)
+	_emissive_box(Vector3(0.55, 0.30, 0.008), Color(0.14, 0.26, 0.38), Color(0.18, 0.44, 0.64), 0.72, Vector3(mon_cx, ftop + desk_h + 0.28, mon_z + 0.017), parent)
+	_prop_box(Vector3(0.05, 0.16, 0.04), frame_c, Vector3(mon_cx, ftop + desk_h + 0.09, mon_z - 0.01), parent, 0.40, false, false)
+	_prop_box(Vector3(0.22, 0.016, 0.15), frame_c, Vector3(mon_cx, ftop + desk_h + 0.028, mon_z), parent, 0.42, false, false)
+	_prop_box(Vector3(0.36, 0.018, 0.14), Color(0.19, 0.20, 0.22), Vector3(mon_cx, ftop + desk_h + 0.030, in_z0 + 0.44), parent, 0.50, false, false)
+	_prop_box(Vector3(0.065, 0.022, 0.10), Color(0.22, 0.23, 0.25), Vector3(mon_cx + in_dir * 0.27, ftop + desk_h + 0.032, in_z0 + 0.45), parent, 0.46, false, false)
+	# Desk notebook + ceramic mug on outer side of desk
+	_prop_box(Vector3(0.22, 0.018, 0.16), Color(0.76, 0.72, 0.64), Vector3(desk_cx - in_dir * 0.44, ftop + desk_h + 0.030, in_z0 + 0.42), parent, 0.86, false, false, -0.14)
+	_prop_box(Vector3(0.075, 0.095, 0.075), Color(0.68, 0.36, 0.24), Vector3(desk_cx - in_dir * 0.48, ftop + desk_h + 0.068, in_z0 + 0.24), parent, 0.45, false, false)
+	# Overhead Desk Bookshelf bridging both flanking bookcases flush at height 1.90 m
+	var oh_d := 0.32
+	var oh_z := in_z0 + 0.02 + oh_d * 0.5
+	_prop_box(Vector3(desk_w, 0.44, 0.024), frame_c.darkened(0.08), Vector3(desk_cx, ftop + 1.68, in_z0 + 0.032), parent, 0.62, false, false)
+	_prop_box(Vector3(desk_w, 0.028, oh_d), wood_c.darkened(0.04), Vector3(desk_cx, ftop + 1.48, oh_z), parent, 0.60, false, true)
+	_prop_box(Vector3(desk_w, 0.034, oh_d + 0.01), wood_c, Vector3(desk_cx, ftop + shelf_h - 0.017, oh_z + 0.005), parent, 0.58, false, true)
+	_prop_box(Vector3(0.028, 0.40, oh_d - 0.02), frame_c, Vector3(desk_cx, ftop + 1.68, oh_z), parent, 0.54, false, false)
+	# Subtle warm under-shelf task light strip over desktop
+	_emissive_box(Vector3(1.10, 0.016, 0.035), Color(0.95, 0.90, 0.80), lamp_warm, 1.35, Vector3(desk_cx, ftop + 1.458, in_z0 + 0.24), parent)
+	_fill_bookshelf_row_x(parent, desk_cx - 0.35, 0.64, ftop + 1.494, oh_z + 0.015, oh_d - 0.10, 41)
+	_fill_bookshelf_row_x(parent, desk_cx + 0.35, 0.64, ftop + 1.494, oh_z + 0.015, oh_d - 0.10, 53)
+	# Swivel task chair tucked neatly at desk facing South (-Z)
+	_build_task_chair(parent, Vector3(mon_cx, ftop, in_z0 + 0.90), PI + in_dir * 0.12)
+
+	# --- 4. WOVEN AREA RUG grounding the open floor while keeping North walkway clean ---
+	var rug_cx := out_x + in_dir * 3.45
+	var rug_cz := in_z0 + 1.60
+	_prop_box(Vector3(3.20, 0.012, 1.12), Color(0.32, 0.29, 0.27), Vector3(rug_cx, ftop + 0.006, rug_cz), parent, 0.96, false, false)
+	_prop_box(Vector3(3.04, 0.014, 0.98), Color(0.38, 0.35, 0.32), Vector3(rug_cx, ftop + 0.007, rug_cz), parent, 0.96, false, false)
 
 func _build_h2_basement(hab_root: Node3D, has_west_tunnel: bool, has_east_tunnel: bool) -> Node3D:
 	var root := Node3D.new()
@@ -2501,13 +2717,13 @@ func _build_interior_lights(hab_root: Node3D) -> void:
 	_add_switch_panel(up_root, Vector3(2.305, 1.42, -0.25), PI * 0.5, "E HALL", [{"label": "E HALL", "fx": fx_ehall}])
 
 	# --- UPSTAIRS SMALL ROOMS (1 panel per berth & hygiene pod right inside door) ---
-	var fx_b1 := _pendant_fixture(up_root, Vector3(-7.8, 2.66, -3.72), 1.15, 1.25, 6.5, berth_warm)
-	var fx_b2 := _pendant_fixture(up_root, Vector3(-7.8, 2.68, -1.02), 1.15, 1.25, 6.5, berth_warm)
-	var fx_b3 := _pendant_fixture(up_root, Vector3(7.8, 2.66, -3.72), 1.15, 1.25, 6.5, berth_warm)
-	var fx_b4 := _pendant_fixture(up_root, Vector3(7.8, 2.68, -1.02), 1.15, 1.25, 6.5, berth_warm)
-	_add_switch_panel(up_root, Vector3(-4.755, 1.42, -4.05), -PI * 0.5, "BERTH 1", [{"label": "BERTH 1", "fx": fx_b1}])
+	var fx_b1 := _pendant_fixture(up_root, Vector3(-7.8, 2.66, -3.8625), 1.15, 1.25, 6.5, berth_warm)
+	var fx_b2 := _pendant_fixture(up_root, Vector3(-7.8, 2.68, -1.0875), 1.15, 1.25, 6.5, berth_warm)
+	var fx_b3 := _pendant_fixture(up_root, Vector3(7.8, 2.66, -3.8625), 1.15, 1.25, 6.5, berth_warm)
+	var fx_b4 := _pendant_fixture(up_root, Vector3(7.8, 2.68, -1.0875), 1.15, 1.25, 6.5, berth_warm)
+	_add_switch_panel(up_root, Vector3(-4.755, 1.42, -4.175), -PI * 0.5, "BERTH 1", [{"label": "BERTH 1", "fx": fx_b1}])
 	_add_switch_panel(up_root, Vector3(-4.755, 1.42, -1.40), -PI * 0.5, "BERTH 2", [{"label": "BERTH 2", "fx": fx_b2}])
-	_add_switch_panel(up_root, Vector3(4.755, 1.42, -4.05), PI * 0.5, "BERTH 3", [{"label": "BERTH 3", "fx": fx_b3}])
+	_add_switch_panel(up_root, Vector3(4.755, 1.42, -4.175), PI * 0.5, "BERTH 3", [{"label": "BERTH 3", "fx": fx_b3}])
 	_add_switch_panel(up_root, Vector3(4.755, 1.42, -1.40), PI * 0.5, "BERTH 4", [{"label": "BERTH 4", "fx": fx_b4}])
 
 	var stall_soft := Color(1.0, 0.95, 0.88)
