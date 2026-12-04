@@ -1926,13 +1926,13 @@ func _build_tunnel(x0: float, x1: float, tunnel_name: String, label_text: String
 	var x_w := x0 + 0.004
 	var x_e := x1 - 0.004
 	# West bulkhead collar (faces +X into tunnel)
-	_st_flat_quad(st, Vector3(x_w, y_floor, -collar_r), Vector3(x_w, y_top_door, -collar_r), Vector3(x_w, y_top_door, -dh), Vector3(x_w, y_floor, -dh), Vector3(1.0, 0.0, 0.0))
-	_st_flat_quad(st, Vector3(x_w, y_floor, dh), Vector3(x_w, y_top_door, dh), Vector3(x_w, y_top_door, collar_r), Vector3(x_w, y_floor, collar_r), Vector3(1.0, 0.0, 0.0))
-	_st_flat_quad(st, Vector3(x_w, y_top_door, -collar_r), Vector3(x_w, y_collar_top, -collar_r), Vector3(x_w, y_collar_top, collar_r), Vector3(x_w, y_top_door, collar_r), Vector3(1.0, 0.0, 0.0))
+	_st_flat_quad(st, Vector3(x_w, y_floor, -collar_r), Vector3(x_w, y_floor, -dh), Vector3(x_w, y_top_door, -dh), Vector3(x_w, y_top_door, -collar_r), Vector3(1.0, 0.0, 0.0))
+	_st_flat_quad(st, Vector3(x_w, y_floor, dh), Vector3(x_w, y_floor, collar_r), Vector3(x_w, y_top_door, collar_r), Vector3(x_w, y_top_door, dh), Vector3(1.0, 0.0, 0.0))
+	_st_flat_quad(st, Vector3(x_w, y_top_door, -collar_r), Vector3(x_w, y_top_door, collar_r), Vector3(x_w, y_collar_top, collar_r), Vector3(x_w, y_collar_top, -collar_r), Vector3(1.0, 0.0, 0.0))
 	# East bulkhead collar (faces -X into tunnel)
-	_st_flat_quad(st, Vector3(x_e, y_floor, -dh), Vector3(x_e, y_top_door, -dh), Vector3(x_e, y_top_door, -collar_r), Vector3(x_e, y_floor, -collar_r), Vector3(-1.0, 0.0, 0.0))
-	_st_flat_quad(st, Vector3(x_e, y_floor, collar_r), Vector3(x_e, y_top_door, collar_r), Vector3(x_e, y_top_door, dh), Vector3(x_e, y_floor, dh), Vector3(-1.0, 0.0, 0.0))
-	_st_flat_quad(st, Vector3(x_e, y_top_door, collar_r), Vector3(x_e, y_collar_top, collar_r), Vector3(x_e, y_collar_top, -collar_r), Vector3(x_e, y_top_door, -collar_r), Vector3(-1.0, 0.0, 0.0))
+	_st_flat_quad(st, Vector3(x_e, y_floor, -dh), Vector3(x_e, y_floor, -collar_r), Vector3(x_e, y_top_door, -collar_r), Vector3(x_e, y_top_door, -dh), Vector3(-1.0, 0.0, 0.0))
+	_st_flat_quad(st, Vector3(x_e, y_floor, collar_r), Vector3(x_e, y_floor, dh), Vector3(x_e, y_top_door, dh), Vector3(x_e, y_top_door, collar_r), Vector3(-1.0, 0.0, 0.0))
+	_st_flat_quad(st, Vector3(x_e, y_top_door, collar_r), Vector3(x_e, y_top_door, -collar_r), Vector3(x_e, y_collar_top, -collar_r), Vector3(x_e, y_collar_top, collar_r), Vector3(-1.0, 0.0, 0.0))
 
 	var mi_barrel := MeshInstance3D.new()
 	mi_barrel.name = "TunnelBrickBarrel"
@@ -2436,6 +2436,6 @@ func _build_hud_hint() -> void:
 	panel.offset_bottom = -16
 	layer.add_child(panel)
 	var label := Label.new()
-	label.text = "WALK  ·  WASD  ·  mouse or Q/E/←/→ turn  ·  Click / F light switch  ·  Shift  ·  C crouch  ·  Esc\nF1 living  ·  F2 basement  ·  F3 stair top  ·  F4 roof toggle  ·  F11 fullscreen  ·  tunnels connect H1–H2–H3"
+	label.text = "WALK  ·  WASD  ·  mouse or Q/E/←/→ turn  ·  Click / F light switch  ·  Shift  ·  C crouch  ·  Esc\nF1 living  ·  F2 basement  ·  F3 stair top  ·  F4 roof  ·  F5 cutaway  ·  F11 fullscreen"
 	label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	panel.add_child(label)

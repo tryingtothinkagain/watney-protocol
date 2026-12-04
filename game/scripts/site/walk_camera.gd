@@ -1,7 +1,7 @@
 extends CharacterBody3D
 ## First-person walk review camera.
 ## WASD · mouse · Q/E or ←/→ turn · Shift sprint · C crouch · Space jump · Click/F toggle switch · Esc
-## F1 living · F2 basement (hides living cutaway) · F3 stair top · F4 roof toggle
+## F1 living · F2 basement · F3 stair top · F4 roof toggle · F5 living cutaway · F11 fullscreen
 
 @export var walk_speed: float = 4.2
 @export var sprint_mult: float = 1.65
@@ -98,6 +98,9 @@ func _unhandled_input(event: InputEvent) -> void:
 				_spawn_stair_top()
 			KEY_F4:
 				for n in get_tree().get_nodes_in_group("review_roof"):
+					n.visible = not n.visible
+			KEY_F5:
+				for n in get_tree().get_nodes_in_group("review_living"):
 					n.visible = not n.visible
 			KEY_F11:
 				var cur_mode := DisplayServer.window_get_mode()
@@ -214,7 +217,7 @@ func _spawn_living() -> void:
 
 func _spawn_basement() -> void:
 	for n in get_tree().get_nodes_in_group("review_living"):
-		n.visible = false
+		n.visible = true
 	global_position = SPAWN_BASEMENT
 	velocity = Vector3.ZERO
 	_yaw = PI
