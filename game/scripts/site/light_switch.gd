@@ -2,6 +2,8 @@ extends StaticBody3D
 ## Interactive physical wall rocker switch linked 1:1 to a single habitat light fixture.
 ## Lives on collision_layer = 2 so player capsule never snags while camera raycast hits it.
 
+signal toggled(is_on: bool)
+
 var switch_name: String = "Light"
 var target_light: Light3D = null
 var target_diffusers: Array[MeshInstance3D] = []
@@ -33,6 +35,7 @@ func setup(
 func toggle() -> void:
 	_is_on = not _is_on
 	_apply_state()
+	toggled.emit(_is_on)
 
 func get_prompt() -> String:
 	return "[Click / F] %s: %s" % [switch_name, ("ON" if _is_on else "OFF")]
