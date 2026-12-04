@@ -347,6 +347,69 @@ func _box(
 		mi.add_child(body)
 	return mi
 
+func _prop_box(
+	size: Vector3,
+	color: Color,
+	pos: Vector3,
+	parent: Node3D,
+	rough: float = 0.78,
+	collide: bool = false,
+	shadow: bool = true,
+	rot_y: float = 0.0
+) -> MeshInstance3D:
+	## Static furniture / architectural detail box using pooled materials (auto-batched per hab)
+	var mi := MeshInstance3D.new()
+	var bm := BoxMesh.new()
+	bm.size = size
+	mi.mesh = bm
+	mi.material_override = _mat(color, rough)
+	mi.position = pos
+	if absf(rot_y) > 0.0001:
+		mi.rotation.y = rot_y
+	if not shadow:
+		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	parent.add_child(mi)
+	if collide:
+		var body := StaticBody3D.new()
+		body.collision_layer = 1
+		body.collision_mask = 0
+		var col := CollisionShape3D.new()
+		var shape := BoxShape3D.new()
+		shape.size = size
+		col.shape = shape
+		body.add_child(col)
+		mi.add_child(body)
+	return mi
+
+func _emissive_box(
+	size: Vector3,
+	albedo: Color,
+	emission: Color,
+	energy: float,
+	pos: Vector3,
+	parent: Node3D,
+	rot_y: float = 0.0
+) -> MeshInstance3D:
+	## Non-shadow-casting glowing indicator strip or display screen
+	var mi := MeshInstance3D.new()
+	var bm := BoxMesh.new()
+	bm.size = size
+	mi.mesh = bm
+	var m := StandardMaterial3D.new()
+	m.albedo_color = albedo
+	m.emission_enabled = true
+	m.emission = emission
+	m.emission_energy_multiplier = energy
+	m.roughness = 0.22
+	mi.material_override = m
+	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	mi.gi_mode = GeometryInstance3D.GI_MODE_DISABLED
+	mi.position = pos
+	if absf(rot_y) > 0.0001:
+		mi.rotation.y = rot_y
+	parent.add_child(mi)
+	return mi
+
 func _label(text: String, pos: Vector3, parent: Node3D = self, size_px: int = 48) -> Label3D:
 	var l := Label3D.new()
 	l.text = text
@@ -480,39 +543,18 @@ func _printed_shell(
 		_csg_box(Vector3(t, h, span_z), Vector3(wx0, yc, (wz0 + wz1) * 0.5))
 		_csg_box(Vector3(t, h, span_z), Vector3(wx1, yc, (wz0 + wz1) * 0.5))
 		_csg_box(Vector3(span_x, h, t), Vector3((wx0 + wx1) * 0.5, yc, wz0))
-		# North wall: solid continuous piece on basement level; airlock opening on ground floor only
-		var gap_jamb := gap_half + r
-		var split_y := LIVING_Y
-		if y0 < split_y and (y0 + h) > split_y:
-			var base_h := split_y - y0
-			_csg_box(Vector3(span_x, base_h, t), Vector3((wx0 + wx1) * 0.5, y0 + base_h * 0.5, wz1))
-			var upper_h := (y0 + h) - split_y
-			var upper_yc := split_y + upper_h * 0.5
-			if -gap_jamb > wx0:
-				_csg_box(
-					Vector3((-gap_jamb) - wx0, upper_h, t),
-					Vector3((wx0 + (-gap_jamb)) * 0.5, upper_yc, wz1)
-				)
-				_csg_bullnose(-gap_jamb, wz1, split_y, upper_h, r)
-			if wx1 > gap_jamb:
-				_csg_box(
-					Vector3(wx1 - gap_jamb, upper_h, t),
-					Vector3((gap_jamb + wx1) * 0.5, upper_yc, wz1)
-				)
-				_csg_bullnose(gap_jamb, wz1, split_y, upper_h, r)
-		else:
-			if -gap_jamb > wx0:
-				_csg_box(
-					Vector3((-gap_jamb) - wx0, h, t),
-					Vector3((wx0 + (-gap_jamb)) * 0.5, yc, wz1)
-				)
-				_csg_bullnose(-gap_jamb, wz1, y0, h, r)
-			if wx1 > gap_jamb:
-				_csg_box(
-					Vector3(wx1 - gap_jamb, h, t),
-					Vector3((gap_jamb + wx1) * 0.5, yc, wz1)
-				)
-				_csg_bullnose(gap_jamb, wz1, y0, h, r)
+		# North wall: printed continuously floor-to-vault just like interior walls, with a clean
+		# rough opening cut on the ground floor for the beefy bolted-in prefab airlock cassette.
+		_csg_box(Vector3(span_x, h, t), Vector3((wx0 + wx1) * 0.5, yc, wz1))
+		if airlock_gap > 0.0:
+			var air_ftop := LIVING_Y + FLOOR_T * 0.5
+			var air_h := 2.26
+			var cut_air := CSGBox3D.new()
+			cut_air.operation = CSGShape3D.OPERATION_SUBTRACTION
+			cut_air.size = Vector3(1.64, air_h, t + 0.16)
+			cut_air.position = Vector3(0.0, air_ftop + air_h * 0.5, wz1)
+			cut_air.material = _ensure_print_mat()
+			_print_csg.add_child(cut_air)
 		# Exterior L_OUT corners: bullnose at exact centerline intersections
 		_csg_bullnose(wx0, wz0, y0, h, r)
 		_csg_bullnose(wx1, wz0, y0, h, r)
@@ -607,18 +649,18 @@ func _regolith_berm(parent: Node3D, w: float, d: float) -> void:
 			)
 
 func _airlock_node(parent: Node3D, half_depth: float) -> void:
+	## Exterior pressurized EVA airlock vestibule module docked to the prefab north bulkhead
 	var z := half_depth + 0.15
-	_box(Vector3(4.3, 2.84, 1.3), CONCRETE_DARK, Vector3(0, 1.42, z + 0.35), parent)
-	var r := 1.55
+	_prop_box(Vector3(2.85, 2.66, 1.35), CONCRETE_DARK, Vector3(0, 1.33, z + 0.42), parent, 0.78, true, true)
+	var r := 1.48
 	for i in range(6):
 		var ang := float(i) * TAU / 6.0
-		var px := cos(ang) * r * 0.85
+		var px := cos(ang) * r * 0.84
 		var pz := z + 1.55 + sin(ang) * r * 0.35
-		var panel := _box(Vector3(1.15, 2.45, 0.22), STEEL, Vector3(px, 1.25, pz), parent)
-		panel.rotation.y = -ang
-	_box(Vector3(2.2, 0.2, 2.2), STEEL, Vector3(0, 2.55, z + 1.55), parent, 1.0, false)
-	_door_marker(parent, Vector3(0, 1.15, z + 0.05), 1.2, 2.15, "HATCH")
-	_label("AIRLOCK", Vector3(0, 3.35, z + 1.4), parent, 34)
+		_prop_box(Vector3(1.10, 2.40, 0.22), STEEL, Vector3(px, 1.24, pz), parent, 0.48, true, true, -ang)
+	_prop_box(Vector3(2.1, 0.18, 2.1), STEEL, Vector3(0, 2.52, z + 1.55), parent, 0.48, false, true)
+	_door_marker(parent, Vector3(0, 1.15, z + 0.08), 1.36, 2.10, "HATCH")
+	_label("AIRLOCK", Vector3(0, 3.25, z + 1.4), parent, 32)
 
 func _door_marker(
 	parent: Node3D,
@@ -937,8 +979,8 @@ func _build_h2_living(hab_root: Node3D) -> Node3D:
 	var deck_col := Color(0.57, 0.53, 0.48)
 	_floor(root, -11.0, 11.0, 0.3, well_z0, y0, deck_col, 3)
 	_floor(root, -11.0, 11.0, well_z1, 4.8, y0, deck_col, 3)
-	_floor(root, -11.0, -3.5, 4.8, H2_Z1, y0, deck_col, 3)
-	_floor(root, 3.5, 11.0, 4.8, H2_Z1, y0, deck_col, 3)
+	_floor(root, -11.0, -2.25, 4.8, H2_Z1, y0, deck_col, 3)
+	_floor(root, 2.25, 11.0, 4.8, H2_Z1, y0, deck_col, 3)
 	_floor(root, -11.0, well_x0, well_z0, well_z1, y0, deck_col, 3)
 	_floor(root, well_x1, 11.0, well_z0, well_z1, y0, deck_col, 3)
 
@@ -988,64 +1030,354 @@ func _build_h2_living(hab_root: Node3D) -> Node3D:
 	_box(Vector3(H2_X1 - (-2.4), 0.11, 0.15), beam_col, Vector3((H2_X1 - 2.4) * 0.5, girder_y - 0.01, 2.35), root, 1.0, false)
 	_box(Vector3(11.15, 0.09, 0.12), beam_col, Vector3(0.0, girder_y, well_z1 + 0.06), root, 1.0, false)
 
-	_box(Vector3(3.2, 0.4, 2.0), CONCRETE, Vector3(-7.5, y0 + 0.25, 3.2), root)
-	_box(Vector3(2.4, 0.55, 0.7), Color(0.4, 0.35, 0.32), Vector3(-6.0, y0 + 0.35, 4.0), root)
-	_box(Vector3(0.7, 0.55, 1.6), Color(0.4, 0.35, 0.32), Vector3(-9.4, y0 + 0.35, 3.4), root)
-	_label("LOUNGE / REC", Vector3(-6.5, y0 + 1.5, 3.0), root, 34)
-	_box(Vector3(4.6, 1.25, 0.12), CONCRETE_DARK, Vector3(-8.6, y0 + 0.62, 2.4), root)
-	_box(Vector3(0.12, 1.25, 1.7), CONCRETE_DARK, Vector3(-6.2, y0 + 0.62, 1.5), root)
-	_box(Vector3(2.4, 0.85, 0.7), STEEL, Vector3(-9.3, y0 + 0.45, 1.3), root)
-	_box(Vector3(0.9, 0.7, 0.08), Color(0.2, 0.55, 0.75), Vector3(-10.2, y0 + 1.15, 1.3), root, 0.85, false)
-	_box(Vector3(0.9, 0.7, 0.08), Color(0.2, 0.55, 0.75), Vector3(-8.4, y0 + 1.15, 1.3), root, 0.85, false)
-	_label("TELEOPS\n(corner)", Vector3(-8.6, y0 + 2.0, 1.4), root, 30)
-
-	_box(Vector3(0.55, 0.95, 2.4), STEEL, Vector3(10.9, y0 + 0.48, 3.6), root)
-	_box(Vector3(0.4, 0.55, 2.2), STEEL.darkened(0.12), Vector3(10.95, y0 + 2.05, 3.6), root)
-	_box(Vector3(0.45, 0.12, 0.45), Color(0.55, 0.58, 0.6), Vector3(10.85, y0 + 1.05, 2.9), root)
-	_box(Vector3(0.6, 1.5, 0.6), STEEL, Vector3(10.9, y0 + 0.75, 4.6), root)
-	_label("KITCHEN", Vector3(10.0, y0 + 1.7, 3.5), root, 30)
-	_box(Vector3(2.2, 0.35, 1.0), CONCRETE, Vector3(5.5, y0 + 0.25, 3.6), root)
-	_box(Vector3(0.4, 0.85, 0.4), CONCRETE_DARK, Vector3(4.7, y0 + 0.5, 3.2), root)
-	_box(Vector3(0.4, 0.85, 0.4), CONCRETE_DARK, Vector3(6.3, y0 + 0.5, 3.2), root)
-	_box(Vector3(0.4, 0.85, 0.4), CONCRETE_DARK, Vector3(4.7, y0 + 0.5, 4.0), root)
-	_box(Vector3(0.4, 0.85, 0.4), CONCRETE_DARK, Vector3(6.3, y0 + 0.5, 4.0), root)
-	_label("DINING", Vector3(5.5, y0 + 1.15, 3.6), root, 28)
+	var ftop := y0 + FLOOR_T * 0.5
+	_build_lounge_props(root, ftop)
+	_build_teleops_props(root, ftop)
+	_build_kitchen_props(root, ftop)
+	_build_dining_props(root, ftop)
 	_label("STAIR ↓", Vector3((sd.start_x + sd.end_x) * 0.5, y0 + 0.55, STAIR_Z), root, 22)
 
-	_floor(root, -3.5, 3.5, 4.8, H2_Z1, y0, Color(0.32, 0.33, 0.35), 3)
-	_label("→ AIRLOCK", Vector3(0, y0 + 1.15, 5.1), root, 26)
-	_box(Vector3(2.8, 0.04, 0.55), Color(0.35, 0.32, 0.3), Vector3(0, y0 + FLOOR_T * 0.5 + 0.02, 4.95), root, 1.0, false)
-	_box(Vector3(0.15, 1.6, 0.15), STEEL, Vector3(-1.5, y0 + 0.9, 5.15), root, 1.0, false)
-	_box(Vector3(0.15, 1.6, 0.15), STEEL, Vector3(1.5, y0 + 0.9, 5.15), root, 1.0, false)
-	_box(Vector3(0.5, 0.7, 0.35), STEEL.darkened(0.2), Vector3(-2.4, y0 + 0.4, 5.05), root)
-	_box(Vector3(0.5, 0.7, 0.35), STEEL.darkened(0.2), Vector3(2.4, y0 + 0.4, 5.05), root)
-
-	# Pressurized EVA airlock bulkhead sealing SHELL_N opening 100% photon-tight
-	var bk_z := H2_Z1 + WALL_T * 0.5
-	var bk_col := Color(0.28, 0.30, 0.33)
-	var bk_wall := _box(Vector3(4.10, LIVING_WALL_H + 0.24, WALL_T + 0.08), bk_col, Vector3(0.0, LIVING_Y + LIVING_WALL_H * 0.5 + 0.04, bk_z), root)
-	bk_wall.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_DOUBLE_SIDED
-	# Recessed titanium hatch collar + heavy pressure-door leaf + locking dog bar
-	var ftop := y0 + FLOOR_T * 0.5
-	_box(Vector3(1.64, 2.28, 0.12), Color(0.20, 0.22, 0.25), Vector3(0.0, ftop + 1.14, H2_Z1 + 0.02), root, 1.0, false)
-	_box(Vector3(1.36, 2.10, 0.08), Color(0.42, 0.45, 0.48), Vector3(0.0, ftop + 1.06, H2_Z1 - 0.01), root, 1.0, false)
-	_box(Vector3(0.10, 0.46, 0.07), Color(0.22, 0.24, 0.26), Vector3(0.46, ftop + 1.05, H2_Z1 - 0.06), root, 1.0, false)
-	# Subtle green pressure-seal indicator strip above hatch
-	var seal_mi := MeshInstance3D.new()
-	var seal_bm := BoxMesh.new()
-	seal_bm.size = Vector3(0.32, 0.04, 0.03)
-	seal_mi.mesh = seal_bm
-	var seal_m := StandardMaterial3D.new()
-	seal_m.albedo_color = Color(0.35, 0.95, 0.55)
-	seal_m.emission_enabled = true
-	seal_m.emission = Color(0.25, 0.90, 0.48)
-	seal_m.emission_energy_multiplier = 1.6
-	seal_mi.material_override = seal_m
-	seal_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	seal_mi.gi_mode = GeometryInstance3D.GI_MODE_DISABLED
-	seal_mi.position = Vector3(0.0, ftop + 2.20, H2_Z1 - 0.05)
-	root.add_child(seal_mi)
+	# Airlock entryway dark floor pad (trimmed to match beefy prefab cassette)
+	_floor(root, -2.25, 2.25, 4.8, H2_Z1, y0, Color(0.32, 0.33, 0.35), 3)
+	_build_airlock_interior(root, ftop)
 	return root
+
+func _build_lounge_props(root: Node3D, ftop: float) -> void:
+	## Crew Lounge / Rec: woven rug, modular L-sectional sofa, coffee table, north wall telemetry/media display
+	var frame_col := Color(0.24, 0.25, 0.28)
+	var sofa_fabric := Color(0.38, 0.35, 0.32)
+	var sofa_cushion := Color(0.45, 0.41, 0.37)
+	var pillow_a := Color(0.66, 0.38, 0.26)
+	var pillow_b := Color(0.34, 0.44, 0.48)
+	var wood_comp := Color(0.50, 0.41, 0.33)
+
+	# Woven area rug with recessed border
+	_prop_box(Vector3(3.90, 0.014, 2.35), Color(0.30, 0.27, 0.25), Vector3(-7.45, ftop + 0.007, 3.85), root, 0.96, false, false)
+	_prop_box(Vector3(3.60, 0.017, 2.05), Color(0.37, 0.33, 0.30), Vector3(-7.45, ftop + 0.009, 3.85), root, 0.96, false, false)
+
+	# North-facing modular sofa section (z = 4.60, x = -8.75..-5.85, facing south toward coffee table)
+	var ns_x := -7.30
+	var ns_z := 4.65
+	_prop_box(Vector3(2.85, 0.14, 0.84), frame_col, Vector3(ns_x, ftop + 0.18, ns_z), root, 0.45, true, true)
+	for lx: float in [-8.60, -6.00]:
+		for lz: float in [4.30, 5.00]:
+			_prop_box(Vector3(0.05, 0.12, 0.05), frame_col, Vector3(lx, ftop + 0.06, lz), root, 0.42, false, false)
+	# 3 segmented seat cushions + 3 angled back cushions + outer armrests
+	for ci in range(3):
+		var cx := -8.22 + float(ci) * 0.92
+		_prop_box(Vector3(0.88, 0.16, 0.74), sofa_cushion, Vector3(cx, ftop + 0.33, ns_z - 0.03), root, 0.92, false, true)
+		_prop_box(Vector3(0.86, 0.42, 0.18), sofa_fabric, Vector3(cx, ftop + 0.58, ns_z + 0.30), root, 0.94, false, true)
+	_prop_box(Vector3(2.85, 0.46, 0.10), frame_col.lightened(0.06), Vector3(ns_x, ftop + 0.50, ns_z + 0.40), root, 0.55, true, true)
+	_prop_box(Vector3(0.14, 0.40, 0.84), sofa_fabric, Vector3(-5.88, ftop + 0.42, ns_z), root, 0.90, true, true)
+
+	# West return chaise section (x = -9.15, z = 3.15..4.95, facing east)
+	var ws_x := -9.15
+	var ws_z := 4.00
+	_prop_box(Vector3(0.86, 0.14, 2.10), frame_col, Vector3(ws_x, ftop + 0.18, ws_z), root, 0.45, true, true)
+	for lz: float in [3.05, 4.95]:
+		for lx: float in [-9.50, -8.80]:
+			_prop_box(Vector3(0.05, 0.12, 0.05), frame_col, Vector3(lx, ftop + 0.06, lz), root, 0.42, false, false)
+	for ci in range(2):
+		var cz := 3.48 + float(ci) * 1.02
+		_prop_box(Vector3(0.76, 0.16, 0.98), sofa_cushion, Vector3(ws_x + 0.03, ftop + 0.33, cz), root, 0.92, false, true)
+		_prop_box(Vector3(0.18, 0.42, 0.96), sofa_fabric, Vector3(ws_x - 0.30, ftop + 0.58, cz), root, 0.94, false, true)
+	_prop_box(Vector3(0.10, 0.46, 2.10), frame_col.lightened(0.06), Vector3(ws_x - 0.40, ftop + 0.50, ws_z), root, 0.55, true, true)
+	_prop_box(Vector3(0.86, 0.40, 0.14), sofa_fabric, Vector3(ws_x, ftop + 0.42, 2.96), root, 0.90, true, true)
+	# Accent throw pillows
+	_prop_box(Vector3(0.32, 0.28, 0.11), pillow_a, Vector3(-6.18, ftop + 0.50, 4.76), root, 0.94, false, false, 0.25)
+	_prop_box(Vector3(0.11, 0.28, 0.32), pillow_b, Vector3(-9.26, ftop + 0.50, 3.25), root, 0.94, false, false, -0.22)
+
+	# Modern metal-and-composite coffee table (1.50 x 0.78 m, height 0.42 m)
+	var ct_x := -7.25
+	var ct_z := 3.45
+	_prop_box(Vector3(1.50, 0.045, 0.78), wood_comp, Vector3(ct_x, ftop + 0.40, ct_z), root, 0.58, true, true)
+	_prop_box(Vector3(1.34, 0.028, 0.62), frame_col.lightened(0.08), Vector3(ct_x, ftop + 0.18, ct_z), root, 0.48, false, true)
+	for lx: float in [ct_x - 0.68, ct_x + 0.68]:
+		for lz: float in [ct_z - 0.33, ct_z + 0.33]:
+			_prop_box(Vector3(0.04, 0.38, 0.04), frame_col, Vector3(lx, ftop + 0.19, lz), root, 0.40, false, false)
+	# Small crew datapad & mug on coffee table
+	_prop_box(Vector3(0.24, 0.014, 0.17), Color(0.18, 0.20, 0.23), Vector3(ct_x - 0.32, ftop + 0.43, ct_z + 0.08), root, 0.30, false, false, 0.18)
+	_emissive_box(Vector3(0.20, 0.004, 0.13), Color(0.14, 0.30, 0.40), Color(0.16, 0.42, 0.56), 0.7, Vector3(ct_x - 0.32, ftop + 0.439, ct_z + 0.08), root, 0.18)
+	_prop_box(Vector3(0.075, 0.095, 0.075), Color(0.76, 0.74, 0.70), Vector3(ct_x + 0.35, ftop + 0.47, ct_z - 0.10), root, 0.40, false, false)
+
+	# Crew media & habitat telemetry display mounted on the north face of the teleops partition (facing north toward the sofa!)
+	var tv_x := -7.35
+	var tv_z := 2.46
+	_prop_box(Vector3(1.68, 0.94, 0.045), Color(0.14, 0.15, 0.17), Vector3(tv_x, ftop + 1.48, tv_z), root, 0.38, false, true)
+	_emissive_box(Vector3(1.58, 0.84, 0.012), Color(0.12, 0.22, 0.28), Color(0.14, 0.32, 0.42), 0.65, Vector3(tv_x, ftop + 1.48, tv_z + 0.025), root)
+	for brx: float in [tv_x - 0.50, tv_x + 0.50]:
+		_prop_box(Vector3(0.05, 0.34, 0.05), frame_col, Vector3(brx, ftop + 1.24, 2.41), root, 0.40, false, false)
+	_label("LOUNGE / REC", Vector3(-7.3, ftop + 2.25, 3.6), root, 28)
+
+func _build_teleops_props(root: Node3D, ftop: float) -> void:
+	## Teleops corner: framed acoustic privacy screen, dual-bay rover console desk, triple monitors, flight sticks, swivel chair
+	var frame_col := Color(0.25, 0.27, 0.30)
+	var panel_col := Color(0.36, 0.38, 0.41)
+	var desk_top_col := Color(0.32, 0.34, 0.37)
+
+	# Framed acoustic half-partition bounding teleops corner (north edge z=2.38, east edge x=-6.25)
+	var ph := 1.24
+	# North run (x = -10.95..-6.25)
+	_prop_box(Vector3(4.65, ph - 0.08, 0.065), panel_col, Vector3(-8.60, ftop + ph * 0.5, 2.38), root, 0.88, true, true)
+	_prop_box(Vector3(4.72, 0.05, 0.095), frame_col, Vector3(-8.60, ftop + ph, 2.38), root, 0.45, false, false)
+	_prop_box(Vector3(4.72, 0.06, 0.085), frame_col, Vector3(-8.60, ftop + 0.03, 2.38), root, 0.45, false, false)
+	for px: float in [-10.90, -8.60, -6.25]:
+		_prop_box(Vector3(0.06, ph + 0.02, 0.095), frame_col, Vector3(px, ftop + ph * 0.5, 2.38), root, 0.42, false, false)
+	# East short return (z = 1.15..2.38 at x = -6.25, leaving entry gap at south z = 0.45..1.15)
+	_prop_box(Vector3(0.065, ph - 0.08, 1.22), panel_col, Vector3(-6.25, ftop + ph * 0.5, 1.77), root, 0.88, true, true)
+	_prop_box(Vector3(0.095, 0.05, 1.26), frame_col, Vector3(-6.25, ftop + ph, 1.77), root, 0.45, false, false)
+	_prop_box(Vector3(0.095, ph + 0.02, 0.06), frame_col, Vector3(-6.25, ftop + ph * 0.5, 1.16), root, 0.42, false, false)
+
+	# Rover Teleops Workstation Desk (x = -10.55..-8.05, z = 1.62..2.32, facing north into monitors)
+	var dx := -9.30
+	var dz := 1.94
+	var dh := 0.76
+	_prop_box(Vector3(2.45, 0.045, 0.74), desk_top_col, Vector3(dx, ftop + dh, dz), root, 0.52, true, true)
+	# Steel C-frame desk legs + modesty/cable tray
+	for lx: float in [dx - 1.12, dx + 1.12]:
+		_prop_box(Vector3(0.055, dh, 0.06), frame_col, Vector3(lx, ftop + dh * 0.5, dz + 0.24), root, 0.42, false, true)
+		_prop_box(Vector3(0.055, 0.05, 0.66), frame_col, Vector3(lx, ftop + 0.025, dz), root, 0.42, false, false)
+		_prop_box(Vector3(0.055, 0.05, 0.66), frame_col, Vector3(lx, ftop + dh - 0.04, dz), root, 0.42, false, false)
+	_prop_box(Vector3(2.20, 0.24, 0.04), frame_col.lightened(0.05), Vector3(dx, ftop + dh - 0.16, dz + 0.26), root, 0.50, false, false)
+	# Under-desk equipment pedestal (rover comms tower)
+	_prop_box(Vector3(0.38, 0.54, 0.56), Color(0.20, 0.22, 0.25), Vector3(dx - 0.90, ftop + 0.30, dz + 0.04), root, 0.45, false, true)
+	_emissive_box(Vector3(0.08, 0.012, 0.01), Color(0.25, 0.90, 0.55), Color(0.20, 0.85, 0.48), 1.4, Vector3(dx - 0.90, ftop + 0.48, dz - 0.245), root)
+
+	# Triple-monitor curved teleops telemetry array (center + angled left/right wings)
+	var mon_y := ftop + dh + 0.36
+	var mon_defs := [
+		[Vector3(dx, mon_y, dz + 0.22), 0.0, Color(0.14, 0.45, 0.58)],
+		[Vector3(dx - 0.72, mon_y, dz + 0.14), 0.26, Color(0.55, 0.32, 0.18)],
+		[Vector3(dx + 0.72, mon_y, dz + 0.14), -0.26, Color(0.18, 0.48, 0.38)],
+	]
+	for md: Array in mon_defs:
+		var mp: Vector3 = md[0]
+		var myaw: float = float(md[1])
+		var mcol: Color = md[2]
+		_prop_box(Vector3(0.66, 0.40, 0.032), Color(0.15, 0.16, 0.18), mp, root, 0.36, false, true, myaw)
+		var fwd := Vector3(-sin(myaw), 0.0, -cos(myaw))
+		_emissive_box(Vector3(0.61, 0.35, 0.008), mcol.darkened(0.35), mcol, 0.85, mp + fwd * 0.018, root, myaw)
+		# Stand column
+		_prop_box(Vector3(0.045, 0.26, 0.045), frame_col, Vector3(mp.x, ftop + dh + 0.13, mp.z + 0.04), root, 0.40, false, false)
+
+	# Keyboard + dual rover flight-stick / HOTAS controllers
+	_prop_box(Vector3(0.42, 0.022, 0.15), Color(0.18, 0.19, 0.21), Vector3(dx, ftop + dh + 0.032, dz - 0.14), root, 0.50, false, false)
+	for sx: float in [dx - 0.42, dx + 0.42]:
+		_prop_box(Vector3(0.14, 0.04, 0.16), Color(0.20, 0.21, 0.24), Vector3(sx, ftop + dh + 0.04, dz - 0.12), root, 0.48, false, false)
+		_prop_box(Vector3(0.035, 0.16, 0.035), Color(0.15, 0.16, 0.18), Vector3(sx, ftop + dh + 0.13, dz - 0.12), root, 0.40, false, false)
+
+	# Operator swivel task chair (at dx, z = 1.25 facing north toward monitors)
+	_build_task_chair(root, Vector3(dx, ftop, 1.22), 0.0)
+	_label("TELEOPS", Vector3(-8.8, ftop + 1.85, 1.85), root, 26)
+
+func _build_task_chair(root: Node3D, base_pos: Vector3, yaw: float) -> void:
+	## Realistic compact aerospace swivel task chair
+	var metal := Color(0.24, 0.26, 0.29)
+	var mesh_col := Color(0.30, 0.32, 0.36)
+	var x := base_pos.x
+	var y := base_pos.y
+	var z := base_pos.z
+	# 5-star base spokes + center pneumatic cylinder
+	for i in range(5):
+		var a := yaw + float(i) * TAU / 5.0
+		_prop_box(Vector3(0.035, 0.035, 0.28), metal, Vector3(x + sin(a) * 0.13, y + 0.045, z + cos(a) * 0.13), root, 0.40, false, false, a)
+	_prop_box(Vector3(0.055, 0.36, 0.055), metal, Vector3(x, y + 0.24, z), root, 0.38, false, false)
+	# Seat cushion + backrest + armrests
+	var back_dir := Vector3(sin(yaw), 0.0, cos(yaw))
+	var right_dir := Vector3(cos(yaw), 0.0, -sin(yaw))
+	_prop_box(Vector3(0.46, 0.065, 0.45), mesh_col, Vector3(x, y + 0.46, z), root, 0.85, true, true, yaw)
+	_prop_box(Vector3(0.44, 0.48, 0.055), mesh_col.darkened(0.06), Vector3(x, y + 0.74, z) - back_dir * 0.21, root, 0.86, false, true, yaw)
+	for s: float in [-1.0, 1.0]:
+		var arm_p := Vector3(x, y + 0.62, z) + right_dir * (s * 0.24)
+		_prop_box(Vector3(0.04, 0.18, 0.04), metal, Vector3(arm_p.x, y + 0.54, arm_p.z), root, 0.40, false, false, yaw)
+		_prop_box(Vector3(0.05, 0.03, 0.28), metal.darkened(0.1), arm_p, root, 0.60, false, false, yaw)
+
+func _build_kitchen_props(root: Node3D, ftop: float) -> void:
+	## Crew Galley: segmented base cabinets, composite countertop, recessed sink + gooseneck faucet,
+	## flush induction cooktop, overhead latched lockers, range hood, and tall Mars fridge/rehydrator
+	var cab_body := Color(0.34, 0.36, 0.39)
+	var cab_door := Color(0.42, 0.44, 0.47)
+	var counter_col := Color(0.60, 0.58, 0.55)
+	var handle_col := Color(0.70, 0.72, 0.75)
+	var steel_ap := Color(0.48, 0.51, 0.54)
+
+	# Base cabinetry along east wall (x = 10.32..10.98, z = 1.95..4.35)
+	var cx := 10.65
+	var cz := 3.15
+	var clen := 2.40
+	var ch := 0.90
+	_prop_box(Vector3(0.58, 0.10, clen - 0.04), Color(0.18, 0.19, 0.21), Vector3(cx + 0.04, ftop + 0.05, cz), root, 0.60, false, false) # toe kick
+	_prop_box(Vector3(0.64, ch - 0.14, clen), cab_body, Vector3(cx, ftop + 0.10 + (ch - 0.14) * 0.5, cz), root, 0.55, true, true)
+	# Countertop + backsplash
+	_prop_box(Vector3(0.68, 0.045, clen + 0.04), counter_col, Vector3(cx - 0.02, ftop + ch - 0.022, cz), root, 0.45, true, true)
+	_prop_box(Vector3(0.025, 0.14, clen + 0.04), steel_ap, Vector3(10.97, ftop + ch + 0.07, cz), root, 0.38, false, false)
+	# 4 lower cabinet doors / drawer stacks facing west (-X)
+	for i in range(4):
+		var dz := 2.25 + float(i) * 0.60
+		_prop_box(Vector3(0.022, 0.18, 0.56), cab_door, Vector3(10.32, ftop + 0.74, dz), root, 0.52, false, false)
+		_prop_box(Vector3(0.022, 0.50, 0.56), cab_door, Vector3(10.32, ftop + 0.37, dz), root, 0.52, false, false)
+		_prop_box(Vector3(0.025, 0.02, 0.18), handle_col, Vector3(10.30, ftop + 0.76, dz), root, 0.30, false, false)
+		_prop_box(Vector3(0.025, 0.02, 0.18), handle_col, Vector3(10.30, ftop + 0.56, dz), root, 0.30, false, false)
+
+	# Recessed stainless galley sink + gooseneck faucet (z = 3.70)
+	_prop_box(Vector3(0.42, 0.015, 0.54), Color(0.24, 0.26, 0.29), Vector3(10.62, ftop + ch + 0.004, 3.70), root, 0.32, false, false)
+	_prop_box(Vector3(0.032, 0.28, 0.032), handle_col, Vector3(10.88, ftop + ch + 0.14, 3.70), root, 0.25, false, false)
+	_prop_box(Vector3(0.18, 0.028, 0.028), handle_col, Vector3(10.80, ftop + ch + 0.27, 3.70), root, 0.25, false, false)
+	_prop_box(Vector3(0.028, 0.06, 0.028), handle_col, Vector3(10.72, ftop + ch + 0.24, 3.70), root, 0.25, false, false)
+
+	# Flush dual-zone black glass induction cooktop (z = 2.65)
+	_prop_box(Vector3(0.50, 0.016, 0.62), Color(0.10, 0.11, 0.13), Vector3(10.60, ftop + ch + 0.006, 2.65), root, 0.18, false, false)
+	_emissive_box(Vector3(0.14, 0.005, 0.14), Color(0.35, 0.14, 0.12), Color(0.65, 0.20, 0.14), 0.7, Vector3(10.60, ftop + ch + 0.015, 2.50), root)
+	_emissive_box(Vector3(0.14, 0.005, 0.14), Color(0.35, 0.14, 0.12), Color(0.65, 0.20, 0.14), 0.7, Vector3(10.60, ftop + ch + 0.015, 2.80), root)
+
+	# Upper latched overhead galley lockers + integrated stainless microwave/hood
+	_prop_box(Vector3(0.38, 0.62, 1.56), cab_body, Vector3(10.79, ftop + 1.88, 3.55), root, 0.55, false, true)
+	for i in range(3):
+		var uz := 3.03 + float(i) * 0.52
+		_prop_box(Vector3(0.022, 0.56, 0.48), cab_door, Vector3(10.59, ftop + 1.88, uz), root, 0.50, false, false)
+		_prop_box(Vector3(0.022, 0.09, 0.022), handle_col, Vector3(10.57, ftop + 1.68, uz - 0.17), root, 0.30, false, false)
+	# Compact overhead extractor / convection microwave over cooktop (z = 2.40)
+	_prop_box(Vector3(0.42, 0.36, 0.68), steel_ap.darkened(0.08), Vector3(10.77, ftop + 1.75, 2.40), root, 0.40, false, true)
+	_prop_box(Vector3(0.02, 0.22, 0.42), Color(0.12, 0.14, 0.17), Vector3(10.55, ftop + 1.76, 2.46), root, 0.20, false, false)
+	_emissive_box(Vector3(0.01, 0.04, 0.10), Color(0.2, 0.7, 0.5), Color(0.2, 0.8, 0.55), 1.1, Vector3(10.548, ftop + 1.82, 2.16), root)
+
+	# Tall stainless Mars Cold-Storage / Rehydrator Fridge-Freezer (z = 4.78)
+	var fx := 10.60
+	var fz := 4.78
+	_prop_box(Vector3(0.72, 2.02, 0.74), steel_ap, Vector3(fx, ftop + 1.01, fz), root, 0.40, true, true)
+	# Split upper fridge door + lower freezer drawer + recessed handles + hydration dispenser alcove
+	_prop_box(Vector3(0.03, 1.24, 0.70), steel_ap.lightened(0.06), Vector3(fx - 0.37, ftop + 1.36, fz), root, 0.36, false, false)
+	_prop_box(Vector3(0.03, 0.66, 0.70), steel_ap.lightened(0.04), Vector3(fx - 0.37, ftop + 0.36, fz), root, 0.36, false, false)
+	_prop_box(Vector3(0.03, 0.55, 0.028), handle_col, Vector3(fx - 0.40, ftop + 1.18, fz - 0.28), root, 0.28, false, false)
+	_prop_box(Vector3(0.03, 0.028, 0.48), handle_col, Vector3(fx - 0.40, ftop + 0.62, fz), root, 0.28, false, false)
+	_prop_box(Vector3(0.04, 0.28, 0.18), Color(0.14, 0.16, 0.18), Vector3(fx - 0.37, ftop + 1.26, fz + 0.14), root, 0.35, false, false)
+	_emissive_box(Vector3(0.01, 0.025, 0.12), Color(0.25, 0.72, 0.90), Color(0.22, 0.72, 0.95), 1.1, Vector3(fx - 0.39, ftop + 1.37, fz + 0.14), root)
+	_label("GALLEY / KITCHEN", Vector3(9.8, ftop + 2.15, 3.4), root, 26)
+
+func _build_dining_props(root: Node3D, ftop: float) -> void:
+	## 4-to-6 seat crew dining table + 4 sleek steel-and-composite dining chairs
+	var tx := 5.55
+	var tz := 3.55
+	var th := 0.76
+	var top_col := Color(0.56, 0.48, 0.40)
+	var leg_col := Color(0.22, 0.24, 0.27)
+	var chair_seat := Color(0.40, 0.38, 0.36)
+
+	# Beveled dining tabletop (2.20 x 0.96 m, realistic 4.5 cm thick) + dark steel trestle legs
+	_prop_box(Vector3(2.20, 0.045, 0.96), top_col, Vector3(tx, ftop + th, tz), root, 0.56, true, true)
+	_prop_box(Vector3(1.88, 0.055, 0.72), leg_col, Vector3(tx, ftop + th - 0.045, tz), root, 0.44, false, false) # apron
+	for lx: float in [tx - 0.86, tx + 0.86]:
+		for lz: float in [tz - 0.34, tz + 0.34]:
+			_prop_box(Vector3(0.05, th - 0.04, 0.05), leg_col, Vector3(lx, ftop + (th - 0.04) * 0.5, lz), root, 0.40, false, true)
+		_prop_box(Vector3(0.045, 0.045, 0.68), leg_col, Vector3(lx, ftop + 0.18, tz), root, 0.40, false, false)
+	_prop_box(Vector3(1.72, 0.04, 0.045), leg_col, Vector3(tx, ftop + 0.18, tz), root, 0.40, false, false) # center stretcher
+	# Small table centerpiece tray
+	_prop_box(Vector3(0.46, 0.025, 0.24), Color(0.32, 0.34, 0.37), Vector3(tx, ftop + th + 0.035, tz), root, 0.45, false, false)
+
+	# 4 realistic dining chairs (2 south facing north, 2 north facing south)
+	var chairs := [
+		[Vector3(tx - 0.55, ftop, tz - 0.62), 0.08],
+		[Vector3(tx + 0.55, ftop, tz - 0.62), -0.06],
+		[Vector3(tx - 0.55, ftop, tz + 0.62), PI - 0.07],
+		[Vector3(tx + 0.55, ftop, tz + 0.62), PI + 0.09],
+	]
+	for ch_def: Array in chairs:
+		var cp: Vector3 = ch_def[0]
+		var yaw: float = float(ch_def[1])
+		var fwd := Vector3(sin(yaw), 0.0, cos(yaw))
+		var right := Vector3(cos(yaw), 0.0, -sin(yaw))
+		_prop_box(Vector3(0.43, 0.045, 0.42), chair_seat, Vector3(cp.x, cp.y + 0.45, cp.z), root, 0.80, true, true, yaw)
+		_prop_box(Vector3(0.42, 0.34, 0.038), chair_seat.darkened(0.05), Vector3(cp.x, cp.y + 0.72, cp.z) - fwd * 0.19, root, 0.82, false, true, yaw)
+		for sx: float in [-0.18, 0.18]:
+			for sz: float in [-0.17, 0.17]:
+				var lp := Vector3(cp.x, cp.y + 0.22, cp.z) + right * sx + fwd * sz
+				_prop_box(Vector3(0.03, 0.44, 0.03), leg_col, lp, root, 0.38, false, false, yaw)
+			# Rear backrest uprights
+			var up_p := Vector3(cp.x, cp.y + 0.64, cp.z) + right * sx - fwd * 0.19
+			_prop_box(Vector3(0.03, 0.40, 0.03), leg_col, up_p, root, 0.38, false, false, yaw)
+	_label("DINING", Vector3(tx, ftop + 1.45, tz), root, 26)
+
+func _build_airlock_interior(root: Node3D, ftop: float) -> void:
+	## Beefy bolted-in prefab EVA airlock pressure cassette inserted into the continuous printed
+	## north wall (just like the interior prefab doors, scaled up into a heavy structural bulkhead)
+	var frame_col := Color(0.24, 0.26, 0.29)
+	var jamb_col := Color(0.18, 0.20, 0.23)
+	var door_col := Color(0.43, 0.46, 0.50)
+	var bolt_col := Color(0.58, 0.61, 0.65)
+	var open_w := 1.64
+	var open_h := 2.26
+	var collar_w := 0.16 # beefy bolted perimeter flange on both wall faces
+	var flange_d := 0.048
+	var wall_in_z := H2_Z1
+	var wall_out_z := H2_Z1 + WALL_T
+	var wall_mid_z := H2_Z1 + WALL_T * 0.5
+
+	# Deep full-depth through-wall titanium bulkhead jamb liner (left, right, header, heavy sill)
+	var liner_d := WALL_T + flange_d * 2.0
+	var liner_t := 0.12
+	_prop_box(Vector3(liner_t, open_h, liner_d), jamb_col, Vector3(-open_w * 0.5 + liner_t * 0.5, ftop + open_h * 0.5, wall_mid_z), root, 0.42, true, true)
+	_prop_box(Vector3(liner_t, open_h, liner_d), jamb_col, Vector3(open_w * 0.5 - liner_t * 0.5, ftop + open_h * 0.5, wall_mid_z), root, 0.42, true, true)
+	_prop_box(Vector3(open_w, liner_t, liner_d), jamb_col, Vector3(0.0, ftop + open_h - liner_t * 0.5, wall_mid_z), root, 0.42, true, true)
+	_prop_box(Vector3(open_w + collar_w * 2.0, 0.032, liner_d + 0.08), Color(0.36, 0.38, 0.41), Vector3(0.0, ftop + 0.016, wall_mid_z), root, 0.40, false, false)
+
+	# Heavy bolted steel mounting flanges wrapping BOTH faces of the printed wall (prefab cassette!)
+	for face_z: float in [wall_in_z - flange_d * 0.5, wall_out_z + flange_d * 0.5]:
+		_prop_box(Vector3(collar_w, open_h + collar_w, flange_d), frame_col, Vector3(-open_w * 0.5 - collar_w * 0.5 + 0.02, ftop + (open_h + collar_w) * 0.5, face_z), root, 0.42, false, true)
+		_prop_box(Vector3(collar_w, open_h + collar_w, flange_d), frame_col, Vector3(open_w * 0.5 + collar_w * 0.5 - 0.02, ftop + (open_h + collar_w) * 0.5, face_z), root, 0.42, false, true)
+		_prop_box(Vector3(open_w + collar_w * 2.0, collar_w, flange_d), frame_col, Vector3(0.0, ftop + open_h + collar_w * 0.5 - 0.02, face_z), root, 0.42, false, true)
+
+	# Anchor bolt heads along the interior mounting flange (visibly bolted into the printed wall)
+	var bolt_z := wall_in_z - flange_d - 0.008
+	for side: float in [-1.0, 1.0]:
+		var bx := side * (open_w * 0.5 + collar_w * 0.5 - 0.02)
+		for by_off: float in [0.24, 0.72, 1.20, 1.68, 2.16]:
+			_prop_box(Vector3(0.032, 0.032, 0.018), bolt_col, Vector3(bx, ftop + by_off, bolt_z), root, 0.30, false, false)
+	for bx_top: float in [-0.60, -0.20, 0.20, 0.60]:
+		_prop_box(Vector3(0.032, 0.032, 0.018), bolt_col, Vector3(bx_top, ftop + open_h + collar_w * 0.5 - 0.02, bolt_z), root, 0.30, false, false)
+
+	# Heavy utility pressure-hatch door leaf (keeps full 1.36 m utility width x 2.10 m height)
+	var door_w := 1.36
+	var door_h := 2.10
+	var door_z := wall_mid_z - 0.04
+	var door_leaf := _prop_box(Vector3(door_w, door_h, 0.14), door_col, Vector3(0.0, ftop + 0.032 + door_h * 0.5, door_z), root, 0.40, true, true)
+	door_leaf.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_DOUBLE_SIDED
+	# Pressure-door stiffener surround frame + lower hazard kickplate
+	var leaf_in_z := door_z - 0.075
+	_prop_box(Vector3(door_w - 0.12, 0.06, 0.022), frame_col, Vector3(0.0, ftop + 1.08, leaf_in_z), root, 0.42, false, false)
+	_prop_box(Vector3(door_w - 0.08, 0.075, 0.018), Color(0.82, 0.65, 0.22), Vector3(0.0, ftop + 0.28, leaf_in_z), root, 0.52, false, false)
+	# Armored double-pane viewport porthole window (recessed dark glass + brushed bezel)
+	_prop_box(Vector3(0.50, 0.38, 0.028), frame_col.lightened(0.08), Vector3(0.0, ftop + 1.54, leaf_in_z), root, 0.35, false, false)
+	_prop_box(Vector3(0.40, 0.28, 0.016), Color(0.09, 0.13, 0.18), Vector3(0.0, ftop + 1.54, leaf_in_z - 0.010), root, 0.12, false, false)
+	# Heavy stainless cam-lock dogging handle + dual vertical latch rods
+	_prop_box(Vector3(0.11, 0.26, 0.045), jamb_col, Vector3(0.48, ftop + 1.06, leaf_in_z - 0.018), root, 0.35, false, false)
+	_prop_box(Vector3(0.032, 0.46, 0.032), bolt_col, Vector3(0.48, ftop + 1.06, leaf_in_z - 0.055), root, 0.25, false, false)
+	_prop_box(Vector3(0.024, 1.72, 0.024), bolt_col.darkened(0.15), Vector3(0.56, ftop + 1.08, leaf_in_z - 0.016), root, 0.30, false, false)
+
+	# Integrated green PRESSURIZED status indicator strip in the top steel flange header
+	_emissive_box(Vector3(0.46, 0.038, 0.022), Color(0.35, 0.95, 0.55), Color(0.25, 0.92, 0.48), 1.6, Vector3(0.0, ftop + open_h + collar_w * 0.5 - 0.02, bolt_z - 0.004), root)
+
+	# Trimmed, sleek wall-mounted airlock control console right beside the east flange
+	var con_x := 1.16
+	_prop_box(Vector3(0.28, 0.42, 0.055), jamb_col, Vector3(con_x, ftop + 1.38, wall_in_z - 0.028), root, 0.40, false, true)
+	_emissive_box(Vector3(0.22, 0.16, 0.010), Color(0.16, 0.42, 0.30), Color(0.22, 0.80, 0.52), 1.1, Vector3(con_x, ftop + 1.46, wall_in_z - 0.058), root)
+	_prop_box(Vector3(0.06, 0.05, 0.022), Color(0.24, 0.65, 0.36), Vector3(con_x - 0.06, ftop + 1.28, wall_in_z - 0.062), root, 0.45, false, false)
+	_prop_box(Vector3(0.06, 0.05, 0.022), Color(0.75, 0.22, 0.18), Vector3(con_x + 0.06, ftop + 1.28, wall_in_z - 0.062), root, 0.45, false, false)
+
+	# Low-profile recessed dust-trap grate boot mat directly in front of the airlock threshold
+	_prop_box(Vector3(1.76, 0.018, 0.70), jamb_col, Vector3(0.0, ftop + 0.009, 5.06), root, 0.55, false, false)
+	for gi in range(6):
+		var gz := 4.78 + float(gi) * 0.11
+		_prop_box(Vector3(1.64, 0.022, 0.045), Color(0.32, 0.34, 0.37), Vector3(0.0, ftop + 0.012, gz), root, 0.45, false, false)
+
+	# Compact EVA boot bench (west of airlock) & slim wall-mounted suit-scrubber locker (east)
+	_prop_box(Vector3(0.86, 0.045, 0.36), Color(0.46, 0.42, 0.38), Vector3(-1.55, ftop + 0.44, 5.26), root, 0.65, true, true)
+	for bx: float in [-1.92, -1.18]:
+		_prop_box(Vector3(0.04, 0.42, 0.32), frame_col, Vector3(bx, ftop + 0.21, 5.26), root, 0.42, false, false)
+	_prop_box(Vector3(0.78, 0.025, 0.28), frame_col.lightened(0.08), Vector3(-1.55, ftop + 0.14, 5.26), root, 0.48, false, false) # boot rack shelf
+	_prop_box(Vector3(0.52, 1.55, 0.32), frame_col.lightened(0.06), Vector3(1.72, ftop + 0.78, 5.32), root, 0.46, true, true)
+	_prop_box(Vector3(0.46, 1.44, 0.02), door_col.darkened(0.06), Vector3(1.72, ftop + 0.78, 5.15), root, 0.44, false, false)
+	_prop_box(Vector3(0.025, 0.22, 0.025), bolt_col, Vector3(1.54, ftop + 0.92, 5.13), root, 0.30, false, false)
+	_label("AIRLOCK", Vector3(0.0, ftop + open_h + 0.30, 5.38), root, 22)
 
 func _add_hygiene_pod(
 	parent: Node3D,
@@ -1082,20 +1414,42 @@ func _add_hygiene_pod(
 	_label("SHOWER", Vector3(mid_x, y0 + h - 0.28, (z0 + SHOWER_Z) * 0.5), parent, 20)
 	_label("TOILET", Vector3(mid_x, y0 + h - 0.28, (TOILET_Z + (z1 - t2)) * 0.5), parent, 20)
 
-	# Center low-privacy vanity along shared wet wall (x≈0)
-	var fix_x := wet_wall_x + to_corr * 0.24
-	_box(Vector3(0.46, 0.12, 1.15), STEEL.lightened(0.08), Vector3(fix_x, floor_top + 0.86, door_z), parent) # sink counter
-	_box(Vector3(0.10, 0.28, 0.08), STEEL.lightened(0.2), Vector3(wet_wall_x + to_corr * 0.08, floor_top + 1.04, door_z), parent, 1.0, false) # faucet
-	_box(Vector3(0.03, 0.72, 0.92), Color(0.66, 0.72, 0.76), Vector3(wet_wall_x + to_corr * 0.02, floor_top + 1.52, door_z), parent, 1.0, false) # metal mirror
+	# Center vanity along shared wet wall (x≈0): floating cabinet, basin, gooseneck faucet, framed mirror
+	var chrome := Color(0.72, 0.75, 0.78)
+	var van_cab := Color(0.34, 0.36, 0.39)
+	var van_top := Color(0.62, 0.61, 0.58)
+	var fix_x := wet_wall_x + to_corr * 0.25
+	_prop_box(Vector3(0.46, 0.46, 1.12), van_cab, Vector3(fix_x, floor_top + 0.60, door_z), parent, 0.55, true, true)
+	_prop_box(Vector3(0.50, 0.045, 1.18), van_top, Vector3(fix_x, floor_top + 0.85, door_z), parent, 0.42, true, true)
+	_prop_box(Vector3(0.32, 0.018, 0.46), Color(0.22, 0.24, 0.27), Vector3(fix_x + to_corr * 0.02, floor_top + 0.875, door_z), parent, 0.30, false, false) # recessed basin
+	# Gooseneck chrome faucet + mixer lever
+	_prop_box(Vector3(0.03, 0.22, 0.03), chrome, Vector3(wet_wall_x + to_corr * 0.07, floor_top + 0.98, door_z), parent, 0.22, false, false)
+	_prop_box(Vector3(0.15, 0.026, 0.026), chrome, Vector3(wet_wall_x + to_corr * 0.14, floor_top + 1.08, door_z), parent, 0.22, false, false)
+	_prop_box(Vector3(0.025, 0.05, 0.025), chrome, Vector3(wet_wall_x + to_corr * 0.20, floor_top + 1.05, door_z), parent, 0.22, false, false)
+	# Framed polished metal mirror + side towel bar
+	_prop_box(Vector3(0.032, 0.78, 0.98), Color(0.22, 0.24, 0.27), Vector3(wet_wall_x + to_corr * 0.018, floor_top + 1.52, door_z), parent, 0.42, false, false)
+	_prop_box(Vector3(0.018, 0.72, 0.92), Color(0.72, 0.77, 0.81), Vector3(wet_wall_x + to_corr * 0.034, floor_top + 1.52, door_z), parent, 0.14, false, false)
+	_prop_box(Vector3(0.045, 0.025, 0.44), chrome, Vector3(wet_wall_x + to_corr * 0.06, floor_top + 0.96, door_z - 0.74), parent, 0.25, false, false)
 
-	# South enclosed shower fixtures (plumbed off shared wet wall)
-	var riser := _box(Vector3(0.08, 1.90, 0.45), STEEL.lightened(0.14), Vector3(wet_wall_x + to_corr * 0.05, floor_top + 1.05, -4.25), parent, 1.0, false) # shower riser
-	riser.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	_box(Vector3(0.50, 0.015, 0.50), Color(0.32, 0.34, 0.38), Vector3(mid_x, floor_top + 0.008, -4.25), parent, 1.0, false) # floor drain grate
+	# South enclosed shower fixtures (plumbed off shared wet wall): stainless shower column, rain arm, caddy, slotted drain
+	_prop_box(Vector3(0.065, 1.72, 0.16), Color(0.55, 0.58, 0.62), Vector3(wet_wall_x + to_corr * 0.038, floor_top + 1.12, -4.25), parent, 0.34, false, false)
+	_prop_box(Vector3(0.055, 0.055, 0.055), chrome, Vector3(wet_wall_x + to_corr * 0.09, floor_top + 1.10, -4.25), parent, 0.22, false, false) # mixer dial
+	_prop_box(Vector3(0.34, 0.028, 0.028), chrome, Vector3(wet_wall_x + to_corr * 0.20, floor_top + 1.98, -4.25), parent, 0.22, false, false) # overhead arm
+	_prop_box(Vector3(0.18, 0.024, 0.18), chrome, Vector3(wet_wall_x + to_corr * 0.34, floor_top + 1.95, -4.25), parent, 0.24, false, false) # rain mist head
+	_prop_box(Vector3(0.14, 0.025, 0.34), van_cab.lightened(0.08), Vector3(wet_wall_x + to_corr * 0.08, floor_top + 1.18, -3.72), parent, 0.48, false, false) # soap caddy
+	_prop_box(Vector3(0.46, 0.012, 0.46), Color(0.28, 0.30, 0.34), Vector3(mid_x, floor_top + 0.006, -4.25), parent, 0.42, false, false)
+	for di in range(4):
+		_prop_box(Vector3(0.38, 0.015, 0.03), chrome.darkened(0.2), Vector3(mid_x, floor_top + 0.009, -4.40 + float(di) * 0.10), parent, 0.34, false, false)
 
-	# North enclosed toilet cubicle fixtures (plumbed off shared wet wall)
-	_box(Vector3(0.62, 0.44, 0.46), STEEL.darkened(0.1), Vector3(wet_wall_x + to_corr * 0.33, floor_top + 0.22, -0.55), parent) # vacuum toilet
-	_box(Vector3(0.06, 0.05, 0.65), STEEL.lightened(0.2), Vector3(wet_wall_x + to_corr * 0.05, floor_top + 0.82, -0.55), parent, 1.0, false) # grab bar
+	# North enclosed toilet cubicle fixtures: aerospace vacuum toilet, rear tank/flush console, L-grab bar, dispenser
+	var toi_base := Color(0.68, 0.69, 0.70)
+	_prop_box(Vector3(0.22, 0.82, 0.42), van_cab, Vector3(wet_wall_x + to_corr * 0.12, floor_top + 0.41, -0.55), parent, 0.48, true, true) # vacuum housing
+	_prop_box(Vector3(0.03, 0.08, 0.14), chrome, Vector3(wet_wall_x + to_corr * 0.23, floor_top + 0.74, -0.55), parent, 0.25, false, false) # flush switch
+	_prop_box(Vector3(0.36, 0.34, 0.34), toi_base.darkened(0.06), Vector3(wet_wall_x + to_corr * 0.38, floor_top + 0.17, -0.55), parent, 0.40, true, true) # pedestal
+	_prop_box(Vector3(0.44, 0.075, 0.40), toi_base, Vector3(wet_wall_x + to_corr * 0.40, floor_top + 0.38, -0.55), parent, 0.35, false, true) # rim
+	_prop_box(Vector3(0.40, 0.035, 0.36), toi_base.lightened(0.05), Vector3(wet_wall_x + to_corr * 0.39, floor_top + 0.435, -0.55), parent, 0.38, false, false) # closed lid
+	_prop_box(Vector3(0.038, 0.038, 0.68), chrome, Vector3(wet_wall_x + to_corr * 0.06, floor_top + 0.84, -0.55), parent, 0.24, false, false) # grab bar
+	_prop_box(Vector3(0.11, 0.14, 0.14), van_cab.lightened(0.10), Vector3(wet_wall_x + to_corr * 0.06, floor_top + 0.66, -0.14), parent, 0.50, false, false) # dispenser
 
 func _add_hygiene_stall_divider(
 	parent: Node3D,
@@ -1194,17 +1548,60 @@ func _add_berth(
 	_add_prefab_door(parent, Vector2(door_x, door_z), y0 + FLOOR_T * 0.5, 1.0, 2.10, "SLIDE", "x", -1.0)
 	_fillet_room_corners(x0, x1, z0, z1, y0, h + ROOF_WALL_EXTRA_H, part_x0, part_x1, part_z0, true)
 	_label(title, Vector3((x0 + x1) * 0.5, y0 + h - 0.2, (z0 + z1) * 0.5), parent, 28)
-	# Bed + personal locker tucked toward south alcove away from north-shifted entry
+	# Crew Berth: raised platform bunk with under-bed drawers, tall personal wardrobe, workstation desk + monitor + stool, overhead shelf
+	var ftop := y0 + FLOOR_T * 0.5
 	var cx := (x0 + x1) * 0.5
-	var bed_z := z0 + (0.90 if not part_z0 else 1.05)
-	_box(Vector3(minf(2.05, absf(x1 - x0) - 0.5), 0.4, 0.95), Color(0.35, 0.32, 0.4), Vector3(cx, y0 + 0.28, bed_z), parent)
-	var locker_x := (x0 + 0.45) if door_on_plus_x else (x1 - 0.45)
-	_box(Vector3(0.45, 1.2, 0.45), STEEL, Vector3(locker_x, y0 + 0.7, z0 + (0.45 if not part_z0 else 0.6)), parent)
-	# Personal shelf / desk strip along outer long wall
-	var desk_x := x0 + 0.55 if door_on_plus_x else x1 - 0.55
-	var cz := (z0 + z1) * 0.5
-	_box(Vector3(0.5, 0.08, minf(1.6, absf(z1 - z0) - 0.6)), CONCRETE, Vector3(desk_x, y0 + 0.85, cz), parent)
-	_box(Vector3(0.08, 0.45, 0.55), Color(0.25, 0.35, 0.55), Vector3(desk_x, y0 + 1.15, cz), parent, 0.9, false) # tablet / screen
+	var bed_z := z0 + (0.78 if not part_z0 else 0.94)
+	var bed_w := minf(2.05, absf(x1 - x0) - 1.15)
+	var frame_c := Color(0.24, 0.26, 0.29)
+	var sheet_c := Color(0.70, 0.68, 0.64)
+	var duvet_c := Color(0.32, 0.39, 0.46)
+	var handle_c := Color(0.68, 0.70, 0.73)
+
+	# Platform bed frame + 2 built-in under-bed drawers + headboard + mattress + duvet + pillow
+	_prop_box(Vector3(bed_w, 0.34, 0.96), frame_c, Vector3(cx, ftop + 0.17, bed_z), parent, 0.50, true, true)
+	for side_d: float in [-0.48, 0.48]:
+		_prop_box(Vector3(0.84, 0.24, 0.025), frame_c.lightened(0.10), Vector3(cx + side_d, ftop + 0.17, bed_z + 0.49), parent, 0.48, false, false)
+		_prop_box(Vector3(0.16, 0.022, 0.025), handle_c, Vector3(cx + side_d, ftop + 0.22, bed_z + 0.51), parent, 0.30, false, false)
+	_prop_box(Vector3(bed_w - 0.06, 0.16, 0.90), sheet_c, Vector3(cx, ftop + 0.42, bed_z), parent, 0.92, false, true)
+	_prop_box(Vector3(bed_w * 0.66, 0.175, 0.92), duvet_c, Vector3(cx + (0.28 if door_on_plus_x else -0.28), ftop + 0.425, bed_z), parent, 0.94, false, true)
+	var head_dir := -1.0 if door_on_plus_x else 1.0
+	_prop_box(Vector3(0.36, 0.11, 0.58), Color(0.80, 0.78, 0.74), Vector3(cx + head_dir * (bed_w * 0.5 - 0.28), ftop + 0.54, bed_z), parent, 0.94, false, false)
+	_prop_box(Vector3(0.06, 0.56, 0.96), Color(0.42, 0.36, 0.31), Vector3(cx + head_dir * (bed_w * 0.5 - 0.02), ftop + 0.62, bed_z), parent, 0.68, false, true)
+
+	# Tall personal crew wardrobe / gear locker tucked cleanly into outer corner
+	var out_dir := -1.0 if door_on_plus_x else 1.0
+	var out_wall_x := x0 if door_on_plus_x else x1
+	var locker_x := out_wall_x - out_dir * 0.30
+	var locker_z := z0 + (0.45 if not part_z0 else 0.60)
+	_prop_box(Vector3(0.56, 1.88, 0.54), frame_c.lightened(0.06), Vector3(locker_x, ftop + 0.94, locker_z), parent, 0.48, true, true)
+	_prop_box(Vector3(0.52, 1.24, 0.025), frame_c.lightened(0.14), Vector3(locker_x, ftop + 1.22, locker_z + 0.28), parent, 0.46, false, false)
+	_prop_box(Vector3(0.52, 0.50, 0.025), frame_c.lightened(0.12), Vector3(locker_x, ftop + 0.30, locker_z + 0.28), parent, 0.46, false, false)
+	_prop_box(Vector3(0.025, 0.20, 0.025), handle_c, Vector3(locker_x - out_dir * 0.18, ftop + 1.05, locker_z + 0.30), parent, 0.28, false, false)
+
+	# Personal workstation desk + monitor + keyboard + stool + overhead stowage shelf along outer wall
+	var desk_x := out_wall_x - out_dir * 0.32
+	var desk_z := z1 - 1.02
+	var desk_h := 0.75
+	_prop_box(Vector3(0.54, 0.04, 1.28), Color(0.50, 0.43, 0.36), Vector3(desk_x, ftop + desk_h, desk_z), parent, 0.58, true, true)
+	for lz: float in [desk_z - 0.56, desk_z + 0.56]:
+		_prop_box(Vector3(0.04, desk_h, 0.04), frame_c, Vector3(desk_x - out_dir * 0.22, ftop + desk_h * 0.5, lz), parent, 0.42, false, false)
+		_prop_box(Vector3(0.46, 0.04, 0.04), frame_c, Vector3(desk_x, ftop + desk_h - 0.04, lz), parent, 0.42, false, false)
+	# Personal display monitor + keyboard facing into room
+	var mon_x := desk_x + out_dir * 0.16
+	_prop_box(Vector3(0.03, 0.34, 0.56), Color(0.15, 0.16, 0.18), Vector3(mon_x, ftop + desk_h + 0.28, desk_z), parent, 0.36, false, true)
+	_emissive_box(Vector3(0.008, 0.29, 0.51), Color(0.14, 0.26, 0.38), Color(0.16, 0.42, 0.62), 0.75, Vector3(mon_x - out_dir * 0.017, ftop + desk_h + 0.28, desk_z), parent)
+	_prop_box(Vector3(0.04, 0.16, 0.04), frame_c, Vector3(mon_x + out_dir * 0.02, ftop + desk_h + 0.09, desk_z), parent, 0.40, false, false)
+	_prop_box(Vector3(0.14, 0.018, 0.34), Color(0.19, 0.20, 0.22), Vector3(desk_x - out_dir * 0.08, ftop + desk_h + 0.028, desk_z), parent, 0.50, false, false)
+	# Overhead stowage shelf with safety rail
+	_prop_box(Vector3(0.32, 0.035, 1.24), Color(0.44, 0.42, 0.40), Vector3(out_wall_x - out_dir * 0.20, ftop + 1.56, desk_z), parent, 0.60, false, true)
+	_prop_box(Vector3(0.02, 0.03, 1.24), handle_c, Vector3(out_wall_x - out_dir * 0.35, ftop + 1.62, desk_z), parent, 0.35, false, false)
+	# Compact tucked desk stool
+	var st_x := desk_x - out_dir * 0.46
+	_prop_box(Vector3(0.36, 0.045, 0.36), Color(0.36, 0.35, 0.34), Vector3(st_x, ftop + 0.46, desk_z), parent, 0.82, false, true)
+	for sx: float in [-0.14, 0.14]:
+		for sz: float in [-0.14, 0.14]:
+			_prop_box(Vector3(0.028, 0.44, 0.028), frame_c, Vector3(st_x + sx, ftop + 0.22, desk_z + sz), parent, 0.40, false, false)
 
 func _build_h2_basement(hab_root: Node3D, has_west_tunnel: bool, has_east_tunnel: bool) -> Node3D:
 	var root := Node3D.new()
