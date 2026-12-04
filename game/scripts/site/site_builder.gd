@@ -318,16 +318,18 @@ func _build_ground() -> void:
 	var e := Environment.new()
 	e.background_mode = Environment.BG_COLOR
 	e.background_color = Color(0.68, 0.44, 0.25)
-	# Warm subtle indoor fill + SSAO so zero pitch-black corners while fixtures drive true lighting
+	# Zero ambient & zero background sky reflections: 100% pitch black inside when all switches are OFF
 	e.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
-	e.ambient_light_color = Color(0.76, 0.71, 0.65)
-	e.ambient_light_energy = 0.24
+	e.ambient_light_color = Color(0.0, 0.0, 0.0)
+	e.ambient_light_energy = 0.0
+	e.ambient_light_sky_contribution = 0.0
+	e.reflected_light_source = Environment.REFLECTION_SOURCE_DISABLED
 	e.ssao_enabled = true
 	e.ssao_radius = 0.65
-	e.ssao_intensity = 1.15
+	e.ssao_intensity = 1.10
 	e.ssao_power = 1.6
 	e.tonemap_mode = Environment.TONE_MAPPER_ACES
-	e.tonemap_exposure = 1.08
+	e.tonemap_exposure = 1.12
 	e.glow_enabled = true
 	e.glow_intensity = 0.25
 	e.glow_bloom = 0.08
@@ -594,7 +596,7 @@ func _add_prefab_door(
 			)
 
 	# Unified top header moulding + track beam capping both side casings
-	_box(
+	var head_mi := _box(
 		Vector3(total_w, head_outer_h, WALL_T + trim_proud * 2.0),
 		frame_col,
 		Vector3(0.0, clear_h + head_outer_h * 0.5, 0.0),
@@ -602,6 +604,7 @@ func _add_prefab_door(
 		1.0,
 		true
 	)
+	head_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_DOUBLE_SIDED
 	# Dark recessed top track rail under header soffit
 	_box(
 		Vector3(clear_w + 0.04, 0.018, 0.072),
@@ -614,7 +617,7 @@ func _add_prefab_door(
 
 	# Strike-side inner jamb liner (solid) + gasket receiver
 	var strike_dir := -slide_sign
-	_box(
+	var strike_mi := _box(
 		Vector3(jamb_t, clear_h, WALL_T + 0.006),
 		frame_col.darkened(0.08),
 		Vector3(strike_dir * (clear_w * 0.5 + jamb_t * 0.5), clear_h * 0.5, 0.0),
@@ -622,6 +625,7 @@ func _add_prefab_door(
 		1.0,
 		true
 	)
+	strike_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_DOUBLE_SIDED
 	_box(
 		Vector3(0.012, clear_h, 0.068),
 		accent_col,
@@ -636,7 +640,7 @@ func _add_prefab_door(
 	var cheek_d := (WALL_T + 0.006) * 0.5 - slot_half
 	for face: float in [-1.0, 1.0]:
 		var cz := face * (slot_half + cheek_d * 0.5)
-		_box(
+		var cheek_mi := _box(
 			Vector3(jamb_t, clear_h, cheek_d),
 			frame_col.darkened(0.08),
 			Vector3(slide_sign * (clear_w * 0.5 + jamb_t * 0.5), clear_h * 0.5, cz),
@@ -644,6 +648,7 @@ func _add_prefab_door(
 			1.0,
 			true
 		)
+		cheek_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_DOUBLE_SIDED
 
 	# Brushed steel floor threshold plate
 	_box(
@@ -664,6 +669,7 @@ func _add_prefab_door(
 	door.position = Vector3(0.0, clear_h * 0.5 + 0.005, 0.0)
 	door_root.add_child(door)
 	var leaf := _box(Vector3(leaf_w, leaf_h, leaf_t), leaf_col, Vector3.ZERO, door, 1.0, true)
+	leaf.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_DOUBLE_SIDED
 	# Recessed vertical pull handles on both sides of the leaf near the strike edge
 	for face: float in [-1.0, 1.0]:
 		_box(
@@ -726,6 +732,7 @@ func _floor(parent: Node3D, x0: float, x1: float, z0: float, z1: float, y: float
 		parent
 	)
 	mi.material_override = _ensure_floor_mat(color, style)
+	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_DOUBLE_SIDED
 
 func _stair_dims() -> Dictionary:
 	## West–East stair: centered in common near private/common line; descends west (−X) → east (+X)
@@ -846,6 +853,31 @@ func _build_h2_living() -> void:
 	_floor(root, -11.0, well_x0, well_z0, well_z1, y0, deck_col, 3)
 	_floor(root, well_x1, 11.0, well_z0, well_z1, y0, deck_col, 3)
 
+	# Continuous double-sided internal subfloor light-seal embedded inside the 0.24 m slab
+	# thickness (overlaps all room slab butt-joints + perimeter walls; only stairwell open)
+	var seal_x0 := H2_X0 - WALL_T * 0.6
+	var seal_x1 := H2_X1 + WALL_T * 0.6
+	var seal_z0 := H2_Z0 - WALL_T * 0.6
+	var seal_z1 := H2_Z1 + WALL_T * 0.6
+	var seal_mat := StandardMaterial3D.new()
+	seal_mat.albedo_color = Color(0.12, 0.12, 0.12)
+	seal_mat.roughness = 1.0
+	seal_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+	for rect: Array in [
+		[seal_x0, seal_x1, seal_z0, well_z0 + 0.02],
+		[seal_x0, seal_x1, well_z1 - 0.02, seal_z1],
+		[seal_x0, well_x0 + 0.02, well_z0 - 0.04, well_z1 + 0.04],
+		[well_x1 - 0.02, seal_x1, well_z0 - 0.04, well_z1 + 0.04],
+	]:
+		var s_mi := MeshInstance3D.new()
+		var s_bm := BoxMesh.new()
+		s_bm.size = Vector3(float(rect[1]) - float(rect[0]), 0.08, float(rect[3]) - float(rect[2]))
+		s_mi.mesh = s_bm
+		s_mi.material_override = seal_mat
+		s_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_DOUBLE_SIDED
+		s_mi.position = Vector3((float(rect[0]) + float(rect[1])) * 0.5, y0, (float(rect[2]) + float(rect[3])) * 0.5)
+		root.add_child(s_mi)
+
 	# Engineered inter-floor structural support (cheap ISRU + scavenged descent-stage steel):
 	# painted rolled-steel stairwell edge collar + scavenged lander-steel ceiling girders
 	var beam_col := Color(0.36, 0.37, 0.38)
@@ -862,8 +894,8 @@ func _build_h2_living() -> void:
 			_box(Vector3(0.14, 0.09, H2_Z1 - well_z1), beam_col, Vector3(gx, girder_y, (well_z1 + H2_Z1) * 0.5), root, 1.0, false)
 		else:
 			_box(Vector3(0.14, 0.09, H2_Z1 - H2_Z0), beam_col, Vector3(gx, girder_y, (H2_Z0 + H2_Z1) * 0.5), root, 1.0, false)
-	# Continuous E-W steel header beam along z=0.85 carrying open Storage bay onto 2 printed columns
-	_box(Vector3(H2_X1 - (-2.4), 0.11, 0.15), beam_col, Vector3((H2_X1 - 2.4) * 0.5, girder_y - 0.01, 0.85), root, 1.0, false)
+	# Continuous E-W steel header beam along z=2.35 carrying open Storage bay onto 2 printed columns
+	_box(Vector3(H2_X1 - (-2.4), 0.11, 0.15), beam_col, Vector3((H2_X1 - 2.4) * 0.5, girder_y - 0.01, 2.35), root, 1.0, false)
 	_box(Vector3(11.15, 0.09, 0.12), beam_col, Vector3(0.0, girder_y, well_z1 + 0.06), root, 1.0, false)
 
 	_box(Vector3(3.2, 0.4, 2.0), CONCRETE, Vector3(-7.5, y0 + 0.25, 3.2), root)
@@ -1181,7 +1213,7 @@ func _build_h2_basement() -> void:
 
 	# Open storage — spans east of Medical Room to east/north shell walls
 	_floor(root, MED_EAST_X, H2_X1, NORTH_Z, H2_Z1, y0, Color(0.39, 0.38, 0.36), 2)
-	# Two cheap 3D-printed lavacrete support columns splitting the 13.4 m open storage span into ~4.4 m bays
+	# Two cheap 3D-printed lavacrete support columns halfway between LAB_Z (-0.80) and SHELL_N (+5.50) -> z = 2.35
 	for col_x: float in [2.35, 6.70]:
 		var col_h := h
 		var col_mi := MeshInstance3D.new()
@@ -1193,7 +1225,7 @@ func _build_h2_basement() -> void:
 		col_mi.mesh = col_m
 		col_mi.material_override = _ensure_print_mat()
 		col_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_DOUBLE_SIDED
-		col_mi.position = Vector3(col_x, y0 + col_h * 0.5, 0.85)
+		col_mi.position = Vector3(col_x, y0 + col_h * 0.5, 2.35)
 		var col_body := StaticBody3D.new()
 		col_body.collision_layer = 1
 		col_body.collision_mask = 0
@@ -1206,7 +1238,7 @@ func _build_h2_basement() -> void:
 		col_mi.add_child(col_body)
 		root.add_child(col_mi)
 		# Flared bearing capital pad under steel girder
-		_box(Vector3(0.56, 0.10, 0.56), Color(0.38, 0.36, 0.34), Vector3(col_x, y0 + col_h - 0.14, 0.85), root, 1.0, false)
+		_box(Vector3(0.56, 0.10, 0.56), Color(0.38, 0.36, 0.34), Vector3(col_x, y0 + col_h - 0.14, 2.35), root, 1.0, false)
 	_label("SHARED STORAGE / LIGHT WORKSHOP\n(open to spine — no door)", Vector3(4.2, y0 + 1.5, 3.1), root, 28)
 
 	# Stair landing — W–E footprint
@@ -1731,28 +1763,30 @@ func _st_quad(st: SurfaceTool, a: Vector3, b: Vector3, c: Vector3, d: Vector3) -
 	st.add_vertex(d)
 
 func _add_spandrel_z(st: SurfaceTool, z: float, x0: float, x1: float, y_base: float) -> void:
-	## Lavacrete closure ribbon along X (constant z) from y_base up into stepped N-S roof panels
-	var segs := 28
+	## Lavacrete closure ribbon along X (constant z) from y_base up into stepped N-S roof panels.
+	## Uses max height across each segment so stepped panel transitions never leave triangular gaps.
+	var segs := 32
 	var t2 := WALL_T * 0.5
-	var yb := y_base - 0.04
+	var yb := y_base - 0.05
 	for i in range(segs):
 		var xa := lerpf(x0, x1, float(i) / float(segs))
 		var xb := lerpf(x0, x1, float(i + 1) / float(segs))
-		var ya := maxf(yb + 0.02, _roof_inner_y(xa, z) + 0.10)
-		var yb_top := maxf(yb + 0.02, _roof_inner_y(xb, z) + 0.10)
-		_st_quad(st, Vector3(xa, yb, z + t2), Vector3(xa, ya, z + t2), Vector3(xb, yb_top, z + t2), Vector3(xb, yb, z + t2))
-		_st_quad(st, Vector3(xb, yb, z - t2), Vector3(xb, yb_top, z - t2), Vector3(xa, ya, z - t2), Vector3(xa, yb, z - t2))
+		var xm := (xa + xb) * 0.5
+		var y_hi := maxf(_roof_inner_y(xa, z), maxf(_roof_inner_y(xm, z), _roof_inner_y(xb, z))) + 0.14
+		var yt := maxf(yb + 0.02, y_hi)
+		_st_quad(st, Vector3(xa, yb, z + t2), Vector3(xa, yt, z + t2), Vector3(xb, yt, z + t2), Vector3(xb, yb, z + t2))
+		_st_quad(st, Vector3(xb, yb, z - t2), Vector3(xb, yt, z - t2), Vector3(xa, yt, z - t2), Vector3(xa, yb, z - t2))
 
 func _add_spandrel_x(st: SurfaceTool, x: float, z0: float, z1: float, y_base: float) -> void:
 	## Lavacrete closure ribbon along Z (constant x) from y_base up into arched N-S roof panel
-	var segs := 16
+	var segs := 20
 	var t2 := WALL_T * 0.5
-	var yb := y_base - 0.04
+	var yb := y_base - 0.05
 	for i in range(segs):
 		var za := lerpf(z0, z1, float(i) / float(segs))
 		var zb := lerpf(z0, z1, float(i + 1) / float(segs))
-		var ya := maxf(yb + 0.02, _roof_inner_y(x, za) + 0.10)
-		var yb_top := maxf(yb + 0.02, _roof_inner_y(x, zb) + 0.10)
+		var ya := maxf(yb + 0.02, _roof_inner_y(x, za) + 0.14)
+		var yb_top := maxf(yb + 0.02, _roof_inner_y(x, zb) + 0.14)
 		_st_quad(st, Vector3(x + t2, yb, zb), Vector3(x + t2, yb_top, zb), Vector3(x + t2, ya, za), Vector3(x + t2, yb, za))
 		_st_quad(st, Vector3(x - t2, yb, za), Vector3(x - t2, ya, za), Vector3(x - t2, yb_top, zb), Vector3(x - t2, yb, zb))
 
@@ -1917,21 +1951,20 @@ func _fixture_bar(parent: Node3D, pos: Vector3, size: Vector3, col: Color, emiss
 	return mi
 
 func _omni_fixture_light(parent: Node3D, pos: Vector3, range_m: float, energy: float, col: Color) -> OmniLight3D:
+	## Exact linear SHADOW_CUBE (eliminates dual-paraboloid warp leaks through large floor/wall slabs),
+	## tight shadow bias, and never fades shadows out early so zero light leaks through solid walls/floors.
 	var l := OmniLight3D.new()
 	l.position = pos
 	l.omni_range = range_m
-	l.omni_attenuation = 1.25
-	l.light_energy = energy
+	l.omni_attenuation = 1.12
+	l.light_energy = energy * 1.18
 	l.light_color = col
 	l.shadow_enabled = true
-	l.omni_shadow_mode = OmniLight3D.SHADOW_DUAL_PARABOLOID
-	l.shadow_bias = 0.035
-	l.shadow_normal_bias = 1.25
-	l.shadow_blur = 1.6
-	l.distance_fade_enabled = true
-	l.distance_fade_begin = 22.0
-	l.distance_fade_shadow = 13.5
-	l.distance_fade_length = 5.5
+	l.omni_shadow_mode = OmniLight3D.SHADOW_CUBE
+	l.shadow_bias = 0.012
+	l.shadow_normal_bias = 0.25
+	l.shadow_blur = 1.15
+	l.distance_fade_enabled = false
 	parent.add_child(l)
 	return l
 

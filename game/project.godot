@@ -18,7 +18,7 @@ window/size/mode=0
 
 renderer/rendering_method="forward_plus"
 renderer/rendering_method.mobile="gl_compatibility"
-lights_and_shadows/positional_shadow/atlas_size=4096
+lights_and_shadows/positional_shadow/atlas_size=8192
 
 [physics]
 
