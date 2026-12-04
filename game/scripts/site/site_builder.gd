@@ -109,14 +109,24 @@ func _ensure_floor_mat(color: Color, style: int) -> Material:
 		sm.set_shader_parameter("tile_variation", 0.055)
 		sm.set_shader_parameter("bevel_strength", 0.18)
 	elif style == 3:
-		# Cozy acoustic composite tile (60 cm) for crew berths
-		sm.set_shader_parameter("floor_style", 0)
-		sm.set_shader_parameter("grout_color", color.darkened(0.52))
+		# Martian inter-floor structural deck: 1.20 x 0.60 m running-bond basalt-fiber composite
+		# sandwich panels on top, layered alloy-core edge, coffered joist soffit on basement ceiling
+		sm.set_shader_parameter("floor_style", 3)
+		sm.set_shader_parameter("grout_color", color.darkened(0.48))
 		sm.set_shader_parameter("tile_size", 0.60)
-		sm.set_shader_parameter("seam_width", 0.009)
-		sm.set_shader_parameter("roughness_base", 0.84)
-		sm.set_shader_parameter("tile_variation", 0.06)
-		sm.set_shader_parameter("bevel_strength", 0.15)
+		sm.set_shader_parameter("seam_width", 0.008)
+		sm.set_shader_parameter("roughness_base", 0.62)
+		sm.set_shader_parameter("tile_variation", 0.055)
+		sm.set_shader_parameter("bevel_strength", 0.22)
+	elif style == 4:
+		# Crew berth acoustic cork-basalt composite deck panels (same inter-floor structural system)
+		sm.set_shader_parameter("floor_style", 3)
+		sm.set_shader_parameter("grout_color", color.darkened(0.48))
+		sm.set_shader_parameter("tile_size", 0.60)
+		sm.set_shader_parameter("seam_width", 0.007)
+		sm.set_shader_parameter("roughness_base", 0.80)
+		sm.set_shader_parameter("tile_variation", 0.05)
+		sm.set_shader_parameter("bevel_strength", 0.16)
 	else:
 		# Industrial sealed basalt-concrete / cleanroom epoxy deck (basement)
 		sm.set_shader_parameter("grout_color", color.darkened(0.54))
@@ -300,21 +310,27 @@ func _build_ground() -> void:
 	sun.rotation_degrees = Vector3(-55, 20, 0)
 	sun.light_energy = 1.3
 	sun.shadow_enabled = true
+	sun.shadow_bias = 0.03
+	sun.shadow_normal_bias = 1.5
 	add_child(sun)
 	var env := WorldEnvironment.new()
 	var e := Environment.new()
 	e.background_mode = Environment.BG_COLOR
 	e.background_color = Color(0.68, 0.44, 0.25)
-	# Low neutral ambient so localized interior fixtures define room mood and shadows
+	# Warm subtle indoor fill + SSAO so zero pitch-black corners while fixtures drive true lighting
 	e.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
-	e.ambient_light_color = Color(0.42, 0.39, 0.36)
-	e.ambient_light_energy = 0.14
+	e.ambient_light_color = Color(0.76, 0.71, 0.65)
+	e.ambient_light_energy = 0.24
+	e.ssao_enabled = true
+	e.ssao_radius = 0.65
+	e.ssao_intensity = 1.15
+	e.ssao_power = 1.6
 	e.tonemap_mode = Environment.TONE_MAPPER_ACES
-	e.tonemap_exposure = 1.05
+	e.tonemap_exposure = 1.08
 	e.glow_enabled = true
-	e.glow_intensity = 0.35
-	e.glow_bloom = 0.12
-	e.glow_hdr_threshold = 1.05
+	e.glow_intensity = 0.25
+	e.glow_bloom = 0.08
+	e.glow_hdr_threshold = 1.15
 	env.environment = e
 	add_child(env)
 
@@ -329,8 +345,8 @@ func _build_hab_shell(name: String, origin: Vector3, living_size: Vector3, is_pl
 	var x1 := living_size.x * 0.5 - WALL_T
 	var z0 := -living_size.z * 0.5 + WALL_T
 	var z1 := living_size.z * 0.5 - WALL_T
-	var wall_y0 := BASEMENT_Y if is_player else 0.0
-	var wall_h := ((LIVING_Y + LIVING_WALL_H) - wall_y0) if is_player else living_size.y
+	var wall_y0 := (BASEMENT_Y - 0.10) if is_player else 0.0
+	var wall_h := ((LIVING_Y + LIVING_WALL_H + 0.05) - wall_y0) if is_player else living_size.y
 	if is_player:
 		x0 = H2_X0
 		x1 = H2_X1
@@ -340,6 +356,7 @@ func _build_hab_shell(name: String, origin: Vector3, living_size: Vector3, is_pl
 		_print_csg = CSGCombiner3D.new()
 		_print_csg.name = "PrintShellCSG"
 		_print_csg.use_collision = true
+		_print_csg.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_DOUBLE_SIDED
 		root.add_child(_print_csg)
 	_printed_shell(root, x0, x1, z0, z1, wall_y0, wall_h, col, 3.6, is_player)
 	_regolith_berm(root, living_size.x, living_size.z)
@@ -504,7 +521,7 @@ func _regolith_berm(parent: Node3D, w: float, d: float) -> void:
 
 func _airlock_node(parent: Node3D, half_depth: float) -> void:
 	var z := half_depth + 0.15
-	_box(Vector3(4.2, 2.6, 1.2), CONCRETE_DARK, Vector3(0, 1.3, z + 0.4), parent)
+	_box(Vector3(4.3, 2.84, 1.3), CONCRETE_DARK, Vector3(0, 1.42, z + 0.35), parent)
 	var r := 1.55
 	for i in range(6):
 		var ang := float(i) * TAU / 6.0
@@ -816,17 +833,38 @@ func _build_h2_living() -> void:
 	_add_hygiene_pod(root, -2.15, 0.0, -5.1, 0.3, false, HYG_DOOR_Z, "HYGIENE W", y0, h)
 	_add_hygiene_pod(root, 0.0, 2.15, -5.1, 0.3, true, HYG_DOOR_Z, "HYGIENE E", y0, h)
 	_label("shared\nwet wall", Vector3(0, y0 + h - 0.15, -2.4), root, 22)
-	_floor(root, -4.6, -2.15, -5.1, 0.3, y0, Color(0.47, 0.44, 0.40), 0)
-	_floor(root, 2.15, 4.6, -5.1, 0.3, y0, Color(0.47, 0.44, 0.40), 0)
+	_floor(root, -4.6, -2.15, -5.1, 0.3, y0, Color(0.53, 0.49, 0.45), 3)
+	_floor(root, 2.15, 4.6, -5.1, 0.3, y0, Color(0.53, 0.49, 0.45), 3)
 
-	# Common deck + W–E stair well opening (CHAPEA 60 cm raised-access concrete UFAD tiles)
-	var ufad_col := Color(0.51, 0.48, 0.44)
-	_floor(root, -11.0, 11.0, 0.3, well_z0, y0, ufad_col, 0)
-	_floor(root, -11.0, 11.0, well_z1, 4.8, y0, ufad_col, 0)
-	_floor(root, -11.0, -3.5, 4.8, H2_Z1, y0, ufad_col, 0)
-	_floor(root, 3.5, 11.0, 4.8, H2_Z1, y0, ufad_col, 0)
-	_floor(root, -11.0, well_x0, well_z0, well_z1, y0, ufad_col, 0)
-	_floor(root, well_x1, 11.0, well_z0, well_z1, y0, ufad_col, 0)
+	# Common inter-floor structural deck (1.20 x 0.60 m basalt-fiber composite sandwich panels)
+	var deck_col := Color(0.57, 0.53, 0.48)
+	_floor(root, -11.0, 11.0, 0.3, well_z0, y0, deck_col, 3)
+	_floor(root, -11.0, 11.0, well_z1, 4.8, y0, deck_col, 3)
+	_floor(root, -11.0, -3.5, 4.8, H2_Z1, y0, deck_col, 3)
+	_floor(root, 3.5, 11.0, 4.8, H2_Z1, y0, deck_col, 3)
+	_floor(root, -11.0, well_x0, well_z0, well_z1, y0, deck_col, 3)
+	_floor(root, well_x1, 11.0, well_z0, well_z1, y0, deck_col, 3)
+
+	# Engineered inter-floor structural framing: anodized titanium-aluminum edge collar around
+	# stairwell cutout + exposed N-S structural floor beams spanning across basement ceiling
+	var beam_col := Color(0.32, 0.34, 0.37)
+	var rim_t := 0.05
+	_box(Vector3(well_x1 - well_x0 + rim_t * 2.0, FLOOR_T + 0.01, rim_t), beam_col, Vector3((well_x0 + well_x1) * 0.5, y0, well_z0 + rim_t * 0.5), root, 1.0, false)
+	_box(Vector3(well_x1 - well_x0 + rim_t * 2.0, FLOOR_T + 0.01, rim_t), beam_col, Vector3((well_x0 + well_x1) * 0.5, y0, well_z1 - rim_t * 0.5), root, 1.0, false)
+	_box(Vector3(rim_t, FLOOR_T + 0.01, well_z1 - well_z0), beam_col, Vector3(well_x0 + rim_t * 0.5, y0, (well_z0 + well_z1) * 0.5), root, 1.0, false)
+	_box(Vector3(rim_t, FLOOR_T + 0.01, well_z1 - well_z0), beam_col, Vector3(well_x1 - rim_t * 0.5, y0, (well_z0 + well_z1) * 0.5), root, 1.0, false)
+	# Main structural floor girders supporting living deck above basement ceiling (y = 0.0)
+	var girder_y := y0 - FLOOR_T * 0.5 - 0.045
+	for gx: float in [-5.575, 0.0, 5.575]:
+		if absf(gx) < 0.1:
+			# Split center girder around stairwell opening
+			_box(Vector3(0.14, 0.09, well_z0 - H2_Z0), beam_col, Vector3(gx, girder_y, (H2_Z0 + well_z0) * 0.5), root, 1.0, false)
+			_box(Vector3(0.14, 0.09, H2_Z1 - well_z1), beam_col, Vector3(gx, girder_y, (well_z1 + H2_Z1) * 0.5), root, 1.0, false)
+		else:
+			_box(Vector3(0.14, 0.09, H2_Z1 - H2_Z0), beam_col, Vector3(gx, girder_y, (H2_Z0 + H2_Z1) * 0.5), root, 1.0, false)
+	# E-W header beams framing stairwell opening along basement ceiling
+	_box(Vector3(11.15, 0.09, 0.12), beam_col, Vector3(0.0, girder_y, well_z0 - 0.06), root, 1.0, false)
+	_box(Vector3(11.15, 0.09, 0.12), beam_col, Vector3(0.0, girder_y, well_z1 + 0.06), root, 1.0, false)
 
 	_box(Vector3(3.2, 0.4, 2.0), CONCRETE, Vector3(-7.5, y0 + 0.25, 3.2), root)
 	_box(Vector3(2.4, 0.55, 0.7), Color(0.4, 0.35, 0.32), Vector3(-6.0, y0 + 0.35, 4.0), root)
@@ -852,13 +890,38 @@ func _build_h2_living() -> void:
 	_label("DINING", Vector3(5.5, y0 + 1.15, 3.6), root, 28)
 	_label("STAIR ↓", Vector3((sd.start_x + sd.end_x) * 0.5, y0 + 0.55, STAIR_Z), root, 22)
 
-	_floor(root, -3.5, 3.5, 4.8, H2_Z1, y0, Color(0.30, 0.31, 0.33), 2)
+	_floor(root, -3.5, 3.5, 4.8, H2_Z1, y0, Color(0.32, 0.33, 0.35), 3)
 	_label("→ AIRLOCK", Vector3(0, y0 + 1.15, 5.1), root, 26)
 	_box(Vector3(2.8, 0.04, 0.55), Color(0.35, 0.32, 0.3), Vector3(0, y0 + FLOOR_T * 0.5 + 0.02, 4.95), root, 1.0, false)
 	_box(Vector3(0.15, 1.6, 0.15), STEEL, Vector3(-1.5, y0 + 0.9, 5.15), root, 1.0, false)
 	_box(Vector3(0.15, 1.6, 0.15), STEEL, Vector3(1.5, y0 + 0.9, 5.15), root, 1.0, false)
 	_box(Vector3(0.5, 0.7, 0.35), STEEL.darkened(0.2), Vector3(-2.4, y0 + 0.4, 5.05), root)
 	_box(Vector3(0.5, 0.7, 0.35), STEEL.darkened(0.2), Vector3(2.4, y0 + 0.4, 5.05), root)
+
+	# Pressurized EVA airlock bulkhead sealing SHELL_N opening 100% photon-tight
+	var bk_z := H2_Z1 + WALL_T * 0.5
+	var bk_col := Color(0.28, 0.30, 0.33)
+	var bk_wall := _box(Vector3(4.10, LIVING_WALL_H + 0.24, WALL_T + 0.08), bk_col, Vector3(0.0, LIVING_Y + LIVING_WALL_H * 0.5 + 0.04, bk_z), root)
+	bk_wall.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_DOUBLE_SIDED
+	# Recessed titanium hatch collar + heavy pressure-door leaf + locking dog bar
+	var ftop := y0 + FLOOR_T * 0.5
+	_box(Vector3(1.64, 2.28, 0.12), Color(0.20, 0.22, 0.25), Vector3(0.0, ftop + 1.14, H2_Z1 + 0.02), root, 1.0, false)
+	_box(Vector3(1.36, 2.10, 0.08), Color(0.42, 0.45, 0.48), Vector3(0.0, ftop + 1.06, H2_Z1 - 0.01), root, 1.0, false)
+	_box(Vector3(0.10, 0.46, 0.07), Color(0.22, 0.24, 0.26), Vector3(0.46, ftop + 1.05, H2_Z1 - 0.06), root, 1.0, false)
+	# Subtle green pressure-seal indicator strip above hatch
+	var seal_mi := MeshInstance3D.new()
+	var seal_bm := BoxMesh.new()
+	seal_bm.size = Vector3(0.32, 0.04, 0.03)
+	seal_mi.mesh = seal_bm
+	var seal_m := StandardMaterial3D.new()
+	seal_m.albedo_color = Color(0.35, 0.95, 0.55)
+	seal_m.emission_enabled = true
+	seal_m.emission = Color(0.25, 0.90, 0.48)
+	seal_m.emission_energy_multiplier = 1.6
+	seal_mi.material_override = seal_m
+	seal_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	seal_mi.position = Vector3(0.0, ftop + 2.20, H2_Z1 - 0.05)
+	root.add_child(seal_mi)
 
 func _add_hygiene_pod(
 	parent: Node3D,
@@ -996,7 +1059,7 @@ func _add_berth(
 	y0: float,
 	h: float
 ) -> void:
-	_floor(parent, x0, x1, z0, z1, y0, Color(0.47, 0.41, 0.35), 3)
+	_floor(parent, x0, x1, z0, z1, y0, Color(0.52, 0.46, 0.40), 4)
 	var part_z0 := absf(z0 - H2_Z0) > 0.05
 	var part_x0 := absf(x0 - H2_X0) > 0.05
 	var part_x1 := absf(x1 - H2_X1) > 0.05
@@ -1334,8 +1397,8 @@ func _panel_normal(rise: float, z: float, u: float, half_w: float, is_top: bool)
 
 func _build_h2_roof() -> void:
 	## Authentic CHAPEA roof: 24 narrow (~0.94 m / 3 ft) 3D-printed lavacrete arched panels
-	## spanning north-south side-by-side with stepped bay heights, recessed dark joint seals,
-	## integrated linear LED joint coves, and seamless lavacrete partition spandrels.
+	## spanning north-south side-by-side with stepped bay heights, continuous recessed dark
+	## joint seals, hidden double-sided photon-tight barrier liner, and seamless spandrels.
 	var root := Node3D.new()
 	root.name = "H2_Roof"
 	root.add_to_group("review_living")
@@ -1362,11 +1425,8 @@ func _build_h2_roof() -> void:
 	st_panels.begin(Mesh.PRIMITIVE_TRIANGLES)
 	var st_seals := SurfaceTool.new()
 	st_seals.begin(Mesh.PRIMITIVE_TRIANGLES)
-	var st_leds := SurfaceTool.new()
-	st_leds.begin(Mesh.PRIMITIVE_TRIANGLES)
-
-	# Panel seam indices where slim recessed warm-white N-S linear LED coves live
-	var led_seams := {3: true, 6: true, 9: true, 15: true, 18: true, 21: true}
+	var st_barrier := SurfaceTool.new()
+	st_barrier.begin(Mesh.PRIMITIVE_TRIANGLES)
 
 	for i in range(ROOF_PANEL_COUNT):
 		var slot_x0 := ox0 + float(i) * pitch
@@ -1419,6 +1479,18 @@ func _build_h2_roof() -> void:
 					Vector3(xa, y01 + panel_t, zb), n01_t
 				)
 
+			# Continuous internal photon-tight shadow barrier embedded mid-thickness inside each span
+			var yb0 := _roof_panel_y(rise, za, 0.0) + 0.11
+			var yb1 := _roof_panel_y(rise, zb, 0.0) + 0.11
+			_st_flat_quad(
+				st_barrier,
+				Vector3(slot_x0 - 0.02, yb0, za),
+				Vector3(slot_x1 + 0.02, yb0, za),
+				Vector3(slot_x1 + 0.02, yb1, zb),
+				Vector3(slot_x0 - 0.02, yb1, zb),
+				Vector3(0.0, 1.0, 0.0)
+			)
+
 			# Crisp vertical side cheeks (-X and +X) exposing panel edges & CHAPEA height steps
 			var ya_edge := _roof_panel_y(rise, za, -1.0)
 			var yb_edge := _roof_panel_y(rise, zb, -1.0)
@@ -1459,20 +1531,19 @@ func _build_h2_roof() -> void:
 			Vector3(0.0, 0.0, 1.0)
 		)
 
-		# Recessed dark joint seal between panel i and panel i+1 (blocks 100% of exterior sun leaks)
+		# Continuous dark recessed joint seal between panel i and panel i+1 (100% solid, zero gaps)
 		if i < ROOF_PANEL_COUNT - 1:
 			var seam_x := slot_x1
 			var rise_next := _roof_panel_rise(slot_x1 + pitch * 0.5)
-			var s_x0 := seam_x - gap - 0.012
-			var s_x1 := seam_x + gap + 0.012
-			var is_led: bool = led_seams.has(i + 1)
+			var s_x0 := seam_x - gap - 0.025
+			var s_x1 := seam_x + gap + 0.025
 			for iz in range(z_segs):
 				var za := lerpf(oz0, oz1, float(iz) / float(z_segs))
 				var zb := lerpf(oz0, oz1, float(iz + 1) / float(z_segs))
 				var ya_lo := minf(_roof_panel_y(rise, za, 1.0), _roof_panel_y(rise_next, za, -1.0)) + 0.055
 				var yb_lo := minf(_roof_panel_y(rise, zb, 1.0), _roof_panel_y(rise_next, zb, -1.0)) + 0.055
-				var ya_hi := maxf(_roof_panel_y(rise, za, 1.0), _roof_panel_y(rise_next, za, -1.0)) + panel_t - 0.02
-				var yb_hi := maxf(_roof_panel_y(rise, zb, 1.0), _roof_panel_y(rise_next, zb, -1.0)) + panel_t - 0.02
+				var ya_hi := maxf(_roof_panel_y(rise, za, 1.0), _roof_panel_y(rise_next, za, -1.0)) + panel_t - 0.015
+				var yb_hi := maxf(_roof_panel_y(rise, zb, 1.0), _roof_panel_y(rise_next, zb, -1.0)) + panel_t - 0.015
 				# Recessed dark seal underside (shadow groove)
 				_st_flat_quad(
 					st_seals,
@@ -1491,40 +1562,48 @@ func _build_h2_roof() -> void:
 					Vector3(s_x0, yb_hi, zb),
 					Vector3(0.0, 1.0, 0.0)
 				)
-				# Vertical step closure wall where adjacent panels change height
-				var y_diff_a := absf(_roof_panel_y(rise, za, 1.0) - _roof_panel_y(rise_next, za, -1.0))
-				if y_diff_a > 0.02:
-					var face_n := Vector3(-1.0, 0.0, 0.0) if rise_next > rise else Vector3(1.0, 0.0, 0.0)
-					if rise_next > rise:
-						_st_flat_quad(
-							st_seals,
-							Vector3(seam_x, ya_lo, za),
-							Vector3(seam_x, ya_hi, za),
-							Vector3(seam_x, yb_hi, zb),
-							Vector3(seam_x, yb_lo, zb),
-							face_n
-						)
-					else:
-						_st_flat_quad(
-							st_seals,
-							Vector3(seam_x, yb_lo, zb),
-							Vector3(seam_x, yb_hi, zb),
-							Vector3(seam_x, ya_hi, za),
-							Vector3(seam_x, ya_lo, za),
-							face_n
-						)
-				# Recessed warm-white linear LED strip tucked cleanly inside select N-S panel seams
-				if is_led and za >= H2_Z0 + 0.9 and zb <= H2_Z1 - 0.85:
-					var lx0 := seam_x - 0.013
-					var lx1 := seam_x + 0.013
+				# Continuous vertical closure wall along every step & seam (zero threshold holes!)
+				var face_n := Vector3(-1.0, 0.0, 0.0) if rise_next >= rise else Vector3(1.0, 0.0, 0.0)
+				if rise_next >= rise:
 					_st_flat_quad(
-						st_leds,
-						Vector3(lx0, ya_lo - 0.012, za),
-						Vector3(lx0, yb_lo - 0.012, zb),
-						Vector3(lx1, yb_lo - 0.012, zb),
-						Vector3(lx1, ya_lo - 0.012, za),
-						Vector3(0.0, -1.0, 0.0)
+						st_seals,
+						Vector3(seam_x, ya_lo - 0.02, za),
+						Vector3(seam_x, ya_hi + 0.01, za),
+						Vector3(seam_x, yb_hi + 0.01, zb),
+						Vector3(seam_x, yb_lo - 0.02, zb),
+						face_n
 					)
+				else:
+					_st_flat_quad(
+						st_seals,
+						Vector3(seam_x, yb_lo - 0.02, zb),
+						Vector3(seam_x, yb_hi + 0.01, zb),
+						Vector3(seam_x, ya_hi + 0.01, za),
+						Vector3(seam_x, ya_lo - 0.02, za),
+						face_n
+					)
+				# Also bridge the vertical step inside the hidden photon barrier
+				_st_flat_quad(
+					st_barrier,
+					Vector3(seam_x, ya_lo - 0.02, za),
+					Vector3(seam_x, ya_hi + 0.01, za),
+					Vector3(seam_x, yb_hi + 0.01, zb),
+					Vector3(seam_x, yb_lo - 0.02, zb),
+					Vector3(-1.0, 0.0, 0.0)
+				)
+			# South & north end caps sealing every panel seam right at the eaves
+			var ye_lo_s := y_eave - 0.04
+			var ye_hi_s := y_eave + panel_t - 0.01
+			_st_flat_quad(st_seals, Vector3(s_x1, ye_lo_s, oz0), Vector3(s_x1, ye_hi_s, oz0), Vector3(s_x0, ye_hi_s, oz0), Vector3(s_x0, ye_lo_s, oz0), Vector3(0.0, 0.0, -1.0))
+			_st_flat_quad(st_seals, Vector3(s_x0, ye_lo_s, oz1), Vector3(s_x0, ye_hi_s, oz1), Vector3(s_x1, ye_hi_s, oz1), Vector3(s_x1, ye_lo_s, oz1), Vector3(0.0, 0.0, 1.0))
+
+	# Hidden perimeter eave drop-skirt centered inside SHELL_S/N/W/E wall thickness (blocks 100% of low sun/corner leaks)
+	var sk_bot := y_eave - 0.14
+	var sk_top := y_eave + 0.14
+	_st_flat_quad(st_barrier, Vector3(wx0, sk_bot, wz0), Vector3(wx0, sk_top, wz0), Vector3(wx1, sk_top, wz0), Vector3(wx1, sk_bot, wz0), Vector3(0.0, 0.0, -1.0))
+	_st_flat_quad(st_barrier, Vector3(wx1, sk_bot, H2_Z1 + t2), Vector3(wx1, sk_top, H2_Z1 + t2), Vector3(wx0, sk_top, H2_Z1 + t2), Vector3(wx0, sk_bot, H2_Z1 + t2), Vector3(0.0, 0.0, 1.0))
+	_st_flat_quad(st_barrier, Vector3(wx0, sk_bot, wz0), Vector3(wx0, sk_top, wz0), Vector3(wx0, sk_top, H2_Z1 + t2), Vector3(wx0, sk_bot, H2_Z1 + t2), Vector3(-1.0, 0.0, 0.0))
+	_st_flat_quad(st_barrier, Vector3(wx1, sk_bot, H2_Z1 + t2), Vector3(wx1, sk_top, H2_Z1 + t2), Vector3(wx1, sk_top, wz0), Vector3(wx1, sk_bot, wz0), Vector3(1.0, 0.0, 0.0))
 
 	# Solid lavacrete gable closures closing SHELL_W and SHELL_E from y_eave up into end arches
 	var end_rise := _roof_panel_rise(ox0 + pitch * 0.5)
@@ -1532,9 +1611,9 @@ func _build_h2_roof() -> void:
 		for iz in range(z_segs):
 			var za := lerpf(oz0, oz1, float(iz) / float(z_segs))
 			var zb := lerpf(oz0, oz1, float(iz + 1) / float(z_segs))
-			var ya := _roof_panel_y(end_rise, za, 0.0) + 0.06
-			var yb := _roof_panel_y(end_rise, zb, 0.0) + 0.06
-			var y_bot := y_eave - 0.02
+			var ya := _roof_panel_y(end_rise, za, 0.0) + 0.12
+			var yb := _roof_panel_y(end_rise, zb, 0.0) + 0.12
+			var y_bot := y_eave - 0.08
 			_st_flat_quad(
 				st_panels,
 				Vector3(side_x + t2, y_bot, zb),
@@ -1556,6 +1635,7 @@ func _build_h2_roof() -> void:
 	mi_panels.name = "RoofLavacretePanels"
 	mi_panels.mesh = st_panels.commit()
 	mi_panels.material_override = _ensure_roof_print_mat()
+	mi_panels.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_DOUBLE_SIDED
 	root.add_child(mi_panels)
 	mi_panels.create_trimesh_collision()
 
@@ -1563,19 +1643,19 @@ func _build_h2_roof() -> void:
 	mi_seals.name = "RoofJointSeals"
 	mi_seals.mesh = st_seals.commit()
 	mi_seals.material_override = _mat(Color(0.20, 0.19, 0.19), 0.90)
+	mi_seals.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_DOUBLE_SIDED
 	root.add_child(mi_seals)
 
-	var led_mat := StandardMaterial3D.new()
-	led_mat.albedo_color = Color(1.0, 0.96, 0.89)
-	led_mat.emission_enabled = true
-	led_mat.emission = Color(1.0, 0.91, 0.78)
-	led_mat.emission_energy_multiplier = 2.1
-	led_mat.roughness = 0.35
-	var mi_leds := MeshInstance3D.new()
-	mi_leds.name = "RoofJointLeds"
-	mi_leds.mesh = st_leds.commit()
-	mi_leds.material_override = led_mat
-	root.add_child(mi_leds)
+	var barrier_mat := StandardMaterial3D.new()
+	barrier_mat.albedo_color = Color(0.14, 0.13, 0.13)
+	barrier_mat.roughness = 1.0
+	barrier_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+	var mi_barrier := MeshInstance3D.new()
+	mi_barrier.name = "RoofLightBarrier"
+	mi_barrier.mesh = st_barrier.commit()
+	mi_barrier.material_override = barrier_mat
+	mi_barrier.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_DOUBLE_SIDED
+	root.add_child(mi_barrier)
 
 	# Seamless lavacrete spandrels closing upstairs private partitions up to the stepped N-S panels
 	var st_span := SurfaceTool.new()
@@ -1596,12 +1676,13 @@ func _build_h2_roof() -> void:
 	mi_span.name = "RoofPartitionSpandrels"
 	mi_span.mesh = st_span.commit()
 	mi_span.material_override = _ensure_print_mat()
+	mi_span.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_DOUBLE_SIDED
 	root.add_child(mi_span)
 
 	# Extend the 4 hallway-mouth bullnose columns smoothly up into the stepped panel underside
 	for pt: Vector2 in [Vector2(-4.6, 0.3), Vector2(-2.15, 0.3), Vector2(2.15, 0.3), Vector2(4.6, 0.3)]:
-		var top_y := _roof_inner_y(pt.x, pt.y) + 0.05
-		var col_h := maxf(0.05, top_y - (y_eave - 0.015))
+		var top_y := _roof_inner_y(pt.x, pt.y) + 0.08
+		var col_h := maxf(0.05, top_y - (y_eave - 0.03))
 		var cyl_mi := MeshInstance3D.new()
 		var cyl_m := CylinderMesh.new()
 		cyl_m.top_radius = PART_R
@@ -1610,7 +1691,8 @@ func _build_h2_roof() -> void:
 		cyl_m.radial_segments = 24
 		cyl_mi.mesh = cyl_m
 		cyl_mi.material_override = _ensure_print_mat()
-		cyl_mi.position = Vector3(pt.x, (y_eave - 0.015) + col_h * 0.5, pt.y)
+		cyl_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_DOUBLE_SIDED
+		cyl_mi.position = Vector3(pt.x, (y_eave - 0.03) + col_h * 0.5, pt.y)
 		root.add_child(cyl_mi)
 
 func _st_quad(st: SurfaceTool, a: Vector3, b: Vector3, c: Vector3, d: Vector3) -> void:
@@ -1626,12 +1708,12 @@ func _add_spandrel_z(st: SurfaceTool, z: float, x0: float, x1: float, y_base: fl
 	## Lavacrete closure ribbon along X (constant z) from y_base up into stepped N-S roof panels
 	var segs := 28
 	var t2 := WALL_T * 0.5
-	var yb := y_base - 0.015
+	var yb := y_base - 0.04
 	for i in range(segs):
 		var xa := lerpf(x0, x1, float(i) / float(segs))
 		var xb := lerpf(x0, x1, float(i + 1) / float(segs))
-		var ya := maxf(yb + 0.02, _roof_inner_y(xa, z) + 0.06)
-		var yb_top := maxf(yb + 0.02, _roof_inner_y(xb, z) + 0.06)
+		var ya := maxf(yb + 0.02, _roof_inner_y(xa, z) + 0.10)
+		var yb_top := maxf(yb + 0.02, _roof_inner_y(xb, z) + 0.10)
 		_st_quad(st, Vector3(xa, yb, z + t2), Vector3(xa, ya, z + t2), Vector3(xb, yb_top, z + t2), Vector3(xb, yb, z + t2))
 		_st_quad(st, Vector3(xb, yb, z - t2), Vector3(xb, yb_top, z - t2), Vector3(xa, ya, z - t2), Vector3(xa, yb, z - t2))
 
@@ -1639,124 +1721,151 @@ func _add_spandrel_x(st: SurfaceTool, x: float, z0: float, z1: float, y_base: fl
 	## Lavacrete closure ribbon along Z (constant x) from y_base up into arched N-S roof panel
 	var segs := 16
 	var t2 := WALL_T * 0.5
-	var yb := y_base - 0.015
+	var yb := y_base - 0.04
 	for i in range(segs):
 		var za := lerpf(z0, z1, float(i) / float(segs))
 		var zb := lerpf(z0, z1, float(i + 1) / float(segs))
-		var ya := maxf(yb + 0.02, _roof_inner_y(x, za) + 0.06)
-		var yb_top := maxf(yb + 0.02, _roof_inner_y(x, zb) + 0.06)
+		var ya := maxf(yb + 0.02, _roof_inner_y(x, za) + 0.10)
+		var yb_top := maxf(yb + 0.02, _roof_inner_y(x, zb) + 0.10)
 		_st_quad(st, Vector3(x + t2, yb, zb), Vector3(x + t2, yb_top, zb), Vector3(x + t2, ya, za), Vector3(x + t2, yb, za))
 		_st_quad(st, Vector3(x - t2, yb, za), Vector3(x - t2, ya, za), Vector3(x - t2, yb_top, zb), Vector3(x - t2, yb, zb))
 
 func _build_interior_lights() -> void:
-	## Localized realistic lighting budgeted strictly to 8 SpotLight3D + 8 OmniLight3D
-	## (exact GL Compatibility per-mesh limit so zero lights drop on unified CSG walls/roof).
-	## Zero shadow maps on interior fixtures to preserve GPU/CPU budget for the plant sim.
-	var root := Node3D.new()
-	root.name = "InteriorLights"
-	add_child(root)
+	## 1:1 fixture-matched warm ~5500K lighting across every room and common zone.
+	## Every light source sits directly inside its physical ceiling/pendant/vanity fixture
+	## and casts dual-paraboloid wall shadows (distance-faded past 13.5 m) so zero light
+	## leaks between walls while keeping the whole habitat bright, warm, and alive.
+	var up_root := Node3D.new()
+	up_root.name = "InteriorLightsUpstairs"
+	up_root.add_to_group("review_living")
+	add_child(up_root)
 
-	var warm_social := Color(1.0, 0.90, 0.77) # ~3200K warm habitable living light
-	var warm_berth := Color(1.0, 0.83, 0.66) # ~2900K cozy crew quarters
-	var neutral_task := Color(1.0, 0.95, 0.88) # ~3900K kitchen / work bay
-	var crisp_hyg := Color(0.93, 0.97, 1.0) # ~4700K clean hygiene vanity
-	var clinical_med := Color(0.92, 0.98, 1.0) # ~5200K clinical medical exam
-	var lab_cool := Color(0.90, 0.95, 1.0) # ~4600K basement labs / spine
-	var par_grow := Color(1.0, 0.83, 0.92) # crisp lab + subtle horticultural PAR wash
-	var storm_amber := Color(1.0, 0.73, 0.44) # sheltered low-power bunker standby
+	var down_root := Node3D.new()
+	down_root.name = "InteriorLightsBasement"
+	down_root.add_to_group("review_basement")
+	add_child(down_root)
 
-	# --- 8 LOCALIZED DOWNWARD SPOTLIGHT POOLS ---
-	# 1. Lounge / Teleops
-	_spot(root, Vector3(-7.4, 3.25, 2.7), 6.4, 2.15, 66.0, warm_social)
-	# 2. Center Social / Stairwell / Airlock approach
-	_spot(root, Vector3(0.0, 3.72, 2.45), 7.2, 2.40, 68.0, warm_social)
-	# 3. Dining / Kitchen task area
-	_spot(root, Vector3(7.4, 3.25, 3.15), 6.4, 2.20, 66.0, neutral_task)
-	# 4. Hygiene W vanity downlight + mirror vanity sconce on wet wall
-	_spot(root, Vector3(-1.08, 3.00, -2.25), 5.0, 1.75, 62.0, crisp_hyg)
-	_light_fixture(root, Vector3(-0.20, 2.06, -2.30), Vector3(0.08, 0.04, 0.68), crisp_hyg, 2.0)
-	# 5. Hygiene E vanity downlight + mirror vanity sconce on wet wall
-	_spot(root, Vector3(1.08, 3.00, -2.25), 5.0, 1.75, 62.0, crisp_hyg)
-	_light_fixture(root, Vector3(0.20, 2.06, -2.30), Vector3(0.08, 0.04, 0.68), crisp_hyg, 2.0)
-	# 6. Player Agronomy Lab (localized work + PAR wash)
-	_spot(root, Vector3(8.3, -0.02, -2.95), 5.8, 2.25, 66.0, par_grow)
-	_light_fixture(root, Vector3(8.3, -0.01, -2.95), Vector3(1.8, 0.04, 0.14), par_grow, 2.2)
-	# 7. Medical Room clinical exam bay
-	_spot(root, Vector3(-4.55, -0.02, 2.95), 5.2, 1.95, 62.0, clinical_med)
-	_light_fixture(root, Vector3(-4.55, -0.01, 2.95), Vector3(1.3, 0.04, 0.14), clinical_med, 2.2)
-	# 8. Basement Shared Storage / Light Workshop
-	_spot(root, Vector3(4.6, -0.02, 3.0), 6.6, 1.95, 68.0, neutral_task)
-	_light_fixture(root, Vector3(4.6, -0.01, 3.0), Vector3(1.6, 0.04, 0.14), neutral_task, 1.8)
+	var warm_5500k := Color(1.0, 0.955, 0.89) # warm-alive ~5500K sunlit white
+	var berth_warm := Color(1.0, 0.92, 0.82) # cozy warm residential white
+	var clean_5500k := Color(1.0, 0.97, 0.93) # crisp 5500K hygiene / medical white
+	var par_warm := Color(1.0, 0.94, 0.92) # bright 5500K agronomy work light + subtle warmth
+	var storm_warm := Color(1.0, 0.90, 0.76) # calm sheltered warm white
 
-	# --- 8 TIGHT HIGH-ATTENUATION LOCALIZED OMNI POOLS ---
-	# 1-2. West & East crew berths (intimate warm glow + soffit-mounted N-S cabin LED bars)
-	_omni(root, Vector3(-7.8, 2.25, -2.35), 5.8, 0.92, warm_berth, 1.65)
-	_omni(root, Vector3(7.8, 2.25, -2.35), 5.8, 0.92, warm_berth, 1.65)
-	for bx: float in [-7.8, 7.8]:
-		for bz: float in [-3.72, -1.02]:
-			var sy := _roof_inner_y(bx, bz) - 0.025
-			_light_fixture(root, Vector3(bx, sy, bz), Vector3(0.55, 0.035, 0.12), warm_berth, 1.7)
-	# 3-4. West & East berth hallways (dim cozy corridor light)
-	_omni(root, Vector3(-3.38, 2.55, -2.25), 4.4, 0.62, warm_berth, 1.7)
-	_omni(root, Vector3(3.38, 2.55, -2.25), 4.4, 0.62, warm_berth, 1.7)
-	# 5-6. Basement spine + Crew Labs A/B/C + stairwell
-	_omni(root, Vector3(-5.6, -0.35, -1.2), 7.2, 1.10, lab_cool, 1.55)
-	_omni(root, Vector3(1.6, -0.35, -0.8), 7.2, 1.10, lab_cool, 1.55)
-	# 7. Storm Haven (sheltered dim amber standby)
-	_omni(root, Vector3(-8.85, -0.35, 2.95), 4.6, 0.72, storm_amber, 1.7)
-	_light_fixture(root, Vector3(-8.85, -0.01, 2.95), Vector3(0.75, 0.04, 0.12), storm_amber, 1.5)
-	# 8. Soft warm indirect vault bounce (gently grazes arched lavacrete ceiling ribs)
-	_omni(root, Vector3(0.0, 2.75, 2.5), 10.5, 0.36, warm_social, 1.35)
+	# --- UPSTAIRS COMMON (7 suspended E-W linear pendant fixtures — bright, even, zero dark corners) ---
+	_pendant_fixture(up_root, Vector3(-8.3, 2.74, 1.85), 1.45, 1.45, 9.5, warm_5500k) # Teleops / SW Lounge
+	_pendant_fixture(up_root, Vector3(-7.2, 2.74, 4.15), 1.55, 1.55, 9.5, warm_5500k) # NW Lounge / Rec
+	_pendant_fixture(up_root, Vector3(-3.2, 2.92, 2.75), 1.45, 1.45, 9.5, warm_5500k) # West-Center Common
+	_pendant_fixture(up_root, Vector3(0.0, 3.04, 1.90), 1.65, 1.65, 10.0, warm_5500k) # Center Social / Stairwell
+	_pendant_fixture(up_root, Vector3(0.0, 2.76, 4.55), 1.45, 1.35, 8.5, warm_5500k) # North Airlock Vestibule
+	_pendant_fixture(up_root, Vector3(4.8, 2.88, 3.30), 1.55, 1.55, 9.5, warm_5500k) # Dining / East-Center
+	_pendant_fixture(up_root, Vector3(8.6, 2.74, 2.80), 1.55, 1.60, 9.5, warm_5500k) # Kitchen / East Common
 
-	# Visual ceiling light bars along basement spine + Crew Labs A–C (zero light cost)
-	for sx: float in [-8.2, -2.8, 2.8, 8.2]:
-		_light_fixture(root, Vector3(sx, -0.01, 0.0), Vector3(0.85, 0.035, 0.10), lab_cool, 1.9)
-	for lx: float in [-8.36, -2.79, 2.79]:
-		_light_fixture(root, Vector3(lx, -0.01, -2.95), Vector3(1.5, 0.04, 0.12), lab_cool, 1.8)
+	# --- UPSTAIRS BERTH CORRIDORS, BERTHS & HYGIENE (100% dedicated per-room shadow-casting fixtures) ---
+	_pendant_fixture(up_root, Vector3(-3.38, 2.72, -2.25), 1.05, 1.15, 6.8, warm_5500k) # West Berth Hallway
+	_pendant_fixture(up_root, Vector3(3.38, 2.72, -2.25), 1.05, 1.15, 6.8, warm_5500k) # East Berth Hallway
+	_pendant_fixture(up_root, Vector3(-7.8, 2.66, -3.72), 1.15, 1.25, 6.5, berth_warm) # Berth 1 (SW)
+	_pendant_fixture(up_root, Vector3(-7.8, 2.68, -1.02), 1.15, 1.25, 6.5, berth_warm) # Berth 2 (NW)
+	_pendant_fixture(up_root, Vector3(7.8, 2.66, -3.72), 1.15, 1.25, 6.5, berth_warm) # Berth 3 (SE)
+	_pendant_fixture(up_root, Vector3(7.8, 2.68, -1.02), 1.15, 1.25, 6.5, berth_warm) # Berth 4 (NE)
+	# Hygiene pods: high ceiling pendant (lights shower + sink + toilet cleanly over 2.25 m dividers) + mirror sconce
+	_pendant_fixture(up_root, Vector3(-1.08, 2.74, -2.25), 0.90, 1.25, 6.0, clean_5500k)
+	_fixture_bar(up_root, Vector3(-0.20, 2.06, -2.30), Vector3(0.07, 0.04, 0.68), clean_5500k, 1.9)
+	_pendant_fixture(up_root, Vector3(1.08, 2.74, -2.25), 0.90, 1.25, 6.0, clean_5500k)
+	_fixture_bar(up_root, Vector3(0.20, 2.06, -2.30), Vector3(0.07, 0.04, 0.68), clean_5500k, 1.9)
 
-func _spot(parent: Node3D, pos: Vector3, range_m: float, energy: float, angle_deg: float, col: Color) -> void:
-	var s := SpotLight3D.new()
-	s.position = pos
-	s.rotation_degrees = Vector3(-90.0, 0.0, 0.0)
-	s.spot_range = range_m
-	s.spot_angle = angle_deg
-	s.spot_attenuation = 1.35
-	s.light_energy = energy
-	s.light_color = col
-	s.shadow_enabled = false
-	parent.add_child(s)
+	# --- BASEMENT FLUSH CEILING PANELS (tucked cleanly between structural floor girders at y = -0.02) ---
+	# Spine corridor (4 bays clear of girders at x = -5.575, 0.0, +5.575)
+	for sx: float in [-8.2, -2.7, 2.7, 8.2]:
+		_ceiling_panel_fixture(down_root, Vector3(sx, -0.02, 0.0), Vector2(1.05, 0.30), 1.05, 7.2, warm_5500k)
+	# South Labs A–C & Player Agronomy Lab
+	_ceiling_panel_fixture(down_root, Vector3(-8.36, -0.02, -2.95), Vector2(1.40, 0.44), 1.40, 7.2, warm_5500k)
+	_ceiling_panel_fixture(down_root, Vector3(-2.79, -0.02, -2.95), Vector2(1.40, 0.44), 1.40, 7.2, warm_5500k)
+	_ceiling_panel_fixture(down_root, Vector3(2.79, -0.02, -2.95), Vector2(1.40, 0.44), 1.40, 7.2, warm_5500k)
+	_ceiling_panel_fixture(down_root, Vector3(8.36, -0.02, -2.95), Vector2(1.50, 0.46), 1.55, 7.5, par_warm)
+	# North Basement: Storm Haven, Medical Room, Shared Storage / Workshop (2 panels for full coverage)
+	_ceiling_panel_fixture(down_root, Vector3(-8.85, -0.02, 2.95), Vector2(0.95, 0.36), 1.15, 6.5, storm_warm)
+	_ceiling_panel_fixture(down_root, Vector3(-4.55, -0.02, 2.95), Vector2(1.25, 0.44), 1.50, 6.8, clean_5500k)
+	_ceiling_panel_fixture(down_root, Vector3(1.80, -0.02, 3.15), Vector2(1.35, 0.42), 1.45, 8.0, warm_5500k)
+	_ceiling_panel_fixture(down_root, Vector3(8.00, -0.02, 3.15), Vector2(1.35, 0.42), 1.45, 8.0, warm_5500k)
 
-func _light_fixture(parent: Node3D, pos: Vector3, size: Vector3, col: Color, emission_mult: float = 1.8) -> void:
-	# Dark housing bezel + glowing diffuser bar
-	_box(Vector3(size.x + 0.04, size.y * 0.65, size.z + 0.04), Color(0.20, 0.21, 0.23), pos + Vector3(0.0, size.y * 0.2, 0.0), parent, 1.0, false)
+func _pendant_fixture(parent: Node3D, pos: Vector3, len_x: float, energy: float, range_m: float, col: Color) -> void:
+	## Suspended horizontal E-W brushed-aluminum architectural LED bar + 1:1 shadow-casting bulb
+	var soffit_y := _roof_inner_y(pos.x, pos.z)
+	var py := minf(pos.y, soffit_y - 0.18)
+	var bar_pos := Vector3(pos.x, py, pos.z)
+	# Two thin steel suspension rods anchored up into the curved lavacrete roof panels
+	var rod_mat := _mat(Color(0.32, 0.34, 0.37), 0.45)
+	for rx_off: float in [-len_x * 0.36, len_x * 0.36]:
+		var rx := pos.x + rx_off
+		var top_y := _roof_inner_y(rx, pos.z) + 0.03
+		var rod_h := maxf(0.06, top_y - py)
+		var rod := MeshInstance3D.new()
+		var cm := CylinderMesh.new()
+		cm.top_radius = 0.008
+		cm.bottom_radius = 0.008
+		cm.height = rod_h
+		cm.radial_segments = 8
+		rod.mesh = cm
+		rod.material_override = rod_mat
+		rod.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		rod.position = Vector3(rx, py + rod_h * 0.5, pos.z)
+		parent.add_child(rod)
+	_fixture_bar(parent, bar_pos, Vector3(len_x, 0.045, 0.14), col, 2.0)
+	_omni_fixture_light(parent, bar_pos - Vector3(0.0, 0.10, 0.0), range_m, energy, col)
+
+func _ceiling_panel_fixture(parent: Node3D, pos: Vector3, size_xz: Vector2, energy: float, range_m: float, col: Color) -> void:
+	## Flush-mounted rectangular LED ceiling panel for basement bays + 1:1 shadow-casting bulb
+	_fixture_bar(parent, pos, Vector3(size_xz.x, 0.035, size_xz.y), col, 1.9)
+	_omni_fixture_light(parent, pos - Vector3(0.0, 0.12, 0.0), range_m, energy, col)
+
+func _fixture_bar(parent: Node3D, pos: Vector3, size: Vector3, col: Color, emission_mult: float = 1.9) -> void:
+	## Anodized aluminum fixture housing + glowing frosted diffuser (shadow casting OFF so it never blocks its own bulb)
+	var bezel := MeshInstance3D.new()
+	var bbm := BoxMesh.new()
+	bbm.size = Vector3(size.x + 0.05, size.y * 0.72, size.z + 0.05)
+	bezel.mesh = bbm
+	bezel.material_override = _mat(Color(0.24, 0.25, 0.28), 0.50)
+	bezel.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	bezel.position = pos + Vector3(0.0, size.y * 0.18, 0.0)
+	parent.add_child(bezel)
+
 	var mi := MeshInstance3D.new()
 	var bm := BoxMesh.new()
 	bm.size = size
 	mi.mesh = bm
 	var m := StandardMaterial3D.new()
-	m.albedo_color = col.lerp(Color.WHITE, 0.5)
+	m.albedo_color = col.lerp(Color.WHITE, 0.55)
 	m.emission_enabled = true
 	m.emission = col
 	m.emission_energy_multiplier = emission_mult
-	m.roughness = 0.3
+	m.roughness = 0.28
 	mi.material_override = m
-	mi.position = pos - Vector3(0.0, size.y * 0.15, 0.0)
+	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	mi.position = pos - Vector3(0.0, size.y * 0.12, 0.0)
 	parent.add_child(mi)
 
-func _omni(parent: Node3D, pos: Vector3, range_m: float, energy: float, col: Color = Color(1.0, 0.94, 0.86), atten: float = 1.5) -> void:
+func _omni_fixture_light(parent: Node3D, pos: Vector3, range_m: float, energy: float, col: Color) -> void:
 	var l := OmniLight3D.new()
 	l.position = pos
 	l.omni_range = range_m
-	l.omni_attenuation = atten
+	l.omni_attenuation = 1.25
 	l.light_energy = energy
 	l.light_color = col
-	l.shadow_enabled = false
+	l.shadow_enabled = true
+	l.omni_shadow_mode = OmniLight3D.SHADOW_DUAL_PARABOLOID
+	l.shadow_bias = 0.035
+	l.shadow_normal_bias = 1.25
+	l.shadow_blur = 1.6
+	l.distance_fade_enabled = true
+	l.distance_fade_begin = 22.0
+	l.distance_fade_shadow = 13.5
+	l.distance_fade_length = 5.5
 	parent.add_child(l)
 
 func _sanity_log() -> void:
-	print("Sanity: H2 CSG; lavacrete shader (walls + 24 narrow N-S CHAPEA roof spans); hab_floor PBR tiles")
-	print("Sanity: localized lighting (8 SpotLight3D + 8 OmniLight3D + recessed joint LEDs, 0 interior shadows)")
-	print("Sanity: berth doors north-offset; 3-zone hygiene pods; W-E ship stair (56.2deg); equal basement labs")
+	print("Sanity: H2 CSG; lavacrete shader (walls + 24 narrow N-S CHAPEA roof spans, 0 roof LED strips, photon-tight)")
+	print("Sanity: inter-floor basalt-composite sandwich deck + steel floor girders + sealed basalt basement deck")
+	print("Sanity: 27 warm 5500K 1:1 fixture-matched shadow-casting lights (Forward+, 0 wall leakage)")
 	print("Sanity: F1 living · F2 basement cutaway · F3 stair top · F4 roof toggle")
 
 func _build_hud_hint() -> void:
