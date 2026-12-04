@@ -51,6 +51,9 @@ func _unhandled_input(event: InputEvent) -> void:
 				_spawn_basement()
 			KEY_F3:
 				_spawn_stair_top()
+			KEY_F4:
+				for n in get_tree().get_nodes_in_group("review_roof"):
+					n.visible = not n.visible
 			KEY_C:
 				_crouching = not _crouching
 				_apply_crouch()

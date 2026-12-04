@@ -2,6 +2,7 @@ extends Node3D
 ## H2 program mockup — vault shells, walkable floors, program from docs/art/HAB_PROGRAM.md
 
 const SlideDoorScript := preload("res://scripts/site/slide_door.gd")
+const LavacreteShader := preload("res://shaders/lavacrete.gdshader")
 
 const MARS := Color(0.55, 0.32, 0.18)
 const CONCRETE := Color(0.62, 0.58, 0.52)
@@ -34,7 +35,7 @@ const PRINT := Color(0.58, 0.42, 0.32) # lavacrete — shell + partitions same p
 
 ## All H2 print walls union into one CSG so the player sees no seams
 var _print_csg: CSGCombiner3D = null
-var _print_mat: StandardMaterial3D = null
+var _print_mat: Material = null
 var _cove_keys: Dictionary = {}
 var _bullnose_keys: Dictionary = {}
 
@@ -45,6 +46,7 @@ func _ready() -> void:
 	_build_hab_shell("H2 PLAYER", Vector3(0, 0, 0), Vector3(24, 3.5, 11.5), true)
 	_build_hab_shell("H3", Vector3(26, 0, 2), Vector3(20, 3.4, 10), false)
 	_build_h2_living()
+	_build_h2_roof()
 	_build_h2_basement()
 	_build_stair_stack() # always visible — connects decks for walking
 	_build_interior_lights()
@@ -58,9 +60,11 @@ func _mat(color: Color, rough: float = 0.9) -> StandardMaterial3D:
 	m.roughness = rough
 	return m
 
-func _ensure_print_mat() -> StandardMaterial3D:
+func _ensure_print_mat() -> Material:
 	if _print_mat == null:
-		_print_mat = _mat(PRINT, 0.92)
+		var sm := ShaderMaterial.new()
+		sm.shader = LavacreteShader
+		_print_mat = sm
 	return _print_mat
 
 func _csg_box(size: Vector3, pos: Vector3, rot_y: float = 0.0) -> void:
@@ -273,7 +277,7 @@ func _build_hab_shell(name: String, origin: Vector3, living_size: Vector3, is_pl
 	_regolith_berm(root, living_size.x, living_size.z)
 	_airlock_node(root, living_size.z * 0.5)
 	_box(Vector3(living_size.x + 2.5, 0.22, living_size.z + 2.5), CONCRETE_DARK, Vector3(0, -2.8, 0), root)
-	_label(name, Vector3(0, living_size.y + 0.6, 0), root, 48)
+	_label(name, Vector3(0, (5.1 if is_player else living_size.y + 0.6), 0), root, 48)
 
 func _printed_shell(
 	parent: Node3D,
@@ -365,20 +369,21 @@ func _printed_shell(
 				Vector3((gap_half + wx1) * 0.5, yc, wz1),
 				parent
 			)
-	# Beads / windows stay visual-only (do not break the union)
-	var bead_h := 0.09
-	var n_beads := int(h / bead_h)
-	for bi in range(n_beads):
-		var ly := y0 + bead_h * (float(bi) + 0.5)
-		var stripe := color.lightened(0.05 if (bi % 2) == 0 else 0.0)
-		var bz := (z1 - z0) - 2.0 * r
-		_box(Vector3(0.05, bead_h * 0.7, bz), stripe, Vector3(wx0 - t * 0.5 - 0.02, ly, (z0 + z1) * 0.5), parent, 1.0, false)
-		_box(Vector3(0.05, bead_h * 0.7, bz), stripe, Vector3(wx1 + t * 0.5 + 0.02, ly, (z0 + z1) * 0.5), parent, 1.0, false)
+	# Background habs keep simple visual beads; H2 uses real normal-mapped lavacrete shader
+	if not use_csg:
+		var bead_h := 0.09
+		var n_beads := int(h / bead_h)
+		for bi in range(n_beads):
+			var ly := y0 + bead_h * (float(bi) + 0.5)
+			var stripe := color.lightened(0.05 if (bi % 2) == 0 else 0.0)
+			var bz := (z1 - z0) - 2.0 * r
+			_box(Vector3(0.05, bead_h * 0.7, bz), stripe, Vector3(wx0 - t * 0.5 - 0.02, ly, (z0 + z1) * 0.5), parent, 1.0, false)
+			_box(Vector3(0.05, bead_h * 0.7, bz), stripe, Vector3(wx1 + t * 0.5 + 0.02, ly, (z0 + z1) * 0.5), parent, 1.0, false)
 	var glass := Color(0.45, 0.62, 0.75)
 	for wz in [-2.5, 0.0, 2.5]:
 		if wz > z0 + r and wz < z1 - r:
-			_box(Vector3(0.05, 0.85, 1.4), glass, Vector3(wx0 - t * 0.5 - 0.02, y0 + 1.45, wz), parent, 0.55, false)
-			_box(Vector3(0.05, 0.85, 1.4), glass, Vector3(wx1 + t * 0.5 + 0.02, y0 + 1.45, wz), parent, 0.55, false)
+			_box(Vector3(0.05, 0.85, 1.4), glass, Vector3(wx0 - t * 0.5 - 0.02, (LIVING_Y + 1.45 if use_csg else y0 + 1.45), wz), parent, 0.55, false)
+			_box(Vector3(0.05, 0.85, 1.4), glass, Vector3(wx1 + t * 0.5 + 0.02, (LIVING_Y + 1.45 if use_csg else y0 + 1.45), wz), parent, 0.55, false)
 
 func _shell_corner_csg(cx: float, cz: float, yc: float, h: float, r: float, t: float, a0: float, a1: float) -> void:
 	var segs := 8
@@ -1176,32 +1181,276 @@ func _build_stair_stack() -> void:
 		" z=", z
 	)
 
+func _roof_inner_y(x: float, z: float) -> float:
+	## CHAPEA (Mars Dune Alpha) inspired sculpted double-curved vault soffit:
+	## meets outer perimeter wall tops cleanly at y_eave (2.67 m), sweeps gently over private
+	## south quarters, and crowns higher (~3.95 m) over the north open social/living volume.
+	var y_eave := LIVING_Y + LIVING_WALL_H
+	var x_mid := (H2_X0 + H2_X1) * 0.5
+	var z_mid := (H2_Z0 + H2_Z1) * 0.5
+	var x_half := (H2_X1 - H2_X0) * 0.5 + WALL_T * 0.5
+	var z_half := (H2_Z1 - H2_Z0) * 0.5 + WALL_T * 0.5
+	var nx := clampf((x - x_mid) / x_half, -1.0, 1.0)
+	var nz := clampf((z - z_mid) / z_half, -1.0, 1.0)
+	var ax := pow(maxf(0.0, 1.0 - pow(absf(nx), 3.6)), 0.55)
+	var az := maxf(0.0, 1.0 - nz * nz) * (1.0 + 0.24 * nz)
+	var wave := 1.0 + 0.055 * cos(nx * PI * 4.0)
+	return y_eave + 1.25 * ax * az * wave
+
+func _roof_outer_y(x: float, z: float) -> float:
+	var y_eave := LIVING_Y + LIVING_WALL_H
+	var inner := _roof_inner_y(x, z)
+	var rise_frac := clampf((inner - y_eave) / 1.32, 0.0, 1.0)
+	return inner + 0.22 + 0.14 * rise_frac
+
+func _build_h2_roof() -> void:
+	## CHAPEA-inspired sculpted vaulted roof + curved structural ribs + LED strips + seamless spandrels
+	var root := Node3D.new()
+	root.name = "H2_Roof"
+	root.add_to_group("review_living")
+	root.add_to_group("review_roof")
+	add_child(root)
+
+	var t2 := WALL_T * 0.5
+	var wx0 := H2_X0 - t2
+	var wx1 := H2_X1 + t2
+	var wz0 := H2_Z0 - t2
+	var wz1 := H2_Z1 + t2
+	var ox0 := H2_X0 - WALL_T - 0.04
+	var ox1 := H2_X1 + WALL_T + 0.04
+	var oz0 := H2_Z0 - WALL_T - 0.04
+	var oz1 := H2_Z1 + WALL_T + 0.04
+	var y_eave := LIVING_Y + LIVING_WALL_H
+
+	var nx_steps := 44
+	var nz_steps := 24
+
+	# 1. Inner curved acoustic-composite ceiling soffit (faces down, single draw call + collider)
+	var st_in := SurfaceTool.new()
+	st_in.begin(Mesh.PRIMITIVE_TRIANGLES)
+	for ix in range(nx_steps):
+		var x0 := lerpf(wx0, wx1, float(ix) / float(nx_steps))
+		var x1 := lerpf(wx0, wx1, float(ix + 1) / float(nx_steps))
+		for iz in range(nz_steps):
+			var z0 := lerpf(wz0, wz1, float(iz) / float(nz_steps))
+			var z1 := lerpf(wz0, wz1, float(iz + 1) / float(nz_steps))
+			var p00 := Vector3(x0, _roof_inner_y(x0, z0), z0)
+			var p10 := Vector3(x1, _roof_inner_y(x1, z0), z0)
+			var p01 := Vector3(x0, _roof_inner_y(x0, z1), z1)
+			var p11 := Vector3(x1, _roof_inner_y(x1, z1), z1)
+			st_in.add_vertex(p00)
+			st_in.add_vertex(p11)
+			st_in.add_vertex(p10)
+			st_in.add_vertex(p00)
+			st_in.add_vertex(p01)
+			st_in.add_vertex(p11)
+	st_in.generate_normals()
+	var mi_in := MeshInstance3D.new()
+	mi_in.name = "RoofInnerSoffit"
+	mi_in.mesh = st_in.commit()
+	mi_in.material_override = _mat(Color(0.75, 0.72, 0.67), 0.88)
+	root.add_child(mi_in)
+	mi_in.create_trimesh_collision()
+
+	# 2. Outer armored vaulted shell cap + overhanging eave fascia skirt (faces up/out)
+	var st_out := SurfaceTool.new()
+	st_out.begin(Mesh.PRIMITIVE_TRIANGLES)
+	for ix in range(nx_steps):
+		var x0 := lerpf(ox0, ox1, float(ix) / float(nx_steps))
+		var x1 := lerpf(ox0, ox1, float(ix + 1) / float(nx_steps))
+		for iz in range(nz_steps):
+			var z0 := lerpf(oz0, oz1, float(iz) / float(nz_steps))
+			var z1 := lerpf(oz0, oz1, float(iz + 1) / float(nz_steps))
+			var p00 := Vector3(x0, _roof_outer_y(x0, z0), z0)
+			var p10 := Vector3(x1, _roof_outer_y(x1, z0), z0)
+			var p01 := Vector3(x0, _roof_outer_y(x0, z1), z1)
+			var p11 := Vector3(x1, _roof_outer_y(x1, z1), z1)
+			st_out.add_vertex(p00)
+			st_out.add_vertex(p10)
+			st_out.add_vertex(p11)
+			st_out.add_vertex(p00)
+			st_out.add_vertex(p11)
+			st_out.add_vertex(p01)
+	st_out.generate_normals()
+	var mi_out := MeshInstance3D.new()
+	mi_out.name = "RoofOuterShell"
+	mi_out.mesh = st_out.commit()
+	mi_out.material_override = _ensure_print_mat()
+	root.add_child(mi_out)
+
+	# Perimeter eave fascia bands capping the gap between inner soffit (y_eave) and outer roof cap
+	var fascia_h := 0.30
+	var fascia_y := y_eave + 0.08
+	var fascia_col := Color(0.32, 0.30, 0.29)
+	_box(Vector3(ox1 - ox0, fascia_h, 0.08), fascia_col, Vector3((ox0 + ox1) * 0.5, fascia_y, oz0), root, 1.0, false)
+	_box(Vector3(ox1 - ox0, fascia_h, 0.08), fascia_col, Vector3((ox0 + ox1) * 0.5, fascia_y, oz1), root, 1.0, false)
+	_box(Vector3(0.08, fascia_h, oz1 - oz0), fascia_col, Vector3(ox0, fascia_y, (oz0 + oz1) * 0.5), root, 1.0, false)
+	_box(Vector3(0.08, fascia_h, oz1 - oz0), fascia_col, Vector3(ox1, fascia_y, (oz0 + oz1) * 0.5), root, 1.0, false)
+
+	# 3. Curved transverse structural ceiling ribs + integrated warm-white CHAPEA LED diffuser strips
+	var rib_mat := _mat(Color(0.30, 0.32, 0.35), 0.72)
+	var led_mat := StandardMaterial3D.new()
+	led_mat.albedo_color = Color(1.0, 0.96, 0.88)
+	led_mat.emission_enabled = true
+	led_mat.emission = Color(1.0, 0.93, 0.80)
+	led_mat.emission_energy_multiplier = 1.6
+	led_mat.roughness = 0.4
+
+	var st_ribs := SurfaceTool.new()
+	st_ribs.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var st_leds := SurfaceTool.new()
+	st_leds.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var rib_w := 0.13
+	var rib_d := 0.15
+	var led_w := 0.045
+	var rib_segs := 22
+	for rx: float in [-8.25, -5.5, -2.75, 0.0, 2.75, 5.5, 8.25]:
+		for i in range(rib_segs):
+			var za := lerpf(H2_Z0, H2_Z1, float(i) / float(rib_segs))
+			var zb := lerpf(H2_Z0, H2_Z1, float(i + 1) / float(rib_segs))
+			var ya_top := _roof_inner_y(rx, za) + 0.03
+			var yb_top := _roof_inner_y(rx, zb) + 0.03
+			var ya_bot := ya_top - rib_d
+			var yb_bot := yb_top - rib_d
+			var rx0 := rx - rib_w * 0.5
+			var rx1 := rx + rib_w * 0.5
+			# -X cheek
+			_st_quad(st_ribs, Vector3(rx0, ya_bot, za), Vector3(rx0, ya_top, za), Vector3(rx0, yb_top, zb), Vector3(rx0, yb_bot, zb))
+			# +X cheek
+			_st_quad(st_ribs, Vector3(rx1, yb_bot, zb), Vector3(rx1, yb_top, zb), Vector3(rx1, ya_top, za), Vector3(rx1, ya_bot, za))
+			# Bottom soffit face (-Y)
+			_st_quad(st_ribs, Vector3(rx0, ya_bot, za), Vector3(rx0, yb_bot, zb), Vector3(rx1, yb_bot, zb), Vector3(rx1, ya_bot, za))
+			# Linear LED diffuser recessed along rib underside (skip immediate eave ends)
+			if za >= H2_Z0 + 0.8 and zb <= H2_Z1 - 0.8:
+				var lx0 := rx - led_w * 0.5
+				var lx1 := rx + led_w * 0.5
+				_st_quad(st_leds, Vector3(lx0, ya_bot - 0.008, za), Vector3(lx0, yb_bot - 0.008, zb), Vector3(lx1, yb_bot - 0.008, zb), Vector3(lx1, ya_bot - 0.008, za))
+	st_ribs.generate_normals()
+	var mi_ribs := MeshInstance3D.new()
+	mi_ribs.name = "RoofArchRibs"
+	mi_ribs.mesh = st_ribs.commit()
+	mi_ribs.material_override = rib_mat
+	root.add_child(mi_ribs)
+
+	st_leds.generate_normals()
+	var mi_leds := MeshInstance3D.new()
+	mi_leds.name = "RoofLedStrips"
+	mi_leds.mesh = st_leds.commit()
+	mi_leds.material_override = led_mat
+	root.add_child(mi_leds)
+
+	# 4. Seamless lavacrete spandrels closing upstairs private partitions up to the curved roof soffit
+	var st_span := SurfaceTool.new()
+	st_span.begin(Mesh.PRIMITIVE_TRIANGLES)
+	const BERTH_DIV_Z := -2.35
+	_add_spandrel_z(st_span, BERTH_DIV_Z, wx0, -4.6, y_eave)
+	_add_spandrel_z(st_span, 0.3, wx0, -4.6, y_eave)
+	_add_spandrel_z(st_span, BERTH_DIV_Z, 4.6, wx1, y_eave)
+	_add_spandrel_z(st_span, 0.3, 4.6, wx1, y_eave)
+	_add_spandrel_z(st_span, 0.3, -2.15, 2.15, y_eave)
+	_add_spandrel_x(st_span, -4.6, wz0, 0.3, y_eave)
+	_add_spandrel_x(st_span, 4.6, wz0, 0.3, y_eave)
+	_add_spandrel_x(st_span, -2.15, wz0, 0.3, y_eave)
+	_add_spandrel_x(st_span, 0.0, wz0, 0.3, y_eave)
+	_add_spandrel_x(st_span, 2.15, wz0, 0.3, y_eave)
+	st_span.generate_normals()
+	var mi_span := MeshInstance3D.new()
+	mi_span.name = "RoofPartitionSpandrels"
+	mi_span.mesh = st_span.commit()
+	mi_span.material_override = _ensure_print_mat()
+	root.add_child(mi_span)
+	# Extend the 4 hallway-mouth bullnose columns smoothly up into the curved roof soffit
+	for pt: Vector2 in [Vector2(-4.6, 0.3), Vector2(-2.15, 0.3), Vector2(2.15, 0.3), Vector2(4.6, 0.3)]:
+		var top_y := _roof_inner_y(pt.x, pt.y) + 0.04
+		var col_h := maxf(0.05, top_y - (y_eave - 0.015))
+		var cyl_mi := MeshInstance3D.new()
+		var cyl_m := CylinderMesh.new()
+		cyl_m.top_radius = PART_R
+		cyl_m.bottom_radius = PART_R
+		cyl_m.height = col_h
+		cyl_m.radial_segments = 24
+		cyl_mi.mesh = cyl_m
+		cyl_mi.material_override = _ensure_print_mat()
+		cyl_mi.position = Vector3(pt.x, (y_eave - 0.015) + col_h * 0.5, pt.y)
+		root.add_child(cyl_mi)
+
+func _st_quad(st: SurfaceTool, a: Vector3, b: Vector3, c: Vector3, d: Vector3) -> void:
+	## Clockwise quad (a→b→c, a→c→d)
+	st.add_vertex(a)
+	st.add_vertex(b)
+	st.add_vertex(c)
+	st.add_vertex(a)
+	st.add_vertex(c)
+	st.add_vertex(d)
+
+func _add_spandrel_z(st: SurfaceTool, z: float, x0: float, x1: float, y_base: float) -> void:
+	## Lavacrete closure ribbon along X (constant z) from y_base up into curved roof soffit
+	var segs := 14
+	var t2 := WALL_T * 0.5
+	var yb := y_base - 0.015
+	for i in range(segs):
+		var xa := lerpf(x0, x1, float(i) / float(segs))
+		var xb := lerpf(x0, x1, float(i + 1) / float(segs))
+		var ya := maxf(yb + 0.02, _roof_inner_y(xa, z) + 0.04)
+		var yb_top := maxf(yb + 0.02, _roof_inner_y(xb, z) + 0.04)
+		# +Z face
+		_st_quad(st, Vector3(xa, yb, z + t2), Vector3(xa, ya, z + t2), Vector3(xb, yb_top, z + t2), Vector3(xb, yb, z + t2))
+		# -Z face
+		_st_quad(st, Vector3(xb, yb, z - t2), Vector3(xb, yb_top, z - t2), Vector3(xa, ya, z - t2), Vector3(xa, yb, z - t2))
+
+func _add_spandrel_x(st: SurfaceTool, x: float, z0: float, z1: float, y_base: float) -> void:
+	## Lavacrete closure ribbon along Z (constant x) from y_base up into curved roof soffit
+	var segs := 12
+	var t2 := WALL_T * 0.5
+	var yb := y_base - 0.015
+	for i in range(segs):
+		var za := lerpf(z0, z1, float(i) / float(segs))
+		var zb := lerpf(z0, z1, float(i + 1) / float(segs))
+		var ya := maxf(yb + 0.02, _roof_inner_y(x, za) + 0.04)
+		var yb_top := maxf(yb + 0.02, _roof_inner_y(x, zb) + 0.04)
+		# +X face
+		_st_quad(st, Vector3(x + t2, yb, zb), Vector3(x + t2, yb_top, zb), Vector3(x + t2, ya, za), Vector3(x + t2, yb, za))
+		# -X face
+		_st_quad(st, Vector3(x - t2, yb, za), Vector3(x - t2, ya, za), Vector3(x - t2, yb_top, zb), Vector3(x - t2, yb, zb))
+
 func _build_interior_lights() -> void:
 	var root := Node3D.new()
 	root.name = "InteriorLights"
 	add_child(root)
-	_omni(root, Vector3(0, 2.4, 2.5), 7.0, 0.55) # social
-	_omni(root, Vector3(-8.5, 2.3, 1.4), 4.0, 0.4) # teleops
-	_omni(root, Vector3(5.0, 2.4, 2.0), 5.0, 0.5) # kitchen
-	_omni(root, Vector3(0, 2.3, -2.5), 5.0, 0.35) # berth corridor
-	_omni(root, Vector3(8.2, -1.4, -2.5), 6.0, 0.65) # player lab
-	_omni(root, Vector3(0, -1.3, 0), 8.0, 0.35) # basement spine
-	_omni(root, Vector3(0.0, 0.2, STAIR_Z), 5.0, 0.55)
+	var cool := Color(0.94, 0.97, 1.0)
+	# Upstairs vaulted common (aligned under curved LED ribs)
+	_omni(root, Vector3(-5.5, 3.15, 2.6), 9.5, 0.78) # lounge / teleops
+	_omni(root, Vector3(0.0, 3.35, 2.7), 10.0, 0.85) # center social / airlock
+	_omni(root, Vector3(5.5, 3.15, 2.6), 9.5, 0.78) # dining / kitchen
+	# Upstairs private quarters & hygiene pods
+	_omni(root, Vector3(-7.8, 2.45, -2.35), 7.5, 0.58) # west berths
+	_omni(root, Vector3(7.8, 2.45, -2.35), 7.5, 0.58) # east berths
+	_omni(root, Vector3(-3.35, 2.55, -2.2), 6.0, 0.48) # west berth hall
+	_omni(root, Vector3(3.35, 2.55, -2.2), 6.0, 0.48) # east berth hall
+	_omni(root, Vector3(-1.08, 2.45, -2.25), 5.5, 0.60, cool) # hygiene W
+	_omni(root, Vector3(1.08, 2.45, -2.25), 5.5, 0.60, cool) # hygiene E
+	# Downstairs labs, spine, medical/storm, and storage
+	_omni(root, Vector3(8.3, -1.2, -2.5), 7.0, 0.72) # player lab
+	_omni(root, Vector3(-4.5, -1.1, -2.2), 8.5, 0.45) # crew labs A/B
+	_omni(root, Vector3(0.0, -0.9, 0.0), 9.5, 0.52) # basement spine
+	_omni(root, Vector3(-6.5, -1.0, 2.8), 7.5, 0.50, cool) # storm haven / medical
+	_omni(root, Vector3(4.5, -0.9, 2.8), 9.0, 0.55) # shared storage / workshop
+	_omni(root, Vector3(0.0, 0.1, STAIR_Z), 5.5, 0.55) # stairwell wash
 
-func _omni(parent: Node3D, pos: Vector3, range_m: float, energy: float) -> void:
+func _omni(parent: Node3D, pos: Vector3, range_m: float, energy: float, col: Color = Color(1.0, 0.94, 0.86)) -> void:
 	var l := OmniLight3D.new()
 	l.position = pos
 	l.omni_range = range_m
 	l.light_energy = energy
-	l.light_color = Color(1.0, 0.95, 0.88)
+	l.light_color = col
 	l.shadow_enabled = false
 	parent.add_child(l)
 
 func _sanity_log() -> void:
-	print("Sanity: H2 CSG; cove=□−¼cyl; T both sides; shell bullnose union; no mid-face divots")
-	print("Sanity: original berth/hygiene layout; open living/dining; no half-wall stub")
-	print("Sanity: W–E stair descends west (−X) → east (+X) with clear stairwell opening; basement props cleared")
-	print("Sanity: roof still deferred; slide doors proximity-open")
+	print("Sanity: H2 CSG; lavacrete shader (4.5cm contour beads); CHAPEA sculpted vault roof + spandrels")
+	print("Sanity: berth doors north-offset; 3-zone hygiene pods (recycled aluminum + HDPE rail doors)")
+	print("Sanity: W–E ship stair (56.2deg); equal basement labs centered at x=0; solid basement north wall")
+	print("Sanity: F1 living · F2 basement cutaway · F3 stair top · F4 roof toggle")
 
 func _build_hud_hint() -> void:
 	var layer := CanvasLayer.new()
@@ -1213,10 +1462,10 @@ func _build_hud_hint() -> void:
 	panel.anchor_bottom = 1.0
 	panel.offset_left = 16
 	panel.offset_top = -120
-	panel.offset_right = 520
+	panel.offset_right = 560
 	panel.offset_bottom = -16
 	layer.add_child(panel)
 	var label := Label.new()
-	label.text = "WALK  ·  WASD  ·  mouse or Q/E/←/→ turn  ·  Shift  ·  C crouch  ·  Esc\nF1 living  ·  F2 basement  ·  F3 stair top  ·  doors slide"
+	label.text = "WALK  ·  WASD  ·  mouse or Q/E/←/→ turn  ·  Shift  ·  C crouch  ·  Esc\nF1 living  ·  F2 basement  ·  F3 stair top  ·  F4 roof toggle  ·  doors slide"
 	label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	panel.add_child(label)
