@@ -5,7 +5,7 @@ extends StaticBody3D
 signal toggled(is_on: bool)
 
 var switch_name: String = "Light"
-var target_light: Light3D = null
+var target_lights: Array[Light3D] = []
 var target_diffusers: Array[MeshInstance3D] = []
 var _is_on: bool = true
 var _rocker: Node3D = null
@@ -16,14 +16,14 @@ const LED_OFF_COL := Color(0.85, 0.25, 0.18)
 
 func setup(
 	label_text: String,
-	light: Light3D,
+	lights: Array[Light3D],
 	diffusers: Array[MeshInstance3D],
 	rocker_pivot: Node3D,
 	led_mat: StandardMaterial3D,
 	start_on: bool = true
 ) -> void:
 	switch_name = label_text
-	target_light = light
+	target_lights = lights
 	target_diffusers = diffusers
 	_rocker = rocker_pivot
 	_led_mat = led_mat
@@ -41,8 +41,9 @@ func get_prompt() -> String:
 	return "[Click / F] %s: %s" % [switch_name, ("ON" if _is_on else "OFF")]
 
 func _apply_state() -> void:
-	if target_light != null:
-		target_light.visible = _is_on
+	for l in target_lights:
+		if l != null:
+			l.visible = _is_on
 	for mi in target_diffusers:
 		if mi != null and mi.material_override is StandardMaterial3D:
 			var m := mi.material_override as StandardMaterial3D

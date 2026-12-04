@@ -1919,21 +1919,21 @@ func _build_interior_lights() -> void:
 	# Driven in real time by actual lit lights on the opposite floor: softly pours warm
 	# terracotta-bounced indirect light up/down the open staircase while respecting every solid wall & closed door.
 	_stair_from_basement = [
-		[fx_sp2["light"], 1.0],
-		[fx_sp3["light"], 1.0],
-		[fx_st_w["light"], 0.9],
-		[fx_sp1["light"], 0.25],
-		[fx_sp4["light"], 0.25],
-		[fx_st_e["light"], 0.35],
+		[fx_sp2["lights"][0], 1.0],
+		[fx_sp3["lights"][0], 1.0],
+		[fx_st_w["lights"][0], 0.9],
+		[fx_sp1["lights"][0], 0.25],
+		[fx_sp4["lights"][0], 0.25],
+		[fx_st_e["lights"][0], 0.35],
 	]
 	_stair_from_living = [
-		[fx_center["light"], 1.0],
-		[fx_w_common["light"], 0.65],
-		[fx_airlock["light"], 0.45],
-		[fx_dining["light"], 0.45],
-		[fx_lounge["light"], 0.2],
-		[fx_teleops["light"], 0.2],
-		[fx_kitchen["light"], 0.2],
+		[fx_center["lights"][0], 1.0],
+		[fx_w_common["lights"][0], 0.65],
+		[fx_airlock["lights"][0], 0.45],
+		[fx_dining["lights"][0], 0.45],
+		[fx_lounge["lights"][0], 0.2],
+		[fx_teleops["lights"][0], 0.2],
+		[fx_kitchen["lights"][0], 0.2],
 	]
 	var bounce_tint := Color(1.0, 0.87, 0.74) # warm reflected lavacrete bounce color
 	_stair_bounce_up = _omni_fixture_light(up_root, Vector3(0.35, 1.32, STAIR_Z), 14.5, 0.0, bounce_tint)
@@ -1971,8 +1971,11 @@ func _update_stair_bounce() -> void:
 		_stair_bounce_down.visible = frac_u > 0.001
 
 func _pendant_fixture(parent: Node3D, pos: Vector3, len_x: float, energy: float, range_m: float, col: Color) -> Dictionary:
-	## Suspended horizontal E-W brushed-aluminum architectural LED bar + 1:1 shadow-casting bulb
-	var soffit_y := _roof_inner_y(pos.x, pos.z)
+	## Suspended horizontal E-W brushed-aluminum architectural LED bar + true multi-emitter linear light source
+	var soffit_y := minf(
+		_roof_inner_y(pos.x, pos.z),
+		minf(_roof_inner_y(pos.x - len_x * 0.45, pos.z), _roof_inner_y(pos.x + len_x * 0.45, pos.z))
+	)
 	var py := minf(pos.y, soffit_y - 0.18)
 	var bar_pos := Vector3(pos.x, py, pos.z)
 	var rod_mat := _mat(Color(0.32, 0.34, 0.37), 0.45)
@@ -1992,16 +1995,31 @@ func _pendant_fixture(parent: Node3D, pos: Vector3, len_x: float, energy: float,
 		rod.position = Vector3(rx, py + rod_h * 0.5, pos.z)
 		parent.add_child(rod)
 	var diff := _fixture_bar(parent, bar_pos, Vector3(len_x, 0.045, 0.14), col, 2.0)
-	var l := _omni_fixture_light(parent, bar_pos - Vector3(0.0, 0.10, 0.0), range_m, energy, col)
+	var lights := _linear_bar_lights(parent, bar_pos - Vector3(0.0, 0.10, 0.0), len_x, range_m, energy, col)
 	var diffs: Array[MeshInstance3D] = [diff]
-	return {"light": l, "diffusers": diffs}
+	return {"lights": lights, "diffusers": diffs}
 
 func _ceiling_panel_fixture(parent: Node3D, pos: Vector3, size_xz: Vector2, energy: float, range_m: float, col: Color) -> Dictionary:
-	## Flush-mounted rectangular LED ceiling panel for basement bays + 1:1 SHADOW_CUBE light
+	## Flush-mounted rectangular LED ceiling panel for basement bays + multi-emitter linear SHADOW_CUBE bar
 	var diff := _fixture_bar(parent, pos, Vector3(size_xz.x, 0.035, size_xz.y), col, 1.9)
-	var l := _omni_fixture_light(parent, pos - Vector3(0.0, 0.14, 0.0), range_m, energy, col)
+	var lights := _linear_bar_lights(parent, pos - Vector3(0.0, 0.14, 0.0), size_xz.x, range_m, energy, col)
 	var diffs: Array[MeshInstance3D] = [diff]
-	return {"light": l, "diffusers": diffs}
+	return {"lights": lights, "diffusers": diffs}
+
+func _linear_bar_lights(parent: Node3D, center: Vector3, len_x: float, range_m: float, total_energy: float, col: Color) -> Array[Light3D]:
+	## Multi-emitter linear bar light source: 3 spaced SHADOW_CUBE emitters on long bars (>= 1.35 m),
+	## 2 emitters on shorter bars, each with soft-area light_size so light wraps naturally into room corners.
+	var offsets: Array[float] = []
+	if len_x >= 1.35:
+		offsets = [-len_x * 0.36, 0.0, len_x * 0.36]
+	else:
+		offsets = [-len_x * 0.30, len_x * 0.30]
+	var per_energy := (total_energy * 1.08) / float(offsets.size())
+	var lights: Array[Light3D] = []
+	for x_off: float in offsets:
+		var l := _omni_fixture_light(parent, center + Vector3(x_off, 0.0, 0.0), range_m + 1.2, per_energy, col)
+		lights.append(l)
+	return lights
 
 func _fixture_bar(parent: Node3D, pos: Vector3, size: Vector3, col: Color, emission_mult: float = 1.9) -> MeshInstance3D:
 	## Anodized aluminum fixture housing + glowing frosted diffuser (shadow & static GI OFF so
@@ -2034,20 +2052,21 @@ func _fixture_bar(parent: Node3D, pos: Vector3, size: Vector3, col: Color, emiss
 	return mi
 
 func _omni_fixture_light(parent: Node3D, pos: Vector3, range_m: float, energy: float, col: Color) -> OmniLight3D:
-	## Exact linear SHADOW_CUBE + BAKE_DYNAMIC for real-time VoxelGI multi-bounce reflection!
+	## Exact linear SHADOW_CUBE emitter with soft-area light_size for smooth penumbra shadows
 	var l := OmniLight3D.new()
 	l.position = pos
 	l.omni_range = range_m
-	l.omni_attenuation = 1.12
+	l.omni_attenuation = 0.96
 	l.light_energy = energy * 1.12
 	l.light_color = col
+	l.light_size = 0.18
 	l.light_indirect_energy = 1.15
 	l.light_bake_mode = Light3D.BAKE_DYNAMIC
 	l.shadow_enabled = true
 	l.omni_shadow_mode = OmniLight3D.SHADOW_CUBE
 	l.shadow_bias = 0.012
 	l.shadow_normal_bias = 0.25
-	l.shadow_blur = 1.15
+	l.shadow_blur = 1.25
 	l.distance_fade_enabled = false
 	parent.add_child(l)
 	return l
@@ -2160,10 +2179,13 @@ func _add_switch_panel(parent: Node3D, pos: Vector3, facing_yaw: float, title: S
 			tag.position = Vector3(0.0, -0.054, 0.003)
 			sw.add_child(tag)
 
+		var lights: Array[Light3D] = []
+		for l_item in fx["lights"]:
+			lights.append(l_item)
 		var diffs: Array[MeshInstance3D] = []
 		for d in fx["diffusers"]:
 			diffs.append(d)
-		sw.setup(sw_label, fx["light"], diffs, pivot, lmat, true)
+		sw.setup(sw_label, lights, diffs, pivot, lmat, true)
 		sw.toggled.connect(func(_on: bool) -> void: _update_stair_bounce())
 
 func _bake_static_shell() -> void:
