@@ -1,0 +1,391 @@
+extends Node3D
+## CrewVisualRig — Realistic, lean PBR skeletal character rig for Watney Protocol crew NPCs.
+##
+## Coordinate convention (strictly per internal/npc-craft-contract.md):
+##   - Feet rest at local y = 0.0
+##   - Character faces local -Z (up = +Y, right = +X)
+##   - First character: Dr. Tessa Lindholm (34, F, athletic astronaut build, 1.68 m tall, eye height ~1.568 m)
+##
+## Public Contract API:
+##   play_state(state_name: String, blend_time: float = 0.25) -> void
+##   set_move_speed(speed_mps: float) -> void
+##   set_outfit(outfit_id: String) -> void
+##   get_eye_height() -> float
+##   get_bed_pose_offset() -> Transform3D
+
+const SUPPORTED_STATES := [
+	"sleep",
+	"wake_groggy",
+	"walk_groggy",
+	"walk",
+	"idle",
+	"shower",
+	"brush_teeth",
+]
+
+const LOOPING_STATES := {
+	"sleep": true,
+	"wake_groggy": false,
+	"walk_groggy": true,
+	"walk": true,
+	"idle": true,
+	"shower": true,
+	"brush_teeth": true,
+}
+
+const VALID_OUTFITS := ["sleepwear", "duty_jumpsuit", "shower_wrap"]
+
+const WALK_REF_SPEED_MPS := 1.25
+const WALK_GROGGY_REF_SPEED_MPS := 0.68
+const EYE_HEIGHT_M := 1.568
+
+@export_enum("sleepwear", "duty_jumpsuit", "shower_wrap")
+var initial_outfit: String = "sleepwear"
+
+@export_enum("idle", "sleep", "wake_groggy", "walk_groggy", "walk", "shower", "brush_teeth")
+var initial_state: String = "idle"
+
+var _rig_root: Node3D = null
+var _skeleton: Skeleton3D = null
+var _anim_player: AnimationPlayer = null
+var _body_mesh: MeshInstance3D = null
+var _lashes_mesh: MeshInstance3D = null
+var _outfit_nodes: Dictionary = {}
+var _toothbrush_root: Node3D = null
+
+var _current_state: String = ""
+var _current_outfit: String = "sleepwear"
+var _move_speed_mps: float = WALK_REF_SPEED_MPS
+var _eyes_closed_idx_body: int = -1
+var _eyes_closed_idx_lashes: int = -1
+
+# Subtle natural blink overlay when character is awake
+var _blink_timer: float = 2.8
+var _blink_phase: float = -1.0
+var _rng := RandomNumberGenerator.new()
+
+
+func _ready() -> void:
+	_rng.seed = hash(name) ^ 0x54657373
+	_bind_rig_nodes()
+	_configure_animations()
+	_configure_rendering_hygiene()
+	_attach_toothbrush_prop()
+	set_outfit(initial_outfit)
+	play_state(initial_state, 0.0)
+
+
+func _process(delta: float) -> void:
+	_update_natural_blink(delta)
+
+
+# ---------------------------------------------------------------------------
+# Public Contract API
+# ---------------------------------------------------------------------------
+func play_state(state_name: String, blend_time: float = 0.25) -> void:
+	var target := state_name if state_name in SUPPORTED_STATES else "idle"
+	if target != state_name:
+		push_warning("CrewVisualRig: unsupported state '%s', falling back to 'idle'" % state_name)
+
+	_current_state = target
+
+	if _toothbrush_root != null:
+		_toothbrush_root.visible = (target == "brush_teeth")
+
+	if _anim_player == null:
+		return
+
+	var anim_key := _resolve_animation_name(target)
+	if anim_key.is_empty():
+		push_warning("CrewVisualRig: animation '%s' missing in AnimationPlayer" % target)
+		return
+
+	_update_playback_speed()
+	var effective_blend := maxf(0.0, blend_time)
+	if _anim_player.current_animation == anim_key and _anim_player.is_playing():
+		return
+	_anim_player.play(anim_key, effective_blend)
+
+
+func set_move_speed(speed_mps: float) -> void:
+	_move_speed_mps = maxf(0.0, speed_mps)
+	_update_playback_speed()
+
+
+func set_outfit(outfit_id: String) -> void:
+	var chosen := outfit_id if outfit_id in VALID_OUTFITS else "sleepwear"
+	if chosen != outfit_id:
+		push_warning("CrewVisualRig: unsupported outfit '%s', falling back to 'sleepwear'" % outfit_id)
+	_current_outfit = chosen
+
+	_set_node_visible("Outfit_Sleepwear", chosen == "sleepwear")
+	_set_node_visible("Outfit_DutyJumpsuit", chosen == "duty_jumpsuit")
+	_set_node_visible("Outfit_DutyShoes", chosen == "duty_jumpsuit")
+	_set_node_visible("Outfit_ShowerWrap", chosen == "shower_wrap")
+
+
+func get_eye_height() -> float:
+	return EYE_HEIGHT_M
+
+
+func get_bed_pose_offset() -> Transform3D:
+	## Offset so the "sleep" animation lies naturally on a mattress surface whose top
+	## center is at the origin, with head extending toward local +Z (North pillow end),
+	## feet toward -Z (South foot of bed), and face looking upward (+Y).
+	## Back of torso/pelvis rests cleanly flush on y = 0.0.
+	return Transform3D(Basis.IDENTITY, Vector3(0.0, 0.015, 0.0))
+
+
+func get_current_state() -> String:
+	return _current_state
+
+
+func get_current_outfit() -> String:
+	return _current_outfit
+
+
+func get_mesh_stats() -> Dictionary:
+	var total_tris := 0
+	var active_tris := 0
+	var active_draw_calls := 0
+	for mi in _find_all_mesh_instances(self):
+		if mi.mesh == null:
+			continue
+		var tris := 0
+		for si in range(mi.mesh.get_surface_count()):
+			var arr := mi.mesh.surface_get_arrays(si)
+			var idx: PackedInt32Array = arr[Mesh.ARRAY_INDEX]
+			if idx.size() > 0:
+				tris += idx.size() / 3
+			else:
+				var verts: PackedVector3Array = arr[Mesh.ARRAY_VERTEX]
+				tris += verts.size() / 3
+		total_tris += tris
+		if mi.is_visible_in_tree():
+			active_tris += tris
+			active_draw_calls += mi.mesh.get_surface_count()
+	var bone_count := _skeleton.get_bone_count() if _skeleton != null else 0
+	return {
+		"total_tris": total_tris,
+		"active_tris": active_tris,
+		"active_draw_calls": active_draw_calls,
+		"bone_count": bone_count,
+	}
+
+
+# ---------------------------------------------------------------------------
+# Internal Setup
+# ---------------------------------------------------------------------------
+func _bind_rig_nodes() -> void:
+	_rig_root = get_node_or_null("TessaModel") as Node3D
+	if _rig_root == null:
+		_rig_root = self
+
+	_skeleton = _find_first_of_type(_rig_root, "Skeleton3D") as Skeleton3D
+	_anim_player = _find_first_of_type(_rig_root, "AnimationPlayer") as AnimationPlayer
+
+	for mi in _find_all_mesh_instances(_rig_root):
+		match mi.name:
+			"Body":
+				_body_mesh = mi
+				_eyes_closed_idx_body = mi.find_blend_shape_by_name("eyes_closed")
+				if _eyes_closed_idx_body < 0 and mi.get_blend_shape_count() > 0:
+					_eyes_closed_idx_body = 0
+			"Eyelashes":
+				_lashes_mesh = mi
+				_eyes_closed_idx_lashes = mi.find_blend_shape_by_name("eyes_closed")
+				if _eyes_closed_idx_lashes < 0 and mi.get_blend_shape_count() > 0:
+					_eyes_closed_idx_lashes = 0
+			"Outfit_Sleepwear", "Outfit_DutyJumpsuit", "Outfit_DutyShoes", "Outfit_ShowerWrap":
+				_outfit_nodes[mi.name] = mi
+
+
+func _configure_animations() -> void:
+	if _anim_player == null:
+		return
+	for state_name in SUPPORTED_STATES:
+		var anim_key := _resolve_animation_name(state_name)
+		if anim_key.is_empty():
+			continue
+		var anim := _anim_player.get_animation(anim_key)
+		if anim != null:
+			var should_loop: bool = LOOPING_STATES.get(state_name, true)
+			anim.loop_mode = Animation.LOOP_LINEAR if should_loop else Animation.LOOP_NONE
+
+
+func _configure_rendering_hygiene() -> void:
+	## Keep GPU budget lean for the background plant simulation:
+	## opaque / alpha-scissor PBR only, clean dynamic GI, no expensive screen-space effects,
+	## and sensible shadow casting (skip micro-meshes like eyelashes/eyebrows for shadow pass).
+	for mi in _find_all_mesh_instances(_rig_root):
+		mi.gi_mode = GeometryInstance3D.GI_MODE_DYNAMIC
+		if mi.name in ["Eyes", "Eyebrows", "Eyelashes"]:
+			mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		else:
+			mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
+		# Ensure skin/hair/clothes materials stay crisp under hab lighting without heavy subsurface/refraction
+		if mi.mesh != null:
+			for si in range(mi.mesh.get_surface_count()):
+				var mat := mi.mesh.surface_get_material(si)
+				if mat is StandardMaterial3D:
+					var smat := mat as StandardMaterial3D
+					if mi.name == "Body":
+						smat.roughness = 0.54
+						smat.metallic = 0.0
+						smat.metallic_specular = 0.38
+					elif mi.name == "Eyes":
+						smat.roughness = 0.08
+						smat.metallic_specular = 0.65
+					elif mi.name in ["Hair", "Eyebrows", "Eyelashes"]:
+						smat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA_SCISSOR
+						smat.alpha_scissor_threshold = 0.34 if mi.name == "Hair" else (0.36 if mi.name == "Eyelashes" else 0.24)
+
+
+func _attach_toothbrush_prop() -> void:
+	if _skeleton == null:
+		return
+	var hand_idx := _skeleton.find_bone("hand_r")
+	if hand_idx < 0:
+		return
+
+	var attach := BoneAttachment3D.new()
+	attach.name = "RightHandPropAttach"
+	attach.bone_name = "hand_r"
+	_skeleton.add_child(attach)
+
+	_toothbrush_root = Node3D.new()
+	_toothbrush_root.name = "ToothbrushProp"
+	# Exact palm-center grip & shaft axis calibrated via FK so bristles point straight to her lips!
+	_toothbrush_root.position = Vector3(0.042, -0.050, -0.070)
+	var shaft_y := Vector3(0.8774, -0.2894, 0.3827).normalized()
+	var ref_z := Vector3(0.0, 0.0, 1.0)
+	var axis_x := shaft_y.cross(ref_z).normalized()
+	var axis_z := axis_x.cross(shaft_y).normalized()
+	_toothbrush_root.basis = Basis(axis_x, shaft_y, axis_z)
+	_toothbrush_root.visible = false
+	attach.add_child(_toothbrush_root)
+
+	# Ergonomic Mars hab polymer handle (muted slate-teal)
+	var handle_mat := StandardMaterial3D.new()
+	handle_mat.albedo_color = Color(0.24, 0.48, 0.52)
+	handle_mat.roughness = 0.38
+
+	var handle_mesh := BoxMesh.new()
+	handle_mesh.size = Vector3(0.011, 0.145, 0.008)
+	var handle_mi := MeshInstance3D.new()
+	handle_mi.name = "Handle"
+	handle_mi.mesh = handle_mesh
+	handle_mi.material_override = handle_mat
+	handle_mi.position = Vector3(0.0, -0.018, 0.0)
+	handle_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_toothbrush_root.add_child(handle_mi)
+
+	# Grip rubber inlay
+	var grip_mat := StandardMaterial3D.new()
+	grip_mat.albedo_color = Color(0.76, 0.79, 0.81)
+	grip_mat.roughness = 0.72
+	var grip_mesh := BoxMesh.new()
+	grip_mesh.size = Vector3(0.0125, 0.064, 0.0095)
+	var grip_mi := MeshInstance3D.new()
+	grip_mi.name = "Grip"
+	grip_mi.mesh = grip_mesh
+	grip_mi.material_override = grip_mat
+	grip_mi.position = Vector3(0.0, 0.014, 0.0)
+	grip_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_toothbrush_root.add_child(grip_mi)
+
+	# Brush head + soft white bristles positioned right at her lips/teeth
+	var bristle_mat := StandardMaterial3D.new()
+	bristle_mat.albedo_color = Color(0.92, 0.94, 0.95)
+	bristle_mat.roughness = 0.85
+	var bristle_mesh := BoxMesh.new()
+	bristle_mesh.size = Vector3(0.010, 0.026, 0.011)
+	var bristle_mi := MeshInstance3D.new()
+	bristle_mi.name = "Bristles"
+	bristle_mi.mesh = bristle_mesh
+	bristle_mi.material_override = bristle_mat
+	bristle_mi.position = Vector3(0.0, -0.078, -0.008)
+	bristle_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_toothbrush_root.add_child(bristle_mi)
+
+
+func _update_playback_speed() -> void:
+	if _anim_player == null:
+		return
+	match _current_state:
+		"walk":
+			var ratio := _move_speed_mps / WALK_REF_SPEED_MPS
+			_anim_player.speed_scale = clampf(ratio, 0.55, 1.85)
+		"walk_groggy":
+			var ratio := _move_speed_mps / WALK_GROGGY_REF_SPEED_MPS
+			_anim_player.speed_scale = clampf(ratio, 0.50, 1.65)
+		_:
+			_anim_player.speed_scale = 1.0
+
+
+func _update_natural_blink(delta: float) -> void:
+	# Only layer natural blinks when eyes are open (idle, walk, brush_teeth)
+	if _body_mesh == null or _eyes_closed_idx_body < 0:
+		return
+	if _current_state not in ["idle", "walk", "brush_teeth"]:
+		_blink_phase = -1.0
+		return
+
+	if _blink_phase < 0.0:
+		_blink_timer -= delta
+		if _blink_timer <= 0.0:
+			_blink_phase = 0.0
+			_blink_timer = _rng.randf_range(3.2, 5.8)
+	else:
+		_blink_phase += delta / 0.16  # Crisp 160 ms human blink
+		if _blink_phase >= 1.0:
+			_blink_phase = -1.0
+			_set_eyes_closed(0.0)
+		else:
+			var w := sin(_blink_phase * PI)
+			_set_eyes_closed(w)
+
+
+func _set_eyes_closed(weight: float) -> void:
+	var w := clampf(weight, 0.0, 1.0)
+	if _body_mesh != null and _eyes_closed_idx_body >= 0:
+		_body_mesh.set_blend_shape_value(_eyes_closed_idx_body, w)
+	if _lashes_mesh != null and _eyes_closed_idx_lashes >= 0:
+		_lashes_mesh.set_blend_shape_value(_eyes_closed_idx_lashes, w)
+
+
+func _resolve_animation_name(state_name: String) -> String:
+	if _anim_player == null:
+		return ""
+	if _anim_player.has_animation(state_name):
+		return state_name
+	# Fallback check across libraries (e.g. default library prefix)
+	for anim_name in _anim_player.get_animation_list():
+		if anim_name == state_name or anim_name.ends_with("/" + state_name):
+			return anim_name
+	return ""
+
+
+func _set_node_visible(node_name: String, vis: bool) -> void:
+	var n: Node3D = _outfit_nodes.get(node_name, null)
+	if n != null:
+		n.visible = vis
+
+
+func _find_first_of_type(root: Node, type_name: String) -> Node:
+	if root.is_class(type_name):
+		return root
+	for child in root.get_children():
+		var found := _find_first_of_type(child, type_name)
+		if found != null:
+			return found
+	return null
+
+
+func _find_all_mesh_instances(root: Node) -> Array[MeshInstance3D]:
+	var out: Array[MeshInstance3D] = []
+	if root is MeshInstance3D:
+		out.append(root as MeshInstance3D)
+	for child in root.get_children():
+		out.append_array(_find_all_mesh_instances(child))
+	return out

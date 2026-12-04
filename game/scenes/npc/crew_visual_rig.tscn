@@ -1,0 +1,9 @@
+[gd_scene format=3]
+
+[ext_resource type="Script" path="res://scripts/npc/crew_visual_rig.gd" id="1_script"]
+[ext_resource type="PackedScene" path="res://assets/npc/tessa_rig.glb" id="2_model"]
+
+[node name="CrewVisualRig" type="Node3D"]
+script = ExtResource("1_script")
+
+[node name="TessaModel" parent="." instance=ExtResource("2_model")]
