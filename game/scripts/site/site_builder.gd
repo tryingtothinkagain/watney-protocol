@@ -22,6 +22,8 @@ const LIVING_Y := 0.12
 const LIVING_WALL_H := 2.55
 const BASEMENT_Y := -2.75
 const FLOOR_T := 0.14
+const LIVING_FLOOR_T := 0.34 ## 34 cm real structural inter-floor deck (precast planks + joists; top=+0.19, underside=-0.15)
+const BASEMENT_CEIL_Y := LIVING_Y + FLOOR_T * 0.5 - LIVING_FLOOR_T ## -0.15 m basement ceiling soffit
 const STAIR_WIDTH := 1.25
 const STAIR_RISE := 0.24
 const STAIR_RUN := 0.16
@@ -729,10 +731,13 @@ func _wall_z(parent: Node3D, z: float, x0: float, x1: float, y0: float, h: float
 		_box(size, PRINT.darkened(0.04), pos, parent)
 
 func _floor(parent: Node3D, x0: float, x1: float, z0: float, z1: float, y: float, color: Color, style: int = 0) -> void:
+	var is_living := absf(y - LIVING_Y) < 0.01
+	var slab_t := LIVING_FLOOR_T if is_living else FLOOR_T
+	var yc := (LIVING_Y + FLOOR_T * 0.5 - LIVING_FLOOR_T * 0.5) if is_living else y
 	var mi := _box(
-		Vector3(absf(x1 - x0), FLOOR_T, absf(z1 - z0)),
+		Vector3(absf(x1 - x0), slab_t, absf(z1 - z0)),
 		color,
-		Vector3((x0 + x1) * 0.5, y, (z0 + z1) * 0.5),
+		Vector3((x0 + x1) * 0.5, yc, (z0 + z1) * 0.5),
 		parent
 	)
 	mi.material_override = _ensure_floor_mat(color, style)
@@ -857,8 +862,9 @@ func _build_h2_living() -> void:
 	_floor(root, -11.0, well_x0, well_z0, well_z1, y0, deck_col, 3)
 	_floor(root, well_x1, 11.0, well_z0, well_z1, y0, deck_col, 3)
 
-	# Continuous double-sided internal subfloor light-seal embedded inside the 0.24 m slab
-	# thickness (overlaps all room slab butt-joints + perimeter walls; only stairwell open)
+	# Continuous double-sided internal subfloor light-seal embedded inside the 0.34 m slab
+	# thickness (multi-voxel opaque core for VoxelGI + shadows; only stairwell open)
+	var living_slab_yc := LIVING_Y + FLOOR_T * 0.5 - LIVING_FLOOR_T * 0.5
 	var seal_x0 := H2_X0 - WALL_T * 0.6
 	var seal_x1 := H2_X1 + WALL_T * 0.6
 	var seal_z0 := H2_Z0 - WALL_T * 0.6
@@ -875,23 +881,23 @@ func _build_h2_living() -> void:
 	]:
 		var s_mi := MeshInstance3D.new()
 		var s_bm := BoxMesh.new()
-		s_bm.size = Vector3(float(rect[1]) - float(rect[0]), 0.08, float(rect[3]) - float(rect[2]))
+		s_bm.size = Vector3(float(rect[1]) - float(rect[0]), 0.24, float(rect[3]) - float(rect[2]))
 		s_mi.mesh = s_bm
 		s_mi.material_override = seal_mat
 		s_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_DOUBLE_SIDED
-		s_mi.position = Vector3((float(rect[0]) + float(rect[1])) * 0.5, y0, (float(rect[2]) + float(rect[3])) * 0.5)
+		s_mi.position = Vector3((float(rect[0]) + float(rect[1])) * 0.5, living_slab_yc, (float(rect[2]) + float(rect[3])) * 0.5)
 		root.add_child(s_mi)
 
 	# Engineered inter-floor structural support (cheap ISRU + scavenged descent-stage steel):
 	# painted rolled-steel stairwell edge collar + scavenged lander-steel ceiling girders
 	var beam_col := Color(0.36, 0.37, 0.38)
 	var rim_t := 0.05
-	_box(Vector3(well_x1 - well_x0 + rim_t * 2.0, FLOOR_T + 0.01, rim_t), beam_col, Vector3((well_x0 + well_x1) * 0.5, y0, well_z0 + rim_t * 0.5), root, 1.0, false)
-	_box(Vector3(well_x1 - well_x0 + rim_t * 2.0, FLOOR_T + 0.01, rim_t), beam_col, Vector3((well_x0 + well_x1) * 0.5, y0, well_z1 - rim_t * 0.5), root, 1.0, false)
-	_box(Vector3(rim_t, FLOOR_T + 0.01, well_z1 - well_z0), beam_col, Vector3(well_x0 + rim_t * 0.5, y0, (well_z0 + well_z1) * 0.5), root, 1.0, false)
-	_box(Vector3(rim_t, FLOOR_T + 0.01, well_z1 - well_z0), beam_col, Vector3(well_x1 - rim_t * 0.5, y0, (well_z0 + well_z1) * 0.5), root, 1.0, false)
-	# Scavenged steel girders spanning across basement ceiling (resting on basement lab walls & columns)
-	var girder_y := y0 - FLOOR_T * 0.5 - 0.045
+	_box(Vector3(well_x1 - well_x0 + rim_t * 2.0, LIVING_FLOOR_T + 0.01, rim_t), beam_col, Vector3((well_x0 + well_x1) * 0.5, living_slab_yc, well_z0 + rim_t * 0.5), root, 1.0, false)
+	_box(Vector3(well_x1 - well_x0 + rim_t * 2.0, LIVING_FLOOR_T + 0.01, rim_t), beam_col, Vector3((well_x0 + well_x1) * 0.5, living_slab_yc, well_z1 - rim_t * 0.5), root, 1.0, false)
+	_box(Vector3(rim_t, LIVING_FLOOR_T + 0.01, well_z1 - well_z0), beam_col, Vector3(well_x0 + rim_t * 0.5, living_slab_yc, (well_z0 + well_z1) * 0.5), root, 1.0, false)
+	_box(Vector3(rim_t, LIVING_FLOOR_T + 0.01, well_z1 - well_z0), beam_col, Vector3(well_x1 - rim_t * 0.5, living_slab_yc, (well_z0 + well_z1) * 0.5), root, 1.0, false)
+	# Scavenged steel girders spanning across basement ceiling (under BASEMENT_CEIL_Y = -0.15)
+	var girder_y := BASEMENT_CEIL_Y - 0.045
 	for gx: float in [-5.575, 0.0, 5.575]:
 		if absf(gx) < 0.1:
 			_box(Vector3(0.14, 0.09, well_z0 - H2_Z0), beam_col, Vector3(gx, girder_y, (H2_Z0 + well_z0) * 0.5), root, 1.0, false)
@@ -1211,18 +1217,18 @@ func _build_h2_basement() -> void:
 	# Storm Haven (NW corner)
 	_floor(root, H2_X0, NORTH_DIV_X, NORTH_Z, H2_Z1, y0, Color(0.31, 0.33, 0.36), 2)
 	_fillet_room_corners(H2_X0, NORTH_DIV_X, NORTH_Z, H2_Z1, y0, h, false, true, true, false)
-	_label("STORM HAVEN", Vector3((H2_X0 + NORTH_DIV_X) * 0.5, y0 + h - 0.35, (NORTH_Z + H2_Z1) * 0.5), root, 28)
+	_label("STORM HAVEN", Vector3((H2_X0 + NORTH_DIV_X) * 0.5, BASEMENT_CEIL_Y - 0.30, (NORTH_Z + H2_Z1) * 0.5), root, 28)
 
 	# Medical Room (east of Storm Haven)
 	_floor(root, NORTH_DIV_X, MED_EAST_X, NORTH_Z, H2_Z1, y0, Color(0.51, 0.55, 0.56), 2)
 	_fillet_room_corners(NORTH_DIV_X, MED_EAST_X, NORTH_Z, H2_Z1, y0, h, true, true, true, false)
-	_label("MEDICAL ROOM", Vector3((NORTH_DIV_X + MED_EAST_X) * 0.5, y0 + h - 0.35, (NORTH_Z + H2_Z1) * 0.5), root, 28)
+	_label("MEDICAL ROOM", Vector3((NORTH_DIV_X + MED_EAST_X) * 0.5, BASEMENT_CEIL_Y - 0.30, (NORTH_Z + H2_Z1) * 0.5), root, 28)
 
 	# Open storage — spans east of Medical Room to east/north shell walls
 	_floor(root, MED_EAST_X, H2_X1, NORTH_Z, H2_Z1, y0, Color(0.39, 0.38, 0.36), 2)
 	# Two cheap 3D-printed lavacrete support columns halfway between LAB_Z (-0.80) and SHELL_N (+5.50) -> z = 2.35
 	for col_x: float in [2.35, 6.70]:
-		var col_h := h
+		var col_h := BASEMENT_CEIL_Y - y0
 		var col_mi := MeshInstance3D.new()
 		var col_m := CylinderMesh.new()
 		col_m.top_radius = 0.20
@@ -1244,8 +1250,8 @@ func _build_h2_basement() -> void:
 		col_body.add_child(col_cs)
 		col_mi.add_child(col_body)
 		root.add_child(col_mi)
-		# Flared bearing capital pad under steel girder
-		_box(Vector3(0.56, 0.10, 0.56), Color(0.38, 0.36, 0.34), Vector3(col_x, y0 + col_h - 0.14, 2.35), root, 1.0, false)
+		# Flared bearing capital pad directly under steel girder
+		_box(Vector3(0.56, 0.10, 0.56), Color(0.38, 0.36, 0.34), Vector3(col_x, BASEMENT_CEIL_Y - 0.14, 2.35), root, 1.0, false)
 	_label("SHARED STORAGE / LIGHT WORKSHOP\n(open to spine — no door)", Vector3(4.2, y0 + 1.5, 3.1), root, 28)
 
 	# Stair landing — W–E footprint
@@ -1277,7 +1283,7 @@ func _lab_bay(
 	var part_x0 := absf(x0 - H2_X0) > 0.05
 	var part_x1 := absf(x1 - H2_X1) > 0.05
 	_fillet_room_corners(x0, x1, z0, z1, y0, h, part_x0, part_x1, part_z0, true)
-	_label(title, Vector3((x0 + x1) * 0.5, y0 + h - 0.35, (z0 + z1) * 0.5), parent, 26)
+	_label(title, Vector3((x0 + x1) * 0.5, BASEMENT_CEIL_Y - 0.30, (z0 + z1) * 0.5), parent, 26)
 
 func _build_stair_stack() -> void:
 	## Steep W–E ship's stair: open steel treads, sloped stringers/handrails + ramp collider
@@ -1865,11 +1871,12 @@ func _build_interior_lights() -> void:
 	(fx_hyg_e["diffusers"] as Array).append(mir_e)
 	_add_switch_panel(up_root, Vector3(1.995, 1.42, -1.52), -PI * 0.5, "HYGIENE E", [{"label": "HYGIENE E", "fx": fx_hyg_e}])
 
-	# --- BASEMENT FLUSH CEILING PANELS + SWITCH PANELS ---
-	var fx_sp1 := _ceiling_panel_fixture(down_root, Vector3(-8.2, -0.02, 0.0), Vector2(1.05, 0.30), 1.05, 7.2, warm_5500k)
-	var fx_sp2 := _ceiling_panel_fixture(down_root, Vector3(-2.7, -0.02, 0.0), Vector2(1.05, 0.30), 1.05, 7.2, warm_5500k)
-	var fx_sp3 := _ceiling_panel_fixture(down_root, Vector3(2.7, -0.02, 0.0), Vector2(1.05, 0.30), 1.05, 7.2, warm_5500k)
-	var fx_sp4 := _ceiling_panel_fixture(down_root, Vector3(8.2, -0.02, 0.0), Vector2(1.05, 0.30), 1.05, 7.2, warm_5500k)
+	# --- BASEMENT FLUSH CEILING PANELS (flush under BASEMENT_CEIL_Y = -0.15 m) ---
+	var b_fix_y := BASEMENT_CEIL_Y - 0.02
+	var fx_sp1 := _ceiling_panel_fixture(down_root, Vector3(-8.2, b_fix_y, 0.0), Vector2(1.05, 0.30), 1.05, 7.2, warm_5500k)
+	var fx_sp2 := _ceiling_panel_fixture(down_root, Vector3(-2.7, b_fix_y, 0.0), Vector2(1.05, 0.30), 1.05, 7.2, warm_5500k)
+	var fx_sp3 := _ceiling_panel_fixture(down_root, Vector3(2.7, b_fix_y, 0.0), Vector2(1.05, 0.30), 1.05, 7.2, warm_5500k)
+	var fx_sp4 := _ceiling_panel_fixture(down_root, Vector3(8.2, b_fix_y, 0.0), Vector2(1.05, 0.30), 1.05, 7.2, warm_5500k)
 	_add_switch_panel(down_root, Vector3(-2.90, -1.33, 0.645), PI, "SPINE LIGHTS", [
 		{"label": "SPINE W1", "fx": fx_sp1},
 		{"label": "SPINE W2", "fx": fx_sp2},
@@ -1877,19 +1884,19 @@ func _build_interior_lights() -> void:
 		{"label": "SPINE E2", "fx": fx_sp4},
 	])
 
-	var fx_lab_a := _ceiling_panel_fixture(down_root, Vector3(-8.36, -0.02, -2.95), Vector2(1.40, 0.44), 1.40, 7.2, warm_5500k)
-	var fx_lab_b := _ceiling_panel_fixture(down_root, Vector3(-2.79, -0.02, -2.95), Vector2(1.40, 0.44), 1.40, 7.2, warm_5500k)
-	var fx_lab_c := _ceiling_panel_fixture(down_root, Vector3(2.79, -0.02, -2.95), Vector2(1.40, 0.44), 1.40, 7.2, warm_5500k)
-	var fx_lab_p := _ceiling_panel_fixture(down_root, Vector3(8.36, -0.02, -2.95), Vector2(1.50, 0.46), 1.55, 7.5, par_warm)
+	var fx_lab_a := _ceiling_panel_fixture(down_root, Vector3(-8.36, b_fix_y, -2.95), Vector2(1.40, 0.44), 1.40, 7.2, warm_5500k)
+	var fx_lab_b := _ceiling_panel_fixture(down_root, Vector3(-2.79, b_fix_y, -2.95), Vector2(1.40, 0.44), 1.40, 7.2, warm_5500k)
+	var fx_lab_c := _ceiling_panel_fixture(down_root, Vector3(2.79, b_fix_y, -2.95), Vector2(1.40, 0.44), 1.40, 7.2, warm_5500k)
+	var fx_lab_p := _ceiling_panel_fixture(down_root, Vector3(8.36, b_fix_y, -2.95), Vector2(1.50, 0.46), 1.55, 7.5, par_warm)
 	_add_switch_panel(down_root, Vector3(-7.50, -1.33, -0.955), PI, "LAB A", [{"label": "LAB A", "fx": fx_lab_a}])
 	_add_switch_panel(down_root, Vector3(-1.95, -1.33, -0.955), PI, "LAB B", [{"label": "LAB B", "fx": fx_lab_b}])
 	_add_switch_panel(down_root, Vector3(3.63, -1.33, -0.955), PI, "LAB C", [{"label": "LAB C", "fx": fx_lab_c}])
 	_add_switch_panel(down_root, Vector3(9.20, -1.33, -0.955), PI, "PLAYER LAB", [{"label": "PLAYER LAB", "fx": fx_lab_p}])
 
-	var fx_storm := _ceiling_panel_fixture(down_root, Vector3(-8.85, -0.02, 2.95), Vector2(0.95, 0.36), 1.15, 6.5, storm_warm)
-	var fx_med := _ceiling_panel_fixture(down_root, Vector3(-4.55, -0.02, 2.95), Vector2(1.25, 0.44), 1.50, 6.8, clean_5500k)
-	var fx_st_w := _ceiling_panel_fixture(down_root, Vector3(1.80, -0.02, 3.15), Vector2(1.35, 0.42), 1.45, 8.0, warm_5500k)
-	var fx_st_e := _ceiling_panel_fixture(down_root, Vector3(8.00, -0.02, 3.15), Vector2(1.35, 0.42), 1.45, 8.0, warm_5500k)
+	var fx_storm := _ceiling_panel_fixture(down_root, Vector3(-8.85, b_fix_y, 2.95), Vector2(0.95, 0.36), 1.15, 6.5, storm_warm)
+	var fx_med := _ceiling_panel_fixture(down_root, Vector3(-4.55, b_fix_y, 2.95), Vector2(1.25, 0.44), 1.50, 6.8, clean_5500k)
+	var fx_st_w := _ceiling_panel_fixture(down_root, Vector3(1.80, b_fix_y, 3.15), Vector2(1.35, 0.42), 1.45, 8.0, warm_5500k)
+	var fx_st_e := _ceiling_panel_fixture(down_root, Vector3(8.00, b_fix_y, 3.15), Vector2(1.35, 0.42), 1.45, 8.0, warm_5500k)
 	_add_switch_panel(down_root, Vector3(-8.05, -1.33, 0.955), 0.0, "STORM HAVEN", [{"label": "STORM HAVEN", "fx": fx_storm}])
 	_add_switch_panel(down_root, Vector3(-3.70, -1.33, 0.955), 0.0, "MEDICAL", [{"label": "MEDICAL", "fx": fx_med}])
 	_add_switch_panel(down_root, Vector3(-2.245, -1.33, 2.60), PI * 0.5, "STORAGE", [
@@ -1924,11 +1931,30 @@ func _pendant_fixture(parent: Node3D, pos: Vector3, len_x: float, energy: float,
 	return {"light": l, "diffusers": diffs}
 
 func _ceiling_panel_fixture(parent: Node3D, pos: Vector3, size_xz: Vector2, energy: float, range_m: float, col: Color) -> Dictionary:
-	## Flush-mounted rectangular LED ceiling panel for basement bays + 1:1 shadow-casting bulb
+	## Flush-mounted rectangular LED ceiling panel for basement bays + 1:1 wide downward SpotLight3D.
+	## Shines strictly downward (never blasts a 300x hotspot into the floor slab 12 cm above it,
+	## eliminating VoxelGI floor bleed while letting VoxelGI bounce soft light back up onto the
+	## basement ceiling and up the open stairwell into the common room!).
 	var diff := _fixture_bar(parent, pos, Vector3(size_xz.x, 0.035, size_xz.y), col, 1.9)
-	var l := _omni_fixture_light(parent, pos - Vector3(0.0, 0.12, 0.0), range_m, energy, col)
+	var s := SpotLight3D.new()
+	s.position = pos - Vector3(0.0, 0.08, 0.0)
+	s.rotation_degrees = Vector3(-90.0, 0.0, 0.0)
+	s.spot_range = range_m
+	s.spot_angle = 82.0
+	s.spot_attenuation = 1.05
+	s.spot_angle_attenuation = 0.55
+	s.light_energy = energy * 1.45
+	s.light_color = col
+	s.light_indirect_energy = 1.35
+	s.light_bake_mode = Light3D.BAKE_DYNAMIC
+	s.shadow_enabled = true
+	s.shadow_bias = 0.015
+	s.shadow_normal_bias = 0.30
+	s.shadow_blur = 1.2
+	s.distance_fade_enabled = false
+	parent.add_child(s)
 	var diffs: Array[MeshInstance3D] = [diff]
-	return {"light": l, "diffusers": diffs}
+	return {"light": s, "diffusers": diffs}
 
 func _fixture_bar(parent: Node3D, pos: Vector3, size: Vector3, col: Color, emission_mult: float = 1.9) -> MeshInstance3D:
 	## Anodized aluminum fixture housing + glowing frosted diffuser (shadow & static GI OFF so
@@ -2144,13 +2170,13 @@ func _setup_voxel_gi() -> void:
 	if vgi.data != null:
 		vgi.data.interior = true
 		vgi.data.use_two_bounces = true
-		vgi.data.energy = 1.25
+		vgi.data.energy = 1.15
 		vgi.data.dynamic_range = 2.0
-		vgi.data.propagation = 0.60
+		vgi.data.propagation = 0.55
 		vgi.data.bias = 1.6
-		vgi.data.normal_bias = 0.6
+		vgi.data.normal_bias = 2.0
 	var dt := Time.get_ticks_msec() - t0
-	print("VoxelGI: baked H2 (SUBDIV_256, true lavacrete/floor albedo, 2-bounce interior GI) in ", dt, " ms")
+	print("VoxelGI: baked H2 (SUBDIV_256, 34cm structural floor deck, downward basement panels, 2-bounce GI) in ", dt, " ms")
 
 func _swap_shaders_for_voxel_bake(node: Node, saved: Array) -> void:
 	if node is MeshInstance3D:
