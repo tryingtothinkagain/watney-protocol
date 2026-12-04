@@ -20,6 +20,7 @@ const LABEL_COLOR := Color(0.95, 0.92, 0.85)
 const STAIR_Z := 1.35
 const LIVING_Y := 0.12
 const LIVING_WALL_H := 2.55
+const ROOF_WALL_EXTRA_H := 1.55 ## Extend printed walls/coves past max vault crown so CSG roof cutter trims them seamlessly
 const BASEMENT_Y := -2.75
 const FLOOR_T := 0.14
 const LIVING_FLOOR_T := 0.34 ## 34 cm real structural inter-floor deck (precast planks + joists; top=+0.19, underside=-0.15)
@@ -58,6 +59,7 @@ func _ready() -> void:
 	_build_h2_living()
 	_build_h2_roof()
 	_build_h2_basement()
+	_trim_csg_to_roof()
 	_build_stair_stack() # always visible — connects decks for walking
 	_build_interior_lights()
 	_build_hud_hint()
@@ -373,8 +375,8 @@ func _build_hab_shell(name: String, origin: Vector3, living_size: Vector3, is_pl
 	var z0 := -living_size.z * 0.5 + WALL_T
 	var z1 := living_size.z * 0.5 - WALL_T
 	var wall_y0 := (BASEMENT_Y - 0.10) if is_player else 0.0
-	# Stop shell exactly at eave line so E/W gables / roof soffit never coplanar-overlap wall tops
-	var wall_h := ((LIVING_Y + LIVING_WALL_H) - wall_y0) if is_player else living_size.y
+	# Extend H2 printed shell above max roof crown; _trim_csg_to_roof() sculpts it cleanly into the vault
+	var wall_h := ((LIVING_Y + LIVING_WALL_H + ROOF_WALL_EXTRA_H) - wall_y0) if is_player else living_size.y
 	if is_player:
 		x0 = H2_X0
 		x1 = H2_X1
@@ -794,6 +796,7 @@ func _build_h2_living() -> void:
 	add_child(root)
 	var y0 := LIVING_Y
 	var h := LIVING_WALL_H
+	var wall_h := LIVING_WALL_H + ROOF_WALL_EXTRA_H
 	var sd: Dictionary = _stair_dims()
 	var well_x0: float = sd.start_x
 	var well_x1: float = sd.end_x + 0.15
@@ -814,53 +817,53 @@ func _build_h2_living() -> void:
 	var living_top := y0 + FLOOR_T * 0.5
 	const LIVING_DOOR_H := 2.10
 	var door_top_y := living_top + LIVING_DOOR_H
-	var header_h := (y0 + h) - door_top_y
+	var header_h := (y0 + wall_h) - door_top_y
 
-	# Continuous walls (no duplicate boxes, no mid-span seams; embed into shell centerlines)
-	_wall_z(root, BERTH_DIV_Z, wx0, -4.6, y0, h) # B1/B2 divider
-	_wall_z(root, 0.3, wx0, -4.6, y0, h) # B2 north
-	_wall_x(root, -4.6, wz0, B1_DOOR_Z - door_jamb, y0, h) # CORR_W south
+	# Continuous walls extending seamlessly into the vaulted ceiling (trimmed by _trim_csg_to_roof)
+	_wall_z(root, BERTH_DIV_Z, wx0, -4.6, y0, wall_h) # B1/B2 divider
+	_wall_z(root, 0.3, wx0, -4.6, y0, wall_h) # B2 north
+	_wall_x(root, -4.6, wz0, B1_DOOR_Z - door_jamb, y0, wall_h) # CORR_W south
 	_wall_x(root, -4.6, B1_DOOR_Z - door_jamb, B1_DOOR_Z + door_jamb, door_top_y, header_h)
-	_wall_x(root, -4.6, B1_DOOR_Z + door_jamb, B2_DOOR_Z - door_jamb, y0, h) # CORR_W mid (spans divider)
+	_wall_x(root, -4.6, B1_DOOR_Z + door_jamb, B2_DOOR_Z - door_jamb, y0, wall_h) # CORR_W mid (spans divider)
 	_wall_x(root, -4.6, B2_DOOR_Z - door_jamb, B2_DOOR_Z + door_jamb, door_top_y, header_h)
-	_wall_x(root, -4.6, B2_DOOR_Z + door_jamb, 0.3, y0, h) # CORR_W north
+	_wall_x(root, -4.6, B2_DOOR_Z + door_jamb, 0.3, y0, wall_h) # CORR_W north
 
-	_wall_z(root, BERTH_DIV_Z, 4.6, wx1, y0, h) # B3/B4 divider
-	_wall_z(root, 0.3, 4.6, wx1, y0, h) # B4 north
-	_wall_x(root, 4.6, wz0, B1_DOOR_Z - door_jamb, y0, h) # CORR_E south
+	_wall_z(root, BERTH_DIV_Z, 4.6, wx1, y0, wall_h) # B3/B4 divider
+	_wall_z(root, 0.3, 4.6, wx1, y0, wall_h) # B4 north
+	_wall_x(root, 4.6, wz0, B1_DOOR_Z - door_jamb, y0, wall_h) # CORR_E south
 	_wall_x(root, 4.6, B1_DOOR_Z - door_jamb, B1_DOOR_Z + door_jamb, door_top_y, header_h)
-	_wall_x(root, 4.6, B1_DOOR_Z + door_jamb, B2_DOOR_Z - door_jamb, y0, h) # CORR_E mid (spans divider)
+	_wall_x(root, 4.6, B1_DOOR_Z + door_jamb, B2_DOOR_Z - door_jamb, y0, wall_h) # CORR_E mid (spans divider)
 	_wall_x(root, 4.6, B2_DOOR_Z - door_jamb, B2_DOOR_Z + door_jamb, door_top_y, header_h)
-	_wall_x(root, 4.6, B2_DOOR_Z + door_jamb, 0.3, y0, h) # CORR_E north
+	_wall_x(root, 4.6, B2_DOOR_Z + door_jamb, 0.3, y0, wall_h) # CORR_E north
 
-	_wall_z(root, 0.3, -2.15, 2.15, y0, h) # HYG_N continuous crossbar
-	_wall_x(root, 0.0, wz0, 0.3, y0, h) # shared wet wall
-	_wall_x(root, -2.15, wz0, HYG_DOOR_Z - door_jamb, y0, h) # HW_W south
+	_wall_z(root, 0.3, -2.15, 2.15, y0, wall_h) # HYG_N continuous crossbar
+	_wall_x(root, 0.0, wz0, 0.3, y0, wall_h) # shared wet wall
+	_wall_x(root, -2.15, wz0, HYG_DOOR_Z - door_jamb, y0, wall_h) # HW_W south
 	_wall_x(root, -2.15, HYG_DOOR_Z - door_jamb, HYG_DOOR_Z + door_jamb, door_top_y, header_h)
-	_wall_x(root, -2.15, HYG_DOOR_Z + door_jamb, 0.3, y0, h) # HW_W north
-	_wall_x(root, 2.15, wz0, HYG_DOOR_Z - door_jamb, y0, h) # HE_E south
+	_wall_x(root, -2.15, HYG_DOOR_Z + door_jamb, 0.3, y0, wall_h) # HW_W north
+	_wall_x(root, 2.15, wz0, HYG_DOOR_Z - door_jamb, y0, wall_h) # HE_E south
 	_wall_x(root, 2.15, HYG_DOOR_Z - door_jamb, HYG_DOOR_Z + door_jamb, door_top_y, header_h)
-	_wall_x(root, 2.15, HYG_DOOR_Z + door_jamb, 0.3, y0, h) # HE_E north
+	_wall_x(root, 2.15, HYG_DOOR_Z + door_jamb, 0.3, y0, wall_h) # HE_E north
 
-	# All 12 living T-junctions: BOTH reentrants coved, far face FLAT
-	_csg_t_into_x(BERTH_DIV_Z, wx0, y0, h, false) # T:SHELL_W|B1_B2_DIV
-	_csg_t_into_x(0.3, wx0, y0, h, false) # T:SHELL_W|B2_N (/B2 + /COMMON)
-	_csg_t_into_x(BERTH_DIV_Z, -4.6, y0, h, true) # T:CORR_W|B1_B2_DIV
-	_csg_t_into_z(-4.6, wz0, y0, h, false) # T:SHELL_S|CORR_W (/B1 + /HALL_W)
-	_csg_t_into_z(-2.15, wz0, y0, h, false) # T:SHELL_S|HW_W (/HALL_W + /HW)
-	_csg_t_into_z(0.0, wz0, y0, h, false) # T:SHELL_S|WET (/HW + /HE)
-	_csg_t_into_z(0.0, 0.3, y0, h, true) # T:HYG_N|WET (/HW + /HE; /COMMON flat)
-	_csg_t_into_z(2.15, wz0, y0, h, false) # T:SHELL_S|HE_E (/HE + /HALL_E)
-	_csg_t_into_z(4.6, wz0, y0, h, false) # T:SHELL_S|CORR_E (/HALL_E + /B3)
-	_csg_t_into_x(BERTH_DIV_Z, 4.6, y0, h, false) # T:CORR_E|B3_B4_DIV
-	_csg_t_into_x(BERTH_DIV_Z, wx1, y0, h, true) # T:SHELL_E|B3_B4_DIV
-	_csg_t_into_x(0.3, wx1, y0, h, true) # T:SHELL_E|B4_N (/B4 + /COMMON)
+	# All 12 living T-junctions: BOTH reentrants coved full-height to ceiling, far face FLAT
+	_csg_t_into_x(BERTH_DIV_Z, wx0, y0, wall_h, false) # T:SHELL_W|B1_B2_DIV
+	_csg_t_into_x(0.3, wx0, y0, wall_h, false) # T:SHELL_W|B2_N (/B2 + /COMMON)
+	_csg_t_into_x(BERTH_DIV_Z, -4.6, y0, wall_h, true) # T:CORR_W|B1_B2_DIV
+	_csg_t_into_z(-4.6, wz0, y0, wall_h, false) # T:SHELL_S|CORR_W (/B1 + /HALL_W)
+	_csg_t_into_z(-2.15, wz0, y0, wall_h, false) # T:SHELL_S|HW_W (/HALL_W + /HW)
+	_csg_t_into_z(0.0, wz0, y0, wall_h, false) # T:SHELL_S|WET (/HW + /HE)
+	_csg_t_into_z(0.0, 0.3, y0, wall_h, true) # T:HYG_N|WET (/HW + /HE; /COMMON flat)
+	_csg_t_into_z(2.15, wz0, y0, wall_h, false) # T:SHELL_S|HE_E (/HE + /HALL_E)
+	_csg_t_into_z(4.6, wz0, y0, wall_h, false) # T:SHELL_S|CORR_E (/HALL_E + /B3)
+	_csg_t_into_x(BERTH_DIV_Z, 4.6, y0, wall_h, false) # T:CORR_E|B3_B4_DIV
+	_csg_t_into_x(BERTH_DIV_Z, wx1, y0, wall_h, true) # T:SHELL_E|B3_B4_DIV
+	_csg_t_into_x(0.3, wx1, y0, wall_h, true) # T:SHELL_E|B4_N (/B4 + /COMMON)
 
-	# Hallway mouth L_OUT corners (walls end at exact centerlines → flush bullnose)
-	_csg_outer_l(-4.6, 0.3, y0, h) # HALL_W.NW
-	_csg_outer_l(-2.15, 0.3, y0, h) # HALL_W.NE
-	_csg_outer_l(2.15, 0.3, y0, h) # HALL_E.NW
-	_csg_outer_l(4.6, 0.3, y0, h) # HALL_E.NE
+	# Hallway mouth L_OUT corners (walls end at exact centerlines → flush full-height bullnose)
+	_csg_outer_l(-4.6, 0.3, y0, wall_h) # HALL_W.NW
+	_csg_outer_l(-2.15, 0.3, y0, wall_h) # HALL_W.NE
+	_csg_outer_l(2.15, 0.3, y0, wall_h) # HALL_E.NW
+	_csg_outer_l(4.6, 0.3, y0, wall_h) # HALL_E.NE
 
 	# Room interiors (floors, doors, inner coves, furnishings)
 	_add_berth(root, -11.0, -4.6, -5.1, BERTH_DIV_Z, true, B1_DOOR_Z, "BERTH 1", y0, h)
@@ -1004,7 +1007,7 @@ func _add_hygiene_pod(
 	var t2 := WALL_T * 0.5
 	var door_x := x1 if door_on_plus_x else x0
 	_add_prefab_door(parent, Vector2(door_x, door_z), floor_top, 1.0, 2.10, "SLIDE", "x", 1.0)
-	_fillet_room_corners(x0, x1, z0, z1, y0, h, true, true, part_z0, true)
+	_fillet_room_corners(x0, x1, z0, z1, y0, h + ROOF_WALL_EXTRA_H, true, true, part_z0, true)
 
 	# 3-zone hygiene split: South = Shower (-5.1..-3.35), Center = Sink/Mirror (-3.35..-1.25), North = Toilet (-1.25..+0.15)
 	const SHOWER_Z := -3.35
@@ -1130,7 +1133,7 @@ func _add_berth(
 	var part_x1 := absf(x1 - H2_X1) > 0.05
 	var door_x := x1 if door_on_plus_x else x0
 	_add_prefab_door(parent, Vector2(door_x, door_z), y0 + FLOOR_T * 0.5, 1.0, 2.10, "SLIDE", "x", -1.0)
-	_fillet_room_corners(x0, x1, z0, z1, y0, h, part_x0, part_x1, part_z0, true)
+	_fillet_room_corners(x0, x1, z0, z1, y0, h + ROOF_WALL_EXTRA_H, part_x0, part_x1, part_z0, true)
 	_label(title, Vector3((x0 + x1) * 0.5, y0 + h - 0.2, (z0 + z1) * 0.5), parent, 28)
 	# Bed + personal locker tucked toward south alcove away from north-shifted entry
 	var cx := (x0 + x1) * 0.5
@@ -1165,7 +1168,8 @@ func _build_h2_basement() -> void:
 	const LAB_Z := -0.8
 	const NORTH_Z := 0.8
 	var hall_w := (NORTH_Z - t2) - (LAB_Z + t2) # 1.30 m clear basement hallway diameter
-	_floor(root, H2_X0, H2_X1, LAB_Z + t2, NORTH_Z - t2, y0, Color(0.37, 0.36, 0.35), 2)
+	const SPINE_FLOOR_COL := Color(0.38, 0.37, 0.36)
+	_floor(root, H2_X0, H2_X1, LAB_Z + t2, NORTH_Z - t2, y0, SPINE_FLOOR_COL, 2)
 	_draw_tunnel_rect(root, H2_X0, 1.0, basement_top, hall_w, BASEMENT_DOOR_H, "TUNNEL W")
 	_draw_tunnel_rect(root, H2_X1, -1.0, basement_top, hall_w, BASEMENT_DOOR_H, "TUNNEL E")
 
@@ -1244,8 +1248,8 @@ func _build_h2_basement() -> void:
 	_fillet_room_corners(NORTH_DIV_X, MED_EAST_X, NORTH_Z, H2_Z1, y0, h, true, true, true, false)
 	_label("MEDICAL ROOM", Vector3((NORTH_DIV_X + MED_EAST_X) * 0.5, BASEMENT_CEIL_Y - 0.30, (NORTH_Z + H2_Z1) * 0.5), root, 28)
 
-	# Open storage — spans east of Medical Room to east/north shell walls
-	_floor(root, MED_EAST_X, H2_X1, NORTH_Z, H2_Z1, y0, Color(0.39, 0.38, 0.36), 2)
+	# Open storage — spans east of Medical Room and meets spine floor flush at NORTH_Z - t2 (no E-W gap)
+	_floor(root, MED_EAST_X, H2_X1, NORTH_Z - t2, H2_Z1, y0, SPINE_FLOOR_COL, 2)
 	# Two cheap 3D-printed lavacrete support columns halfway between LAB_Z (-0.80) and SHELL_N (+5.50) -> z = 2.35
 	for col_x: float in [2.35, 6.70]:
 		var col_h := BASEMENT_CEIL_Y - y0
@@ -1273,18 +1277,6 @@ func _build_h2_basement() -> void:
 		# Flared bearing capital pad directly under steel girder
 		_box(Vector3(0.56, 0.10, 0.56), Color(0.38, 0.36, 0.34), Vector3(col_x, BASEMENT_CEIL_Y - 0.14, 2.35), root, 1.0, false)
 	_label("SHARED STORAGE / LIGHT WORKSHOP\n(open to spine — no door)", Vector3(4.2, y0 + 1.5, 3.1), root, 28)
-
-	# Stair landing — W–E footprint
-	_floor(
-		root,
-		minf(sd.start_x, sd.end_x) - 0.35,
-		maxf(sd.start_x, sd.end_x) + 0.85,
-		STAIR_Z - sd.width * 0.5 - 0.25,
-		STAIR_Z + sd.width * 0.5 + 0.25,
-		y0,
-		Color(0.41, 0.39, 0.37),
-		2
-	)
 	_label("H2 BASEMENT", Vector3(0, y0 + h + 0.3, -5.7), root, 32)
 
 func _lab_bay(
@@ -1508,6 +1500,9 @@ func _build_h2_roof() -> void:
 
 	var pitch := (ox1 - ox0) / float(ROOF_PANEL_COUNT)
 	var gap := 0.015 # 3.0 cm crisp architectural reveal groove between adjacent N-S spans
+	var overhang := 0.02 # 2.0 cm exterior drip-edge overhang so roof fascia never coplanar-overlaps outer walls
+	var roof_z0 := oz0 - overhang
+	var roof_z1 := oz1 + overhang
 	var panel_t := 0.24
 	var z_segs := 24
 	var u_segs := 4
@@ -1522,15 +1517,15 @@ func _build_h2_roof() -> void:
 	for i in range(ROOF_PANEL_COUNT):
 		var slot_x0 := ox0 + float(i) * pitch
 		var slot_x1 := slot_x0 + pitch
-		var px0 := slot_x0 + (0.0 if i == 0 else gap)
-		var px1 := slot_x1 - (0.0 if i == ROOF_PANEL_COUNT - 1 else gap)
-		var px_mid := (px0 + px1) * 0.5
+		var px0 := (slot_x0 - overhang) if i == 0 else (slot_x0 + gap)
+		var px1 := (slot_x1 + overhang) if i == ROOF_PANEL_COUNT - 1 else (slot_x1 - gap)
+		var px_mid := (slot_x0 + slot_x1) * 0.5
 		var half_w := maxf(0.1, (px1 - px0) * 0.5)
 		var rise := _roof_panel_rise(px_mid)
 
 		for iz in range(z_segs):
-			var za := lerpf(oz0, oz1, float(iz) / float(z_segs))
-			var zb := lerpf(oz0, oz1, float(iz + 1) / float(z_segs))
+			var za := lerpf(roof_z0, roof_z1, float(iz) / float(z_segs))
+			var zb := lerpf(roof_z0, roof_z1, float(iz + 1) / float(z_segs))
 
 			# Curved underside soffit + outer armored top (4 cross-strips per narrow panel for concave belly)
 			for iu in range(u_segs):
@@ -1603,22 +1598,22 @@ func _build_h2_roof() -> void:
 			)
 
 		# South & north panel end caps at eaves
-		var ye_s := _roof_panel_y(rise, oz0, 0.0)
-		var ye_n := _roof_panel_y(rise, oz1, 0.0)
+		var ye_s := _roof_panel_y(rise, roof_z0, 0.0)
+		var ye_n := _roof_panel_y(rise, roof_z1, 0.0)
 		_st_flat_quad(
 			st_panels,
-			Vector3(px1, ye_s, oz0),
-			Vector3(px1, ye_s + panel_t, oz0),
-			Vector3(px0, ye_s + panel_t, oz0),
-			Vector3(px0, ye_s, oz0),
+			Vector3(px1, ye_s, roof_z0),
+			Vector3(px1, ye_s + panel_t, roof_z0),
+			Vector3(px0, ye_s + panel_t, roof_z0),
+			Vector3(px0, ye_s, roof_z0),
 			Vector3(0.0, 0.0, -1.0)
 		)
 		_st_flat_quad(
 			st_panels,
-			Vector3(px0, ye_n, oz1),
-			Vector3(px0, ye_n + panel_t, oz1),
-			Vector3(px1, ye_n + panel_t, oz1),
-			Vector3(px1, ye_n, oz1),
+			Vector3(px0, ye_n, roof_z1),
+			Vector3(px0, ye_n + panel_t, roof_z1),
+			Vector3(px1, ye_n + panel_t, roof_z1),
+			Vector3(px1, ye_n, roof_z1),
 			Vector3(0.0, 0.0, 1.0)
 		)
 
@@ -1629,8 +1624,8 @@ func _build_h2_roof() -> void:
 			var s_x0 := seam_x - gap - 0.025
 			var s_x1 := seam_x + gap + 0.025
 			for iz in range(z_segs):
-				var za := lerpf(oz0, oz1, float(iz) / float(z_segs))
-				var zb := lerpf(oz0, oz1, float(iz + 1) / float(z_segs))
+				var za := lerpf(roof_z0, roof_z1, float(iz) / float(z_segs))
+				var zb := lerpf(roof_z0, roof_z1, float(iz + 1) / float(z_segs))
 				var ya_lo := minf(_roof_panel_y(rise, za, 1.0), _roof_panel_y(rise_next, za, -1.0)) + 0.055
 				var yb_lo := minf(_roof_panel_y(rise, zb, 1.0), _roof_panel_y(rise_next, zb, -1.0)) + 0.055
 				var ya_hi := maxf(_roof_panel_y(rise, za, 1.0), _roof_panel_y(rise_next, za, -1.0)) + panel_t - 0.015
@@ -1685,8 +1680,8 @@ func _build_h2_roof() -> void:
 			# South & north end caps sealing every panel seam right at the eaves
 			var ye_lo_s := y_eave - 0.04
 			var ye_hi_s := y_eave + panel_t - 0.01
-			_st_flat_quad(st_seals, Vector3(s_x1, ye_lo_s, oz0), Vector3(s_x1, ye_hi_s, oz0), Vector3(s_x0, ye_hi_s, oz0), Vector3(s_x0, ye_lo_s, oz0), Vector3(0.0, 0.0, -1.0))
-			_st_flat_quad(st_seals, Vector3(s_x0, ye_lo_s, oz1), Vector3(s_x0, ye_hi_s, oz1), Vector3(s_x1, ye_hi_s, oz1), Vector3(s_x1, ye_lo_s, oz1), Vector3(0.0, 0.0, 1.0))
+			_st_flat_quad(st_seals, Vector3(s_x1, ye_lo_s, roof_z0), Vector3(s_x1, ye_hi_s, roof_z0), Vector3(s_x0, ye_hi_s, roof_z0), Vector3(s_x0, ye_lo_s, roof_z0), Vector3(0.0, 0.0, -1.0))
+			_st_flat_quad(st_seals, Vector3(s_x0, ye_lo_s, roof_z1), Vector3(s_x0, ye_hi_s, roof_z1), Vector3(s_x1, ye_hi_s, roof_z1), Vector3(s_x1, ye_lo_s, roof_z1), Vector3(0.0, 0.0, 1.0))
 
 	# Hidden perimeter eave drop-skirt centered inside SHELL_S/N/W/E wall thickness (blocks 100% of low sun/corner leaks)
 	var sk_bot := y_eave - 0.14
@@ -1695,33 +1690,6 @@ func _build_h2_roof() -> void:
 	_st_flat_quad(st_barrier, Vector3(wx1, sk_bot, H2_Z1 + t2), Vector3(wx1, sk_top, H2_Z1 + t2), Vector3(wx0, sk_top, H2_Z1 + t2), Vector3(wx0, sk_bot, H2_Z1 + t2), Vector3(0.0, 0.0, 1.0))
 	_st_flat_quad(st_barrier, Vector3(wx0, sk_bot, wz0), Vector3(wx0, sk_top, wz0), Vector3(wx0, sk_top, H2_Z1 + t2), Vector3(wx0, sk_bot, H2_Z1 + t2), Vector3(-1.0, 0.0, 0.0))
 	_st_flat_quad(st_barrier, Vector3(wx1, sk_bot, H2_Z1 + t2), Vector3(wx1, sk_top, H2_Z1 + t2), Vector3(wx1, sk_top, wz0), Vector3(wx1, sk_bot, wz0), Vector3(1.0, 0.0, 0.0))
-
-	# Solid lavacrete gable closures closing SHELL_W and SHELL_E from y_eave up into end arches
-	var end_rise := _roof_panel_rise(ox0 + pitch * 0.5)
-	for side_x: float in [wx0, wx1]:
-		for iz in range(z_segs):
-			var za := lerpf(oz0, oz1, float(iz) / float(z_segs))
-			var zb := lerpf(oz0, oz1, float(iz + 1) / float(z_segs))
-			var ya := _roof_panel_y(end_rise, za, 0.0) + 0.12
-			var yb := _roof_panel_y(end_rise, zb, 0.0) + 0.12
-			# Start just above shell top (y_eave) — no shared face with SHELL_W/E
-			var y_bot := y_eave + 0.01
-			_st_flat_quad(
-				st_panels,
-				Vector3(side_x + t2, y_bot, zb),
-				Vector3(side_x + t2, yb, zb),
-				Vector3(side_x + t2, ya, za),
-				Vector3(side_x + t2, y_bot, za),
-				Vector3(1.0, 0.0, 0.0)
-			)
-			_st_flat_quad(
-				st_panels,
-				Vector3(side_x - t2, y_bot, za),
-				Vector3(side_x - t2, ya, za),
-				Vector3(side_x - t2, yb, zb),
-				Vector3(side_x - t2, y_bot, zb),
-				Vector3(-1.0, 0.0, 0.0)
-			)
 
 	var mi_panels := MeshInstance3D.new()
 	mi_panels.name = "RoofLavacretePanels"
@@ -1749,82 +1717,67 @@ func _build_h2_roof() -> void:
 	mi_barrier.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_DOUBLE_SIDED
 	root.add_child(mi_barrier)
 
-	# Seamless lavacrete spandrels closing upstairs private partitions up to the stepped N-S panels
-	var st_span := SurfaceTool.new()
-	st_span.begin(Mesh.PRIMITIVE_TRIANGLES)
-	const BERTH_DIV_Z := -2.35
-	_add_spandrel_z(st_span, BERTH_DIV_Z, wx0, -4.6, y_eave)
-	_add_spandrel_z(st_span, 0.3, wx0, -4.6, y_eave)
-	_add_spandrel_z(st_span, BERTH_DIV_Z, 4.6, wx1, y_eave)
-	_add_spandrel_z(st_span, 0.3, 4.6, wx1, y_eave)
-	_add_spandrel_z(st_span, 0.3, -2.15, 2.15, y_eave)
-	_add_spandrel_x(st_span, -4.6, wz0, 0.3, y_eave)
-	_add_spandrel_x(st_span, 4.6, wz0, 0.3, y_eave)
-	_add_spandrel_x(st_span, -2.15, wz0, 0.3, y_eave)
-	_add_spandrel_x(st_span, 0.0, wz0, 0.3, y_eave)
-	_add_spandrel_x(st_span, 2.15, wz0, 0.3, y_eave)
-	st_span.generate_normals()
-	var mi_span := MeshInstance3D.new()
-	mi_span.name = "RoofPartitionSpandrels"
-	mi_span.mesh = st_span.commit()
-	mi_span.material_override = _ensure_print_mat()
-	mi_span.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_DOUBLE_SIDED
-	root.add_child(mi_span)
+func _trim_csg_to_roof() -> void:
+	## Subtract the vaulted exterior roof volume from _print_csg so every shell wall, interior
+	## partition, rounded cove, and bullnose extends seamlessly from floor to ceiling with zero seam.
+	if _print_csg == null:
+		return
+	var ox0 := H2_X0 - WALL_T
+	var ox1 := H2_X1 + WALL_T
+	var oz0 := H2_Z0 - WALL_T
+	var oz1 := H2_Z1 + WALL_T
+	var y_eave := LIVING_Y + LIVING_WALL_H
+	var pitch := (ox1 - ox0) / float(ROOF_PANEL_COUNT)
 
-	# Extend the 4 hallway-mouth bullnose columns smoothly up into the stepped panel underside
-	for pt: Vector2 in [Vector2(-4.6, 0.3), Vector2(-2.15, 0.3), Vector2(2.15, 0.3), Vector2(4.6, 0.3)]:
-		var top_y := _roof_inner_y(pt.x, pt.y) + 0.08
-		var col_h := maxf(0.05, top_y - (y_eave - 0.03))
-		var cyl_mi := MeshInstance3D.new()
-		var cyl_m := CylinderMesh.new()
-		cyl_m.top_radius = PART_R
-		cyl_m.bottom_radius = PART_R
-		cyl_m.height = col_h
-		cyl_m.radial_segments = 24
-		cyl_mi.mesh = cyl_m
-		cyl_mi.material_override = _ensure_print_mat()
-		cyl_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_DOUBLE_SIDED
-		cyl_mi.position = Vector3(pt.x, (y_eave - 0.03) + col_h * 0.5, pt.y)
-		root.add_child(cyl_mi)
+	# Group contiguous roof panels that share the same arch rise into X zones
+	var zones: Array = []
+	for i in range(ROOF_PANEL_COUNT):
+		var sx0 := ox0 + float(i) * pitch
+		var sx1 := sx0 + pitch
+		var rise := _roof_panel_rise((sx0 + sx1) * 0.5)
+		if zones.size() > 0 and is_equal_approx(float(zones[-1]["rise"]), rise):
+			zones[-1]["x1"] = sx1
+		else:
+			zones.append({"x0": sx0, "x1": sx1, "rise": rise})
 
-func _st_quad(st: SurfaceTool, a: Vector3, b: Vector3, c: Vector3, d: Vector3) -> void:
-	## Clockwise quad (a→b→c, a→c→d)
-	st.add_vertex(a)
-	st.add_vertex(b)
-	st.add_vertex(c)
-	st.add_vertex(a)
-	st.add_vertex(c)
-	st.add_vertex(d)
+	var z_segs := 24
+	var y_embed := 0.06 # tuck wall tops 6 cm into the 24 cm thick roof slab (zero gaps, zero poke-through)
+	var y_top := y_eave + ROOF_WALL_EXTRA_H + 0.50
+	var mat := _ensure_print_mat()
 
-func _add_spandrel_z(st: SurfaceTool, z: float, x0: float, x1: float, y_base: float) -> void:
-	## Lavacrete closure ribbon along X (constant z) from y_base up into stepped N-S roof panels.
-	## Uses max height across each segment so stepped panel transitions never leave triangular gaps.
-	## Bottom starts just above partition tops to avoid coplanar wall/ceiling flicker.
-	var segs := 32
-	var t2 := WALL_T * 0.5
-	var yb := y_base + 0.01
-	for i in range(segs):
-		var xa := lerpf(x0, x1, float(i) / float(segs))
-		var xb := lerpf(x0, x1, float(i + 1) / float(segs))
-		var xm := (xa + xb) * 0.5
-		var y_hi := maxf(_roof_inner_y(xa, z), maxf(_roof_inner_y(xm, z), _roof_inner_y(xb, z))) + 0.14
-		var yt := maxf(yb + 0.02, y_hi)
-		_st_quad(st, Vector3(xa, yb, z + t2), Vector3(xa, yt, z + t2), Vector3(xb, yt, z + t2), Vector3(xb, yb, z + t2))
-		_st_quad(st, Vector3(xb, yb, z - t2), Vector3(xb, yt, z - t2), Vector3(xa, yt, z - t2), Vector3(xa, yb, z - t2))
+	for zi in range(zones.size()):
+		var z0_x: float = float(zones[zi]["x0"])
+		var z1_x: float = float(zones[zi]["x1"])
+		var rise: float = float(zones[zi]["rise"])
+		# Extend outer zones past shell corners; overlap higher zone 5 mm into lower neighbor to avoid CSG slivers
+		if zi == 0:
+			z0_x = ox0 - 0.50
+		elif rise > float(zones[zi - 1]["rise"]):
+			z0_x -= 0.005
+		if zi == zones.size() - 1:
+			z1_x = ox1 + 0.50
+		elif rise > float(zones[zi + 1]["rise"]):
+			z1_x += 0.005
 
-func _add_spandrel_x(st: SurfaceTool, x: float, z0: float, z1: float, y_base: float) -> void:
-	## Lavacrete closure ribbon along Z (constant x) from y_base up into arched N-S roof panel.
-	## Bottom starts just above partition tops to avoid E/W wall↔ceiling flicker.
-	var segs := 20
-	var t2 := WALL_T * 0.5
-	var yb := y_base + 0.01
-	for i in range(segs):
-		var za := lerpf(z0, z1, float(i) / float(segs))
-		var zb := lerpf(z0, z1, float(i + 1) / float(segs))
-		var ya := maxf(yb + 0.02, _roof_inner_y(x, za) + 0.14)
-		var yb_top := maxf(yb + 0.02, _roof_inner_y(x, zb) + 0.14)
-		_st_quad(st, Vector3(x + t2, yb, zb), Vector3(x + t2, yb_top, zb), Vector3(x + t2, ya, za), Vector3(x + t2, yb, za))
-		_st_quad(st, Vector3(x - t2, yb, za), Vector3(x - t2, ya, za), Vector3(x - t2, yb_top, zb), Vector3(x - t2, yb, zb))
+		var pts := PackedVector2Array()
+		pts.append(Vector2(oz0 - 0.50, y_eave + y_embed))
+		for iz in range(z_segs + 1):
+			var zz := lerpf(oz0, oz1, float(iz) / float(z_segs))
+			var yy := _roof_panel_y(rise, zz, 0.0) + y_embed
+			pts.append(Vector2(zz, yy))
+		pts.append(Vector2(oz1 + 0.50, y_eave + y_embed))
+		pts.append(Vector2(oz1 + 0.50, y_top))
+		pts.append(Vector2(oz0 - 0.50, y_top))
+
+		var cutter := CSGPolygon3D.new()
+		cutter.operation = CSGShape3D.OPERATION_SUBTRACTION
+		cutter.mode = CSGPolygon3D.MODE_DEPTH
+		cutter.polygon = pts
+		cutter.depth = z1_x - z0_x
+		cutter.rotation.y = -PI * 0.5 # local +X -> world +Z, local +Y -> world +Y, local -Z -> world +X
+		cutter.position = Vector3(z0_x, 0.0, 0.0)
+		cutter.material = mat
+		_print_csg.add_child(cutter)
 
 func _build_interior_lights() -> void:
 	## 1:1 fixture-matched warm ~5500K lighting across every room and common zone,
