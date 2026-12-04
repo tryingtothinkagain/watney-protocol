@@ -1,7 +1,7 @@
 extends CharacterBody3D
 ## First-person walk review camera.
-## WASD · mouse · Shift sprint · C crouch · Space jump · Esc
-## F1 living · F2 basement (hides living cutaway)
+## WASD · mouse · Q/E or ←/→ turn · Shift sprint · C crouch · Space jump · Click/F toggle switch · Esc
+## F1 living · F2 basement (hides living cutaway) · F3 stair top · F4 roof toggle
 
 @export var walk_speed: float = 4.2
 @export var sprint_mult: float = 1.65
@@ -18,6 +18,10 @@ var _yaw: float = 0.0
 var _pitch: float = 0.0
 var _captured: bool = true
 var _crouching: bool = false
+var _hovered_switch: Object = null
+var _reticle: ColorRect = null
+var _prompt_label: Label = null
+var _prompt_box: PanelContainer = null
 
 const STAND_HEIGHT := 1.7
 const CROUCH_HEIGHT := 1.15
@@ -26,18 +30,59 @@ const CAM_CROUCH_Y := 1.05
 const SPAWN_LIVING := Vector3(0.0, 0.4, 2.8)
 const SPAWN_BASEMENT := Vector3(0.0, -2.5, 0.2)
 const SPAWN_STAIR_TOP := Vector3(-1.55, 0.45, 1.35)
+const INTERACT_RANGE := 2.9
 
 func _ready() -> void:
 	_camera.current = true
-	# Stair climb: snap + allow steep ship's-stair ramp contact
 	floor_snap_length = 0.35
 	floor_max_angle = deg_to_rad(70.0)
 	floor_constant_speed = true
 	floor_block_on_wall = true
 	safe_margin = 0.01
+	_build_interact_hud()
 	_spawn_living()
 	Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
 	print("WalkCamera ready at ", global_position)
+
+func _build_interact_hud() -> void:
+	var layer := CanvasLayer.new()
+	layer.name = "InteractHUD"
+	add_child(layer)
+
+	# Tiny center reticle dot
+	_reticle = ColorRect.new()
+	_reticle.size = Vector2(4, 4)
+	_reticle.color = Color(1.0, 1.0, 1.0, 0.55)
+	_reticle.anchor_left = 0.5
+	_reticle.anchor_top = 0.5
+	_reticle.anchor_right = 0.5
+	_reticle.anchor_bottom = 0.5
+	_reticle.offset_left = -2
+	_reticle.offset_top = -2
+	_reticle.offset_right = 2
+	_reticle.offset_bottom = 2
+	_reticle.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	layer.add_child(_reticle)
+
+	# Contextual switch prompt right below center reticle
+	_prompt_box = PanelContainer.new()
+	_prompt_box.anchor_left = 0.5
+	_prompt_box.anchor_top = 0.5
+	_prompt_box.anchor_right = 0.5
+	_prompt_box.anchor_bottom = 0.5
+	_prompt_box.offset_left = -160
+	_prompt_box.offset_top = 18
+	_prompt_box.offset_right = 160
+	_prompt_box.offset_bottom = 48
+	_prompt_box.visible = false
+	_prompt_box.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	layer.add_child(_prompt_box)
+
+	_prompt_label = Label.new()
+	_prompt_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_prompt_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	_prompt_label.add_theme_font_size_override("font_size", 15)
+	_prompt_box.add_child(_prompt_label)
 
 func _unhandled_input(event: InputEvent) -> void:
 	if event is InputEventKey and event.pressed and not event.echo:
@@ -57,10 +102,41 @@ func _unhandled_input(event: InputEvent) -> void:
 			KEY_C:
 				_crouching = not _crouching
 				_apply_crouch()
+			KEY_F:
+				_try_interact()
+	elif event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_LEFT:
+		if _captured:
+			_try_interact()
 	elif event is InputEventMouseMotion and _captured:
 		_yaw -= event.relative.x * look_sens
 		_pitch = clampf(_pitch - event.relative.y * look_sens, -1.35, 1.35)
 		_pivot.rotation = Vector3(_pitch, _yaw, 0.0)
+
+func _try_interact() -> void:
+	if _hovered_switch != null and _hovered_switch.has_method("toggle"):
+		_hovered_switch.toggle()
+		if _prompt_label != null and _hovered_switch.has_method("get_prompt"):
+			_prompt_label.text = _hovered_switch.get_prompt()
+
+func _update_switch_hover() -> void:
+	var space := get_world_3d().direct_space_state
+	var origin := _camera.global_position
+	var forward := -_camera.global_transform.basis.z
+	var q := PhysicsRayQueryParameters3D.create(origin, origin + forward * INTERACT_RANGE, 2)
+	var hit := space.intersect_ray(q)
+	var found: Object = null
+	if not hit.is_empty():
+		var col: Object = hit.get("collider", null)
+		if col != null and col.has_method("toggle"):
+			found = col
+	_hovered_switch = found
+	if _hovered_switch != null:
+		_reticle.color = Color(0.55, 1.0, 0.65, 0.95)
+		_prompt_label.text = _hovered_switch.get_prompt()
+		_prompt_box.visible = true
+	else:
+		_reticle.color = Color(1.0, 1.0, 1.0, 0.45)
+		_prompt_box.visible = false
 
 func _physics_process(delta: float) -> void:
 	var turn := 0.0
@@ -104,6 +180,7 @@ func _physics_process(delta: float) -> void:
 	velocity.x = wish.x * speed
 	velocity.z = wish.z * speed
 	move_and_slide()
+	_update_switch_hover()
 
 func _apply_crouch() -> void:
 	var capsule := _collision.shape as CapsuleShape3D

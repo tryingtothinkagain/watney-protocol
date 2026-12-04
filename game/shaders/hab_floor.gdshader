@@ -2,12 +2,11 @@ shader_type spatial;
 render_mode diffuse_burley, specular_schlick_ggx;
 
 // World-space procedural Mars habitat deck flooring (zero textures, 100% opaque PBR)
-// style 0 = Modular square concrete access tiles (0.60 m)
 // style 1 = Wet-room ceramic/slate matte tiles (0.30 m + crisp grout lines)
 // style 2 = Sealed industrial basalt-concrete / cleanroom epoxy deck (basement slab)
-// style 3 = Martian inter-floor structural deck (1.20 x 0.60 m running-bond basalt-fiber
-//           composite sandwich panels on top, layered alloy-core edge on sides, and
-//           coffered aerospace joist soffit on the underside facing the basement!)
+// style 3 = Precast basalt-fiber-reinforced concrete floor planks + sealed mineral screed
+//           (inter-floor living deck on top; ribbed precast basalt plank soffit on underside)
+// style 4 = Pressed plant-fiber / cork-composite acoustic berth floor mats (ISRU agronomy byproduct)
 uniform int floor_style = 2;
 uniform vec3 base_color : source_color = vec3(0.54, 0.50, 0.45);
 uniform vec3 grout_color : source_color = vec3(0.24, 0.23, 0.22);
@@ -50,57 +49,57 @@ void fragment() {
 	float cam_dist = length((VIEW_MATRIX * vec4(v_world_pos, 1.0)).xyz);
 	float detail_fade = 1.0 - smoothstep(14.0, 30.0, cam_dist);
 
-	if (down_mask > 0.5 && (floor_style == 3 || floor_style == 1)) {
-		// Underside of inter-floor slab = engineered basement ceiling soffit:
-		// coffered composite structural deck bays framed by anodized alloy joist ribs
-		vec2 bay_sz = vec2(1.20, 0.95);
-		vec2 buv = v_world_pos.xz / bay_sz;
-		vec2 bf = fract(buv);
-		vec2 bedge = min(bf, 1.0 - bf) * bay_sz;
-		float rib_w = 0.055;
-		float rib_mask = 1.0 - smoothstep(rib_w * 0.75, rib_w, min(bedge.x, bedge.y));
-		float fine_grain = vnoise2(v_world_pos.xz * 24.0);
-		vec3 panel_col = vec3(0.56, 0.54, 0.51) * (0.97 + fine_grain * 0.06);
-		vec3 rib_col = vec3(0.38, 0.39, 0.41);
-		vec3 c_down = mix(panel_col, rib_col, rib_mask * detail_fade);
-		vec2 bn = vec2(0.0);
-		if (bedge.x < rib_w * 1.4 && bedge.x > rib_w * 0.5) {
-			bn.x = (bf.x < 0.5 ? 1.0 : -1.0) * 0.25;
+	if (down_mask > 0.5 && (floor_style == 3 || floor_style == 4 || floor_style == 1)) {
+		// Underside of inter-floor slab = precast basalt-fiber concrete floor planks spanning N-S
+		// (0.60 m wide narrow precast planks with mortar joints, matching the roof's ISRU philosophy)
+		float plank_w = 0.60;
+		float px = v_world_pos.x / plank_w;
+		float pid = floor(px);
+		float pf = fract(px);
+		float edge_x = min(pf, 1.0 - pf) * plank_w;
+		float joint_w = 0.016;
+		float joint_m = smoothstep(joint_w * 0.35, joint_w, edge_x);
+		float prand = hash21(vec2(pid, 7.3));
+		float grain = vnoise2(v_world_pos.xz * 18.0);
+		float micro = vnoise2(v_world_pos.xz * 48.0);
+		vec3 plank_col = vec3(0.55, 0.52, 0.48) * (0.96 + (prand - 0.5) * 0.07);
+		plank_col *= 1.0 + (grain - 0.5) * 0.07 + (micro - 0.5) * 0.04 * detail_fade;
+		vec3 mortar_col = vec3(0.32, 0.30, 0.28);
+		vec3 c_down = mix(mortar_col, plank_col, mix(1.0, joint_m, detail_fade));
+
+		float bn_x = 0.0;
+		if (edge_x < joint_w * 2.5) {
+			float b = 1.0 - edge_x / (joint_w * 2.5);
+			bn_x = (pf < 0.5 ? -1.0 : 1.0) * b * 0.22;
 		}
-		if (bedge.y < rib_w * 1.4 && bedge.y > rib_w * 0.5) {
-			bn.y = (bf.y < 0.5 ? 1.0 : -1.0) * 0.25;
-		}
-		vec3 pwn = normalize(wn + vec3(bn.x, 0.0, bn.y) * detail_fade);
+		vec3 pwn = normalize(wn + vec3(bn_x * detail_fade, 0.0, 0.0));
 		NORMAL = normalize((VIEW_MATRIX * vec4(pwn, 0.0)).xyz);
 		ALBEDO = c_down;
-		ROUGHNESS = mix(0.76, 0.50, rib_mask);
-		METALLIC = mix(0.05, 0.35, rib_mask);
-		SPECULAR = 0.42;
-	} else if (floor_style == 3 && side_mask > 0.5) {
-		// Exposed slab edge cross-section: top basalt-composite deck + metallic sandwich core
-		float rel_y = fract((v_world_pos.y + 0.12) * 4.1667);
-		float core_band = smoothstep(0.18, 0.25, rel_y) * (1.0 - smoothstep(0.75, 0.82, rel_y));
-		vec3 flange_col = vec3(0.32, 0.33, 0.36);
-		vec3 core_col = vec3(0.42, 0.40, 0.38);
-		ALBEDO = mix(flange_col, core_col, core_band);
-		ROUGHNESS = mix(0.45, 0.65, core_band);
-		METALLIC = mix(0.45, 0.18, core_band);
-		SPECULAR = 0.45;
+		ROUGHNESS = clamp(0.84 + (grain - 0.5) * 0.08, 0.68, 0.96);
+		METALLIC = 0.0;
+		SPECULAR = 0.32;
+	} else if ((floor_style == 3 || floor_style == 4) && side_mask > 0.5) {
+		// Exposed cast basalt-concrete plank slab edge
+		float grain = vnoise2(v_world_pos.xy * 20.0 + v_world_pos.zy * 20.0);
+		ALBEDO = vec3(0.42, 0.40, 0.38) * (0.94 + grain * 0.12);
+		ROUGHNESS = 0.86;
+		METALLIC = 0.0;
+		SPECULAR = 0.32;
 	} else if (floor_style == 3) {
-		// Top walking surface: interlocking 1.20 m x 0.60 m running-bond basalt-fiber
-		// composite structural sandwich deck panels with machined alloy lock-seams
-		vec2 panel_sz = vec2(1.20, 0.60);
-		float row_id = floor(v_world_pos.z / panel_sz.y);
+		// Top walking surface: precast basalt-fiber concrete planks topped with a smooth
+		// sealed mineral screed (1.20 x 0.60 m running-bond plank joints, zero fancy metal!)
+		vec2 plank_sz = vec2(1.20, 0.60);
+		float row_id = floor(v_world_pos.z / plank_sz.y);
 		float stagger = mod(row_id, 2.0) * 0.5;
-		vec2 puv = vec2(v_world_pos.x / panel_sz.x + stagger, v_world_pos.z / panel_sz.y);
+		vec2 puv = vec2(v_world_pos.x / plank_sz.x + stagger, v_world_pos.z / plank_sz.y);
 		vec2 pid = floor(puv);
 		vec2 pf = fract(puv);
-		vec2 pedge = min(pf, 1.0 - pf) * panel_sz;
+		vec2 pedge = min(pf, 1.0 - pf) * plank_sz;
 		float min_pe = min(pedge.x, pedge.y);
 
 		float sw = seam_width;
 		float seam_m = smoothstep(sw * 0.35, sw, min_pe);
-		float bw = sw * 2.6;
+		float bw = sw * 2.2;
 		vec2 bevel_n = vec2(0.0);
 		if (pedge.x < bw) {
 			float b = 1.0 - pedge.x / bw;
@@ -113,34 +112,22 @@ void fragment() {
 
 		float prand = hash21(pid + vec2(17.3, 41.9));
 		float prand2 = hash21(pid + vec2(63.1, 11.7));
-		float macro = vnoise2(v_world_pos.xz * 0.65);
-		float weave_x = sin(v_world_pos.x * 165.0) * 0.5 + 0.5;
-		float weave_z = sin(v_world_pos.z * 165.0) * 0.5 + 0.5;
-		float weave = mix(weave_x, weave_z, 0.5) - 0.5;
-		float grain = vnoise2(v_world_pos.xz * 22.0);
-		float micro = vnoise2(v_world_pos.xz * 64.0);
+		float macro = vnoise2(v_world_pos.xz * 0.55);
+		float grain = vnoise2(v_world_pos.xz * 18.0);
+		float micro = vnoise2(v_world_pos.xz * 56.0);
+		float speckle = smoothstep(0.74, 0.96, hash21(floor(v_world_pos.xz * 72.0)));
 
 		vec3 col = base_color;
 		col *= 1.0 + (prand - 0.5) * tile_variation * 2.0;
-		col *= 0.96 + macro * 0.08;
-		col *= 1.0 + (grain - 0.5) * 0.055 + (micro - 0.5) * 0.04 * detail_fade;
-		col *= 1.0 + weave * 0.025 * detail_fade;
-
-		// Subtle flush structural deck fasteners inset near panel corners
-		vec2 fpos = abs(pedge - vec2(0.065, 0.045));
-		float fdist = length(fpos);
-		float fmask = smoothstep(0.0055, 0.0095, fdist);
-		vec3 alloy_col = mix(grout_color, vec3(0.36, 0.37, 0.39), 0.45);
-		col = mix(alloy_col, col, mix(1.0, fmask, detail_fade));
-
-		// Fine machined interlock seam
-		col = mix(alloy_col * 0.78, col, mix(1.0, seam_m, detail_fade));
+		col *= 0.95 + macro * 0.10;
+		col *= 1.0 + (grain - 0.5) * 0.08 + (micro - 0.5) * 0.05 * detail_fade;
+		col *= 1.0 - speckle * 0.065 * detail_fade;
+		col = mix(grout_color, col, mix(1.0, seam_m, detail_fade));
 
 		vec2 mn = vec2(
-			vnoise2(v_world_pos.xz * 36.0 + vec2(3.7, 0.0)) - 0.5,
-			vnoise2(v_world_pos.xz * 36.0 + vec2(0.0, 7.9)) - 0.5
-		) * 0.045 * detail_fade;
-
+			vnoise2(v_world_pos.xz * 30.0 + vec2(3.7, 0.0)) - 0.5,
+			vnoise2(v_world_pos.xz * 30.0 + vec2(0.0, 7.9)) - 0.5
+		) * 0.055 * detail_fade;
 		vec3 pwn = normalize(wn + vec3(
 			(bevel_n.x * bevel_strength + mn.x) * detail_fade,
 			0.0,
@@ -148,14 +135,42 @@ void fragment() {
 		));
 		NORMAL = normalize((VIEW_MATRIX * vec4(pwn, 0.0)).xyz);
 
-		float rough = roughness_base + (prand2 - 0.5) * 0.07 + (macro - 0.5) * 0.10 + (grain - 0.5) * 0.05;
-		rough = mix(0.48, rough, mix(1.0, seam_m * fmask, detail_fade));
-		float metal = mix(0.38, 0.03, mix(1.0, seam_m * fmask, detail_fade));
+		float rough = roughness_base + (prand2 - 0.5) * 0.08 + (macro - 0.5) * 0.11 + (grain - 0.5) * 0.06;
+		rough = mix(0.92, rough, mix(1.0, seam_m, detail_fade));
 
 		ALBEDO = col;
-		ROUGHNESS = clamp(rough, 0.35, 0.95);
-		METALLIC = metal;
-		SPECULAR = 0.44;
+		ROUGHNESS = clamp(rough, 0.42, 0.96);
+		METALLIC = 0.0;
+		SPECULAR = 0.36;
+	} else if (floor_style == 4) {
+		// Crew berths: pressed plant-fiber / cork-composite matte floor tiles (cheap ISRU agronomy byproduct)
+		vec2 uv_t = v_world_pos.xz / tile_size;
+		vec2 tid = floor(uv_t);
+		vec2 f = fract(uv_t);
+		vec2 edge_d = min(f, 1.0 - f) * tile_size;
+		float min_e = min(edge_d.x, edge_d.y);
+		float seam_m = smoothstep(seam_width * 0.35, seam_width, min_e);
+
+		float prand = hash21(tid + vec2(9.1, 33.7));
+		float fiber1 = vnoise2(v_world_pos.xz * vec2(42.0, 14.0));
+		float fiber2 = vnoise2(v_world_pos.xz * vec2(14.0, 42.0));
+		float grain = mix(fiber1, fiber2, mod(tid.x + tid.y, 2.0));
+		float macro = vnoise2(v_world_pos.xz * 0.9);
+
+		vec3 col = base_color;
+		col *= 1.0 + (prand - 0.5) * tile_variation * 2.0;
+		col *= 0.96 + macro * 0.08;
+		col *= 1.0 + (grain - 0.5) * 0.10 * detail_fade;
+		col = mix(grout_color, col, mix(1.0, seam_m, detail_fade));
+
+		vec2 mn = vec2(fiber1 - 0.5, fiber2 - 0.5) * 0.07 * detail_fade;
+		vec3 pwn = normalize(wn + vec3(mn.x, 0.0, mn.y));
+		NORMAL = normalize((VIEW_MATRIX * vec4(pwn, 0.0)).xyz);
+
+		ALBEDO = col;
+		ROUGHNESS = clamp(roughness_base + (grain - 0.5) * 0.08, 0.72, 0.97);
+		METALLIC = 0.0;
+		SPECULAR = 0.24;
 	} else {
 		// Styles 0, 1, 2: wet-room ceramic & sealed industrial basalt-concrete basement deck
 		float top_mask = smoothstep(0.65, 0.92, abs(wn.y));
