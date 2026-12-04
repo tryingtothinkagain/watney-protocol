@@ -8,6 +8,8 @@ uniform float layer_height : hint_range(0.02, 0.12) = 0.045;
 uniform float bead_depth : hint_range(0.0, 1.2) = 0.58;
 uniform float grain_strength : hint_range(0.0, 0.5) = 0.14;
 uniform float roughness_base : hint_range(0.4, 1.0) = 0.88;
+// 0 = vertical walls (horizontal Y courses); 1 = N-S printed roof spans (courses along X/panel width)
+uniform int roof_mode = 0;
 
 varying vec3 v_world_pos;
 varying vec3 v_world_normal;
@@ -61,16 +63,34 @@ void vertex() {
 
 void fragment() {
 	vec3 wn = normalize(v_world_normal);
-	float wall_mask = 1.0 - smoothstep(0.60, 0.90, abs(wn.y));
 
 	// Distance fade prevents high-frequency moire when viewing the hab from far away
 	float cam_dist = length((VIEW_MATRIX * vec4(v_world_pos, 1.0)).xyz);
 	float detail_fade = 1.0 - smoothstep(14.0, 32.0, cam_dist);
 
-	// Subtle organic gantry-nozzle wobble along horizontal print path
-	float along = v_world_pos.x + v_world_pos.z * 1.13;
-	float wobble = (vnoise2(vec2(along * 0.75, v_world_pos.y * 2.2)) - 0.5) * 0.14;
-	float layer_coord = v_world_pos.y / layer_height + wobble;
+	float bead_mask;
+	float layer_coord;
+	vec3 bead_axis;
+
+	if (roof_mode == 1) {
+		// CHAPEA roof panels were 3D-printed upright on their sides then lifted onto the walls,
+		// so print courses run longitudinally along each narrow N-S arched span (stepped across X)
+		bead_mask = 1.0 - smoothstep(0.65, 0.92, abs(wn.x));
+		float wobble = (vnoise2(vec2(v_world_pos.z * 0.85, v_world_pos.x * 2.1)) - 0.5) * 0.12;
+		layer_coord = v_world_pos.x / layer_height + wobble;
+		vec3 ax_proj = vec3(1.0, 0.0, 0.0) - wn * wn.x;
+		float ax_len = length(ax_proj);
+		bead_axis = ax_len > 0.001 ? (ax_proj / ax_len) : vec3(1.0, 0.0, 0.0);
+	} else {
+		bead_mask = 1.0 - smoothstep(0.60, 0.90, abs(wn.y));
+		float along = v_world_pos.x + v_world_pos.z * 1.13;
+		float wobble = (vnoise2(vec2(along * 0.75, v_world_pos.y * 2.2)) - 0.5) * 0.14;
+		layer_coord = v_world_pos.y / layer_height + wobble;
+		vec3 up_proj = vec3(0.0, 1.0, 0.0) - wn * wn.y;
+		float up_len = length(up_proj);
+		bead_axis = up_len > 0.001 ? (up_proj / up_len) : vec3(0.0, 1.0, 0.0);
+	}
+
 	float phase = fract(layer_coord);
 	float layer_id = floor(layer_coord);
 
@@ -86,23 +106,18 @@ void fragment() {
 	float micro = vnoise3(v_world_pos * 42.0);
 
 	// Subtle floor-base contact darkening near both living (0.19) and basement (-2.68) decks
-	float d_living = abs(v_world_pos.y - 0.19);
-	float d_base = abs(v_world_pos.y + 2.68);
-	float floor_band = 1.0 - smoothstep(0.0, 0.32, min(d_living, d_base));
+	float floor_band = 0.0;
+	if (roof_mode == 0) {
+		float d_living = abs(v_world_pos.y - 0.19);
+		float d_base = abs(v_world_pos.y + 2.68);
+		floor_band = 1.0 - smoothstep(0.0, 0.32, min(d_living, d_base));
+	}
 
 	vec3 col = mix(dust_color, base_color, 0.45 + macro * 0.55);
 	col += vec3(course_var * 0.85, course_var * 0.65, course_var * 0.5);
-	// Mineral aggregate speckle
 	col *= 1.0 + (fine - 0.5) * 0.12 + (micro - 0.5) * 0.09 * detail_fade;
-	// Crease darkening between printed courses + subtle crest highlight
-	col = mix(groove_color, col * (0.97 + 0.06 * bead), mix(1.0, groove, wall_mask * detail_fade));
-	// Base dust/AO band near decks
-	col *= mix(1.0, 0.84, floor_band * wall_mask);
-
-	// World-space normal perturbation (UV-free, seamless across CSG boxes, coves, and bullnoses)
-	vec3 up_proj = vec3(0.0, 1.0, 0.0) - wn * wn.y;
-	float up_len = length(up_proj);
-	vec3 up_tan = up_len > 0.001 ? (up_proj / up_len) : vec3(0.0, 1.0, 0.0);
+	col = mix(groove_color, col * (0.97 + 0.06 * bead), mix(1.0, groove, bead_mask * detail_fade));
+	col *= mix(1.0, 0.84, floor_band * bead_mask);
 
 	// Cheap horizontal + vertical grain perturbation
 	vec3 g_off = vec3(
@@ -111,11 +126,11 @@ void fragment() {
 		vnoise3(v_world_pos * 18.0 + vec3(0.0, 0.0, 9.4)) - 0.5
 	) * grain_strength * detail_fade;
 
-	vec3 perturbed_wn = normalize(wn - up_tan * bead_slope * wall_mask + g_off);
+	vec3 perturbed_wn = normalize(wn - bead_axis * bead_slope * bead_mask + g_off);
 	NORMAL = normalize((VIEW_MATRIX * vec4(perturbed_wn, 0.0)).xyz);
 
 	ALBEDO = col;
-	ROUGHNESS = clamp(roughness_base + (1.0 - groove) * 0.09 * wall_mask + (fine - 0.5) * 0.08, 0.55, 0.98);
+	ROUGHNESS = clamp(roughness_base + (1.0 - groove) * 0.09 * bead_mask + (fine - 0.5) * 0.08, 0.55, 0.98);
 	METALLIC = 0.0;
 	SPECULAR = 0.22;
 }
