@@ -1,0 +1,282 @@
+{
+  "schema": "watney.cultivar.v0",
+  "id": "lettuce",
+  "species": "Lactuca sativa",
+  "cultivar_name": "Waldmann's Green (composite CEA)",
+  "display_name": "Leaf lettuce",
+  "decision": "D-010",
+  "model_version": "0.1.0-e1",
+  "status": "draft",
+  "ticket": "E1",
+  "science_note": "docs/science/LETTUCE_BASELINE.md",
+  "provenance_legend": {
+    "measured": "Published experimental or chamber operating value used as stated.",
+    "fitted": "Derived by conversion from measured/published numbers into model units.",
+    "assumed": "Extension practice or general coefficient applied without a lettuce-specific measurement in research/.",
+    "placeholder": "No usable number in research/; labeled stand-in with a sensitivity band in the science note."
+  },
+  "habitat": {
+    "boundary": "pressurized_earth_normal_cabin",
+    "system": "recirculating_NFT",
+    "notes": "Not open Martian air. No hypobaric / low-g / 96% CO2 physiology."
+  },
+  "parameters": {
+    "t_base_C": {
+      "value": 4.0,
+      "unit": "degC",
+      "provenance": "assumed",
+      "source": "Common lettuce GDD base ~4 C; research/00-notes/phase-a-lettuce-physiology.md. Not measured in BPC."
+    },
+    "t_opt_low_C": {
+      "value": 20.0,
+      "unit": "degC",
+      "provenance": "measured",
+      "source": "Carotti 2021 / Cornell CEA hydroponic optimum band; BPC lettuce ran 23 C (Wheeler 2020)."
+    },
+    "t_opt_high_C": {
+      "value": 24.0,
+      "unit": "degC",
+      "provenance": "measured",
+      "source": "Carotti 2021; Thompson 1998; Cornell handbook; plateau 20-24 C."
+    },
+    "t_max_C": {
+      "value": 36.0,
+      "unit": "degC",
+      "provenance": "assumed",
+      "source": "Zero-growth temperature not measured; Carotti 2021 still grew at 32 C. Sensitivity 33-40 C."
+    },
+    "germination_deg_h": {
+      "value": 1000,
+      "unit": "degC-h",
+      "provenance": "fitted",
+      "source": "Cornell radicle ~day 2 at 20 C; Wheeler 3-day cover at 23 C. ~2.2 d at 23 C above base 4."
+    },
+    "harvestable_deg_h": {
+      "value": 13200,
+      "unit": "degC-h",
+      "provenance": "fitted",
+      "source": "Wheeler 2020 harvest 28 or 30 d at 23 C: (23-4)*24*29 ~= 13224."
+    },
+    "senescent_deg_h": {
+      "value": 19200,
+      "unit": "degC-h",
+      "provenance": "placeholder",
+      "source": "No timed BPC bolting date. Lunn 2024 bolting ~38 d AS; ~42 d at 23 C. Sensitivity 35-50 d."
+    },
+    "rue_kg_structural_per_mol_par": {
+      "value": 0.00046,
+      "unit": "kg/mol",
+      "provenance": "fitted",
+      "source": "Wheeler 2020 p. 10 best lettuce RUE 0.46 g total DM / mol PAR (planted area, direct-seeded) as CH2O-equivalent via MEC BCF 0.40. Do not use 0.80 nursery figure."
+    },
+    "sla_m2_per_kg_leaf": {
+      "value": 40.0,
+      "unit": "m2/kg",
+      "provenance": "measured",
+      "source": "Carotti 2021 Fig. 8 interpolated near 300 umol m-2 s-1. Band ~27-44 across 200-750 umol."
+    },
+    "extinction_k": {
+      "value": 0.9,
+      "unit": "1",
+      "provenance": "measured",
+      "source": "Van Henten 1994, ~18 plants m-2 planophile canopy."
+    },
+    "footprint_m2": {
+      "value": 0.052083,
+      "unit": "m2",
+      "provenance": "measured",
+      "source": "Wheeler 2020: 19.2 plants m-2 (six per 0.31 m2 tray). 1/19.2."
+    },
+    "co2_km_ppm": {
+      "value": 400,
+      "unit": "ppm",
+      "provenance": "assumed",
+      "source": "C3 half-saturation order; Both 1998 light/CO2 substitution context. No fitted Km in library. Band 250-700."
+    },
+    "co2_ref_ppm": {
+      "value": 1100,
+      "unit": "ppm",
+      "provenance": "measured",
+      "source": "Wheeler 2020 light-period CO2 1000 or 1200 ppm. RUE already includes elevated CO2."
+    },
+    "co2_mult_cap": {
+      "value": 1.3,
+      "unit": "1",
+      "provenance": "assumed",
+      "source": "Caps runaway CO2 enhancement vs Cornell 1500 ppm setpoint practice. Band 1.1-1.5."
+    },
+    "growth_resp_fraction": {
+      "value": 0.25,
+      "unit": "1",
+      "provenance": "assumed",
+      "source": "Penning de Vries / SUCROS growth respiration; Van Henten used 0.20. Lettuce-specific not in library. Band 0.15-0.35."
+    },
+    "maintenance_kg_per_kg_per_hour": {
+      "value": 0.001,
+      "unit": "1/h",
+      "provenance": "assumed",
+      "source": "Van Henten 1994 scale at 23 C; Phase A / E1 has no Q10. Band 0.0005-0.002."
+    },
+    "turgor_water_kg_per_structural_kg": {
+      "value": 25.0,
+      "unit": "kg/kg",
+      "provenance": "assumed",
+      "source": "Cornell ~3.7% DM; Carotti 2.6-4.2%. Implies ~4% DM. Band 20-35."
+    },
+    "transpiration_kg_per_m2_per_hour_per_kPa": {
+      "value": 0.05,
+      "unit": "kg/m2/h/kPa",
+      "provenance": "fitted",
+      "source": "Wheeler Table 2 2.1 L m-2 d-1 canopy average converted via VPD ~0.84 kPa and mean LAI ~2; per leaf area. Band 0.03-0.08."
+    },
+    "do_min_mg_L": {
+      "value": 4.0,
+      "unit": "mg/L",
+      "provenance": "assumed",
+      "source": "Cornell handbook production DO stress ~4 mg/L. Goto 1996 found little effect down to 2.1."
+    },
+    "do_stress_uptake_factor": {
+      "value": 0.4,
+      "unit": "1",
+      "provenance": "placeholder",
+      "source": "No uptake-vs-DO curve in research/. Band 0.2-0.8."
+    },
+    "target_N_mol_per_kg": {
+      "value": 3.69,
+      "unit": "mol/kg",
+      "provenance": "fitted",
+      "source": "4.5% of total DM (hydroponic leaf midpoints) / molar mass / structural fraction ~0.871. physiology note."
+    },
+    "target_P_mol_per_kg": {
+      "value": 0.222,
+      "unit": "mol/kg",
+      "provenance": "fitted",
+      "source": "0.60% DM converted as above."
+    },
+    "target_K_mol_per_kg": {
+      "value": 1.76,
+      "unit": "mol/kg",
+      "provenance": "fitted",
+      "source": "6.0% DM converted as above."
+    },
+    "target_Ca_mol_per_kg": {
+      "value": 0.315,
+      "unit": "mol/kg",
+      "provenance": "fitted",
+      "source": "1.10% DM converted as above. Tipburn is distribution, not bulk target."
+    },
+    "target_Mg_mol_per_kg": {
+      "value": 0.189,
+      "unit": "mol/kg",
+      "provenance": "fitted",
+      "source": "0.40% DM converted as above."
+    },
+    "target_S_mol_per_kg": {
+      "value": 0.107,
+      "unit": "mol/kg",
+      "provenance": "fitted",
+      "source": "0.30% DM converted as above."
+    },
+    "target_Fe_mol_per_kg": {
+      "value": 0.00206,
+      "unit": "mol/kg",
+      "provenance": "fitted",
+      "source": "100 mg/kg DM converted as above."
+    },
+    "critical_tissue_ratio": {
+      "value": 0.7,
+      "unit": "1",
+      "provenance": "assumed",
+      "source": "Marschner-style critical ~70% of adequate. No lettuce dilution curve in library. Band 0.5-0.9."
+    },
+    "stress_hours_for_permanent_damage": {
+      "value": 8.0,
+      "unit": "h",
+      "provenance": "placeholder",
+      "source": "K-State MF1169 NFT dry-out minutes-hours. Band 2-24 h."
+    },
+    "damage_fraction_per_stress_hour": {
+      "value": 0.06,
+      "unit": "1/h",
+      "provenance": "placeholder",
+      "source": "Scaled so damage ~1 after ~1 d severe stress. Band 0.02-0.15."
+    },
+    "water_stress_below_fraction": {
+      "value": 0.5,
+      "unit": "1",
+      "provenance": "placeholder",
+      "source": "No sourced transpiration-damage fraction. Band 0.3-0.7."
+    },
+    "edible_leaf_structural_fraction": {
+      "value": 0.95,
+      "unit": "1",
+      "provenance": "fitted",
+      "source": "Wheeler Table 1 HI ~0.93; leaf-only harvest may undershoot by stem fraction."
+    },
+    "trait_rue_cv": {
+      "value": 0.10,
+      "unit": "1",
+      "provenance": "placeholder",
+      "source": "No within-lot RUE CV in library. Band 0.05-0.20."
+    },
+    "trait_sla_cv": {
+      "value": 0.10,
+      "unit": "1",
+      "provenance": "placeholder",
+      "source": "No within-lot SLA CV in library. Band 0.05-0.20."
+    },
+    "trait_transpiration_cv": {
+      "value": 0.10,
+      "unit": "1",
+      "provenance": "placeholder",
+      "source": "No within-lot transpiration CV in library. Band 0.05-0.20."
+    },
+    "initial_structural_kg": {
+      "value": 1.0e-6,
+      "unit": "kg",
+      "provenance": "assumed",
+      "source": "~1 mg thousand-seed / emerged seedling mass. Not an 11-day Cornell transplant."
+    },
+    "initial_leaf_fraction": {
+      "value": 0.90,
+      "unit": "1",
+      "provenance": "assumed",
+      "source": "Constant allocation; remainder after root 0.07 + stem 0.03."
+    },
+    "initial_root_fraction": {
+      "value": 0.07,
+      "unit": "1",
+      "provenance": "assumed",
+      "source": "Wheeler Table 1 inedible share order; Van Henten used 0.15. Band 0.05-0.15."
+    },
+    "initial_stem_fraction": {
+      "value": 0.03,
+      "unit": "1",
+      "provenance": "placeholder",
+      "source": "Rosette until bolt; leaf+root+stem must sum to 1. Band 0.01-0.05."
+    }
+  },
+  "benchmarks": {
+    "bpc_dry_productivity_g_m2_d": {
+      "typical": 6.2,
+      "band": [6.0, 8.0],
+      "provenance": "measured",
+      "source": "Wheeler 2020 p. 9 and Table 2"
+    },
+    "bpc_rue_g_per_mol_par_planted_area": {
+      "value": 0.46,
+      "provenance": "measured",
+      "source": "Wheeler 2020 p. 10 direct-seeded; nursery 0.80 not used"
+    },
+    "bpc_harvest_days": {
+      "value": [28, 30],
+      "provenance": "measured",
+      "source": "Wheeler 2020"
+    },
+    "bpc_plants_per_m2": {
+      "value": 19.2,
+      "provenance": "measured",
+      "source": "Wheeler 2020"
+    }
+  }
+}
