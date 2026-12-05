@@ -19,7 +19,14 @@ const SUPPORTED_STATES := [
 	"walk_groggy",
 	"walk",
 	"idle",
+	"door_open",
+	"door_close",
+	"undress",
+	"shower_valve_on",
+	"shower_valve_off",
 	"shower",
+	"redress_wrap",
+	"redress_clothes",
 	"brush_teeth",
 ]
 
@@ -29,7 +36,14 @@ const LOOPING_STATES := {
 	"walk_groggy": true,
 	"walk": true,
 	"idle": true,
+	"door_open": false,
+	"door_close": false,
+	"undress": false,
+	"shower_valve_on": false,
+	"shower_valve_off": false,
 	"shower": true,
+	"redress_wrap": false,
+	"redress_clothes": false,
 	"brush_teeth": true,
 }
 
@@ -45,7 +59,22 @@ const EYE_HEIGHT_M := 1.568
 @export_enum("sleepwear", "duty_jumpsuit", "shower_wrap", "shower")
 var initial_outfit: String = "sleepwear"
 
-@export_enum("idle", "sleep", "wake_groggy", "walk_groggy", "walk", "shower", "brush_teeth")
+@export_enum(
+	"idle",
+	"sleep",
+	"wake_groggy",
+	"walk_groggy",
+	"walk",
+	"door_open",
+	"door_close",
+	"undress",
+	"shower_valve_on",
+	"shower_valve_off",
+	"shower",
+	"redress_wrap",
+	"redress_clothes",
+	"brush_teeth",
+)
 var initial_state: String = "idle"
 
 var _rig_root: Node3D = null
@@ -105,9 +134,12 @@ func play_state(state_name: String, blend_time: float = 0.25) -> void:
 
 	_update_playback_speed()
 	var effective_blend := maxf(0.0, blend_time)
-	if _anim_player.current_animation == anim_key and _anim_player.is_playing():
+	var is_looping: bool = LOOPING_STATES.get(target, true)
+	if is_looping and _anim_player.current_animation == anim_key and _anim_player.is_playing():
 		return
 	_anim_player.play(anim_key, effective_blend)
+	if not is_looping:
+		_anim_player.seek(0.0, true)
 
 
 func set_move_speed(speed_mps: float) -> void:
@@ -146,6 +178,16 @@ func get_current_state() -> String:
 
 func get_current_outfit() -> String:
 	return _current_outfit
+
+
+func get_animation_length(state_name: String) -> float:
+	if _anim_player == null:
+		return 0.0
+	var anim_key := _resolve_animation_name(state_name)
+	if anim_key.is_empty():
+		return 0.0
+	var anim := _anim_player.get_animation(anim_key)
+	return anim.length if anim != null else 0.0
 
 
 func get_mesh_stats() -> Dictionary:
@@ -237,12 +279,12 @@ func _configure_rendering_hygiene() -> void:
 					if mi.name == "Body":
 						smat.roughness = 1.0  # Driven by 2048^2 anatomical ORM (lips 0.28 .. limbs 0.60)
 						smat.metallic = 0.0
-						smat.metallic_specular = 0.42
-						smat.normal_scale = 0.58
+						smat.metallic_specular = 0.36
+						smat.normal_scale = 0.18
 						smat.subsurf_scatter_enabled = true
 						smat.subsurf_scatter_skin_mode = true
-						smat.subsurf_scatter_strength = 0.24
-						smat.ao_light_affect = 0.22
+						smat.subsurf_scatter_strength = 0.22
+						smat.ao_light_affect = 0.16
 					elif mi.name == "Eyes":
 						smat.roughness = 0.035
 						smat.metallic = 0.0
@@ -288,9 +330,9 @@ func _attach_toothbrush_prop() -> void:
 
 	_toothbrush_root = Node3D.new()
 	_toothbrush_root.name = "ToothbrushProp"
-	# Exact palm-center grip & shaft axis calibrated via FK so bristles point straight to her lips!
-	_toothbrush_root.position = Vector3(0.042, -0.050, -0.070)
-	var shaft_y := Vector3(0.8774, -0.2894, 0.3827).normalized()
+	# Exact cupped-palm grip & shaft axis calibrated via FK so bristles sit right at her lips (0.071 m)!
+	_toothbrush_root.position = Vector3(0.020, -0.060, -0.065)
+	var shaft_y := Vector3(0.5157, -0.4901, 0.7028).normalized()
 	var ref_z := Vector3(0.0, 0.0, 1.0)
 	var axis_x := shaft_y.cross(ref_z).normalized()
 	var axis_z := axis_x.cross(shaft_y).normalized()
@@ -337,7 +379,7 @@ func _attach_toothbrush_prop() -> void:
 	bristle_mi.name = "Bristles"
 	bristle_mi.mesh = bristle_mesh
 	bristle_mi.material_override = bristle_mat
-	bristle_mi.position = Vector3(0.0, -0.078, -0.008)
+	bristle_mi.position = Vector3(0.0, -0.071, -0.008)
 	bristle_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	_toothbrush_root.add_child(bristle_mi)
 
@@ -357,10 +399,10 @@ func _update_playback_speed() -> void:
 
 
 func _update_natural_blink(delta: float) -> void:
-	# Only layer natural blinks when eyes are open (idle, walk, brush_teeth)
+	# Only layer natural blinks when eyes are open (not sleeping/waking/showering)
 	if _body_mesh == null or _eyes_closed_idx_body < 0:
 		return
-	if _current_state not in ["idle", "walk", "brush_teeth"]:
+	if _current_state in ["sleep", "wake_groggy", "walk_groggy", "shower"]:
 		_blink_phase = -1.0
 		return
 
