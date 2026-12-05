@@ -927,22 +927,71 @@ func _build_ground() -> void:
 		var sx1: float = float(s[1])
 		_box(Vector3(sx1 - sx0, ground_h, mid_dz), MARS, Vector3((sx0 + sx1) * 0.5, ground_yc, mid_zc), g_root)
 	_batch_static_boxes(g_root)
+	# Primary Mars midday sun + soft shadow-casting Mars sky-dome bounce fill lights.
+	# All 3 cast shadows so sealed hab interiors stay 100% dark when switches are OFF, while outdoor
+	# midday shadows receive rich dusty Martian sky ambient instead of harsh pitch-black shadow wells.
 	var sun := DirectionalLight3D.new()
-	sun.rotation_degrees = Vector3(-55, 20, 0)
-	sun.light_energy = 1.3
+	sun.name = "MarsSun"
+	sun.rotation_degrees = Vector3(-48, 28, 0)
+	sun.light_color = Color(1.0, 0.94, 0.86)
+	sun.light_energy = 1.35
 	sun.light_indirect_energy = 0.0
 	sun.shadow_enabled = true
 	sun.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_2_SPLITS
-	sun.directional_shadow_max_distance = 120.0
-	sun.shadow_bias = 0.03
-	sun.shadow_normal_bias = 1.5
+	sun.directional_shadow_max_distance = 130.0
+	sun.shadow_bias = 0.02
+	sun.shadow_normal_bias = 0.55
+	sun.shadow_blur = 2.2
 	sun.light_bake_mode = Light3D.BAKE_DISABLED
 	add_child(sun)
+
+	var sky_fill_1 := DirectionalLight3D.new()
+	sky_fill_1.name = "MarsSkyFillSE"
+	sky_fill_1.rotation_degrees = Vector3(-34, 128, 0)
+	sky_fill_1.light_color = Color(0.98, 0.78, 0.62)
+	sky_fill_1.light_energy = 0.90
+	sky_fill_1.light_specular = 0.12
+	sky_fill_1.light_indirect_energy = 0.0
+	sky_fill_1.shadow_enabled = true
+	sky_fill_1.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_2_SPLITS
+	sky_fill_1.directional_shadow_max_distance = 130.0
+	sky_fill_1.shadow_bias = 0.02
+	sky_fill_1.shadow_normal_bias = 0.55
+	sky_fill_1.shadow_blur = 2.6
+	sky_fill_1.light_bake_mode = Light3D.BAKE_DISABLED
+	add_child(sky_fill_1)
+
+	var sky_fill_2 := DirectionalLight3D.new()
+	sky_fill_2.name = "MarsSkyFillWSW"
+	sky_fill_2.rotation_degrees = Vector3(-36, -108, 0)
+	sky_fill_2.light_color = Color(0.96, 0.76, 0.60)
+	sky_fill_2.light_energy = 0.72
+	sky_fill_2.light_specular = 0.10
+	sky_fill_2.light_indirect_energy = 0.0
+	sky_fill_2.shadow_enabled = true
+	sky_fill_2.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_2_SPLITS
+	sky_fill_2.directional_shadow_max_distance = 130.0
+	sky_fill_2.shadow_bias = 0.02
+	sky_fill_2.shadow_normal_bias = 0.55
+	sky_fill_2.shadow_blur = 2.6
+	sky_fill_2.light_bake_mode = Light3D.BAKE_DISABLED
+	add_child(sky_fill_2)
+
 	var env := WorldEnvironment.new()
 	var e := Environment.new()
-	e.background_mode = Environment.BG_COLOR
-	e.background_color = Color(0.68, 0.44, 0.25)
-	# Zero ambient & zero background sky reflections: 100% pitch black inside when all switches are OFF
+	var sky := Sky.new()
+	var sky_mat := ProceduralSkyMaterial.new()
+	sky_mat.sky_top_color = Color(0.56, 0.36, 0.25)
+	sky_mat.sky_horizon_color = Color(0.84, 0.57, 0.38)
+	sky_mat.sky_curve = 0.18
+	sky_mat.ground_bottom_color = Color(0.45, 0.26, 0.16)
+	sky_mat.ground_horizon_color = Color(0.76, 0.50, 0.33)
+	sky_mat.sun_angle_max = 18.0
+	sky_mat.sun_curve = 0.12
+	sky.sky_material = sky_mat
+	e.background_mode = Environment.BG_SKY
+	e.sky = sky
+	# Zero global unshadowed ambient so sealed hab interiors stay dark when switches are OFF
 	e.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
 	e.ambient_light_color = Color(0.0, 0.0, 0.0)
 	e.ambient_light_energy = 0.0
@@ -1064,11 +1113,6 @@ func _printed_shell(
 			var bz := (z1 - z0) - 2.0 * r
 			_box(Vector3(0.05, bead_h * 0.7, bz), stripe, Vector3(wx0 - t * 0.5 - 0.02, ly, (z0 + z1) * 0.5), parent, 1.0, false)
 			_box(Vector3(0.05, bead_h * 0.7, bz), stripe, Vector3(wx1 + t * 0.5 + 0.02, ly, (z0 + z1) * 0.5), parent, 1.0, false)
-	var glass := Color(0.45, 0.62, 0.75)
-	for wz in [-2.5, 0.0, 2.5]:
-		if wz > z0 + r and wz < z1 - r:
-			_box(Vector3(0.05, 0.85, 1.4), glass, Vector3(wx0 - t * 0.5 - 0.02, (LIVING_Y + 1.45 if use_csg else y0 + 1.45), wz), parent, 0.55, false)
-			_box(Vector3(0.05, 0.85, 1.4), glass, Vector3(wx1 + t * 0.5 + 0.02, (LIVING_Y + 1.45 if use_csg else y0 + 1.45), wz), parent, 0.55, false)
 
 func _shell_corner_csg(cx: float, cz: float, yc: float, h: float, r: float, t: float, a0: float, a1: float) -> void:
 	var segs := 8
@@ -3320,18 +3364,19 @@ func _roof_panel_rise(px_mid: float) -> float:
 	return 0.68
 
 func _roof_arch_profile(z: float) -> float:
-	## North-south barrel arch profile (0 at south/north outer shell eaves, north-biased crown)
+	## Smooth C2 north-south barrel arch profile (finite slope at eaves, north-biased crown)
 	var oz0 := H2_Z0 - WALL_T
 	var oz1 := H2_Z1 + WALL_T
 	var z_mid := (oz0 + oz1) * 0.5
 	var z_half := (oz1 - oz0) * 0.5
 	var nz := clampf((z - z_mid) / z_half, -1.0, 1.0)
-	return pow(maxf(0.0, 1.0 - nz * nz), 0.78) * (1.0 + 0.16 * nz)
+	var c := maxf(0.0, cos(nz * PI * 0.5))
+	return pow(c, 1.30) * (1.0 + 0.14 * nz)
 
 func _roof_panel_y(rise: float, z: float, u: float) -> float:
 	var y_eave := LIVING_Y + LIVING_WALL_H
 	var az := _roof_arch_profile(z)
-	var belly := 0.032 * maxf(0.0, 1.0 - u * u) * az
+	var belly := 0.028 * maxf(0.0, 1.0 - u * u) * az
 	return y_eave + rise * az + belly
 
 func _roof_inner_y(x: float, z: float) -> float:
@@ -3379,6 +3424,37 @@ func _st_smooth_quad(
 	st.set_normal(nd)
 	st.add_vertex(d)
 
+func _add_bullnose_corner(
+	st: SurfaceTool,
+	center: Vector3,
+	radius: float,
+	sx: float,
+	sz: float,
+	v_segs: int,
+	u_segs: int
+) -> void:
+	## Watertight smooth quarter-sphere fillet uniting outer W/E bullnose with N/S eave bullnose
+	for iv in range(v_segs):
+		var v0 := lerpf(PI * 0.5, -PI * 0.5, float(iv) / float(v_segs))
+		var v1 := lerpf(PI * 0.5, -PI * 0.5, float(iv + 1) / float(v_segs))
+		for iu in range(u_segs):
+			var u0 := lerpf(0.0, PI * 0.5, float(iu) / float(u_segs))
+			var u1 := lerpf(0.0, PI * 0.5, float(iu + 1) / float(u_segs))
+			var n00 := Vector3(sx * cos(v0) * cos(u0), sin(v0), sz * cos(v0) * sin(u0)).normalized()
+			var n10 := Vector3(sx * cos(v1) * cos(u0), sin(v1), sz * cos(v1) * sin(u0)).normalized()
+			var n11 := Vector3(sx * cos(v1) * cos(u1), sin(v1), sz * cos(v1) * sin(u1)).normalized()
+			var n01 := Vector3(sx * cos(v0) * cos(u1), sin(v0), sz * cos(v0) * sin(u1)).normalized()
+			var p00 := center + n00 * radius
+			var p10 := center + n10 * radius
+			var p11 := center + n11 * radius
+			var p01 := center + n01 * radius
+			var n_avg := (n00 + n10 + n11 + n01).normalized()
+			# Godot front faces have CW winding viewed from outside: (b-a)x(c-a) points inward (< 0 with n_avg)
+			if (p10 - p00).cross(p11 - p00).dot(n_avg) > 0.0:
+				_st_smooth_quad(st, p00, n00, p01, n01, p11, n11, p10, n10)
+			else:
+				_st_smooth_quad(st, p00, n00, p10, n10, p11, n11, p01, n01)
+
 func _panel_normal(rise: float, z: float, u: float, half_w: float, is_top: bool) -> Vector3:
 	var eps_z := 0.04
 	var dz := (_roof_panel_y(rise, z + eps_z, u) - _roof_panel_y(rise, z - eps_z, u)) / (2.0 * eps_z)
@@ -3409,13 +3485,17 @@ func _build_h2_roof(hab_root: Node3D) -> void:
 	var y_eave := LIVING_Y + LIVING_WALL_H
 
 	var pitch := (ox1 - ox0) / float(ROOF_PANEL_COUNT)
-	var gap := 0.015 # 3.0 cm crisp architectural reveal groove between adjacent N-S spans
-	var overhang := 0.02 # 2.0 cm exterior drip-edge overhang so roof fascia never coplanar-overlaps outer walls
+	var gap := 0.015 # 3.0 cm crisp architectural reveal groove between adjacent N-S prefab spans
+	var overhang := 0.09 # 9.0 cm rounded drip-edge overhang so semicircular bullnose clears outer walls cleanly
 	var roof_z0 := oz0 - overhang
 	var roof_z1 := oz1 + overhang
 	var panel_t := 0.24
-	var z_segs := 24
+	var eave_r := panel_t * 0.5 # 0.12 m semicircular rounded bullnose at N, S, outer W & outer E edges
+	var step_edge_r := 0.085 # smooth quarter-round shoulder on stepped bay crests
+	var z_segs := 40
 	var u_segs := 4
+	var cap_segs := 8
+	var bevel_segs := 5
 
 	var st_panels := SurfaceTool.new()
 	st_panels.begin(Mesh.PRIMITIVE_TRIANGLES)
@@ -3432,115 +3512,317 @@ func _build_h2_roof(hab_root: Node3D) -> void:
 		var px_mid := (slot_x0 + slot_x1) * 0.5
 		var half_w := maxf(0.1, (px1 - px0) * 0.5)
 		var rise := _roof_panel_rise(px_mid)
+		var rise_prev := _roof_panel_rise(slot_x0 - pitch * 0.5) if i > 0 else -1.0
+		var rise_next := _roof_panel_rise(slot_x1 + pitch * 0.5) if i < ROOF_PANEL_COUNT - 1 else -1.0
+		var is_outer_w := (i == 0)
+		var is_outer_e := (i == ROOF_PANEL_COUNT - 1)
+		var is_step_w := (i > 0) and (rise > rise_prev + 0.01)
+		var is_step_e := (i < ROOF_PANEL_COUNT - 1) and (rise > rise_next + 0.01)
+		var bot_x0 := (px0 + eave_r) if is_outer_w else px0
+		var bot_x1 := (px1 - eave_r) if is_outer_e else px1
 
 		for iz in range(z_segs):
 			var za := lerpf(roof_z0, roof_z1, float(iz) / float(z_segs))
 			var zb := lerpf(roof_z0, roof_z1, float(iz + 1) / float(z_segs))
+			var az_a := _roof_arch_profile(za)
+			var az_b := _roof_arch_profile(zb)
+			var sr_w_a := (step_edge_r * clampf(az_a * 2.5, 0.0, 1.0)) if is_step_w else 0.0
+			var sr_w_b := (step_edge_r * clampf(az_b * 2.5, 0.0, 1.0)) if is_step_w else 0.0
+			var sr_e_a := (step_edge_r * clampf(az_a * 2.5, 0.0, 1.0)) if is_step_e else 0.0
+			var sr_e_b := (step_edge_r * clampf(az_b * 2.5, 0.0, 1.0)) if is_step_e else 0.0
+			var top_x0_a := bot_x0 if is_outer_w else (px0 + sr_w_a)
+			var top_x0_b := bot_x0 if is_outer_w else (px0 + sr_w_b)
+			var top_x1_a := bot_x1 if is_outer_e else (px1 - sr_e_a)
+			var top_x1_b := bot_x1 if is_outer_e else (px1 - sr_e_b)
 
-			# Curved underside soffit + outer armored top (4 cross-strips per narrow panel for concave belly)
+			# Curved underside soffit (bot_x0..bot_x1) + smooth outer top (top_x0..top_x1)
 			for iu in range(u_segs):
-				var ua := lerpf(-1.0, 1.0, float(iu) / float(u_segs))
-				var ub := lerpf(-1.0, 1.0, float(iu + 1) / float(u_segs))
-				var xa := lerpf(px0, px1, float(iu) / float(u_segs))
-				var xb := lerpf(px0, px1, float(iu + 1) / float(u_segs))
+				var t0 := float(iu) / float(u_segs)
+				var t1 := float(iu + 1) / float(u_segs)
+				var xa_b := lerpf(bot_x0, bot_x1, t0)
+				var xb_b := lerpf(bot_x0, bot_x1, t1)
+				var ua_b := clampf((xa_b - px_mid) / half_w, -1.0, 1.0)
+				var ub_b := clampf((xb_b - px_mid) / half_w, -1.0, 1.0)
 
-				var y00 := _roof_panel_y(rise, za, ua)
-				var y10 := _roof_panel_y(rise, za, ub)
-				var y01 := _roof_panel_y(rise, zb, ua)
-				var y11 := _roof_panel_y(rise, zb, ub)
+				var y00_b := _roof_panel_y(rise, za, ua_b)
+				var y10_b := _roof_panel_y(rise, za, ub_b)
+				var y01_b := _roof_panel_y(rise, zb, ua_b)
+				var y11_b := _roof_panel_y(rise, zb, ub_b)
 
-				var n00_b := _panel_normal(rise, za, ua, half_w, false)
-				var n10_b := _panel_normal(rise, za, ub, half_w, false)
-				var n01_b := _panel_normal(rise, zb, ua, half_w, false)
-				var n11_b := _panel_normal(rise, zb, ub, half_w, false)
-				# Underside soffit (-Y)
+				var n00_b := _panel_normal(rise, za, ua_b, half_w, false)
+				var n10_b := _panel_normal(rise, za, ub_b, half_w, false)
+				var n01_b := _panel_normal(rise, zb, ua_b, half_w, false)
+				var n11_b := _panel_normal(rise, zb, ub_b, half_w, false)
 				_st_smooth_quad(
 					st_panels,
-					Vector3(xa, y00, za), n00_b,
-					Vector3(xa, y01, zb), n01_b,
-					Vector3(xb, y11, zb), n11_b,
-					Vector3(xb, y10, za), n10_b
+					Vector3(xa_b, y00_b, za), n00_b,
+					Vector3(xa_b, y01_b, zb), n01_b,
+					Vector3(xb_b, y11_b, zb), n11_b,
+					Vector3(xb_b, y10_b, za), n10_b
 				)
 
-				var n00_t := _panel_normal(rise, za, ua, half_w, true)
-				var n10_t := _panel_normal(rise, za, ub, half_w, true)
-				var n01_t := _panel_normal(rise, zb, ua, half_w, true)
-				var n11_t := _panel_normal(rise, zb, ub, half_w, true)
-				# Top exterior shell (+Y)
+				var x00_t := lerpf(top_x0_a, top_x1_a, t0)
+				var x10_t := lerpf(top_x0_a, top_x1_a, t1)
+				var x01_t := lerpf(top_x0_b, top_x1_b, t0)
+				var x11_t := lerpf(top_x0_b, top_x1_b, t1)
+				var u00_t := clampf((x00_t - px_mid) / half_w, -1.0, 1.0)
+				var u10_t := clampf((x10_t - px_mid) / half_w, -1.0, 1.0)
+				var u01_t := clampf((x01_t - px_mid) / half_w, -1.0, 1.0)
+				var u11_t := clampf((x11_t - px_mid) / half_w, -1.0, 1.0)
+				var y00_t := _roof_panel_y(rise, za, u00_t) + panel_t
+				var y10_t := _roof_panel_y(rise, za, u10_t) + panel_t
+				var y01_t := _roof_panel_y(rise, zb, u01_t) + panel_t
+				var y11_t := _roof_panel_y(rise, zb, u11_t) + panel_t
+				var n00_t := _panel_normal(rise, za, u00_t, half_w, true)
+				var n10_t := _panel_normal(rise, za, u10_t, half_w, true)
+				var n01_t := _panel_normal(rise, zb, u01_t, half_w, true)
+				var n11_t := _panel_normal(rise, zb, u11_t, half_w, true)
 				_st_smooth_quad(
 					st_panels,
-					Vector3(xa, y00 + panel_t, za), n00_t,
-					Vector3(xb, y10 + panel_t, za), n10_t,
-					Vector3(xb, y11 + panel_t, zb), n11_t,
-					Vector3(xa, y01 + panel_t, zb), n01_t
+					Vector3(x00_t, y00_t, za), n00_t,
+					Vector3(x10_t, y10_t, za), n10_t,
+					Vector3(x11_t, y11_t, zb), n11_t,
+					Vector3(x01_t, y01_t, zb), n01_t
 				)
 
-			# Continuous internal photon-tight shadow barrier embedded mid-thickness inside each span
-			var yb0 := _roof_panel_y(rise, za, 0.0) + 0.11
-			var yb1 := _roof_panel_y(rise, zb, 0.0) + 0.11
-			_st_flat_quad(
-				st_barrier,
-				Vector3(slot_x0 - 0.02, yb0, za),
-				Vector3(slot_x1 + 0.02, yb0, za),
-				Vector3(slot_x1 + 0.02, yb1, zb),
-				Vector3(slot_x0 - 0.02, yb1, zb),
-				Vector3(0.0, 1.0, 0.0)
-			)
+			# Continuous internal photon-tight shadow barrier strictly inset inside shell perimeter (zero poke-through!)
+			var ba := maxf(za, oz0 + 0.06)
+			var bb := minf(zb, oz1 - 0.06)
+			if bb > ba + 0.001:
+				var bx0 := maxf(slot_x0 - 0.02, ox0 + 0.06)
+				var bx1 := minf(slot_x1 + 0.02, ox1 - 0.06)
+				var yb0 := _roof_panel_y(rise, ba, 0.0) + 0.10
+				var yb1 := _roof_panel_y(rise, bb, 0.0) + 0.10
+				_st_flat_quad(
+					st_barrier,
+					Vector3(bx0, yb0, ba),
+					Vector3(bx1, yb0, ba),
+					Vector3(bx1, yb1, bb),
+					Vector3(bx0, yb1, bb),
+					Vector3(0.0, 1.0, 0.0)
+				)
 
-			# Crisp vertical side cheeks (-X and +X) exposing panel edges & CHAPEA height steps
-			var ya_edge := _roof_panel_y(rise, za, -1.0)
-			var yb_edge := _roof_panel_y(rise, zb, -1.0)
-			_st_flat_quad(
-				st_panels,
-				Vector3(px0, ya_edge, za),
-				Vector3(px0, ya_edge + panel_t, za),
-				Vector3(px0, yb_edge + panel_t, zb),
-				Vector3(px0, yb_edge, zb),
-				Vector3(-1.0, 0.0, 0.0)
-			)
-			_st_flat_quad(
-				st_panels,
-				Vector3(px1, yb_edge, zb),
-				Vector3(px1, yb_edge + panel_t, zb),
-				Vector3(px1, ya_edge + panel_t, za),
-				Vector3(px1, ya_edge, za),
-				Vector3(1.0, 0.0, 0.0)
-			)
+			# West (-X) edge: full semicircular bullnose on outermost West edge, smooth shoulder + solid riser on bay step, crisp edge at prefab seam
+			var ua_w_edge := clampf((bot_x0 - px_mid) / half_w, -1.0, 1.0)
+			var ya_w := _roof_panel_y(rise, za, ua_w_edge)
+			var yb_w := _roof_panel_y(rise, zb, ua_w_edge)
+			if is_outer_w:
+				var yca := ya_w + eave_r
+				var ycb := yb_w + eave_r
+				for ic in range(cap_segs):
+					var a0 := lerpf(PI * 1.5, PI * 0.5, float(ic) / float(cap_segs))
+					var a1 := lerpf(PI * 1.5, PI * 0.5, float(ic + 1) / float(cap_segs))
+					var x0 := bot_x0 + cos(a0) * eave_r
+					var x1 := bot_x0 + cos(a1) * eave_r
+					var dy0 := sin(a0) * eave_r
+					var dy1 := sin(a1) * eave_r
+					var n0 := Vector3(cos(a0), sin(a0), 0.0).normalized()
+					var n1 := Vector3(cos(a1), sin(a1), 0.0).normalized()
+					_st_smooth_quad(
+						st_panels,
+						Vector3(x0, yca + dy0, za), n0,
+						Vector3(x1, yca + dy1, za), n1,
+						Vector3(x1, ycb + dy1, zb), n1,
+						Vector3(x0, ycb + dy0, zb), n0
+					)
+			elif is_step_w:
+				# Solid lavacrete step bulkhead down to lower neighbor bay + smoothly rounded top crest
+				var ya_lo_w := minf(ya_w, _roof_panel_y(rise_prev, za, 1.0) + 0.02)
+				var yb_lo_w := minf(yb_w, _roof_panel_y(rise_prev, zb, 1.0) + 0.02)
+				var ya_w_top := _roof_panel_y(rise, za, clampf((top_x0_a - px_mid) / half_w, -1.0, 1.0)) + panel_t
+				var yb_w_top := _roof_panel_y(rise, zb, clampf((top_x0_b - px_mid) / half_w, -1.0, 1.0)) + panel_t
+				var ya_w_sh := ya_w_top - sr_w_a
+				var yb_w_sh := yb_w_top - sr_w_b
+				_st_flat_quad(
+					st_panels,
+					Vector3(px0, ya_lo_w, za),
+					Vector3(px0, ya_w_sh, za),
+					Vector3(px0, yb_w_sh, zb),
+					Vector3(px0, yb_lo_w, zb),
+					Vector3(-1.0, 0.0, 0.0)
+				)
+				if sr_w_a > 0.001 or sr_w_b > 0.001:
+					for ib in range(bevel_segs):
+						var a0 := lerpf(PI, PI * 0.5, float(ib) / float(bevel_segs))
+						var a1 := lerpf(PI, PI * 0.5, float(ib + 1) / float(bevel_segs))
+						var x0a := top_x0_a + cos(a0) * sr_w_a
+						var x1a := top_x0_a + cos(a1) * sr_w_a
+						var x0b := top_x0_b + cos(a0) * sr_w_b
+						var x1b := top_x0_b + cos(a1) * sr_w_b
+						var n0 := Vector3(cos(a0), sin(a0), 0.0).normalized()
+						var n1 := Vector3(cos(a1), sin(a1), 0.0).normalized()
+						_st_smooth_quad(
+							st_panels,
+							Vector3(x0a, ya_w_sh + sin(a0) * sr_w_a, za), n0,
+							Vector3(x1a, ya_w_sh + sin(a1) * sr_w_a, za), n1,
+							Vector3(x1b, yb_w_sh + sin(a1) * sr_w_b, zb), n1,
+							Vector3(x0b, yb_w_sh + sin(a0) * sr_w_b, zb), n0
+						)
+			else:
+				_st_flat_quad(
+					st_panels,
+					Vector3(px0, ya_w, za),
+					Vector3(px0, ya_w + panel_t, za),
+					Vector3(px0, yb_w + panel_t, zb),
+					Vector3(px0, yb_w, zb),
+					Vector3(-1.0, 0.0, 0.0)
+				)
 
-		# South & north panel end caps at eaves
+			# East (+X) edge: full semicircular bullnose on outermost East edge, smooth shoulder + solid riser on bay step, crisp edge at prefab seam
+			var ua_e_edge := clampf((bot_x1 - px_mid) / half_w, -1.0, 1.0)
+			var ya_e := _roof_panel_y(rise, za, ua_e_edge)
+			var yb_e := _roof_panel_y(rise, zb, ua_e_edge)
+			if is_outer_e:
+				var yca := ya_e + eave_r
+				var ycb := yb_e + eave_r
+				for ic in range(cap_segs):
+					var a0 := lerpf(PI * 0.5, -PI * 0.5, float(ic) / float(cap_segs))
+					var a1 := lerpf(PI * 0.5, -PI * 0.5, float(ic + 1) / float(cap_segs))
+					var x0 := bot_x1 + cos(a0) * eave_r
+					var x1 := bot_x1 + cos(a1) * eave_r
+					var dy0 := sin(a0) * eave_r
+					var dy1 := sin(a1) * eave_r
+					var n0 := Vector3(cos(a0), sin(a0), 0.0).normalized()
+					var n1 := Vector3(cos(a1), sin(a1), 0.0).normalized()
+					_st_smooth_quad(
+						st_panels,
+						Vector3(x0, yca + dy0, za), n0,
+						Vector3(x1, yca + dy1, za), n1,
+						Vector3(x1, ycb + dy1, zb), n1,
+						Vector3(x0, ycb + dy0, zb), n0
+					)
+			elif is_step_e:
+				var ya_lo_e := minf(ya_e, _roof_panel_y(rise_next, za, -1.0) + 0.02)
+				var yb_lo_e := minf(yb_e, _roof_panel_y(rise_next, zb, -1.0) + 0.02)
+				var ya_e_top := _roof_panel_y(rise, za, clampf((top_x1_a - px_mid) / half_w, -1.0, 1.0)) + panel_t
+				var yb_e_top := _roof_panel_y(rise, zb, clampf((top_x1_b - px_mid) / half_w, -1.0, 1.0)) + panel_t
+				var ya_e_sh := ya_e_top - sr_e_a
+				var yb_e_sh := yb_e_top - sr_e_b
+				_st_flat_quad(
+					st_panels,
+					Vector3(px1, yb_lo_e, zb),
+					Vector3(px1, yb_e_sh, zb),
+					Vector3(px1, ya_e_sh, za),
+					Vector3(px1, ya_lo_e, za),
+					Vector3(1.0, 0.0, 0.0)
+				)
+				if sr_e_a > 0.001 or sr_e_b > 0.001:
+					for ib in range(bevel_segs):
+						var a0 := lerpf(PI * 0.5, 0.0, float(ib) / float(bevel_segs))
+						var a1 := lerpf(PI * 0.5, 0.0, float(ib + 1) / float(bevel_segs))
+						var x0a := top_x1_a + cos(a0) * sr_e_a
+						var x1a := top_x1_a + cos(a1) * sr_e_a
+						var x0b := top_x1_b + cos(a0) * sr_e_b
+						var x1b := top_x1_b + cos(a1) * sr_e_b
+						var n0 := Vector3(cos(a0), sin(a0), 0.0).normalized()
+						var n1 := Vector3(cos(a1), sin(a1), 0.0).normalized()
+						_st_smooth_quad(
+							st_panels,
+							Vector3(x0a, ya_e_sh + sin(a0) * sr_e_a, za), n0,
+							Vector3(x1a, ya_e_sh + sin(a1) * sr_e_a, za), n1,
+							Vector3(x1b, yb_e_sh + sin(a1) * sr_e_b, zb), n1,
+							Vector3(x0b, yb_e_sh + sin(a0) * sr_e_b, zb), n0
+						)
+			else:
+				_st_flat_quad(
+					st_panels,
+					Vector3(px1, yb_e, zb),
+					Vector3(px1, yb_e + panel_t, zb),
+					Vector3(px1, ya_e + panel_t, za),
+					Vector3(px1, ya_e, za),
+					Vector3(1.0, 0.0, 0.0)
+				)
+
+		# Smooth semicircular rounded bullnose eave lips along South (-Z) and North (+Z) roof ends (bot_x0..bot_x1)
 		var ye_s := _roof_panel_y(rise, roof_z0, 0.0)
 		var ye_n := _roof_panel_y(rise, roof_z1, 0.0)
-		_st_flat_quad(
-			st_panels,
-			Vector3(px1, ye_s, roof_z0),
-			Vector3(px1, ye_s + panel_t, roof_z0),
-			Vector3(px0, ye_s + panel_t, roof_z0),
-			Vector3(px0, ye_s, roof_z0),
-			Vector3(0.0, 0.0, -1.0)
-		)
-		_st_flat_quad(
-			st_panels,
-			Vector3(px0, ye_n, roof_z1),
-			Vector3(px0, ye_n + panel_t, roof_z1),
-			Vector3(px1, ye_n + panel_t, roof_z1),
-			Vector3(px1, ye_n, roof_z1),
-			Vector3(0.0, 0.0, 1.0)
-		)
+		var yc_s := ye_s + eave_r
+		var yc_n := ye_n + eave_r
+		for ic in range(cap_segs):
+			var a0 := lerpf(PI * 0.5, -PI * 0.5, float(ic) / float(cap_segs))
+			var a1 := lerpf(PI * 0.5, -PI * 0.5, float(ic + 1) / float(cap_segs))
+			var dy0 := sin(a0) * eave_r
+			var dy1 := sin(a1) * eave_r
+			var dz0 := cos(a0) * eave_r
+			var dz1 := cos(a1) * eave_r
+			var n0_s := Vector3(0.0, sin(a0), -cos(a0)).normalized()
+			var n1_s := Vector3(0.0, sin(a1), -cos(a1)).normalized()
+			_st_smooth_quad(
+				st_panels,
+				Vector3(bot_x0, yc_s + dy0, roof_z0 - dz0), n0_s,
+				Vector3(bot_x0, yc_s + dy1, roof_z0 - dz1), n1_s,
+				Vector3(bot_x1, yc_s + dy1, roof_z0 - dz1), n1_s,
+				Vector3(bot_x1, yc_s + dy0, roof_z0 - dz0), n0_s
+			)
+			var n0_n := Vector3(0.0, sin(a0), cos(a0)).normalized()
+			var n1_n := Vector3(0.0, sin(a1), cos(a1)).normalized()
+			_st_smooth_quad(
+				st_panels,
+				Vector3(bot_x1, yc_n + dy0, roof_z1 + dz0), n0_n,
+				Vector3(bot_x1, yc_n + dy1, roof_z1 + dz1), n1_n,
+				Vector3(bot_x0, yc_n + dy1, roof_z1 + dz1), n1_n,
+				Vector3(bot_x0, yc_n + dy0, roof_z1 + dz0), n0_n
+			)
+			# Crisp flat semicircular side-end caps where bullnose meets an interior prefab section seam
+			if not is_outer_w:
+				_st_flat_quad(
+					st_panels,
+					Vector3(px0, yc_s, roof_z0),
+					Vector3(px0, yc_s + dy0, roof_z0 - dz0),
+					Vector3(px0, yc_s + dy1, roof_z0 - dz1),
+					Vector3(px0, yc_s, roof_z0),
+					Vector3(-1.0, 0.0, 0.0)
+				)
+				_st_flat_quad(
+					st_panels,
+					Vector3(px0, yc_n, roof_z1),
+					Vector3(px0, yc_n + dy1, roof_z1 + dz1),
+					Vector3(px0, yc_n + dy0, roof_z1 + dz0),
+					Vector3(px0, yc_n, roof_z1),
+					Vector3(-1.0, 0.0, 0.0)
+				)
+			if not is_outer_e:
+				_st_flat_quad(
+					st_panels,
+					Vector3(px1, yc_s, roof_z0),
+					Vector3(px1, yc_s + dy1, roof_z0 - dz1),
+					Vector3(px1, yc_s + dy0, roof_z0 - dz0),
+					Vector3(px1, yc_s, roof_z0),
+					Vector3(1.0, 0.0, 0.0)
+				)
+				_st_flat_quad(
+					st_panels,
+					Vector3(px1, yc_n, roof_z1),
+					Vector3(px1, yc_n + dy0, roof_z1 + dz0),
+					Vector3(px1, yc_n + dy1, roof_z1 + dz1),
+					Vector3(px1, yc_n, roof_z1),
+					Vector3(1.0, 0.0, 0.0)
+				)
 
-		# Continuous dark recessed joint seal between panel i and panel i+1 (100% solid, zero gaps)
+		# Smooth quarter-sphere outer corners uniting outer W/E bullnose with N/S eave bullnose (zero sharp corners!)
+		if is_outer_w:
+			_add_bullnose_corner(st_panels, Vector3(bot_x0, yc_s, roof_z0), eave_r, -1.0, -1.0, cap_segs, bevel_segs)
+			_add_bullnose_corner(st_panels, Vector3(bot_x0, yc_n, roof_z1), eave_r, -1.0, 1.0, cap_segs, bevel_segs)
+		if is_outer_e:
+			_add_bullnose_corner(st_panels, Vector3(bot_x1, yc_s, roof_z0), eave_r, 1.0, -1.0, cap_segs, bevel_segs)
+			_add_bullnose_corner(st_panels, Vector3(bot_x1, yc_n, roof_z1), eave_r, 1.0, 1.0, cap_segs, bevel_segs)
+
+		# Recessed dark architectural weather gasket strictly inside prefab section seam (zero bar protrusion!)
 		if i < ROOF_PANEL_COUNT - 1:
 			var seam_x := slot_x1
-			var rise_next := _roof_panel_rise(slot_x1 + pitch * 0.5)
-			var s_x0 := seam_x - gap - 0.025
-			var s_x1 := seam_x + gap + 0.025
+			var s_x0 := seam_x - gap - 0.008
+			var s_x1 := seam_x + gap + 0.008
+			var seal_z0 := roof_z0 + 0.04
+			var seal_z1 := roof_z1 - 0.04
 			for iz in range(z_segs):
-				var za := lerpf(roof_z0, roof_z1, float(iz) / float(z_segs))
-				var zb := lerpf(roof_z0, roof_z1, float(iz + 1) / float(z_segs))
-				var ya_lo := minf(_roof_panel_y(rise, za, 1.0), _roof_panel_y(rise_next, za, -1.0)) + 0.055
-				var yb_lo := minf(_roof_panel_y(rise, zb, 1.0), _roof_panel_y(rise_next, zb, -1.0)) + 0.055
-				var ya_hi := maxf(_roof_panel_y(rise, za, 1.0), _roof_panel_y(rise_next, za, -1.0)) + panel_t - 0.015
-				var yb_hi := maxf(_roof_panel_y(rise, zb, 1.0), _roof_panel_y(rise_next, zb, -1.0)) + panel_t - 0.015
-				# Recessed dark seal underside (shadow groove)
+				var za := lerpf(seal_z0, seal_z1, float(iz) / float(z_segs))
+				var zb := lerpf(seal_z0, seal_z1, float(iz + 1) / float(z_segs))
+				var y_min_a := minf(_roof_panel_y(rise, za, 1.0), _roof_panel_y(rise_next, za, -1.0))
+				var y_min_b := minf(_roof_panel_y(rise, zb, 1.0), _roof_panel_y(rise_next, zb, -1.0))
+				var ya_lo := y_min_a + 0.045
+				var yb_lo := y_min_b + 0.045
+				var ya_hi := y_min_a + panel_t - 0.035
+				var yb_hi := y_min_b + panel_t - 0.035
 				_st_flat_quad(
 					st_seals,
 					Vector3(s_x0, ya_lo, za),
@@ -3549,7 +3831,6 @@ func _build_h2_roof(hab_root: Node3D) -> void:
 					Vector3(s_x1, ya_lo, za),
 					Vector3(0.0, -1.0, 0.0)
 				)
-				# Top weather seal
 				_st_flat_quad(
 					st_seals,
 					Vector3(s_x0, ya_hi, za),
@@ -3558,40 +3839,35 @@ func _build_h2_roof(hab_root: Node3D) -> void:
 					Vector3(s_x0, yb_hi, zb),
 					Vector3(0.0, 1.0, 0.0)
 				)
-				# Continuous vertical closure wall along every step & seam (zero threshold holes!)
-				var face_n := Vector3(-1.0, 0.0, 0.0) if rise_next >= rise else Vector3(1.0, 0.0, 0.0)
-				if rise_next >= rise:
+				# Internal light-blocking L-baffle strictly tucked INSIDE the higher panel (never visible outside!)
+				var ba := maxf(za, oz0 + 0.06)
+				var bb := minf(zb, oz1 - 0.06)
+				if bb > ba + 0.001:
+					var y_lo_m := minf(_roof_panel_y(rise, ba, 1.0), _roof_panel_y(rise_next, ba, -1.0)) + 0.05
+					var y_lo_m2 := minf(_roof_panel_y(rise, bb, 1.0), _roof_panel_y(rise_next, bb, -1.0)) + 0.05
+					var y_hi_m := maxf(_roof_panel_y(rise, ba, 1.0), _roof_panel_y(rise_next, ba, -1.0)) + 0.12
+					var y_hi_m2 := maxf(_roof_panel_y(rise, bb, 1.0), _roof_panel_y(rise_next, bb, -1.0)) + 0.12
+					var bx_vert := seam_x + (gap + 0.045) if rise_next > rise else (seam_x - (gap + 0.045) if rise > rise_next else seam_x)
 					_st_flat_quad(
-						st_seals,
-						Vector3(seam_x, ya_lo - 0.02, za),
-						Vector3(seam_x, ya_hi + 0.01, za),
-						Vector3(seam_x, yb_hi + 0.01, zb),
-						Vector3(seam_x, yb_lo - 0.02, zb),
-						face_n
+						st_barrier,
+						Vector3(bx_vert, y_lo_m, ba),
+						Vector3(bx_vert, y_hi_m, ba),
+						Vector3(bx_vert, y_hi_m2, bb),
+						Vector3(bx_vert, y_lo_m2, bb),
+						Vector3(-1.0, 0.0, 0.0)
 					)
-				else:
 					_st_flat_quad(
-						st_seals,
-						Vector3(seam_x, yb_lo - 0.02, zb),
-						Vector3(seam_x, yb_hi + 0.01, zb),
-						Vector3(seam_x, ya_hi + 0.01, za),
-						Vector3(seam_x, ya_lo - 0.02, za),
-						face_n
+						st_barrier,
+						Vector3(seam_x - 0.08, y_lo_m + 0.04, ba),
+						Vector3(seam_x + 0.08, y_lo_m + 0.04, ba),
+						Vector3(seam_x + 0.08, y_lo_m2 + 0.04, bb),
+						Vector3(seam_x - 0.08, y_lo_m2 + 0.04, bb),
+						Vector3(0.0, 1.0, 0.0)
 					)
-				# Also bridge the vertical step inside the hidden photon barrier
-				_st_flat_quad(
-					st_barrier,
-					Vector3(seam_x, ya_lo - 0.02, za),
-					Vector3(seam_x, ya_hi + 0.01, za),
-					Vector3(seam_x, yb_hi + 0.01, zb),
-					Vector3(seam_x, yb_lo - 0.02, zb),
-					Vector3(-1.0, 0.0, 0.0)
-				)
-			# South & north end caps sealing every panel seam right at the eaves
-			var ye_lo_s := y_eave - 0.04
-			var ye_hi_s := y_eave + panel_t - 0.01
-			_st_flat_quad(st_seals, Vector3(s_x1, ye_lo_s, roof_z0), Vector3(s_x1, ye_hi_s, roof_z0), Vector3(s_x0, ye_hi_s, roof_z0), Vector3(s_x0, ye_lo_s, roof_z0), Vector3(0.0, 0.0, -1.0))
-			_st_flat_quad(st_seals, Vector3(s_x0, ye_lo_s, roof_z1), Vector3(s_x0, ye_hi_s, roof_z1), Vector3(s_x1, ye_hi_s, roof_z1), Vector3(s_x1, ye_lo_s, roof_z1), Vector3(0.0, 0.0, 1.0))
+			var ye_lo_s := y_eave + 0.045
+			var ye_hi_s := y_eave + panel_t - 0.035
+			_st_flat_quad(st_seals, Vector3(s_x1, ye_lo_s, seal_z0), Vector3(s_x1, ye_hi_s, seal_z0), Vector3(s_x0, ye_hi_s, seal_z0), Vector3(s_x0, ye_lo_s, seal_z0), Vector3(0.0, 0.0, -1.0))
+			_st_flat_quad(st_seals, Vector3(s_x0, ye_lo_s, seal_z1), Vector3(s_x0, ye_hi_s, seal_z1), Vector3(s_x1, ye_hi_s, seal_z1), Vector3(s_x1, ye_lo_s, seal_z1), Vector3(0.0, 0.0, 1.0))
 
 	# Hidden perimeter eave drop-skirt centered inside SHELL_S/N/W/E wall thickness (blocks 100% of low sun/corner leaks)
 	var sk_bot := y_eave - 0.14
@@ -3650,8 +3926,8 @@ func _trim_csg_to_roof() -> void:
 		else:
 			zones.append({"x0": sx0, "x1": sx1, "rise": rise})
 
-	var z_segs := 24
-	var y_embed := 0.06 # tuck wall tops 6 cm into the 24 cm thick roof slab (zero gaps, zero poke-through)
+	var z_segs := 40
+	var y_embed := 0.04 # tuck wall tops 4 cm into the 24 cm thick roof slab (zero gaps, zero poke-through)
 	var y_top := y_eave + ROOF_WALL_EXTRA_H + 0.50
 	var mat := _ensure_print_mat()
 
