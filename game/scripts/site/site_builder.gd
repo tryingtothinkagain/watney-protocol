@@ -3,6 +3,7 @@ extends Node3D
 
 const SlideDoorScript := preload("res://scripts/site/slide_door.gd")
 const LightSwitchScript := preload("res://scripts/site/light_switch.gd")
+const HydroLabManagerScript := preload("res://scripts/hydro/hydro_lab_manager.gd")
 const LavacreteShader := preload("res://shaders/lavacrete.gdshader")
 const HabFloorShader := preload("res://shaders/hab_floor.gdshader")
 const TunnelBrickShader := preload("res://shaders/tunnel_brick.gdshader")
@@ -71,6 +72,8 @@ func _ready() -> void:
 	var ox := H2_X1 + WALL_T # outer E/W shell offset from hab center (11.30 m)
 	_build_tunnel(-HAB_SPACING_X + ox, -ox, "Tunnel_H1_H2", "← H1  ·  TUNNEL  ·  H2 →")
 	_build_tunnel(ox, HAB_SPACING_X - ox, "Tunnel_H2_H3", "← H2  ·  TUNNEL  ·  H3 →")
+	var hydro_mgr: Node3D = HydroLabManagerScript.new()
+	add_child(hydro_mgr)
 	_build_hud_hint()
 	_sanity_log()
 	print("SiteBuilder: done. children=", get_child_count())
@@ -4002,11 +4005,12 @@ func _build_hud_hint() -> void:
 	panel.anchor_right = 0.0
 	panel.anchor_bottom = 1.0
 	panel.offset_left = 16
-	panel.offset_top = -120
-	panel.offset_right = 620
+	panel.offset_top = -86
+	panel.offset_right = 420
 	panel.offset_bottom = -16
 	layer.add_child(panel)
 	var label := Label.new()
-	label.text = "WALK  ·  WASD  ·  mouse or Q/E/←/→ turn  ·  Click / F light switch  ·  Shift  ·  C crouch  ·  Esc\nF1 living  ·  F2 basement  ·  F3 stair top  ·  F4 roof  ·  F5 cutaway  ·  F11 fullscreen"
+	label.text = "WASD · Click/F Interact · Tab Lab/Time · B Build · T +24h\nF1 Living · F2 Basement · F3 Stair · F6 Player Lab · F11 Fullscreen"
+	label.add_theme_font_size_override("font_size", 12)
 	label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	panel.add_child(label)

@@ -1,0 +1,730 @@
+extends CanvasLayer
+## Clean laboratory HUD & interactive station inspector panels for Modular Hydroponics.
+## Keeps normal walkthrough uncluttered; detailed controls appear when inspecting a station or pressing Tab.
+
+const HydroSimScript := preload("res://scripts/hydro/hydro_sim.gd")
+
+signal modal_changed(is_open: bool)
+signal build_mode_requested(active: bool)
+signal rebuild_visuals_requested()
+
+var sim: HydroSimScript = null
+
+# Always-visible compact HUD widgets
+var _clock_lbl: Label = null
+var _power_lbl: Label = null
+var _carboy_lbl: Label = null
+var _carboy_bar: ProgressBar = null
+var _proto_lbl: Label = null
+var _alert_panel: PanelContainer = null
+var _alert_lbl: Label = null
+var _build_bar: PanelContainer = null
+var _build_lbl: Label = null
+
+# Modal inspector panel (opens on station click or Tab)
+var _modal_bg: PanelContainer = null
+var _modal_title: Label = null
+var _modal_body: VBoxContainer = null
+var _modal_open: bool = false
+var _modal_kind: String = ""
+var _modal_target_id: String = ""
+var _modal_aux_idx: int = -1
+var _last_sample_text: String = ""
+
+var _refresh_accum: float = 0.0
+
+
+func setup(p_sim: HydroSimScript) -> void:
+	sim = p_sim
+	layer = 5
+	_build_ui()
+	refresh_status()
+
+
+func is_modal_open() -> bool:
+	return _modal_open
+
+
+func open_station(kind: String, target_id: String = "", aux_idx: int = -1) -> void:
+	_modal_kind = kind
+	_modal_target_id = target_id
+	_modal_aux_idx = aux_idx
+	_last_sample_text = ""
+	_modal_open = true
+	_modal_bg.visible = true
+	_rebuild_modal_contents()
+	modal_changed.emit(true)
+
+
+func close_modal() -> void:
+	if not _modal_open:
+		return
+	_modal_open = false
+	_modal_bg.visible = false
+	modal_changed.emit(false)
+
+
+func set_build_bar(active: bool, text: String) -> void:
+	if _build_bar != null:
+		_build_bar.visible = active
+		_build_lbl.text = text
+
+
+func _process(delta: float) -> void:
+	if sim == null:
+		return
+	_refresh_accum += delta
+	if _refresh_accum >= 0.20:
+		_refresh_accum = 0.0
+		refresh_status()
+		if _modal_open and _modal_kind in ["lab_control", "water_tap"]:
+			_rebuild_modal_contents()
+
+
+func _make_panel_style(bg: Color, border: Color) -> StyleBoxFlat:
+	var sb := StyleBoxFlat.new()
+	sb.bg_color = bg
+	sb.border_color = border
+	sb.set_border_width_all(1)
+	sb.set_corner_radius_all(6)
+	sb.content_margin_left = 12
+	sb.content_margin_right = 12
+	sb.content_margin_top = 8
+	sb.content_margin_bottom = 8
+	return sb
+
+
+func _build_ui() -> void:
+	var dark_bg := Color(0.07, 0.09, 0.12, 0.88)
+	var accent_border := Color(0.28, 0.56, 0.66, 0.75)
+
+	# --- TOP-LEFT COMPACT TELEMETRY STRIP ---
+	var top_left := PanelContainer.new()
+	top_left.anchor_left = 0.0
+	top_left.anchor_top = 0.0
+	top_left.offset_left = 16
+	top_left.offset_top = 14
+	top_left.offset_right = 385
+	top_left.add_theme_stylebox_override("panel", _make_panel_style(dark_bg, accent_border))
+	top_left.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	add_child(top_left)
+
+	var tl_v := VBoxContainer.new()
+	tl_v.add_theme_constant_override("separation", 4)
+	top_left.add_child(tl_v)
+
+	_clock_lbl = Label.new()
+	_clock_lbl.add_theme_font_size_override("font_size", 16)
+	_clock_lbl.add_theme_color_override("font_color", Color(0.88, 0.96, 1.0))
+	tl_v.add_child(_clock_lbl)
+
+	_power_lbl = Label.new()
+	_power_lbl.add_theme_font_size_override("font_size", 13)
+	_power_lbl.add_theme_color_override("font_color", Color(0.95, 0.84, 0.48))
+	tl_v.add_child(_power_lbl)
+
+	var cb_row := HBoxContainer.new()
+	cb_row.add_theme_constant_override("separation", 8)
+	tl_v.add_child(cb_row)
+
+	_carboy_lbl = Label.new()
+	_carboy_lbl.add_theme_font_size_override("font_size", 13)
+	_carboy_lbl.add_theme_color_override("font_color", Color(0.55, 0.85, 1.0))
+	cb_row.add_child(_carboy_lbl)
+
+	_carboy_bar = ProgressBar.new()
+	_carboy_bar.min_value = 0.0
+	_carboy_bar.max_value = 10.0
+	_carboy_bar.show_percentage = false
+	_carboy_bar.custom_minimum_size = Vector2(120, 12)
+	cb_row.add_child(_carboy_bar)
+
+	var sep := HSeparator.new()
+	tl_v.add_child(sep)
+
+	_proto_lbl = Label.new()
+	_proto_lbl.add_theme_font_size_override("font_size", 12)
+	_proto_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_proto_lbl.add_theme_color_override("font_color", Color(0.76, 0.92, 0.82))
+	tl_v.add_child(_proto_lbl)
+
+	var hint_lbl := Label.new()
+	hint_lbl.text = "[Tab] Lab & Time  ·  [B] Build Mode  ·  [T] Skip +24h  ·  [F6] Lab Spawn"
+	hint_lbl.add_theme_font_size_override("font_size", 11)
+	hint_lbl.add_theme_color_override("font_color", Color(0.62, 0.70, 0.76))
+	tl_v.add_child(hint_lbl)
+
+	# --- TOP-CENTER ALERT BANNER ---
+	_alert_panel = PanelContainer.new()
+	_alert_panel.anchor_left = 0.5
+	_alert_panel.anchor_right = 0.5
+	_alert_panel.anchor_top = 0.0
+	_alert_panel.offset_left = -280
+	_alert_panel.offset_right = 280
+	_alert_panel.offset_top = 14
+	_alert_panel.add_theme_stylebox_override("panel", _make_panel_style(Color(0.32, 0.08, 0.06, 0.94), Color(1.0, 0.42, 0.30)))
+	_alert_panel.visible = false
+	add_child(_alert_panel)
+
+	var al_h := HBoxContainer.new()
+	al_h.add_theme_constant_override("separation", 10)
+	_alert_panel.add_child(al_h)
+
+	_alert_lbl = Label.new()
+	_alert_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_alert_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_alert_lbl.add_theme_font_size_override("font_size", 14)
+	al_h.add_child(_alert_lbl)
+
+	var dismiss_btn := Button.new()
+	dismiss_btn.text = "Ack"
+	dismiss_btn.pressed.connect(func():
+		sim.dismiss_alert()
+		_alert_panel.visible = false
+	)
+	al_h.add_child(dismiss_btn)
+
+	# --- BOTTOM-CENTER BUILD MODE BAR ---
+	_build_bar = PanelContainer.new()
+	_build_bar.anchor_left = 0.5
+	_build_bar.anchor_right = 0.5
+	_build_bar.anchor_top = 1.0
+	_build_bar.anchor_bottom = 1.0
+	_build_bar.offset_left = -420
+	_build_bar.offset_right = 420
+	_build_bar.offset_top = -74
+	_build_bar.offset_bottom = -16
+	_build_bar.add_theme_stylebox_override("panel", _make_panel_style(Color(0.06, 0.14, 0.12, 0.92), Color(0.32, 0.88, 0.60)))
+	_build_bar.visible = false
+	_build_bar.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	add_child(_build_bar)
+
+	_build_lbl = Label.new()
+	_build_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_build_lbl.add_theme_font_size_override("font_size", 13)
+	_build_lbl.add_theme_color_override("font_color", Color(0.84, 1.0, 0.90))
+	_build_bar.add_child(_build_lbl)
+
+	# --- RIGHT-SIDE / CENTER STATION INSPECTOR MODAL ---
+	_modal_bg = PanelContainer.new()
+	_modal_bg.anchor_left = 1.0
+	_modal_bg.anchor_right = 1.0
+	_modal_bg.anchor_top = 0.0
+	_modal_bg.anchor_bottom = 1.0
+	_modal_bg.offset_left = -460
+	_modal_bg.offset_right = -18
+	_modal_bg.offset_top = 18
+	_modal_bg.offset_bottom = -18
+	_modal_bg.add_theme_stylebox_override("panel", _make_panel_style(Color(0.06, 0.08, 0.11, 0.94), Color(0.36, 0.68, 0.80)))
+	_modal_bg.visible = false
+	add_child(_modal_bg)
+
+	var m_root := VBoxContainer.new()
+	m_root.add_theme_constant_override("separation", 8)
+	_modal_bg.add_child(m_root)
+
+	var hdr := HBoxContainer.new()
+	m_root.add_child(hdr)
+	_modal_title = Label.new()
+	_modal_title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_modal_title.add_theme_font_size_override("font_size", 17)
+	_modal_title.add_theme_color_override("font_color", Color(0.75, 0.94, 1.0))
+	hdr.add_child(_modal_title)
+
+	var close_btn := Button.new()
+	close_btn.text = "Close [Esc]"
+	close_btn.pressed.connect(close_modal)
+	hdr.add_child(close_btn)
+
+	m_root.add_child(HSeparator.new())
+
+	var scroll := ScrollContainer.new()
+	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	m_root.add_child(scroll)
+
+	_modal_body = VBoxContainer.new()
+	_modal_body.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_modal_body.add_theme_constant_override("separation", 8)
+	scroll.add_child(_modal_body)
+
+
+func refresh_status() -> void:
+	if sim == null:
+		return
+	var speed_txt := "PAUSED" if sim.paused else ("%dx" % int(sim.time_scale))
+	_clock_lbl.text = "%s   [%s]" % [sim.format_clock(), speed_txt]
+	_power_lbl.text = "Lab Power: %.1f W  ·  Total: %.2f kWh  ·  Yield: %.0f g" % [
+		sim.current_power_w, sim.total_energy_kwh, sim.total_harvest_fresh_g
+	]
+	_carboy_lbl.text = "Carried Carboy: %.1f / %.0f L" % [sim.carboy_water_l, sim.carboy_capacity_l]
+	_carboy_bar.value = sim.carboy_water_l
+
+	# Active university protocol summary
+	var active_p: Dictionary = sim.protocols[0]
+	for p: Dictionary in sim.protocols:
+		if not bool(p["complete"]):
+			active_p = p
+			break
+	var lines: PackedStringArray = [String(active_p["title"])]
+	for st: Dictionary in active_p["steps"]:
+		var mark := "[✓]" if bool(st["done"]) else "[ ]"
+		lines.append(" %s %s" % [mark, String(st["text"])])
+	_proto_lbl.text = "\n".join(lines)
+
+	if not sim.active_alert.is_empty():
+		_alert_panel.visible = true
+		_alert_lbl.text = "ALERT: " + String(sim.active_alert.get("message", ""))
+	else:
+		_alert_panel.visible = false
+
+
+# ==============================================================================
+# MODAL INSPECTOR BUILDERS
+# ==============================================================================
+
+func _clear_modal_body() -> void:
+	for c in _modal_body.get_children():
+		c.queue_free()
+
+
+func _add_section(title: String) -> void:
+	var l := Label.new()
+	l.text = title
+	l.add_theme_font_size_override("font_size", 14)
+	l.add_theme_color_override("font_color", Color(0.58, 0.86, 0.96))
+	_modal_body.add_child(l)
+
+
+func _add_info(text: String, col: Color = Color(0.86, 0.90, 0.92)) -> Label:
+	var l := Label.new()
+	l.text = text
+	l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	l.add_theme_font_size_override("font_size", 13)
+	l.add_theme_color_override("font_color", col)
+	_modal_body.add_child(l)
+	return l
+
+
+func _add_btn_row(items: Array) -> void:
+	var h := HBoxContainer.new()
+	h.add_theme_constant_override("separation", 6)
+	_modal_body.add_child(h)
+	for item in items:
+		var b := Button.new()
+		b.text = String(item[0])
+		b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		var cb: Callable = item[1]
+		b.pressed.connect(cb)
+		h.add_child(b)
+
+
+func _rebuild_modal_contents() -> void:
+	_clear_modal_body()
+	match _modal_kind:
+		"water_tap":
+			_build_water_tap_modal()
+		"reservoir":
+			_build_reservoir_modal()
+		"site":
+			_build_channel_site_modal()
+		"light":
+			_build_light_modal()
+		"prep_bench":
+			_build_prep_bench_modal()
+		"rack":
+			_build_rack_modal()
+		"lab_control":
+			_build_lab_control_modal()
+
+
+func _build_water_tap_modal() -> void:
+	_modal_title.text = "Basement Utility Water Outlet"
+	_add_info("Reclaimed habitat water loop (23.0 °C · pH ~6.8 · EC 0.06 dS/m).\nDraw measured volumes into your graduated 10 L carboy and carry it back to the Player Lab.")
+	_add_section("Carried Graduated Carboy")
+	_add_info("Current fill: %.2f / %.0f L   (Total drawn: %.1f L)" % [sim.carboy_water_l, sim.carboy_capacity_l, sim.total_water_drawn_l], Color(0.58, 0.88, 1.0))
+	_add_btn_row([
+		["+2 L", func(): sim.draw_utility_water(2.0); refresh_status(); _rebuild_modal_contents()],
+		["+5 L", func(): sim.draw_utility_water(5.0); refresh_status(); _rebuild_modal_contents()],
+		["Fill Carboy (10 L)", func(): sim.draw_utility_water(10.0); refresh_status(); _rebuild_modal_contents()],
+	])
+	_add_btn_row([
+		["Empty Carboy to Drain", func(): sim.empty_carboy(); refresh_status(); _rebuild_modal_contents()],
+	])
+
+
+func _build_reservoir_modal() -> void:
+	if not sim.reservoirs.has(_modal_target_id):
+		close_modal()
+		return
+	var r: Dictionary = sim.reservoirs[_modal_target_id]
+	_modal_title.text = String(r["label"])
+
+	# Water volume & manual pour
+	_add_section("1 · Water Fill (Manual from Utility Carboy)")
+	_add_info("Tank Volume: %.2f / %.0f L   |   Carried Carboy: %.2f L" % [
+		float(r["water_l"]), float(r["capacity_l"]), sim.carboy_water_l
+	], Color(0.58, 0.88, 1.0))
+	_add_btn_row([
+		["Pour +2 L", func(): sim.pour_carboy_into_reservoir(_modal_target_id, 2.0); _rebuild_modal_contents()],
+		["Pour +5 L", func(): sim.pour_carboy_into_reservoir(_modal_target_id, 5.0); _rebuild_modal_contents()],
+		["Pour All Carboy", func(): sim.pour_carboy_into_reservoir(_modal_target_id, sim.carboy_water_l); _rebuild_modal_contents()],
+	])
+	_add_btn_row([
+		["Dump / Flush Tank", func(): sim.dump_reservoir(_modal_target_id); _rebuild_modal_contents()],
+	])
+
+	# 3-Jug Manual Dosing
+	_modal_body.add_child(HSeparator.new())
+	_add_section("2 · 3-Jug Manual Nutrient Dosing (100× ½-Hoagland)")
+	_add_info("Target modified ½-Hoagland: 10 mL/L Part A + 10 mL/L Part B (~1.2 dS/m), then titrate pH to 5.6–6.0 with 0.4M HNO₃.")
+	for jkey in ["part_a", "part_b", "ph_down"]:
+		var j: Dictionary = sim.jugs[jkey]
+		_add_info("%s — %.0f mL left" % [j["name"], float(j["remaining_ml"])], Color(0.92, 0.88, 0.72))
+		if jkey == "ph_down":
+			_add_btn_row([
+				["+1 mL", func(): sim.dose_reservoir_from_jug(_modal_target_id, jkey, 1.0); _rebuild_modal_contents()],
+				["+3 mL", func(): sim.dose_reservoir_from_jug(_modal_target_id, jkey, 3.0); _rebuild_modal_contents()],
+				["+10 mL", func(): sim.dose_reservoir_from_jug(_modal_target_id, jkey, 10.0); _rebuild_modal_contents()],
+			])
+		else:
+			_add_btn_row([
+				["+10 mL", func(): sim.dose_reservoir_from_jug(_modal_target_id, jkey, 10.0); _rebuild_modal_contents()],
+				["+50 mL", func(): sim.dose_reservoir_from_jug(_modal_target_id, jkey, 50.0); _rebuild_modal_contents()],
+				["+100 mL", func(): sim.dose_reservoir_from_jug(_modal_target_id, jkey, 100.0); _rebuild_modal_contents()],
+			])
+
+	# Handheld Meter Reading
+	_modal_body.add_child(HSeparator.new())
+	_add_section("3 · Handheld pH / EC / Ion Meter")
+	var sample_cb := func():
+		var s := sim.record_handheld_reading(_modal_target_id)
+		var ions: Dictionary = s["ions_mm"]
+		_last_sample_text = "EC: %.2f dS/m  ·  pH: %.2f  ·  Temp: %.1f °C  ·  DO: %.1f mg/L\nIons (mM): N %.2f · P %.2f · K %.2f · Ca %.2f · Mg %.2f · S %.2f · Fe %.3f" % [
+			float(s["ec_ds_m"]), float(s["ph"]), float(s["temp_c"]), float(s["do_mg_l"]),
+			float(ions["N"]), float(ions["P"]), float(ions["K"]), float(ions["Ca"]), float(ions["Mg"]), float(ions["S"]), float(ions["Fe"])
+		]
+		_rebuild_modal_contents()
+	_add_btn_row([["Take Handheld Probe Sample", sample_cb]])
+	if _last_sample_text != "":
+		_add_info(_last_sample_text, Color(0.55, 0.96, 0.72))
+	else:
+		_add_info("Live inline check: EC %.2f dS/m  ·  pH %.2f  ·  DO %.1f mg/L  (click Take Sample to log for Protocol U-102)" % [
+			float(r["ec_ds_m"]), float(r["ph"]), float(r["do_mg_l"])
+		], Color(0.76, 0.82, 0.86))
+
+	# Circulation Pump
+	_modal_body.add_child(HSeparator.new())
+	_add_section("4 · Mag-Drive Circulation Pump (%.0f W · %.1f L/min)" % [float(r["pump_watts"]), float(r["pump_flow_lpm"])])
+	var p_state := "FAULTED (Dry-Run Seized)" if bool(r["pump_fault"]) else ("RUNNING" if bool(r["pump_on"]) else "OFF")
+	_add_info("Status: %s   |   Runtime: %.0f h" % [p_state, float(r["pump_wear_h"])], Color(0.95, 0.42, 0.35) if bool(r["pump_fault"]) else Color(0.55, 0.96, 0.65))
+	if bool(r["pump_fault"]):
+		_add_btn_row([
+			["Repair / Swap Impeller", func(): sim.repair_pump(_modal_target_id); _rebuild_modal_contents()],
+		])
+	else:
+		var pump_toggle_cb := func():
+			sim.set_pump_on(_modal_target_id, not bool(r["pump_on"]))
+			_rebuild_modal_contents()
+		_add_btn_row([
+			["Turn Pump OFF" if bool(r["pump_on"]) else "Turn Pump ON", pump_toggle_cb],
+			["Simulate Fault", func(): sim.trigger_pump_fault(_modal_target_id); _rebuild_modal_contents()],
+		])
+
+	# Optional 3-Head Peristaltic Dosing Bank
+	_modal_body.add_child(HSeparator.new())
+	_add_section("5 · 3-Head Peristaltic Auto-Dosing Bank (A / B / HNO₃)")
+	if not bool(r["peristaltic_installed"]):
+		_add_info("Not mounted. Bolt on a 3-head peristaltic pump bank to automatically hold target EC & pH directly from the bench jugs.")
+		var mount_peri_cb := func():
+			sim.install_peristaltic(_modal_target_id, true)
+			_rebuild_modal_contents()
+		_add_btn_row([["Mount 3-Head Peristaltic Bank (+3.5W standby)", mount_peri_cb]])
+	else:
+		_add_info("Installed · Tubing Wear: %.1f%% · Target EC %.2f dS/m · Target pH %.2f" % [
+			float(r["peristaltic_tube_wear"]), float(r["peristaltic_target_ec"]), float(r["peristaltic_target_ph"])
+		], Color(0.68, 0.92, 0.78))
+		var peri_toggle_cb := func():
+			sim.configure_peristaltic(_modal_target_id, not bool(r["peristaltic_enabled"]), float(r["peristaltic_target_ec"]), float(r["peristaltic_target_ph"]))
+			_rebuild_modal_contents()
+		_add_btn_row([
+			["Disable Auto-Dose" if bool(r["peristaltic_enabled"]) else "Enable Auto-Dose", peri_toggle_cb],
+			["Replace Silicone Tubes", func(): sim.replace_peristaltic_tubes(_modal_target_id); _rebuild_modal_contents()],
+			["Unmount", func(): sim.install_peristaltic(_modal_target_id, false); _rebuild_modal_contents()],
+		])
+		var ec_cb := func(v: float):
+			sim.configure_peristaltic(_modal_target_id, bool(r["peristaltic_enabled"]), v, float(r["peristaltic_target_ph"]))
+		var ph_cb := func(v: float):
+			sim.configure_peristaltic(_modal_target_id, bool(r["peristaltic_enabled"]), float(r["peristaltic_target_ec"]), v)
+		_add_slider("Target EC (dS/m)", 0.5, 2.2, 0.05, float(r["peristaltic_target_ec"]), ec_cb)
+		_add_slider("Target pH", 5.0, 6.8, 0.05, float(r["peristaltic_target_ph"]), ph_cb)
+
+
+func _build_channel_site_modal() -> void:
+	if not sim.channels.has(_modal_target_id):
+		close_modal()
+		return
+	var ch: Dictionary = sim.channels[_modal_target_id]
+	_modal_title.text = "%s — Site #%d" % [ch["label"], _modal_aux_idx + 1]
+
+	var res_id := String(ch["reservoir_id"])
+	var res_lbl := String(sim.reservoirs[res_id]["label"]) if (res_id != "" and sim.reservoirs.has(res_id)) else "UNCONNECTED"
+	_add_info("Plumbed Loop: %s   |   NFT Film Wetness: %d%%" % [res_lbl, int(round(float(ch["root_wetness"]) * 100.0))], Color(0.62, 0.88, 1.0))
+
+	# Quick batch actions for the whole 6-site channel
+	var harvest_all_cb := func():
+		for i in range(int(ch["site_count"])):
+			var pid := String(ch["site_plants"][i])
+			if pid != "" and sim.plants.has(pid) and String(sim.plants[pid]["stage"]) in ["harvestable", "bolting"]:
+				sim.harvest_site(_modal_target_id, i)
+		_rebuild_modal_contents()
+	_add_btn_row([
+		["Seed All Empty Sites", func(): sim.seed_all_empty(_modal_target_id); _rebuild_modal_contents()],
+		["Harvest All Mature", harvest_all_cb],
+	])
+
+	# Selected site detailed physiology readout
+	_modal_body.add_child(HSeparator.new())
+	var idx := clampi(_modal_aux_idx, 0, int(ch["site_count"]) - 1)
+	var ppfd_now := sim.compute_site_ppfd(ch, idx, true)
+	var led := sim.get_light_for_channel(ch)
+	var dli := ppfd_now * float(led.get("photoperiod_h", 16.0)) * 3600.0 * 1e-6 if not led.is_empty() else 0.0
+	_add_section("Site #%d Microclimate & Physiology" % (idx + 1))
+	_add_info("Canopy PPFD (lights on): %.0f µmol/m²/s   ·   DLI: %.1f mol/m²/d" % [ppfd_now, dli], Color(1.0, 0.88, 0.56))
+
+	var pid := String(ch["site_plants"][idx])
+	if pid == "" or not sim.plants.has(pid):
+		_add_info("Empty net cup — ready for a Waldmann's Green butterhead lettuce plug.")
+		_add_btn_row([
+			["Plant Lettuce Plug Here", func(): sim.seed_site(_modal_target_id, idx); _rebuild_modal_contents()],
+		])
+	else:
+		var p: Dictionary = sim.plants[pid]
+		var fresh_g := (float(p["dry_kg"]) + float(p["tissue_water_kg"])) * 1000.0
+		var dry_g := float(p["dry_kg"]) * 1000.0
+		_add_info("Cultivar: %s\nStage: %s   ·   Age: %.1f days\nFresh Mass: %.1f g   ·   Dry Mass: %.2f g\nDiagnosis: %s" % [
+			p["cultivar"], String(p["stage"]).to_upper(), float(p["age_h"]) / 24.0, fresh_g, dry_g, p["limiting_factor"]
+		], Color(0.68, 0.96, 0.72) if bool(p["alive"]) else Color(0.95, 0.42, 0.35))
+		_add_info("Stress markers — Chlorosis: %d%% · Tipburn: %d%% · Wilt: %d%% · Necrosis: %d%%" % [
+			int(round(float(p["chlorosis"]) * 100.0)),
+			int(round(float(p["tipburn"]) * 100.0)),
+			int(round(float(p["wilt"]) * 100.0)),
+			int(round(float(p["damage"]) * 100.0)),
+		], Color(0.92, 0.82, 0.58))
+		_add_btn_row([
+			["Harvest / Clear Site", func(): sim.harvest_site(_modal_target_id, idx); _rebuild_modal_contents()],
+		])
+
+	# Site selector strip for this channel
+	_modal_body.add_child(HSeparator.new())
+	_add_section("All Sites on This Channel")
+	var row := HBoxContainer.new()
+	row.add_theme_constant_override("separation", 4)
+	_modal_body.add_child(row)
+	for i in range(int(ch["site_count"])):
+		var spid := String(ch["site_plants"][i])
+		var b := Button.new()
+		if spid != "" and sim.plants.has(spid):
+			var fg := (float(sim.plants[spid]["dry_kg"]) + float(sim.plants[spid]["tissue_water_kg"])) * 1000.0
+			b.text = "#%d\n%.0fg" % [i + 1, fg]
+		else:
+			b.text = "#%d\nEmpty" % (i + 1)
+		b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		var sidx := i
+		b.pressed.connect(func(): _modal_aux_idx = sidx; _rebuild_modal_contents())
+		row.add_child(b)
+
+	# Reassign loop plumbing to any reservoir (zero cable clutter, instant A/B experiments!)
+	_modal_body.add_child(HSeparator.new())
+	_add_section("Reassign Loop Reservoir (A/B Split Experiments)")
+	for rid: String in sim.reservoirs:
+		var rr: Dictionary = sim.reservoirs[rid]
+		var prefix := "● " if rid == res_id else "○ "
+		var target_rid := rid
+		var assign_cb := func():
+			sim.assign_channel_reservoir(_modal_target_id, target_rid)
+			rebuild_visuals_requested.emit()
+			_rebuild_modal_contents()
+		_add_btn_row([
+			["%s%s (%.1f L · EC %.2f · pH %.2f)" % [prefix, rr["label"], float(rr["water_l"]), float(rr["ec_ds_m"]), float(rr["ph"])], assign_cb],
+		])
+
+
+func _build_light_modal() -> void:
+	if not sim.lights.has(_modal_target_id):
+		close_modal()
+		return
+	var l: Dictionary = sim.lights[_modal_target_id]
+	_modal_title.text = String(l["label"])
+
+	var stats_lbl := _add_info("", Color(1.0, 0.90, 0.62))
+	var update_stats := func():
+		var cp := sim.compute_channel_center_ppfd(l)
+		var dli_v := cp * float(l["photoperiod_h"]) * 3600.0 * 1e-6
+		var dw := float(l["rated_watts"]) * (float(l["dimmer_pct"]) / 100.0) if bool(l["enabled"]) else 0.0
+		var kwh_d := (dw * float(l["photoperiod_h"])) / 1000.0
+		stats_lbl.text = "Rated %.0f W (%.2f µmol/J) · Operating: %.0f h\nActive Draw: %.1f W  ·  Daily Energy: %.2f kWh/day\nCenter Canopy PPFD: %.0f µmol/m²/s  ·  DLI: %.1f mol/m²/d" % [
+			float(l["rated_watts"]), float(l["efficacy_umol_per_j"]), float(l["operating_h"]),
+			dw, kwh_d, cp, dli_v
+		]
+	update_stats.call()
+	_add_info("Lettuce target: 250–350 µmol/m²/s (DLI 14–18). Lowering height raises peak PPFD but increases edge falloff and tipburn risk >430 µmol/m²/s.")
+
+	var power_cb := func():
+		sim.set_light_params(_modal_target_id, not bool(l["enabled"]), float(l["height_above_tray_m"]), float(l["dimmer_pct"]), float(l["photoperiod_h"]))
+		_rebuild_modal_contents()
+	_add_btn_row([
+		["Power: ON (Click to Turn OFF)" if bool(l["enabled"]) else "Power: OFF (Click to Turn ON)", power_cb],
+	])
+
+	var h_cb := func(v: float):
+		sim.set_light_params(_modal_target_id, bool(l["enabled"]), v, float(l["dimmer_pct"]), float(l["photoperiod_h"]))
+		update_stats.call()
+	var dim_cb := func(v: float):
+		sim.set_light_params(_modal_target_id, bool(l["enabled"]), float(l["height_above_tray_m"]), v, float(l["photoperiod_h"]))
+		update_stats.call()
+	var photo_cb := func(v: float):
+		sim.set_light_params(_modal_target_id, bool(l["enabled"]), float(l["height_above_tray_m"]), float(l["dimmer_pct"]), v)
+		update_stats.call()
+	_add_slider("Lamp Height Above Tray (m)", 0.18, 0.65, 0.02, float(l["height_above_tray_m"]), h_cb)
+	_add_slider("Dimmer Output (%)", 0.0, 100.0, 5.0, float(l["dimmer_pct"]), dim_cb)
+	_add_slider("Photoperiod (hours/day)", 0.0, 24.0, 1.0, float(l["photoperiod_h"]), photo_cb)
+
+
+func _build_prep_bench_modal() -> void:
+	_modal_title.text = "Agronomist Prep Bench & Sponsor Protocols"
+	_add_section("3-Jug Stock Inventory")
+	for jkey in ["part_a", "part_b", "ph_down"]:
+		var j: Dictionary = sim.jugs[jkey]
+		_add_info("• %s: %.0f / %.0f mL remaining (%.0f mL dosed)" % [
+			j["name"], float(j["remaining_ml"]), float(j["capacity_ml"]), float(j["dosed_ml"])
+		])
+
+	_modal_body.add_child(HSeparator.new())
+	_add_section("Earth University Sponsor Protocols")
+	for p: Dictionary in sim.protocols:
+		var badge := " [COMPLETE]" if bool(p["complete"]) else ""
+		_add_info(String(p["title"]) + badge, Color(0.52, 0.96, 0.68) if bool(p["complete"]) else Color(0.75, 0.92, 1.0))
+		for st: Dictionary in p["steps"]:
+			var mark := "  [✓] " if bool(st["done"]) else "  [ ] "
+			_add_info(mark + String(st["text"]), Color(0.68, 0.88, 0.72) if bool(st["done"]) else Color(0.82, 0.84, 0.86))
+
+
+func _build_rack_modal() -> void:
+	if not sim.racks.has(_modal_target_id):
+		close_modal()
+		return
+	var rk: Dictionary = sim.racks[_modal_target_id]
+	_modal_title.text = String(rk["label"])
+	_add_info("Modular extruded aluminum frame (%d tier%s · %.2f m × %.2f m).\nAdd or inspect channels, LED bars, and sumps right on this frame:" % [
+		int(rk["tiers"]), ("s" if int(rk["tiers"]) > 1 else ""), float(rk["width_m"]), float(rk["depth_m"])
+	])
+
+	var default_res := ""
+	for rid: String in sim.reservoirs:
+		if sim.reservoirs[rid]["rack_id"] == _modal_target_id:
+			default_res = rid
+			break
+	if default_res == "" and not sim.reservoirs.is_empty():
+		default_res = sim.reservoirs.keys()[0]
+
+	for ti in range(int(rk["tiers"])):
+		_modal_body.add_child(HSeparator.new())
+		_add_section("Tier %d (Height %.2f m)" % [ti + 1, float(rk["tier_heights"][ti])])
+		var ch_id := ""
+		for cid: String in sim.channels:
+			if sim.channels[cid]["rack_id"] == _modal_target_id and int(sim.channels[cid]["tier_idx"]) == ti:
+				ch_id = cid
+				break
+		var led_id := ""
+		for lid: String in sim.lights:
+			if sim.lights[lid]["rack_id"] == _modal_target_id and int(sim.lights[lid]["tier_idx"]) == ti:
+				led_id = lid
+				break
+		var tier_i := ti
+		if ch_id == "":
+			var add_ch_cb := func():
+				sim.add_channel(_modal_target_id, tier_i, default_res, 6)
+				rebuild_visuals_requested.emit()
+				_rebuild_modal_contents()
+			_add_btn_row([["+ Mount 6-Site NFT Channel", add_ch_cb]])
+		else:
+			_add_btn_row([["Inspect %s" % sim.channels[ch_id]["label"], func(): open_station("site", ch_id, 0)]])
+		if led_id == "":
+			var add_led_cb := func():
+				sim.add_light(_modal_target_id, tier_i, 140.0)
+				rebuild_visuals_requested.emit()
+				_rebuild_modal_contents()
+			_add_btn_row([["+ Hang Adjustable LED Bar (140W)", add_led_cb]])
+		else:
+			_add_btn_row([["Adjust %s" % sim.lights[led_id]["label"], func(): open_station("light", led_id)]])
+
+
+func _build_lab_control_modal() -> void:
+	_modal_title.text = "Lab Operations · Time & Ledgers"
+
+	_add_section("Simulation Clock & Speed")
+	_add_info("%s  |  Status: %s" % [sim.format_clock(), ("PAUSED" if sim.paused else "%dx" % int(sim.time_scale))], Color(0.75, 0.94, 1.0))
+	_add_btn_row([
+		["Pause", func(): sim.paused = true; refresh_status(); _rebuild_modal_contents()],
+		["1x", func(): sim.paused = false; sim.time_scale = 1.0; refresh_status(); _rebuild_modal_contents()],
+		["60x", func(): sim.paused = false; sim.time_scale = 60.0; refresh_status(); _rebuild_modal_contents()],
+		["600x", func(): sim.paused = false; sim.time_scale = 600.0; refresh_status(); _rebuild_modal_contents()],
+		["3600x", func(): sim.paused = false; sim.time_scale = 3600.0; refresh_status(); _rebuild_modal_contents()],
+	])
+
+	_add_section("Bunk Skip (Auto-Interrupts on Dry Tank / Pump Fault / Harvest)")
+	_add_btn_row([
+		["+6 Hours", func(): sim.bunk_skip(6.0); refresh_status(); _rebuild_modal_contents()],
+		["+24 Hours", func(): sim.bunk_skip(24.0); refresh_status(); _rebuild_modal_contents()],
+		["+3 Days", func(): sim.bunk_skip(72.0); refresh_status(); _rebuild_modal_contents()],
+		["+7 Days", func(): sim.bunk_skip(168.0); refresh_status(); _rebuild_modal_contents()],
+	])
+
+	_modal_body.add_child(HSeparator.new())
+	_add_section("Modular Construction")
+	var build_cb := func():
+		close_modal()
+		build_mode_requested.emit(true)
+	_add_btn_row([["Enter Free-Form Build Mode [B]", build_cb]])
+
+	_modal_body.add_child(HSeparator.new())
+	_add_section("Power, Water & Biomass Ledger")
+	_add_info(
+		"Instant Power Draw: %.1f W\nCumulative Energy: %.2f kWh\nUtility Water Drawn: %.2f L\nCrop Transpiration: %.2f L\nDumped / Flushed: %.2f L\nHarvested Lettuce: %.1f g fresh (%.2f g dry · %d heads)" % [
+			sim.current_power_w, sim.total_energy_kwh,
+			sim.total_water_drawn_l, sim.total_transpired_l, sim.total_water_dumped_l,
+			sim.total_harvest_fresh_g, sim.total_harvest_dry_g, sim.total_harvest_count,
+		]
+	)
+
+	_modal_body.add_child(HSeparator.new())
+	_add_section("Quick Jump to Active Reservoirs")
+	for rid: String in sim.reservoirs:
+		var rr: Dictionary = sim.reservoirs[rid]
+		var target_rid := rid
+		var jump_cb := func(): open_station("reservoir", target_rid)
+		_add_btn_row([
+			["%s · %.1f L · EC %.2f · pH %.2f" % [rr["label"], float(rr["water_l"]), float(rr["ec_ds_m"]), float(rr["ph"])], jump_cb],
+		])
+
+
+func _add_slider(label_text: String, min_v: float, max_v: float, step_v: float, cur_v: float, on_change: Callable) -> void:
+	var box := VBoxContainer.new()
+	box.add_theme_constant_override("separation", 2)
+	_modal_body.add_child(box)
+
+	var lbl := Label.new()
+	lbl.text = "%s: %.2f" % [label_text, cur_v]
+	lbl.add_theme_font_size_override("font_size", 13)
+	box.add_child(lbl)
+
+	var sl := HSlider.new()
+	sl.min_value = min_v
+	sl.max_value = max_v
+	sl.step = step_v
+	sl.value = cur_v
+	sl.value_changed.connect(func(val: float):
+		lbl.text = "%s: %.2f" % [label_text, val]
+		on_change.call(val)
+	)
+	box.add_child(sl)

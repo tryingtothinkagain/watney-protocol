@@ -1,0 +1,600 @@
+extends Node3D
+## Manages the live H2 Player Lab modular hydroponics bay, basement utility water tap,
+## free-form placement Build Mode, dynamic visual syncing, and HUD integration.
+
+const HydroSimScript := preload("res://scripts/hydro/hydro_sim.gd")
+const HydroMeshFactoryScript := preload("res://scripts/hydro/hydro_mesh_factory.gd")
+const HydroHudScript := preload("res://scripts/hydro/hydro_hud.gd")
+const HydroInteractableScript := preload("res://scripts/hydro/hydro_interactable.gd")
+
+const FLOOR_Y := -2.68 # H2 basement floor top (BASEMENT_Y + FLOOR_T * 0.5)
+
+# H2 Player Lab clear interior bounds (keep small wall clearance for comfortable walking)
+const LAB_X0 := 5.85
+const LAB_X1 := 10.85
+const LAB_Z0 := -4.95
+const LAB_Z1 := -1.10
+
+var sim: HydroSimScript = null
+var factory: HydroMeshFactoryScript = null
+var hud: HydroHudScript = null
+
+var _hardware_root: Node3D = null
+var _hose_root: Node3D = null
+var _rack_nodes: Dictionary = {}   # rack_id -> Node3D
+var _res_visuals: Dictionary = {}  # res_id -> dict
+var _ch_visuals: Dictionary = {}   # ch_id -> dict
+var _led_visuals: Dictionary = {}  # led_id -> dict
+
+# Free-form Build Mode state
+var build_mode: bool = false
+var build_tool: int = 1 # 1=2-Tier Rack, 2=1-Tier Bench, 3=10L Carboy, 4=Add Channel, 5=Add LED, 6=Add Peristaltic, 9=Remove
+var build_yaw: float = 0.0
+var build_snap: bool = true
+var _ghost_node: Node3D = null
+var _ghost_mat: StandardMaterial3D = null
+var _ghost_valid: bool = false
+var _ghost_world_pos: Vector3 = Vector3.ZERO
+var _ghost_target_id: String = ""
+
+var _sync_accum: float = 0.0
+var _rotor_angle: float = 0.0
+
+
+func _ready() -> void:
+	name = "HydroLabManager"
+	sim = HydroSimScript.new()
+	factory = HydroMeshFactoryScript.new()
+
+	_hardware_root = Node3D.new()
+	_hardware_root.name = "HydroHardware"
+	add_child(_hardware_root)
+
+	_hose_root = Node3D.new()
+	_hose_root.name = "HydroHoses"
+	add_child(_hose_root)
+
+	_build_fixed_lab_stations()
+	_seed_starter_agronomist_layout()
+	rebuild_all_hardware_visuals()
+	_build_ghost_preview()
+
+	hud = HydroHudScript.new()
+	hud.name = "HydroHud"
+	add_child(hud)
+	hud.setup(sim)
+	hud.build_mode_requested.connect(func(active: bool): set_build_mode(active))
+	hud.rebuild_visuals_requested.connect(func(): rebuild_all_hardware_visuals())
+	print("HydroLabManager ready in H2 Player Lab + Utility Water Tap.")
+
+
+func is_modal_open() -> bool:
+	return hud != null and hud.is_modal_open()
+
+
+func _build_fixed_lab_stations() -> void:
+	# 1. Basement Utility Water Outlet across the spinal hall on North wall of Shared Storage
+	var tap := factory.build_utility_water_station(self, _get_prompt, _on_interact)
+	tap.position = Vector3(8.36, FLOOR_Y, 5.44)
+
+	# 2. Agronomist Prep Bench against the West wall of H2 Player Lab (3 nutrient jugs, seed tray, handheld meter, protocol tablet)
+	var bench := factory.build_prep_bench(self, _get_prompt, _on_interact)
+	bench.position = Vector3(6.14, FLOOR_Y, -3.05)
+	bench.rotation_degrees = Vector3(0.0, 90.0, 0.0)
+
+
+func _seed_starter_agronomist_layout() -> void:
+	# Starter 2-Tier Modular NFT Rack along the East wall, facing West toward the prep bench.
+	# Starts uncommissioned (empty sump, pump off) so the player runs Protocol U-101 from scratch,
+	# while keeping center/south floor wide open (~14 m2) for free-form expansion!
+	var rk := sim.add_rack("rack_2tier", Vector3(10.22, FLOOR_Y, -3.10), -PI * 0.5)
+	var res := sim.add_reservoir("sump_30l", rk, Vector3.ZERO, 0.0)
+	sim.add_channel(rk, 0, res, 6)
+	sim.add_light(rk, 0, 140.0)
+
+
+func rebuild_all_hardware_visuals() -> void:
+	for c in _hardware_root.get_children():
+		c.queue_free()
+	for c in _hose_root.get_children():
+		c.queue_free()
+	_rack_nodes.clear()
+	_res_visuals.clear()
+	_ch_visuals.clear()
+	_led_visuals.clear()
+
+	# 1. Build Racks
+	for rack_id: String in sim.racks:
+		var rk: Dictionary = sim.racks[rack_id]
+		var rnode := factory.build_rack_visual(_hardware_root, rk, _get_prompt, _on_interact)
+		rnode.position = rk["pos"]
+		rnode.rotation.y = float(rk["yaw"])
+		_rack_nodes[rack_id] = rnode
+
+	# 2. Build Reservoirs (either mounted on their rack's sump deck or standalone on the floor)
+	for res_id: String in sim.reservoirs:
+		var r: Dictionary = sim.reservoirs[res_id]
+		var rid := String(r["rack_id"])
+		var parent_node: Node3D = _rack_nodes[rid] if (rid != "" and _rack_nodes.has(rid)) else _hardware_root
+		var vis := factory.build_reservoir_visual(parent_node, r, _get_prompt, _on_interact)
+		var vroot: Node3D = vis["root"]
+		if rid != "" and _rack_nodes.has(rid):
+			vroot.position = Vector3(-0.08, 0.125, 0.0)
+		else:
+			vroot.position = r["pos"]
+			vroot.rotation.y = float(r["yaw"])
+		_res_visuals[res_id] = vis
+
+	# 3. Build NFT Channels on Rack Tiers
+	for ch_id: String in sim.channels:
+		var ch: Dictionary = sim.channels[ch_id]
+		var rid := String(ch["rack_id"])
+		if not _rack_nodes.has(rid) or not sim.racks.has(rid):
+			continue
+		var rk: Dictionary = sim.racks[rid]
+		var ti := clampi(int(ch["tier_idx"]), 0, rk["tier_heights"].size() - 1)
+		var vis := factory.build_channel_visual(_rack_nodes[rid], ch, float(rk["width_m"]), _get_prompt, _on_interact)
+		var vroot: Node3D = vis["root"]
+		vroot.position = Vector3(0.0, float(rk["tier_heights"][ti]), 0.0)
+		_ch_visuals[ch_id] = vis
+
+	# 4. Build Height-Adjustable LED Bars on Rack Tiers
+	for led_id: String in sim.lights:
+		var l: Dictionary = sim.lights[led_id]
+		var rid := String(l["rack_id"])
+		if not _rack_nodes.has(rid) or not sim.racks.has(rid):
+			continue
+		var rk: Dictionary = sim.racks[rid]
+		var ti := clampi(int(l["tier_idx"]), 0, rk["tier_heights"].size() - 1)
+		var tray_y := float(rk["tier_heights"][ti])
+		var gantry_y := float(rk["tier_heights"][ti + 1]) - 0.06 if (ti + 1 < rk["tier_heights"].size()) else float(rk["height_m"]) - 0.05
+		var vis := factory.build_led_bar_visual(_rack_nodes[rid], l, float(rk["width_m"]), gantry_y - tray_y, _get_prompt, _on_interact)
+		var vroot: Node3D = vis["root"]
+		vroot.position = Vector3(0.0, tray_y, 0.0)
+		_led_visuals[led_id] = vis
+
+	# 5. Auto-render tidy black silicone supply & gravity-return hoses from every channel to its assigned reservoir
+	_rebuild_auto_hoses()
+	_sync_all_visuals(0.0)
+
+
+func _rebuild_auto_hoses() -> void:
+	var feed_mat := factory.pbr_mat("rubber", Color(0.11, 0.12, 0.14))
+	var drain_mat := factory.pbr_mat("hdpe", Color(0.32, 0.36, 0.40))
+	for ch_id: String in sim.channels:
+		var ch: Dictionary = sim.channels[ch_id]
+		var res_id := String(ch["reservoir_id"])
+		if res_id == "" or not _ch_visuals.has(ch_id) or not _res_visuals.has(res_id):
+			continue
+		var rk: Dictionary = sim.racks[ch["rack_id"]]
+		var ch_root: Node3D = _ch_visuals[ch_id]["root"]
+		var res_root: Node3D = _res_visuals[res_id]["root"]
+		var half_len := (float(rk["width_m"]) - 0.14) * 0.5 - 0.04
+		var ch_xform := _node_world_xform(ch_root)
+		var res_xform := _node_world_xform(res_root)
+
+		var drain_start := ch_xform * Vector3(-half_len, -0.07, 0.0)
+		var drain_end := res_xform * Vector3(-0.10, 0.36, -0.04)
+		var feed_start := res_xform * Vector3(0.34 if float(sim.reservoirs[res_id]["capacity_l"]) >= 25.0 else 0.18, 0.15, 0.0)
+		var feed_end := ch_xform * Vector3(half_len, -0.06, 0.0)
+
+		var drain_mid := Vector3(drain_start.x, lerpf(drain_start.y, drain_end.y, 0.55), drain_start.z)
+		var feed_mid := Vector3(feed_end.x, lerpf(feed_start.y, feed_end.y, 0.45), feed_end.z)
+		factory.add_curved_hose(_hose_root, [drain_start, drain_mid, Vector3(drain_end.x, drain_end.y + 0.08, drain_end.z), drain_end], 0.011, drain_mat)
+		factory.add_curved_hose(_hose_root, [feed_start, Vector3(feed_start.x, feed_start.y + 0.12, feed_start.z), feed_mid, feed_end], 0.007, feed_mat)
+
+
+func _node_world_xform(n: Node3D) -> Transform3D:
+	var xf := n.transform
+	var p := n.get_parent()
+	while p is Node3D and p != self:
+		xf = (p as Node3D).transform * xf
+		p = p.get_parent()
+	return xf
+
+
+# ==============================================================================
+# REALTIME TICK & VISUAL SYNC
+# ==============================================================================
+
+func _process(delta: float) -> void:
+	if sim == null:
+		return
+	sim.tick_realtime(delta)
+	_sync_accum += delta
+	if _sync_accum >= 0.12:
+		var dt := _sync_accum
+		_sync_accum = 0.0
+		_sync_all_visuals(dt)
+
+	if build_mode:
+		_update_build_ghost()
+
+
+func _sync_all_visuals(dt: float) -> void:
+	_rotor_angle += dt * 4.5
+
+	# 1. Sync Reservoirs (water sight-glass column, pump LED, peristaltic bank visibility & rotor spin, floating tag)
+	for res_id: String in _res_visuals:
+		if not sim.reservoirs.has(res_id):
+			continue
+		var r: Dictionary = sim.reservoirs[res_id]
+		var v: Dictionary = _res_visuals[res_id]
+		var frac := clampf(float(r["water_l"]) / maxf(float(r["capacity_l"]), 1.0), 0.0, 1.0)
+		var wcol: MeshInstance3D = v["water_col"]
+		wcol.visible = frac > 0.01
+		if wcol.visible:
+			var h: float = maxf(0.015, float(v["sg_max_h"]) * frac)
+			wcol.scale = Vector3(1.0, frac, 1.0)
+			wcol.position.y = float(v["sg_base_y"]) + h * 0.5
+			var wmat: StandardMaterial3D = v["water_mat"]
+			# Water shifts subtly from crystal clear blue to rich green-teal when nutrients are mixed
+			var nut_t := clampf(float(r["ec_ds_m"]) / 1.4, 0.0, 1.0)
+			wmat.albedo_color = Color(0.20, 0.66, 0.94).lerp(Color(0.24, 0.78, 0.62), nut_t)
+			wmat.emission = wmat.albedo_color
+
+		var pled_mat: StandardMaterial3D = v["pump_led_mat"]
+		var pcol := Color(0.95, 0.22, 0.16)
+		if bool(r["pump_fault"]):
+			pcol = Color(1.0, 0.15, 0.10)
+		elif bool(r["pump_on"]):
+			pcol = Color(0.24, 0.95, 0.45)
+		pled_mat.albedo_color = pcol
+		pled_mat.emission = pcol
+
+		var proot: Node3D = v["peri_root"]
+		proot.visible = bool(r["peristaltic_installed"])
+		if proot.visible:
+			var peri_on := bool(r["peristaltic_enabled"])
+			var plmat: StandardMaterial3D = v["peri_led_mat"]
+			plmat.albedo_color = Color(0.24, 0.95, 0.55) if peri_on else Color(0.88, 0.64, 0.18)
+			plmat.emission = plmat.albedo_color
+			if peri_on:
+				for rot: Node3D in v["peri_rotors"]:
+					rot.rotation.z = _rotor_angle
+
+		var lbl: Label3D = v["status_lbl"]
+		if float(r["water_l"]) <= 0.05:
+			lbl.text = "%s\nEMPTY · PUMP %s" % [r["label"], ("ON" if bool(r["pump_on"]) else "OFF")]
+			lbl.modulate = Color(0.95, 0.65, 0.38)
+		else:
+			lbl.text = "%.1f/%.0f L · EC %.2f · pH %.2f\nPUMP %s%s" % [
+				float(r["water_l"]), float(r["capacity_l"]), float(r["ec_ds_m"]), float(r["ph"]),
+				("FAULT" if bool(r["pump_fault"]) else ("ON" if bool(r["pump_on"]) else "OFF")),
+				(" · AUTO-DOSE" if (bool(r["peristaltic_installed"]) and bool(r["peristaltic_enabled"])) else "")
+			]
+			lbl.modulate = Color(0.68, 0.96, 0.82) if (float(r["ph"]) >= 5.5 and float(r["ph"]) <= 6.2) else Color(0.98, 0.78, 0.42)
+
+	# 2. Sync LED Bars (real vertical height, dynamic suspension cables, dimmer glow, photoperiod on/off)
+	for led_id: String in _led_visuals:
+		if not sim.lights.has(led_id):
+			continue
+		var l: Dictionary = sim.lights[led_id]
+		var v: Dictionary = _led_visuals[led_id]
+		var bar_node: Node3D = v["bar_node"]
+		var h: float = float(l["height_above_tray_m"])
+		var max_h: float = maxf(0.20, float(v["gantry_y"]) - 0.06)
+		var bar_y: float = clampf(h, 0.18, max_h)
+		bar_node.position.y = bar_y
+
+		# Stretch vertical suspension cables cleanly from gantry down to bar top
+		var cable_len := maxf(0.02, float(v["gantry_y"]) - (bar_y + 0.03))
+		for cmi: MeshInstance3D in v["cables"]:
+			var cm := cmi.mesh as CylinderMesh
+			if cm != null:
+				cm.height = cable_len
+			cmi.position.y = bar_y + 0.03 + cable_len * 0.5
+
+		var is_on := sim.is_light_on_now(l)
+		var dim := (float(l["dimmer_pct"]) / 100.0) if is_on else 0.0
+		var dmat: StandardMaterial3D = v["diode_mat"]
+		dmat.emission_enabled = is_on
+		dmat.emission_energy_multiplier = 0.4 + dim * 2.6
+		dmat.albedo_color = Color(1.0, 0.92, 0.86) if is_on else Color(0.32, 0.34, 0.36)
+		var spot: SpotLight3D = v["spot"]
+		spot.visible = is_on
+		spot.light_energy = dim * 2.1
+
+	# 3. Sync Every Living Lettuce Plant Mesh
+	for ch_id: String in _ch_visuals:
+		if not sim.channels.has(ch_id):
+			continue
+		var ch: Dictionary = sim.channels[ch_id]
+		var v: Dictionary = _ch_visuals[ch_id]
+		var pnodes: Array = v["plant_nodes"]
+		var lmats: Array = v["leaf_mats"]
+		for i in range(mini(pnodes.size(), int(ch["site_count"]))):
+			var pid := String(ch["site_plants"][i])
+			var pdata: Dictionary = sim.plants[pid] if (pid != "" and sim.plants.has(pid)) else {}
+			factory.update_plant_visual(pnodes[i], lmats[i], pdata)
+
+
+# ==============================================================================
+# FIRST-PERSON PROMPTS & INTERACTIONS
+# ==============================================================================
+
+func _get_prompt(kind: String, target_id: String, aux_index: int) -> String:
+	match kind:
+		"water_tap":
+			return "[Click / F] Basement Water Tap  (Carboy: %.1f / %.0f L)" % [sim.carboy_water_l, sim.carboy_capacity_l]
+		"prep_bench":
+			return "[Click / F] Agronomist Prep Bench · 3 Nutrient Jugs & Sponsor Protocols"
+		"reservoir":
+			if sim.reservoirs.has(target_id):
+				var r: Dictionary = sim.reservoirs[target_id]
+				return "[Click / F] %s  (%.1f L · EC %.2f · pH %.2f · Pump %s)" % [
+					r["label"], float(r["water_l"]), float(r["ec_ds_m"]), float(r["ph"]),
+					("ON" if bool(r["pump_on"]) else "OFF")
+				]
+		"site":
+			if sim.channels.has(target_id):
+				var ch: Dictionary = sim.channels[target_id]
+				var pid := String(ch["site_plants"][aux_index])
+				if pid != "" and sim.plants.has(pid):
+					var p: Dictionary = sim.plants[pid]
+					var fg := (float(p["dry_kg"]) + float(p["tissue_water_kg"])) * 1000.0
+					return "[Click / F] Site #%d: Lettuce (%s · %.1f g · %s)" % [aux_index + 1, p["stage"], fg, p["limiting_factor"]]
+				return "[Click / F] Site #%d: Empty Net Cup (Seed / Inspect %s)" % [aux_index + 1, ch["label"]]
+		"light":
+			if sim.lights.has(target_id):
+				var l: Dictionary = sim.lights[target_id]
+				return "[Click / F] %s  (%.0f%% · %.2fm · %.0fW · %.0fh)" % [
+					l["label"], float(l["dimmer_pct"]), float(l["height_above_tray_m"]),
+					sim.get_light_power_w(l), float(l["photoperiod_h"])
+				]
+		"rack":
+			if sim.racks.has(target_id):
+				return "[Click / F] %s (Manage Tiers & Modules)" % sim.racks[target_id]["label"]
+	return "[Click / F] Inspect"
+
+
+func _on_interact(kind: String, target_id: String, aux_index: int) -> void:
+	if build_mode:
+		return
+	hud.open_station(kind, target_id, aux_index)
+
+
+# ==============================================================================
+# FREE-FORM MODULAR BUILD MODE (B KEY)
+# ==============================================================================
+
+func set_build_mode(active: bool) -> void:
+	build_mode = active
+	if _ghost_node != null:
+		_ghost_node.visible = active
+	_update_build_bar_text()
+
+
+func _build_ghost_preview() -> void:
+	_ghost_node = Node3D.new()
+	_ghost_node.name = "BuildGhost"
+	_ghost_node.visible = false
+	add_child(_ghost_node)
+
+	_ghost_mat = StandardMaterial3D.new()
+	_ghost_mat.albedo_color = Color(0.25, 0.95, 0.55, 0.38)
+	_ghost_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	_ghost_mat.emission_enabled = true
+	_ghost_mat.emission = Color(0.25, 0.95, 0.55)
+	_ghost_mat.emission_energy_multiplier = 0.6
+
+	var mi := MeshInstance3D.new()
+	mi.name = "GhostMesh"
+	var bm := BoxMesh.new()
+	bm.size = Vector3(1.50, 2.08, 0.65)
+	mi.mesh = bm
+	mi.material_override = _ghost_mat
+	mi.position = Vector3(0.0, 1.04, 0.0)
+	_ghost_node.add_child(mi)
+
+
+func _update_build_bar_text() -> void:
+	var names := {
+		1: "1: 2-Tier NFT Rack + 30L Sump",
+		2: "2: 1-Tier Trial Bench + 10L Carboy",
+		3: "3: Standalone 10L Carboy Loop",
+		4: "4: Mount NFT Channel (aim at Rack)",
+		5: "5: Hang LED Bar (aim at Rack)",
+		6: "6: Bolt 3-Head Peristaltic Doser (aim at Reservoir)",
+		9: "X: Remove Module (aim at Hardware)",
+	}
+	var snap_txt := "SNAP 0.1m" if build_snap else "FREE-FORM"
+	hud.set_build_bar(build_mode, "BUILD MODE [%s]  ·  Selected: %s\n[1] 2-Tier Rack  [2] 1-Tier Bench  [3] 10L Carboy  [4] +Channel  [5] +LED  [6] +Peristaltic  [X] Remove  |  [R] Rotate  [G] Snap  [Click] Place  [B] Exit" % [
+		snap_txt, names.get(build_tool, "")
+	])
+
+
+func handle_build_key(keycode: int) -> bool:
+	if keycode == KEY_B:
+		if is_modal_open():
+			hud.close_modal()
+		set_build_mode(not build_mode)
+		return true
+	if keycode == KEY_TAB:
+		if build_mode:
+			set_build_mode(false)
+		if is_modal_open():
+			hud.close_modal()
+		else:
+			hud.open_station("lab_control")
+		return true
+	if keycode == KEY_T and not is_modal_open():
+		sim.bunk_skip(24.0)
+		hud.refresh_status()
+		return true
+
+	if not build_mode:
+		return false
+
+	match keycode:
+		KEY_1: build_tool = 1; _update_build_bar_text(); return true
+		KEY_2: build_tool = 2; _update_build_bar_text(); return true
+		KEY_3: build_tool = 3; _update_build_bar_text(); return true
+		KEY_4: build_tool = 4; _update_build_bar_text(); return true
+		KEY_5: build_tool = 5; _update_build_bar_text(); return true
+		KEY_6: build_tool = 6; _update_build_bar_text(); return true
+		KEY_X: build_tool = 9; _update_build_bar_text(); return true
+		KEY_R: build_yaw = wrapf(build_yaw + PI * 0.5, -PI, PI); return true
+		KEY_G: build_snap = not build_snap; _update_build_bar_text(); return true
+		KEY_ESCAPE: set_build_mode(false); return true
+	return false
+
+
+func _update_build_ghost() -> void:
+	var cam := get_viewport().get_camera_3d()
+	if cam == null or _ghost_node == null:
+		return
+	var origin := cam.global_position
+	var fwd := -cam.global_transform.basis.z
+	_ghost_valid = false
+	_ghost_target_id = ""
+
+	# Floor-placed modules (1, 2, 3)
+	if build_tool in [1, 2, 3]:
+		if fwd.y >= -0.04:
+			_ghost_node.visible = false
+			return
+		var t := (FLOOR_Y - origin.y) / fwd.y
+		if t < 0.6 or t > 6.5:
+			_ghost_node.visible = false
+			return
+		var hit_p := origin + fwd * t
+		if build_snap:
+			hit_p.x = snappedf(hit_p.x, 0.10)
+			hit_p.z = snappedf(hit_p.z, 0.10)
+		hit_p.y = FLOOR_Y
+		_ghost_world_pos = hit_p
+
+		var sz := Vector3(1.50, 2.08, 0.65)
+		if build_tool == 2:
+			sz = Vector3(1.30, 1.56, 0.60)
+		elif build_tool == 3:
+			sz = Vector3(0.42, 0.44, 0.42)
+		var mi := _ghost_node.get_node("GhostMesh") as MeshInstance3D
+		(mi.mesh as BoxMesh).size = sz
+		mi.position = Vector3(0.0, sz.y * 0.5, 0.0)
+		_ghost_node.position = hit_p
+		_ghost_node.rotation.y = build_yaw
+		_ghost_node.visible = true
+
+		# Validate inside Player Lab bounds + keep clear of prep bench & door swing
+		var rot_swap := absf(sin(build_yaw)) > 0.5
+		var half_x := (sz.z if rot_swap else sz.x) * 0.5
+		var half_z := (sz.x if rot_swap else sz.z) * 0.5
+		var in_lab := (hit_p.x - half_x >= LAB_X0 + 0.55) and (hit_p.x + half_x <= LAB_X1) and (hit_p.z - half_z >= LAB_Z0) and (hit_p.z + half_z <= LAB_Z1)
+		var blocks_door := absf(hit_p.x - 8.36) < (0.65 + half_x) and (hit_p.z + half_z > -1.75)
+		_ghost_valid = in_lab and not blocks_door
+		_set_ghost_color(_ghost_valid)
+	else:
+		# Targeted attachment / removal (4=Channel, 5=LED, 6=Peristaltic, 9=Remove)
+		_ghost_node.visible = false
+		var space := get_world_3d().direct_space_state
+		var q := PhysicsRayQueryParameters3D.create(origin, origin + fwd * 4.2, 2)
+		var hit := space.intersect_ray(q)
+		if not hit.is_empty():
+			var col: Object = hit.get("collider", null)
+			if col is HydroInteractableScript:
+				var hi := col as HydroInteractableScript
+				if build_tool in [4, 5] and hi.kind == "rack":
+					_ghost_target_id = hi.target_id
+					_ghost_valid = true
+				elif build_tool == 6 and hi.kind == "reservoir":
+					_ghost_target_id = hi.target_id
+					_ghost_valid = true
+				elif build_tool == 9 and hi.kind in ["rack", "reservoir", "site", "light"]:
+					_ghost_target_id = hi.kind + ":" + hi.target_id
+					_ghost_valid = true
+
+
+func _set_ghost_color(ok: bool) -> void:
+	var c := Color(0.24, 0.95, 0.55, 0.36) if ok else Color(0.95, 0.25, 0.20, 0.38)
+	_ghost_mat.albedo_color = c
+	_ghost_mat.emission = Color(c.r, c.g, c.b)
+
+
+func try_build_action() -> bool:
+	if not build_mode or not _ghost_valid:
+		return false
+	match build_tool:
+		1:
+			var rk := sim.add_rack("rack_2tier", _ghost_world_pos, build_yaw)
+			var res := sim.add_reservoir("sump_30l", rk, Vector3.ZERO, 0.0)
+			sim.add_channel(rk, 0, res, 6)
+			sim.add_light(rk, 0, 140.0)
+			rebuild_all_hardware_visuals()
+			return true
+		2:
+			var rk := sim.add_rack("rack_1tier", _ghost_world_pos, build_yaw)
+			var res := sim.add_reservoir("carboy_10l", rk, Vector3.ZERO, 0.0)
+			sim.add_channel(rk, 0, res, 6)
+			sim.add_light(rk, 0, 140.0)
+			rebuild_all_hardware_visuals()
+			return true
+		3:
+			sim.add_reservoir("carboy_10l", "", _ghost_world_pos, build_yaw)
+			rebuild_all_hardware_visuals()
+			return true
+		4:
+			if sim.racks.has(_ghost_target_id):
+				var rk: Dictionary = sim.racks[_ghost_target_id]
+				var free_tier := _find_free_channel_tier(_ghost_target_id, int(rk["tiers"]))
+				if free_tier >= 0:
+					var res_id := _find_rack_reservoir(_ghost_target_id)
+					sim.add_channel(_ghost_target_id, free_tier, res_id, 6)
+					rebuild_all_hardware_visuals()
+					return true
+		5:
+			if sim.racks.has(_ghost_target_id):
+				var rk: Dictionary = sim.racks[_ghost_target_id]
+				var free_tier := _find_free_light_tier(_ghost_target_id, int(rk["tiers"]))
+				if free_tier >= 0:
+					sim.add_light(_ghost_target_id, free_tier, 140.0)
+					rebuild_all_hardware_visuals()
+					return true
+		6:
+			if sim.reservoirs.has(_ghost_target_id):
+				sim.install_peristaltic(_ghost_target_id, true)
+				_sync_all_visuals(0.0)
+				return true
+		9:
+			var parts := _ghost_target_id.split(":")
+			if parts.size() == 2:
+				match parts[0]:
+					"rack": sim.remove_rack(parts[1])
+					"reservoir": sim.remove_reservoir(parts[1])
+					"site": sim.remove_channel(parts[1])
+					"light": sim.remove_light(parts[1])
+				rebuild_all_hardware_visuals()
+				return true
+	return false
+
+
+func _find_free_channel_tier(rack_id: String, tiers: int) -> int:
+	for ti in range(tiers):
+		var used := false
+		for cid: String in sim.channels:
+			if sim.channels[cid]["rack_id"] == rack_id and int(sim.channels[cid]["tier_idx"]) == ti:
+				used = true
+				break
+		if not used:
+			return ti
+	return -1
+
+
+func _find_free_light_tier(rack_id: String, tiers: int) -> int:
+	for ti in range(tiers):
+		var used := false
+		for lid: String in sim.lights:
+			if sim.lights[lid]["rack_id"] == rack_id and int(sim.lights[lid]["tier_idx"]) == ti:
+				used = true
+				break
+		if not used:
+			return ti
+	return -1
+
+
+func _find_rack_reservoir(rack_id: String) -> String:
+	for rid: String in sim.reservoirs:
+		if sim.reservoirs[rid]["rack_id"] == rack_id:
+			return rid
+	return sim.reservoirs.keys()[0] if not sim.reservoirs.is_empty() else ""
