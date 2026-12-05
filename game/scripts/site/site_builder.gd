@@ -3,6 +3,8 @@ extends Node3D
 
 const SlideDoorScript := preload("res://scripts/site/slide_door.gd")
 const LightSwitchScript := preload("res://scripts/site/light_switch.gd")
+const AirlockControllerScript := preload("res://scripts/site/airlock_controller.gd")
+const AirlockButtonScript := preload("res://scripts/site/airlock_button.gd")
 const LavacreteShader := preload("res://shaders/lavacrete.gdshader")
 const HabFloorShader := preload("res://shaders/hab_floor.gdshader")
 const TunnelBrickShader := preload("res://shaders/tunnel_brick.gdshader")
@@ -980,7 +982,6 @@ func _build_hab_shell(hab_root: Node3D, hab_name: String, living_size: Vector3) 
 	hab_root.add_child(_print_csg)
 	_printed_shell(root, H2_X0, H2_X1, H2_Z0, H2_Z1, wall_y0, wall_h, PRINT, 3.6, true)
 	_regolith_berm(root, living_size.x, living_size.z)
-	_airlock_node(root, living_size.z * 0.5)
 	_box(Vector3(living_size.x + 2.5, 0.22, living_size.z + 2.5), CONCRETE_DARK, Vector3(0, -2.8, 0), root)
 	_label(hab_name, Vector3(0, 5.1, 0), root, 48)
 
@@ -1098,12 +1099,18 @@ func _shell_corner_mesh(
 		leaf.rotation.y = -um + PI * 0.5
 
 func _regolith_berm(parent: Node3D, w: float, d: float) -> void:
-	## Exterior ring only — never a slab through the interior (that blocked upstairs).
+	## Exterior ring only — split cleanly on +Z front face around the walk-through EVA airlock & ramp.
 	var thick := 2.4
 	var h1 := 0.55
 	var h2 := 0.95
-	# ±Z skirts
-	_box(Vector3(w + thick * 2.0, h1, thick), MARS.darkened(0.05), Vector3(0, h1 * 0.35, d * 0.5 + thick * 0.45), parent)
+	# +Z front skirt split around x = -2.8..+2.8 so the exterior airlock module & ramp exit onto Mars
+	var full_half := w * 0.5 + thick
+	var gap_half := 2.8
+	var wing_w := full_half - gap_half
+	var wing_cx := gap_half + wing_w * 0.5
+	_box(Vector3(wing_w, h1, thick), MARS.darkened(0.05), Vector3(-wing_cx, h1 * 0.35, d * 0.5 + thick * 0.45), parent)
+	_box(Vector3(wing_w, h1, thick), MARS.darkened(0.05), Vector3(wing_cx, h1 * 0.35, d * 0.5 + thick * 0.45), parent)
+	# -Z south skirt
 	_box(Vector3(w + thick * 2.0, h1, thick), MARS.darkened(0.05), Vector3(0, h1 * 0.35, -d * 0.5 - thick * 0.45), parent)
 	# ±X skirts
 	_box(Vector3(thick, h1, d + thick), MARS.darkened(0.08), Vector3(w * 0.5 + thick * 0.45, h1 * 0.35, 0), parent)
@@ -1821,91 +1828,409 @@ func _build_dining_props(root: Node3D, ftop: float) -> void:
 			_prop_cyl(0.013, 0.014, 0.40, leg_m, up_p, root, Vector3.ZERO, false, 8)
 	_label("DINING", Vector3(tx, ftop + 1.45, tz), root, 26)
 
+func _build_airlock_hatch(
+	parent: Node3D,
+	center_pos: Vector3,
+	door_m: Material,
+	frame_m: Material,
+	jamb_m: Material,
+	bolt_m: Material,
+	hazard_m: Material,
+	glass_m: Material
+) -> AnimatableBody3D:
+	## Motorized brushed-titanium sliding pressure hatch with transparent armored viewport porthole
+	var body := AnimatableBody3D.new()
+	body.name = "PressureHatch"
+	body.sync_to_physics = false
+	body.position = center_pos
+	parent.add_child(body)
+
+	var w := 1.44
+	var h := 2.14
+	var t := 0.09
+	var shape := CollisionShape3D.new()
+	var cbox := BoxShape3D.new()
+	cbox.size = Vector3(w, h, t)
+	shape.shape = cbox
+	body.add_child(shape)
+
+	# 4 solid titanium panels framing a real see-through armored window at eye level (local y = +0.44)
+	var win_w := 0.48
+	var win_h := 0.34
+	var win_y := 0.44
+	var bot_h := (h * 0.5 + win_y) - win_h * 0.5 # 1.34 m
+	var top_h := (h * 0.5 - win_y) - win_h * 0.5 # 0.46 m
+	var side_w := (w - win_w) * 0.5 # 0.48 m
+
+	var panels := [
+		[Vector3(w, bot_h, t), Vector3(0.0, -h * 0.5 + bot_h * 0.5, 0.0)],
+		[Vector3(w, top_h, t), Vector3(0.0, h * 0.5 - top_h * 0.5, 0.0)],
+		[Vector3(side_w, win_h, t), Vector3(-win_w * 0.5 - side_w * 0.5, win_y, 0.0)],
+		[Vector3(side_w, win_h, t), Vector3(win_w * 0.5 + side_w * 0.5, win_y, 0.0)],
+	]
+	for p: Array in panels:
+		var mi := _prop_pbr_box(p[0], door_m, p[1], body, false, true)
+		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_DOUBLE_SIDED
+		mi.gi_mode = GeometryInstance3D.GI_MODE_DYNAMIC
+
+	# Transparent armored double-pane glass pane inside window opening
+	var pane := MeshInstance3D.new()
+	var pbm := BoxMesh.new()
+	pbm.size = Vector3(win_w, win_h, 0.018)
+	pane.mesh = pbm
+	pane.material_override = glass_m
+	pane.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	pane.position = Vector3(0.0, win_y, 0.0)
+	body.add_child(pane)
+
+	# Both faces: stiffener bar, hazard kickplate, window bezel surround, tubular cam-lock dogging handle & latch rod
+	for face: float in [-1.0, 1.0]:
+		var fz := face * (t * 0.5 + 0.009)
+		_prop_pbr_box(Vector3(w - 0.14, 0.055, 0.018), frame_m, Vector3(0.0, 0.0, fz), body, false, false)
+		_prop_pbr_box(Vector3(w - 0.10, 0.075, 0.014), hazard_m, Vector3(0.0, -h * 0.5 + 0.24, fz), body, false, false)
+		# 4-sided porthole bezel frame
+		var bz := face * (t * 0.5 + 0.008)
+		_prop_pbr_box(Vector3(win_w + 0.08, 0.036, 0.022), frame_m, Vector3(0.0, win_y + win_h * 0.5 + 0.018, bz), body, false, false)
+		_prop_pbr_box(Vector3(win_w + 0.08, 0.036, 0.022), frame_m, Vector3(0.0, win_y - win_h * 0.5 - 0.018, bz), body, false, false)
+		_prop_pbr_box(Vector3(0.036, win_h + 0.02, 0.022), frame_m, Vector3(-win_w * 0.5 - 0.018, win_y, bz), body, false, false)
+		_prop_pbr_box(Vector3(0.036, win_h + 0.02, 0.022), frame_m, Vector3(win_w * 0.5 + 0.018, win_y, bz), body, false, false)
+		# Heavy stainless dogging mechanism & vertical latch rod on east (strike) edge
+		_prop_pbr_box(Vector3(0.11, 0.26, 0.034), jamb_m, Vector3(0.46, -0.02, face * (t * 0.5 + 0.015)), body, false, false)
+		_add_bar_handle(body, Vector3(0.46, -0.02, face * (t * 0.5 + 0.032)), 0.44, "y", Vector3(0.0, 0.0, face), bolt_m, 0.014)
+		_prop_cyl(0.011, 0.011, 1.72, bolt_m, Vector3(0.55, 0.0, face * (t * 0.5 + 0.016)), body, Vector3.ZERO, false, 10)
+	return body
+
+func _add_airlock_button(
+	parent: Node3D,
+	ctrl: Node,
+	action: String,
+	pos: Vector3,
+	hit_size: Vector3,
+	btn_rot: Vector3,
+	btn_mat: Material,
+	radius: float = 0.032
+) -> void:
+	var btn := AirlockButtonScript.new()
+	btn.name = "AirlockBtn_" + action
+	btn.position = pos
+	parent.add_child(btn)
+	btn.call("setup", ctrl, action)
+	var cs := CollisionShape3D.new()
+	var box := BoxShape3D.new()
+	box.size = hit_size
+	cs.shape = box
+	btn.add_child(cs)
+	_prop_cyl(radius, radius * 1.08, 0.024, btn_mat, Vector3.ZERO, btn, btn_rot, false, 14)
+
 func _build_airlock_interior(root: Node3D, ftop: float) -> void:
-	## Beefy bolted-in prefab EVA airlock pressure cassette: powdercoat steel bulkhead,
-	## brushed titanium pressure hatch, hex bolts, tubular cam-lock dogging bar, walnut boot bench
+	## Complete functional walk-through EVA Airlock Module:
+	## bolted inner & outer titanium bulkheads, twin motorized sliding hatches with transparent armored portholes,
+	## curved-vault pressurized chamber with EVA suit racks & piping, external O2/N2 tanks,
+	## 3 interactive [Click / F] control consoles, live kPa status displays, exterior porch, handrails & Mars ramp.
 	var frame_m := _pbr_mat("powdercoat", Color(0.24, 0.26, 0.29))
+	var hull_m := _pbr_mat("powdercoat", Color(0.46, 0.48, 0.51))
 	var jamb_m := _pbr_mat("powdercoat", Color(0.18, 0.20, 0.23))
-	var door_m := _pbr_mat("brushed_steel", Color(0.48, 0.51, 0.56))
+	var door_m := _pbr_mat("brushed_steel", Color(0.50, 0.53, 0.58))
 	var bolt_m := _pbr_mat("brushed_steel", Color(0.72, 0.75, 0.78))
-	var hazard_m := _pbr_mat("powdercoat", Color(0.82, 0.65, 0.22))
-	var glass_m := _pbr_mat("ceramic", Color(0.09, 0.13, 0.18))
+	var brass_m := _pbr_mat("brushed_brass", Color(0.72, 0.56, 0.26))
+	var hazard_m := _pbr_mat("powdercoat", Color(0.84, 0.64, 0.18))
 	var wood_m := _pbr_mat("wood", Color(0.50, 0.40, 0.31))
-	var btn_grn_m := _pbr_mat("powdercoat", Color(0.24, 0.65, 0.36))
-	var btn_red_m := _pbr_mat("powdercoat", Color(0.75, 0.22, 0.18))
+	var tank_m := _pbr_mat("ceramic", Color(0.84, 0.85, 0.86))
+	var btn_grn_m := _pbr_mat("powdercoat", Color(0.24, 0.72, 0.38))
+	var btn_amb_m := _pbr_mat("powdercoat", Color(0.86, 0.56, 0.16))
+	var glass_m := StandardMaterial3D.new()
+	glass_m.albedo_color = Color(0.58, 0.76, 0.84, 0.26)
+	glass_m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	glass_m.roughness = 0.08
+	glass_m.metallic = 0.12
+
 	var open_w := 1.64
 	var open_h := 2.26
 	var collar_w := 0.16
 	var flange_d := 0.048
-	var wall_in_z := H2_Z1
-	var wall_out_z := H2_Z1 + WALL_T
-	var wall_mid_z := H2_Z1 + WALL_T * 0.5
+	var wall_in_z := H2_Z1 # 5.50
+	var wall_out_z := H2_Z1 + WALL_T # 5.80
+	var wall_mid_z := H2_Z1 + WALL_T * 0.5 # 5.65
 
-	# Deep full-depth through-wall titanium bulkhead jamb liner
+	# Static geometry subtree (auto-batched) + animated/interactive controller subtree
+	var st_root := Node3D.new()
+	st_root.name = "AirlockStatic"
+	root.add_child(st_root)
+	var ctrl: Node3D = AirlockControllerScript.new()
+	ctrl.name = "AirlockController"
+	root.add_child(ctrl)
+
+	# --- 1. INNER BULKHEAD CASSETTE IN SHELL_N (z = 5.50..5.80) ---
 	var liner_d := WALL_T + flange_d * 2.0
 	var liner_t := 0.12
-	_prop_pbr_box(Vector3(liner_t, open_h, liner_d), jamb_m, Vector3(-open_w * 0.5 + liner_t * 0.5, ftop + open_h * 0.5, wall_mid_z), root, true, true)
-	_prop_pbr_box(Vector3(liner_t, open_h, liner_d), jamb_m, Vector3(open_w * 0.5 - liner_t * 0.5, ftop + open_h * 0.5, wall_mid_z), root, true, true)
-	_prop_pbr_box(Vector3(open_w, liner_t, liner_d), jamb_m, Vector3(0.0, ftop + open_h - liner_t * 0.5, wall_mid_z), root, true, true)
-	_prop_pbr_box(Vector3(open_w + collar_w * 2.0, 0.032, liner_d + 0.08), door_m, Vector3(0.0, ftop + 0.016, wall_mid_z), root, false, false)
+	_prop_pbr_box(Vector3(liner_t, open_h, liner_d), jamb_m, Vector3(-open_w * 0.5 + liner_t * 0.5, ftop + open_h * 0.5, wall_mid_z), st_root, true, true)
+	_prop_pbr_box(Vector3(liner_t, open_h, liner_d), jamb_m, Vector3(open_w * 0.5 - liner_t * 0.5, ftop + open_h * 0.5, wall_mid_z), st_root, true, true)
+	_prop_pbr_box(Vector3(open_w, liner_t, liner_d), jamb_m, Vector3(0.0, ftop + open_h - liner_t * 0.5, wall_mid_z), st_root, true, true)
+	_prop_pbr_box(Vector3(open_w + collar_w * 2.0, 0.020, liner_d + 0.08), door_m, Vector3(0.0, ftop + 0.010, wall_mid_z), st_root, false, false)
 
-	# Heavy bolted steel mounting flanges wrapping BOTH faces of the printed wall
 	for face_z: float in [wall_in_z - flange_d * 0.5, wall_out_z + flange_d * 0.5]:
-		_prop_pbr_box(Vector3(collar_w, open_h + collar_w, flange_d), frame_m, Vector3(-open_w * 0.5 - collar_w * 0.5 + 0.02, ftop + (open_h + collar_w) * 0.5, face_z), root, false, true)
-		_prop_pbr_box(Vector3(collar_w, open_h + collar_w, flange_d), frame_m, Vector3(open_w * 0.5 + collar_w * 0.5 - 0.02, ftop + (open_h + collar_w) * 0.5, face_z), root, false, true)
-		_prop_pbr_box(Vector3(open_w + collar_w * 2.0, collar_w, flange_d), frame_m, Vector3(0.0, ftop + open_h + collar_w * 0.5 - 0.02, face_z), root, false, true)
+		_prop_pbr_box(Vector3(collar_w, open_h + collar_w, flange_d), frame_m, Vector3(-open_w * 0.5 - collar_w * 0.5 + 0.02, ftop + (open_h + collar_w) * 0.5, face_z), st_root, false, true)
+		_prop_pbr_box(Vector3(collar_w, open_h + collar_w, flange_d), frame_m, Vector3(open_w * 0.5 + collar_w * 0.5 - 0.02, ftop + (open_h + collar_w) * 0.5, face_z), st_root, false, true)
+		_prop_pbr_box(Vector3(open_w + collar_w * 2.0, collar_w, flange_d), frame_m, Vector3(0.0, ftop + open_h + collar_w * 0.5 - 0.02, face_z), st_root, false, true)
 
-	# Hexagonal steel anchor bolt heads along the interior mounting flange
 	var bolt_z := wall_in_z - flange_d - 0.008
 	for side: float in [-1.0, 1.0]:
 		var bx := side * (open_w * 0.5 + collar_w * 0.5 - 0.02)
 		for by_off: float in [0.24, 0.72, 1.20, 1.68, 2.16]:
-			_prop_cyl(0.018, 0.018, 0.018, bolt_m, Vector3(bx, ftop + by_off, bolt_z), root, Vector3(PI * 0.5, 0.0, 0.0), false, 6)
+			_prop_cyl(0.018, 0.018, 0.018, bolt_m, Vector3(bx, ftop + by_off, bolt_z), st_root, Vector3(PI * 0.5, 0.0, 0.0), false, 6)
 	for bx_top: float in [-0.60, -0.20, 0.20, 0.60]:
-		_prop_cyl(0.018, 0.018, 0.018, bolt_m, Vector3(bx_top, ftop + open_h + collar_w * 0.5 - 0.02, bolt_z), root, Vector3(PI * 0.5, 0.0, 0.0), false, 6)
+		_prop_cyl(0.018, 0.018, 0.018, bolt_m, Vector3(bx_top, ftop + open_h + collar_w * 0.5 - 0.02, bolt_z), st_root, Vector3(PI * 0.5, 0.0, 0.0), false, 6)
 
-	# Heavy utility pressure-hatch door leaf
-	var door_w := 1.36
-	var door_h := 2.10
-	var door_z := wall_mid_z - 0.04
-	var door_leaf := _prop_pbr_box(Vector3(door_w, door_h, 0.14), door_m, Vector3(0.0, ftop + 0.032 + door_h * 0.5, door_z), root, true, true)
-	door_leaf.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_DOUBLE_SIDED
-	var leaf_in_z := door_z - 0.075
-	_prop_pbr_box(Vector3(door_w - 0.12, 0.06, 0.022), frame_m, Vector3(0.0, ftop + 1.08, leaf_in_z), root, false, false)
-	_prop_pbr_box(Vector3(door_w - 0.08, 0.075, 0.018), hazard_m, Vector3(0.0, ftop + 0.28, leaf_in_z), root, false, false)
-	# Armored double-pane viewport porthole window
-	_prop_pbr_box(Vector3(0.50, 0.38, 0.028), frame_m, Vector3(0.0, ftop + 1.54, leaf_in_z), root, false, false)
-	_prop_pbr_box(Vector3(0.40, 0.28, 0.016), glass_m, Vector3(0.0, ftop + 1.54, leaf_in_z - 0.010), root, false, false)
-	# Heavy stainless tubular cam-lock dogging handle + cylindrical vertical latch rods
-	_prop_pbr_box(Vector3(0.11, 0.26, 0.042), jamb_m, Vector3(0.48, ftop + 1.06, leaf_in_z - 0.018), root, false, false)
-	_add_bar_handle(root, Vector3(0.48, ftop + 1.06, leaf_in_z - 0.038), 0.44, "y", Vector3(0.0, 0.0, -1.0), bolt_m, 0.014)
-	_prop_cyl(0.012, 0.012, 1.72, bolt_m, Vector3(0.56, ftop + 1.08, leaf_in_z - 0.018), root, Vector3.ZERO, false, 10)
+	# --- 2. PRESSURIZED EVA AIRLOCK CHAMBER (z = 5.80..8.40, interior x = -1.65..+1.65) ---
+	var ch_z0 := wall_out_z # 5.80
+	var ch_z1 := 8.40
+	var ch_zc := (ch_z0 + ch_z1) * 0.5 # 7.10
+	var ch_len := ch_z1 - ch_z0 # 2.60
+	var ch_hw := 1.65
+	var ch_wall_t := 0.14
+	var ch_wall_h := 2.28
 
-	# Integrated green PRESSURIZED status indicator strip
-	_emissive_box(Vector3(0.46, 0.038, 0.022), Color(0.35, 0.95, 0.55), Color(0.25, 0.92, 0.48), 1.6, Vector3(0.0, ftop + open_h + collar_w * 0.5 - 0.02, bolt_z - 0.004), root)
+	# Solid deck floor slab extending cleanly from SHELL_N through chamber & exterior porch (z = 5.50..9.72)
+	var deck_h := ftop + 0.02 # 0.21 m down to Mars grade (-0.02)
+	_prop_pbr_box(Vector3(ch_hw * 2.0 + 0.40, deck_h, (ch_z1 + 0.26) - wall_in_z), jamb_m, Vector3(0.0, ftop - deck_h * 0.5, (wall_in_z + ch_z1 + 0.26) * 0.5), st_root, true, true)
+	# Chamber perforated steel dust-trap floor grating
+	for gi in range(12):
+		var gz := ch_z0 + 0.22 + float(gi) * 0.195
+		_prop_pbr_box(Vector3(ch_hw * 2.0 - 0.24, 0.012, 0.085), frame_m, Vector3(0.0, ftop + 0.006, gz), st_root, false, false)
 
-	# Wall-mounted airlock control console with round physical push-buttons
+	# East side pressure wall (full length z = 5.80..8.40) + West side pressure wall (between pockets z = 6.02..8.18)
+	_prop_pbr_box(Vector3(ch_wall_t, ch_wall_h, ch_len + 0.26), hull_m, Vector3(ch_hw + ch_wall_t * 0.5, ftop + ch_wall_h * 0.5, ch_zc + 0.13), st_root, true, true)
+	_prop_pbr_box(Vector3(ch_wall_t, ch_wall_h, 2.16), hull_m, Vector3(-ch_hw - ch_wall_t * 0.5, ftop + ch_wall_h * 0.5, ch_zc), st_root, true, true)
+
+	# Armored external West door-pocket housings (tucked cleanly under sloped roof eave)
+	var pocket_h := 2.20
+	for pz: float in [5.92, 8.28]:
+		_prop_pbr_box(Vector3(0.62, pocket_h, 0.22), frame_m, Vector3(-ch_hw - 0.31, ftop + pocket_h * 0.5, pz), st_root, true, true)
+		_prop_pbr_box(Vector3(0.08, pocket_h, 0.26), jamb_m, Vector3(-ch_hw - 0.62, ftop + pocket_h * 0.5, pz), st_root, false, false)
+	# Interior chamber side-bulkhead returns framing inner & outer hatch openings (x = -1.65..-0.76 and +0.76..+1.65)
+	for bz_wall: float in [ch_z0 + 0.04, ch_z1 + 0.13]:
+		var wt := 0.08 if bz_wall < 7.0 else 0.26
+		for sx: float in [-1.0, 1.0]:
+			var wing_w := ch_hw - open_w * 0.5 + 0.12 # 0.95 m
+			var wx := sx * (open_w * 0.5 - 0.12 + wing_w * 0.5)
+			if bz_wall > 7.0 or sx > 0.0:
+				_prop_pbr_box(Vector3(wing_w, ch_wall_h, wt), hull_m, Vector3(wx, ftop + ch_wall_h * 0.5, bz_wall), st_root, true, true)
+
+	# Vaulted aerospace pressure roof (3-segment arched deck: sloped shoulders + flat crown, NO plain box roof!)
+	var roof_len := ch_len + 0.34
+	var roof_zc := ch_zc + 0.11
+	_prop_pbr_box(Vector3(1.90, 0.14, roof_len), hull_m, Vector3(0.0, ftop + 2.52, roof_zc), st_root, true, true)
+	for sx: float in [-1.0, 1.0]:
+		_prop_pbr_box(Vector3(1.10, 0.13, roof_len), hull_m, Vector3(sx * 1.38, ftop + 2.38, roof_zc), st_root, true, true, Vector3(0.0, 0.0, -sx * 0.26))
+	# 5 exterior structural hoop ribs wrapping the curved pressure hull
+	for ri in range(5):
+		var rz := ch_z0 + 0.22 + float(ri) * 0.56
+		_prop_pbr_box(Vector3(1.98, 0.18, 0.09), frame_m, Vector3(0.0, ftop + 2.55, rz), st_root, false, true)
+		for sx: float in [-1.0, 1.0]:
+			_prop_pbr_box(Vector3(1.16, 0.17, 0.09), frame_m, Vector3(sx * 1.40, ftop + 2.41, rz), st_root, false, true, Vector3(0.0, 0.0, -sx * 0.26))
+			_prop_pbr_box(Vector3(0.09, ch_wall_h + 0.06, 0.09), frame_m, Vector3(sx * (ch_hw + ch_wall_t + 0.02), ftop + ch_wall_h * 0.5, rz), st_root, false, false)
+
+	# Twin external cylindrical O2 & N2 high-pressure gas bottles cradled on the East roof shoulder
+	for ti in range(2):
+		var tx := ch_hw + 0.34
+		var ty := ftop + 1.55 + float(ti) * 0.42
+		_prop_cyl(0.14, 0.14, 1.70, tank_m, Vector3(tx, ty, ch_zc), st_root, Vector3(PI * 0.5, 0.0, 0.0), false, 16)
+		_prop_cyl(0.045, 0.135, 0.14, brass_m, Vector3(tx, ty, ch_zc + 0.90), st_root, Vector3(PI * 0.5, 0.0, 0.0), false, 12)
+		for strap_z: float in [ch_zc - 0.52, ch_zc + 0.52]:
+			_prop_cyl(0.152, 0.152, 0.055, frame_m, Vector3(tx, ty, strap_z), st_root, Vector3(PI * 0.5, 0.0, 0.0), false, 14)
+
+	# --- 3. OUTER BULKHEAD COLLAR (z = 8.40..8.66) ---
+	var outer_z0 := ch_z1 # 8.40
+	var outer_z1 := 8.66
+	var outer_mid := (outer_z0 + outer_z1) * 0.5
+	var out_liner_d := (outer_z1 - outer_z0) + 0.08
+	_prop_pbr_box(Vector3(liner_t, open_h, out_liner_d), jamb_m, Vector3(-open_w * 0.5 + liner_t * 0.5, ftop + open_h * 0.5, outer_mid), st_root, true, true)
+	_prop_pbr_box(Vector3(liner_t, open_h, out_liner_d), jamb_m, Vector3(open_w * 0.5 - liner_t * 0.5, ftop + open_h * 0.5, outer_mid), st_root, true, true)
+	_prop_pbr_box(Vector3(open_w, 0.34, out_liner_d), jamb_m, Vector3(0.0, ftop + open_h - 0.05, outer_mid), st_root, true, true)
+	# Bolted exterior Mars flange + hex bolts
+	var ext_fl_z := outer_z1 + 0.024
+	_prop_pbr_box(Vector3(collar_w, open_h + collar_w, 0.048), frame_m, Vector3(-open_w * 0.5 - collar_w * 0.5 + 0.02, ftop + (open_h + collar_w) * 0.5, ext_fl_z), st_root, false, true)
+	_prop_pbr_box(Vector3(collar_w, open_h + collar_w, 0.048), frame_m, Vector3(open_w * 0.5 + collar_w * 0.5 - 0.02, ftop + (open_h + collar_w) * 0.5, ext_fl_z), st_root, false, true)
+	_prop_pbr_box(Vector3(open_w + collar_w * 2.0, collar_w, 0.048), frame_m, Vector3(0.0, ftop + open_h + collar_w * 0.5 - 0.02, ext_fl_z), st_root, false, true)
+	for side: float in [-1.0, 1.0]:
+		var bx := side * (open_w * 0.5 + collar_w * 0.5 - 0.02)
+		for by_off: float in [0.24, 0.72, 1.20, 1.68, 2.16]:
+			_prop_cyl(0.018, 0.018, 0.018, bolt_m, Vector3(bx, ftop + by_off, ext_fl_z + 0.032), st_root, Vector3(PI * 0.5, 0.0, 0.0), false, 6)
+	# Upper bulkhead header infill above outer hatch up to vaulted roof
+	_prop_pbr_box(Vector3(ch_hw * 2.0 + 0.28, 0.34, 0.26), hull_m, Vector3(0.0, ftop + 2.38, outer_mid), st_root, true, true)
+
+	# --- 4. INTERIOR AIRLOCK FITTINGS (EVA suit-up bench, suit racks, pressure manifold) ---
+	# West wall: grained walnut EVA suit-up bench + cylindrical stainless helmet/suit hooks
+	_prop_pbr_box(Vector3(0.38, 0.042, 1.50), wood_m, Vector3(-ch_hw + 0.21, ftop + 0.44, ch_zc), st_root, true, false)
+	for bz_leg: float in [ch_zc - 0.62, ch_zc + 0.62]:
+		_prop_cyl(0.018, 0.020, 0.42, frame_m, Vector3(-ch_hw + 0.32, ftop + 0.21, bz_leg), st_root, Vector3.ZERO, false, 10)
+	_prop_cyl(0.014, 0.014, 1.48, bolt_m, Vector3(-ch_hw + 0.14, ftop + 1.66, ch_zc), st_root, Vector3(PI * 0.5, 0.0, 0.0), false, 10)
+	for hz: float in [ch_zc - 0.48, ch_zc, ch_zc + 0.48]:
+		_prop_cyl(0.010, 0.012, 0.16, bolt_m, Vector3(-ch_hw + 0.08, ftop + 1.66, hz), st_root, Vector3(0.0, 0.0, PI * 0.5), false, 8)
+		_prop_cyl(0.055, 0.055, 0.024, frame_m, Vector3(-ch_hw + 0.04, ftop + 1.84, hz), st_root, Vector3(0.0, 0.0, PI * 0.5), false, 12)
+	# East wall: vertical cylindrical O2/N2 equalizer manifold pipes & brass isolation valve wheels
+	for pz_pipe: float in [ch_zc - 0.72, ch_zc - 0.56]:
+		_prop_cyl(0.024, 0.024, 2.15, bolt_m, Vector3(ch_hw - 0.05, ftop + 1.12, pz_pipe), st_root, Vector3.ZERO, false, 10)
+		_prop_cyl(0.058, 0.058, 0.018, brass_m, Vector3(ch_hw - 0.09, ftop + 1.32, pz_pipe), st_root, Vector3(0.0, 0.0, PI * 0.5), false, 14)
+
+	# --- 5. EXTERIOR MARS PORCH, CYLINDRICAL HANDRAILS & GENTLE ACCESS RAMP ---
+	var porch_z0 := outer_z1 # 8.66
+	var porch_z1 := 9.72
+	var porch_w := 2.90
+	_prop_pbr_box(Vector3(porch_w, deck_h, porch_z1 - porch_z0), frame_m, Vector3(0.0, ftop - deck_h * 0.5, (porch_z0 + porch_z1) * 0.5), st_root, true, true)
+	for pi in range(5):
+		_prop_pbr_box(Vector3(porch_w - 0.18, 0.012, 0.10), door_m, Vector3(0.0, ftop + 0.006, porch_z0 + 0.14 + float(pi) * 0.19), st_root, false, false)
+
+	# Smooth sloped access ramp from porch (z=9.72, y=0.19) to Mars regolith grade (z=11.16, y=-0.02)
+	var ramp_run := 1.44
+	var ramp_drop := ftop + 0.02 # 0.21 m
+	var ramp_len := sqrt(ramp_run * ramp_run + ramp_drop * ramp_drop)
+	var ramp_ang := atan2(ramp_drop, ramp_run) # ~8.3 deg gentle slope
+	var ramp_t := 0.10
+	var ramp_zc := porch_z1 + ramp_run * 0.5
+	var ramp_yc := (ftop - 0.02) * 0.5 - ramp_t * 0.5 * cos(ramp_ang)
+	_prop_pbr_box(Vector3(2.30, ramp_t, ramp_len), frame_m, Vector3(0.0, ramp_yc, ramp_zc), st_root, true, true, Vector3(ramp_ang, 0.0, 0.0))
+	# Side safety curbs & cylindrical yellow handrails flanking porch and ramp
+	for sx: float in [-1.0, 1.0]:
+		var rx := sx * 1.24
+		# Porch stanchions + horizontal top/mid rails
+		for pz_st: float in [porch_z0 + 0.10, porch_z1 - 0.04]:
+			_prop_cyl(0.020, 0.022, 1.00, frame_m, Vector3(rx, ftop + 0.50, pz_st), st_root, Vector3.ZERO, false, 10)
+		for ry_bar: float in [0.54, 0.98]:
+			_prop_cyl(0.018, 0.018, porch_z1 - porch_z0, hazard_m, Vector3(rx, ftop + ry_bar, (porch_z0 + porch_z1) * 0.5), st_root, Vector3(PI * 0.5, 0.0, 0.0), false, 10)
+		# Ramp lower stanchion + sloped handrails
+		_prop_cyl(0.020, 0.022, 1.00, frame_m, Vector3(rx, -0.02 + 0.50, porch_z1 + ramp_run - 0.06), st_root, Vector3.ZERO, false, 10)
+		for ry_bar: float in [0.54, 0.98]:
+			_prop_cyl(0.018, 0.018, ramp_len, hazard_m, Vector3(rx, (ftop - 0.02) * 0.5 + ry_bar, ramp_zc), st_root, Vector3(PI * 0.5 + ramp_ang, 0.0, 0.0), false, 10)
+
+	# --- 6. MOTORIZED SLIDING PRESSURE HATCHES (Inner + Outer) ---
+	var hatch_y := ftop + 0.02 + 1.07 # bottom clears floor by 2 cm
+	var inner_hatch := _build_airlock_hatch(ctrl, Vector3(0.0, hatch_y, ch_z0 + 0.08), door_m, frame_m, jamb_m, bolt_m, hazard_m, glass_m)
+	var outer_hatch := _build_airlock_hatch(ctrl, Vector3(0.0, hatch_y, outer_z0 - 0.08), door_m, frame_m, jamb_m, bolt_m, hazard_m, glass_m)
+
+	# --- 7. DYNAMIC CHAMBER LIGHT, STATUS STRIPS & LIVE kPa READOUTS ---
+	var chamber_tube_mat := StandardMaterial3D.new()
+	chamber_tube_mat.albedo_color = Color.WHITE
+	chamber_tube_mat.emission_enabled = true
+	chamber_tube_mat.emission = Color(0.95, 0.98, 1.0)
+	chamber_tube_mat.emission_energy_multiplier = 1.75
+	chamber_tube_mat.roughness = 0.25
+	var c_tube := MeshInstance3D.new()
+	var c_cyl := CylinderMesh.new()
+	c_cyl.top_radius = 0.028
+	c_cyl.bottom_radius = 0.028
+	c_cyl.height = 1.20
+	c_cyl.radial_segments = 14
+	c_tube.mesh = c_cyl
+	c_tube.material_override = chamber_tube_mat
+	c_tube.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	c_tube.gi_mode = GeometryInstance3D.GI_MODE_DISABLED
+	c_tube.position = Vector3(0.0, ftop + 2.41, ch_zc)
+	c_tube.rotation = Vector3(PI * 0.5, 0.0, 0.0)
+	ctrl.add_child(c_tube)
+
+	var chamber_light := _omni_fixture_light(ctrl, Vector3(0.0, ftop + 2.24, ch_zc), 5.8, 1.10, Color(0.95, 0.98, 1.0))
+	chamber_light.shadow_blur = 1.8
+	chamber_light.distance_fade_begin = 20.0
+	chamber_light.distance_fade_shadow = 12.0
+
+	# Header status LED strips (inner facing hab -Z, outer facing Mars +Z)
+	var inner_led_mat := StandardMaterial3D.new()
+	inner_led_mat.emission_enabled = true
+	var inner_led := MeshInstance3D.new()
+	var led_bm := BoxMesh.new()
+	led_bm.size = Vector3(0.52, 0.040, 0.022)
+	inner_led.mesh = led_bm
+	inner_led.material_override = inner_led_mat
+	inner_led.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	inner_led.position = Vector3(0.0, ftop + open_h + collar_w * 0.5 - 0.02, bolt_z - 0.004)
+	ctrl.add_child(inner_led)
+
+	var outer_led_mat := StandardMaterial3D.new()
+	outer_led_mat.emission_enabled = true
+	var outer_led := MeshInstance3D.new()
+	outer_led.mesh = led_bm
+	outer_led.material_override = outer_led_mat
+	outer_led.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	outer_led.position = Vector3(0.0, ftop + open_h + collar_w * 0.5 - 0.02, ext_fl_z + 0.032)
+	ctrl.add_child(outer_led)
+
+	# --- 8. THREE INTERACTIVE AIRLOCK CONSOLES (Hab-Side, Inside Chamber, Mars Exterior) ---
+	# 8a. Hab-side console (x=+1.16, z=wall_in_z, facing South -Z into living room)
 	var con_x := 1.16
-	_prop_pbr_box(Vector3(0.28, 0.42, 0.055), jamb_m, Vector3(con_x, ftop + 1.38, wall_in_z - 0.028), root, false, false)
-	_emissive_box(Vector3(0.22, 0.16, 0.010), Color(0.16, 0.42, 0.30), Color(0.22, 0.80, 0.52), 1.1, Vector3(con_x, ftop + 1.46, wall_in_z - 0.058), root)
-	_prop_cyl(0.026, 0.028, 0.020, btn_grn_m, Vector3(con_x - 0.06, ftop + 1.28, wall_in_z - 0.060), root, Vector3(PI * 0.5, 0.0, 0.0), false, 14)
-	_prop_cyl(0.026, 0.028, 0.020, btn_red_m, Vector3(con_x + 0.06, ftop + 1.28, wall_in_z - 0.060), root, Vector3(PI * 0.5, 0.0, 0.0), false, 14)
+	_prop_pbr_box(Vector3(0.32, 0.46, 0.060), jamb_m, Vector3(con_x, ftop + 1.38, wall_in_z - 0.030), st_root, false, false)
+	_prop_pbr_box(Vector3(0.26, 0.14, 0.012), frame_m, Vector3(con_x, ftop + 1.48, wall_in_z - 0.060), st_root, false, false)
+	var hab_readout := Label3D.new()
+	hab_readout.text = "101.3 kPa · READY"
+	hab_readout.font_size = 24
+	hab_readout.pixel_size = 0.0014
+	hab_readout.outline_size = 2
+	hab_readout.position = Vector3(con_x, ftop + 1.48, wall_in_z - 0.070)
+	hab_readout.rotation = Vector3(0.0, PI, 0.0)
+	ctrl.add_child(hab_readout)
+	_add_airlock_button(ctrl, ctrl, "hab_side", Vector3(con_x, ftop + 1.28, wall_in_z - 0.065), Vector3(0.38, 0.50, 0.16), Vector3(PI * 0.5, 0.0, 0.0), btn_grn_m, 0.034)
 
-	# Recessed metal dust-trap grate boot mat
-	_prop_pbr_box(Vector3(1.76, 0.018, 0.70), jamb_m, Vector3(0.0, ftop + 0.009, 5.06), root, false, false)
+	# 8b. Interior Chamber console (East wall x=+ch_hw, z=ch_zc, facing West -X)
+	var ch_con_x := ch_hw - 0.035
+	_prop_pbr_box(Vector3(0.070, 0.56, 0.58), jamb_m, Vector3(ch_con_x, ftop + 1.34, ch_zc + 0.10), st_root, false, false)
+	_prop_pbr_box(Vector3(0.012, 0.22, 0.48), frame_m, Vector3(ch_con_x - 0.036, ftop + 1.46, ch_zc + 0.10), st_root, false, false)
+	var chamber_readout := Label3D.new()
+	chamber_readout.text = "101.3 kPa\nHAB PRESS\nINNER READY"
+	chamber_readout.font_size = 26
+	chamber_readout.pixel_size = 0.00145
+	chamber_readout.outline_size = 2
+	chamber_readout.position = Vector3(ch_con_x - 0.048, ftop + 1.46, ch_zc + 0.10)
+	chamber_readout.rotation = Vector3(0.0, -PI * 0.5, 0.0)
+	ctrl.add_child(chamber_readout)
+	# Two clearly separated interactive buttons: South = TO HAB (Green), North = TO MARS EVA (Amber)
+	_add_airlock_button(ctrl, ctrl, "to_hab", Vector3(ch_con_x - 0.042, ftop + 1.18, ch_zc - 0.04), Vector3(0.16, 0.26, 0.24), Vector3(0.0, 0.0, PI * 0.5), btn_grn_m, 0.034)
+	_add_airlock_button(ctrl, ctrl, "to_eva", Vector3(ch_con_x - 0.042, ftop + 1.18, ch_zc + 0.24), Vector3(0.16, 0.26, 0.24), Vector3(0.0, 0.0, PI * 0.5), btn_amb_m, 0.034)
+	var lbl_hab := Label3D.new()
+	lbl_hab.text = "HAB"
+	lbl_hab.font_size = 22
+	lbl_hab.pixel_size = 0.0012
+	lbl_hab.position = Vector3(ch_con_x - 0.048, ftop + 1.26, ch_zc - 0.04)
+	lbl_hab.rotation = Vector3(0.0, -PI * 0.5, 0.0)
+	ctrl.add_child(lbl_hab)
+	var lbl_eva := Label3D.new()
+	lbl_eva.text = "MARS EVA"
+	lbl_eva.font_size = 22
+	lbl_eva.pixel_size = 0.0012
+	lbl_eva.position = Vector3(ch_con_x - 0.048, ftop + 1.26, ch_zc + 0.24)
+	lbl_eva.rotation = Vector3(0.0, -PI * 0.5, 0.0)
+	ctrl.add_child(lbl_eva)
+
+	# 8c. Exterior Mars console (east of outer hatch on porch, facing North +Z toward Mars)
+	var ext_con_x := 1.14
+	var ext_con_z := outer_z1 + 0.04
+	_prop_pbr_box(Vector3(0.32, 0.46, 0.065), jamb_m, Vector3(ext_con_x, ftop + 1.38, ext_con_z), st_root, false, false)
+	_prop_pbr_box(Vector3(0.26, 0.14, 0.012), frame_m, Vector3(ext_con_x, ftop + 1.48, ext_con_z + 0.034), st_root, false, false)
+	var mars_readout := Label3D.new()
+	mars_readout.text = "HAB PRESS · CYCLE"
+	mars_readout.font_size = 24
+	mars_readout.pixel_size = 0.0014
+	mars_readout.outline_size = 2
+	mars_readout.position = Vector3(ext_con_x, ftop + 1.48, ext_con_z + 0.044)
+	ctrl.add_child(mars_readout)
+	_add_airlock_button(ctrl, ctrl, "mars_side", Vector3(ext_con_x, ftop + 1.28, ext_con_z + 0.038), Vector3(0.38, 0.50, 0.18), Vector3(PI * 0.5, 0.0, 0.0), btn_amb_m, 0.034)
+
+	ctrl.call("setup", inner_hatch, Vector3(-1.42, 0.0, 0.0), outer_hatch, Vector3(-1.42, 0.0, 0.0), chamber_light, chamber_tube_mat, inner_led_mat, outer_led_mat, chamber_readout, hab_readout, mars_readout)
+
+	# --- 9. HAB-SIDE DUST-TRAP MAT, BOOT BENCH & SUIT-SCRUBBER LOCKER ---
+	_prop_pbr_box(Vector3(1.76, 0.018, 0.70), jamb_m, Vector3(0.0, ftop + 0.009, 5.06), st_root, false, false)
 	for gi in range(6):
 		var gz := 4.78 + float(gi) * 0.11
-		_prop_pbr_box(Vector3(1.64, 0.022, 0.045), frame_m, Vector3(0.0, ftop + 0.012, gz), root, false, false)
+		_prop_pbr_box(Vector3(1.64, 0.022, 0.045), frame_m, Vector3(0.0, ftop + 0.012, gz), st_root, false, false)
 
-	# Grained walnut EVA boot bench & powdercoat suit-scrubber locker
-	_prop_pbr_box(Vector3(0.86, 0.044, 0.36), wood_m, Vector3(-1.55, ftop + 0.44, 5.26), root, true, true)
+	_prop_pbr_box(Vector3(0.86, 0.044, 0.36), wood_m, Vector3(-1.55, ftop + 0.44, 5.26), st_root, true, true)
 	for bx: float in [-1.92, -1.18]:
-		_prop_pbr_box(Vector3(0.04, 0.42, 0.32), frame_m, Vector3(bx, ftop + 0.21, 5.26), root, false, false)
-	_prop_pbr_box(Vector3(0.78, 0.025, 0.28), frame_m, Vector3(-1.55, ftop + 0.14, 5.26), root, false, false)
-	_prop_pbr_box(Vector3(0.52, 1.55, 0.32), frame_m, Vector3(1.72, ftop + 0.78, 5.32), root, true, true)
-	_prop_pbr_box(Vector3(0.46, 1.44, 0.02), door_m, Vector3(1.72, ftop + 0.78, 5.15), root, false, false)
-	_add_bar_handle(root, Vector3(1.54, ftop + 0.92, 5.14), 0.22, "y", Vector3(0.0, 0.0, -1.0), bolt_m, 0.008)
-	_label("AIRLOCK", Vector3(0.0, ftop + open_h + 0.30, 5.38), root, 22)
+		_prop_pbr_box(Vector3(0.04, 0.42, 0.32), frame_m, Vector3(bx, ftop + 0.21, 5.26), st_root, false, false)
+	_prop_pbr_box(Vector3(0.78, 0.025, 0.28), frame_m, Vector3(-1.55, ftop + 0.14, 5.26), st_root, false, false)
+	_prop_pbr_box(Vector3(0.52, 1.55, 0.32), frame_m, Vector3(1.72, ftop + 0.78, 5.32), st_root, true, true)
+	_prop_pbr_box(Vector3(0.46, 1.44, 0.02), door_m, Vector3(1.72, ftop + 0.78, 5.15), st_root, false, false)
+	_add_bar_handle(st_root, Vector3(1.54, ftop + 0.92, 5.14), 0.22, "y", Vector3(0.0, 0.0, -1.0), bolt_m, 0.008)
+	_label("AIRLOCK", Vector3(0.0, ftop + open_h + 0.30, 5.38), st_root, 22)
+	_label("EVA AIRLOCK", Vector3(0.0, ftop + open_h + 0.48, ext_fl_z + 0.14), st_root, 24)
 
 func _add_hygiene_pod(
 	parent: Node3D,

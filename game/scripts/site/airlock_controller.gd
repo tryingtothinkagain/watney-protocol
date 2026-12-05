@@ -1,0 +1,257 @@
+extends Node3D
+## Functional pressurized EVA airlock controller with strict dual-hatch interlock,
+## smooth motorized sliding pressure hatches, live kPa pressure cycle, and dynamic status lighting.
+
+enum State {
+	HAB_PRESSURE,
+	DEPRESSURIZING,
+	MARS_AMBIENT,
+	PRESSURIZING,
+}
+
+const HAB_KPA := 101.3
+const MARS_KPA := 0.6
+const DOOR_SECONDS := 0.72
+const CYCLE_SECONDS := 1.85
+
+var state: int = State.HAB_PRESSURE
+var pressure_kpa: float = HAB_KPA
+
+var _inner_door: Node3D = null
+var _inner_closed_pos: Vector3 = Vector3.ZERO
+var _inner_open_pos: Vector3 = Vector3.ZERO
+var _inner_t: float = 0.0
+var _inner_target: float = 0.0
+
+var _outer_door: Node3D = null
+var _outer_closed_pos: Vector3 = Vector3.ZERO
+var _outer_open_pos: Vector3 = Vector3.ZERO
+var _outer_t: float = 0.0
+var _outer_target: float = 0.0
+
+var _chamber_light: OmniLight3D = null
+var _chamber_tube_mat: StandardMaterial3D = null
+var _inner_led_mat: StandardMaterial3D = null
+var _outer_led_mat: StandardMaterial3D = null
+var _chamber_readout: Label3D = null
+var _hab_readout: Label3D = null
+var _mars_readout: Label3D = null
+var _pulse_time: float = 0.0
+var _pending_open_after_cycle: bool = false
+
+const COL_HAB_LIGHT := Color(0.95, 0.98, 1.0)
+const COL_CYCLE_LIGHT := Color(1.0, 0.58, 0.16)
+const COL_MARS_LIGHT := Color(0.76, 0.88, 1.0)
+
+const LED_GREEN := Color(0.28, 0.95, 0.52)
+const LED_AMBER := Color(1.0, 0.65, 0.16)
+const LED_RED := Color(0.92, 0.24, 0.18)
+
+func setup(
+	inner_door: Node3D,
+	inner_travel: Vector3,
+	outer_door: Node3D,
+	outer_travel: Vector3,
+	chamber_light: OmniLight3D,
+	chamber_tube_mat: StandardMaterial3D,
+	inner_led_mat: StandardMaterial3D,
+	outer_led_mat: StandardMaterial3D,
+	chamber_readout: Label3D,
+	hab_readout: Label3D,
+	mars_readout: Label3D
+) -> void:
+	_inner_door = inner_door
+	_inner_closed_pos = inner_door.position
+	_inner_open_pos = _inner_closed_pos + inner_travel
+	_outer_door = outer_door
+	_outer_closed_pos = outer_door.position
+	_outer_open_pos = _outer_closed_pos + outer_travel
+	_chamber_light = chamber_light
+	_chamber_tube_mat = chamber_tube_mat
+	_inner_led_mat = inner_led_mat
+	_outer_led_mat = outer_led_mat
+	_chamber_readout = chamber_readout
+	_hab_readout = hab_readout
+	_mars_readout = mars_readout
+	_refresh_visuals()
+	set_physics_process(false)
+
+func trigger_action(action: String) -> void:
+	# Ignore new commands while actively venting/filling pressure
+	if state == State.DEPRESSURIZING or state == State.PRESSURIZING:
+		return
+	match action:
+		"hab_side":
+			if state == State.HAB_PRESSURE:
+				_inner_target = 0.0 if _inner_target > 0.5 else 1.0
+				_outer_target = 0.0
+			else:
+				_start_pressurize(true)
+		"mars_side":
+			if state == State.MARS_AMBIENT:
+				_outer_target = 0.0 if _outer_target > 0.5 else 1.0
+				_inner_target = 0.0
+			else:
+				_start_depressurize(true)
+		"to_eva":
+			if state == State.HAB_PRESSURE:
+				_start_depressurize(true)
+			elif state == State.MARS_AMBIENT:
+				_outer_target = 0.0 if _outer_target > 0.5 else 1.0
+				_inner_target = 0.0
+		"to_hab":
+			if state == State.MARS_AMBIENT:
+				_start_pressurize(true)
+			elif state == State.HAB_PRESSURE:
+				_inner_target = 0.0 if _inner_target > 0.5 else 1.0
+				_outer_target = 0.0
+	set_physics_process(true)
+	_refresh_visuals()
+
+func get_prompt_for(action: String) -> String:
+	if state == State.DEPRESSURIZING:
+		return "DEPRESSURIZING AIRLOCK (%.1f kPa)..." % pressure_kpa
+	if state == State.PRESSURIZING:
+		return "PRESSURIZING AIRLOCK (%.1f kPa)..." % pressure_kpa
+	match action:
+		"hab_side":
+			if state == State.HAB_PRESSURE:
+				return "[Click / F] %s Inner Airlock Hatch" % ("Close" if _inner_target > 0.5 else "Open")
+			return "[Click / F] Pressurize Airlock & Open Inner Hatch"
+		"mars_side":
+			if state == State.MARS_AMBIENT:
+				return "[Click / F] %s Exterior Mars Hatch" % ("Close" if _outer_target > 0.5 else "Open")
+			return "[Click / F] Depressurize Airlock & Open Exterior Hatch"
+		"to_eva":
+			if state == State.HAB_PRESSURE:
+				return "[Click / F] Cycle to MARS EVA (Depressurize & Open Outer Hatch)"
+			return "[Click / F] %s Exterior Mars Hatch" % ("Close" if _outer_target > 0.5 else "Open")
+		"to_hab":
+			if state == State.MARS_AMBIENT:
+				return "[Click / F] Cycle to HAB (Pressurize & Open Inner Hatch)"
+			return "[Click / F] %s Inner Hab Hatch" % ("Close" if _inner_target > 0.5 else "Open")
+	return "[Click / F] Airlock Control"
+
+func _start_depressurize(open_outer_after: bool) -> void:
+	state = State.DEPRESSURIZING
+	_inner_target = 0.0
+	_outer_target = 0.0
+	_pending_open_after_cycle = open_outer_after
+	_pulse_time = 0.0
+
+func _start_pressurize(open_inner_after: bool) -> void:
+	state = State.PRESSURIZING
+	_inner_target = 0.0
+	_outer_target = 0.0
+	_pending_open_after_cycle = open_inner_after
+	_pulse_time = 0.0
+
+func _physics_process(delta: float) -> void:
+	var moved := false
+	var step := delta / maxf(DOOR_SECONDS, 0.1)
+
+	if not is_equal_approx(_inner_t, _inner_target):
+		_inner_t = move_toward(_inner_t, _inner_target, step)
+		if _inner_door != null:
+			_inner_door.position = _inner_closed_pos.lerp(_inner_open_pos, _smooth(_inner_t))
+		moved = true
+
+	if not is_equal_approx(_outer_t, _outer_target):
+		_outer_t = move_toward(_outer_t, _outer_target, step)
+		if _outer_door != null:
+			_outer_door.position = _outer_closed_pos.lerp(_outer_open_pos, _smooth(_outer_t))
+		moved = true
+
+	var cycling := false
+	if state == State.DEPRESSURIZING:
+		cycling = true
+		_pulse_time += delta
+		# Wait until inner hatch is fully sealed before venting pressure
+		if _inner_t <= 0.001 and _outer_t <= 0.001:
+			var rate := (HAB_KPA - MARS_KPA) / maxf(CYCLE_SECONDS, 0.2)
+			pressure_kpa = maxf(MARS_KPA, pressure_kpa - rate * delta)
+			if pressure_kpa <= MARS_KPA + 0.01:
+				pressure_kpa = MARS_KPA
+				state = State.MARS_AMBIENT
+				if _pending_open_after_cycle:
+					_outer_target = 1.0
+					_pending_open_after_cycle = false
+	elif state == State.PRESSURIZING:
+		cycling = true
+		_pulse_time += delta
+		# Wait until outer hatch is fully sealed before pressurizing
+		if _outer_t <= 0.001 and _inner_t <= 0.001:
+			var rate := (HAB_KPA - MARS_KPA) / maxf(CYCLE_SECONDS, 0.2)
+			pressure_kpa = minf(HAB_KPA, pressure_kpa + rate * delta)
+			if pressure_kpa >= HAB_KPA - 0.01:
+				pressure_kpa = HAB_KPA
+				state = State.HAB_PRESSURE
+				if _pending_open_after_cycle:
+					_inner_target = 1.0
+					_pending_open_after_cycle = false
+
+	_refresh_visuals()
+	if not moved and not cycling:
+		set_physics_process(false)
+
+func _smooth(t: float) -> float:
+	return t * t * (3.0 - 2.0 * t)
+
+func _set_emissive(mat: StandardMaterial3D, col: Color, energy: float) -> void:
+	if mat == null:
+		return
+	mat.albedo_color = col.lerp(Color.WHITE, 0.25)
+	mat.emission = col
+	mat.emission_energy_multiplier = energy
+
+func _refresh_visuals() -> void:
+	var pulse := 0.55 + 0.45 * sin(_pulse_time * 8.5)
+	if state == State.HAB_PRESSURE:
+		if _chamber_light != null:
+			_chamber_light.light_color = COL_HAB_LIGHT
+			_chamber_light.light_energy = 1.15
+		_set_emissive(_chamber_tube_mat, COL_HAB_LIGHT, 1.75)
+		_set_emissive(_inner_led_mat, LED_GREEN, 1.65)
+		_set_emissive(_outer_led_mat, LED_RED, 1.35)
+		if _chamber_readout != null:
+			_chamber_readout.text = "101.3 kPa\nHAB PRESS\nINNER READY"
+			_chamber_readout.modulate = LED_GREEN
+		if _hab_readout != null:
+			_hab_readout.text = "101.3 kPa · READY"
+			_hab_readout.modulate = LED_GREEN
+		if _mars_readout != null:
+			_mars_readout.text = "HAB PRESS · CYCLE"
+			_mars_readout.modulate = LED_AMBER
+	elif state == State.MARS_AMBIENT:
+		if _chamber_light != null:
+			_chamber_light.light_color = COL_MARS_LIGHT
+			_chamber_light.light_energy = 1.05
+		_set_emissive(_chamber_tube_mat, COL_MARS_LIGHT, 1.65)
+		_set_emissive(_inner_led_mat, LED_RED, 1.35)
+		_set_emissive(_outer_led_mat, LED_GREEN, 1.65)
+		if _chamber_readout != null:
+			_chamber_readout.text = "0.6 kPa\nMARS EVA\nOUTER READY"
+			_chamber_readout.modulate = Color(0.45, 0.85, 1.0)
+		if _hab_readout != null:
+			_hab_readout.text = "VACUUM · CYCLE"
+			_hab_readout.modulate = LED_AMBER
+		if _mars_readout != null:
+			_mars_readout.text = "0.6 kPa · READY"
+			_mars_readout.modulate = LED_GREEN
+	else:
+		var verb := "DEPRESSURIZING" if state == State.DEPRESSURIZING else "PRESSURIZING"
+		if _chamber_light != null:
+			_chamber_light.light_color = COL_CYCLE_LIGHT
+			_chamber_light.light_energy = 0.70 + 0.65 * pulse
+		_set_emissive(_chamber_tube_mat, COL_CYCLE_LIGHT, 1.1 + 1.1 * pulse)
+		_set_emissive(_inner_led_mat, LED_AMBER, 1.1 + 0.9 * pulse)
+		_set_emissive(_outer_led_mat, LED_AMBER, 1.1 + 0.9 * pulse)
+		if _chamber_readout != null:
+			_chamber_readout.text = "%.1f kPa\n%s\nHATCHES LOCKED" % [pressure_kpa, verb]
+			_chamber_readout.modulate = LED_AMBER
+		if _hab_readout != null:
+			_hab_readout.text = "%s %.0f kPa" % [verb, pressure_kpa]
+			_hab_readout.modulate = LED_AMBER
+		if _mars_readout != null:
+			_mars_readout.text = "%s %.0f kPa" % [verb, pressure_kpa]
+			_mars_readout.modulate = LED_AMBER
