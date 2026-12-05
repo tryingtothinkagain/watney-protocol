@@ -2,7 +2,7 @@ extends Node3D
 ## Standalone inspection studio for CrewVisualRig (Dr. Tessa Lindholm).
 ## Interactive controls:
 ##   1-7 : Switch states (idle, sleep, wake_groggy, walk_groggy, walk, shower, brush_teeth)
-##   O   : Cycle outfits (sleepwear -> duty_jumpsuit -> shower_wrap)
+##   O   : Cycle outfits (sleepwear -> duty_jumpsuit -> shower_wrap -> shower)
 ##   Drag LMB : Orbit camera | Mouse Wheel : Zoom | R : Reset camera
 ##
 ## CLI capture flags (pass after `--` to godot):
@@ -25,6 +25,7 @@ const OUTFITS := [
 	"sleepwear",
 	"duty_jumpsuit",
 	"shower_wrap",
+	"shower",
 ]
 
 var _rig: Node3D = null
