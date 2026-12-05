@@ -11,6 +11,7 @@ func _init() -> void:
 	_test_pump_failure_wilt_and_interrupt(failures)
 	_test_led_height_ppfd_and_power_ledger(failures)
 	_test_hud_buttons_persist_stationary_cursor(failures)
+	_test_modal_navigation_history_and_back(failures)
 
 	if failures.is_empty():
 		print("PASS: all HydroSim verification checks succeeded.")
@@ -235,5 +236,99 @@ func _test_hud_buttons_persist_stationary_cursor(failures: Array[String]) -> voi
 	btn_pwr.pressed.emit()
 	hud._process(0.25)
 	_assert(is_instance_valid(btn_pwr) and btn_pwr.get_instance_id() == id_pwr, "Light modal power button persisted across click & tick", failures)
+
+	hud.queue_free()
+
+
+func _test_modal_navigation_history_and_back(failures: Array[String]) -> void:
+	print("[Test 6] Multi-level modal navigation stack & Back return...")
+	var sim = HydroSimScript.new()
+	var rk: String = sim.add_rack("rack_2tier", Vector3.ZERO, 0.0)
+	var res: String = sim.add_reservoir("sump_30l", rk, Vector3.ZERO)
+	var ch: String = sim.add_channel(rk, 0, res, 6)
+	var led: String = sim.add_light(rk, 0)
+
+	var hud = HydroHudScript.new()
+	root.add_child(hud)
+	hud.setup(sim)
+
+	var back_btn: Button = hud._back_btn
+	_assert(back_btn != null, "Modal header creates persistent Back button", failures)
+	var back_btn_id := back_btn.get_instance_id()
+
+	# 1. Fresh root open on NFT Rack: Back is hidden & history depth == 0
+	hud.open_station("rack", rk)
+	_assert(hud.is_modal_open(), "Rack modal opened", failures)
+	_assert(not back_btn.visible and hud.get_nav_history_depth() == 0, "Back button hidden at rack stack root", failures)
+
+	# 2. Drill down: NFT Rack -> Inspect NFT Channel T1 #1
+	var btns: Array[Button] = []
+	_collect_buttons(hud._modal_body, btns)
+	var inspect_ch_btn := _find_btn(btns, "Inspect " + String(sim.channels[ch]["label"]))
+	_assert(inspect_ch_btn != null, "Rack modal has 'Inspect NFT Channel' button", failures)
+	inspect_ch_btn.pressed.emit()
+
+	_assert(hud._modal_kind == "site" and hud._modal_target_id == ch, "Drilled into exact NFT channel modal", failures)
+	_assert(back_btn.visible and hud.get_nav_history_depth() == 1, "Back button visible at depth 1", failures)
+	_assert(back_btn.text.find(String(sim.racks[rk]["label"])) >= 0, "Back button labels parent rack ('%s')" % back_btn.text, failures)
+
+	# Switch to Site #3 and drill down another level into Plumbed Reservoir
+	btns.clear()
+	_collect_buttons(hud._modal_body, btns)
+	var site3_btn := _find_btn(btns, "#3")
+	_assert(site3_btn != null, "Channel modal has site #3 selector", failures)
+	site3_btn.pressed.emit()
+	_assert(hud._modal_aux_idx == 2 and hud.get_nav_history_depth() == 1, "Site tab switch preserves depth 1 history", failures)
+
+	var inspect_res_btn := _find_btn(btns, "Inspect " + String(sim.reservoirs[res]["label"]))
+	_assert(inspect_res_btn != null, "Channel modal has 'Inspect <Reservoir>' drill-down", failures)
+	inspect_res_btn.pressed.emit()
+	_assert(hud._modal_kind == "reservoir" and hud._modal_target_id == res, "Drilled into plumbed reservoir modal", failures)
+	_assert(back_btn.visible and hud.get_nav_history_depth() == 2, "Back button visible at depth 2", failures)
+
+	# Simulate periodic HUD ticks while nested; Back button must never be recreated
+	hud._process(0.25)
+	hud._process(0.25)
+	_assert(is_instance_valid(back_btn) and back_btn.get_instance_id() == back_btn_id, "Back button persisted across refresh ticks", failures)
+
+	# 3. Pop back once -> returns to NFT Channel at Site #3, Back still visible for Rack
+	back_btn.pressed.emit()
+	_assert(hud._modal_kind == "site" and hud._modal_target_id == ch and hud._modal_aux_idx == 2, "First Back returned to exact NFT channel & site #3", failures)
+	_assert(back_btn.visible and hud.get_nav_history_depth() == 1, "Back remains visible at depth 1 after first pop", failures)
+
+	# 4. Pop back again -> returns to exact NFT Rack modal, Back disappears at root
+	back_btn.pressed.emit()
+	_assert(hud._modal_kind == "rack" and hud._modal_target_id == rk, "Second Back returned to exact NFT rack modal", failures)
+	_assert(not back_btn.visible and hud.get_nav_history_depth() == 0, "Back button disappears at stack root", failures)
+	_assert(is_instance_valid(back_btn) and back_btn.get_instance_id() == back_btn_id, "Back button kept exact instance across navigation", failures)
+
+	# 5. Also verify Rack -> Adjust LED -> Back returns to Rack
+	btns.clear()
+	_collect_buttons(hud._modal_body, btns)
+	var adj_led_btn := _find_btn(btns, "Adjust " + String(sim.lights[led]["label"]))
+	_assert(adj_led_btn != null, "Rack modal has 'Adjust LED' button", failures)
+	adj_led_btn.pressed.emit()
+	_assert(hud._modal_kind == "light" and hud._modal_target_id == led and back_btn.visible, "Rack -> Adjust LED pushed history", failures)
+	back_btn.pressed.emit()
+	_assert(hud._modal_kind == "rack" and hud._modal_target_id == rk and not back_btn.visible, "Back from LED returned to Rack root", failures)
+
+	# 6. Verify Lab Control -> Reservoir -> close_modal() clears stack cleanly
+	hud.open_station("lab_control")
+	btns.clear()
+	_collect_buttons(hud._modal_body, btns)
+	var res_jump_btn := _find_btn(btns, String(sim.reservoirs[res]["label"]))
+	_assert(res_jump_btn != null, "Lab Control has Quick Jump reservoir button", failures)
+	res_jump_btn.pressed.emit()
+	_assert(hud._modal_kind == "reservoir" and back_btn.visible and hud.get_nav_history_depth() == 1, "Lab Control -> Reservoir pushed history", failures)
+
+	hud.close_modal()
+	_assert(not hud.is_modal_open() and not back_btn.visible and hud.get_nav_history_depth() == 0, "close_modal clears history stack and hides Back", failures)
+
+	# 7. Fresh open_station while nested clears history cleanly
+	hud.open_station("rack", rk)
+	hud.navigate_to_station("site", ch, 0)
+	_assert(hud.get_nav_history_depth() == 1 and back_btn.visible, "Nested before fresh world open", failures)
+	hud.open_station("water_tap", "utility_tap")
+	_assert(hud._modal_kind == "water_tap" and not back_btn.visible and hud.get_nav_history_depth() == 0, "Fresh open_station clears history stack and hides Back", failures)
 
 	hud.queue_free()

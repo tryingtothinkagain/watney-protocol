@@ -25,6 +25,7 @@ var _build_lbl: Label = null
 
 # Modal inspector panel (opens on station click or Tab)
 var _modal_bg: PanelContainer = null
+var _back_btn: Button = null
 var _modal_title: Label = null
 var _modal_body: VBoxContainer = null
 var _modal_open: bool = false
@@ -33,6 +34,7 @@ var _modal_target_id: String = ""
 var _modal_aux_idx: int = -1
 var _last_sample_text: String = ""
 var _modal_refresh_fn: Callable = Callable()
+var _nav_history: Array[Dictionary] = []
 
 var _refresh_accum: float = 0.0
 
@@ -48,18 +50,104 @@ func is_modal_open() -> bool:
 	return _modal_open
 
 
+func can_navigate_back() -> bool:
+	return not _nav_history.is_empty()
+
+
+func get_nav_history_depth() -> int:
+	return _nav_history.size()
+
+
 func open_station(kind: String, target_id: String = "", aux_idx: int = -1) -> void:
+	_nav_history.clear()
+	_open_modal_state(kind, target_id, aux_idx, true)
+
+
+func navigate_to_station(kind: String, target_id: String = "", aux_idx: int = -1) -> void:
+	var was_open := _modal_open
+	if was_open and not (kind == _modal_kind and target_id == _modal_target_id and aux_idx == _modal_aux_idx):
+		_nav_history.append({
+			"kind": _modal_kind,
+			"target_id": _modal_target_id,
+			"aux_idx": _modal_aux_idx,
+			"title": _modal_title.text if _modal_title != null else "",
+		})
+	_open_modal_state(kind, target_id, aux_idx, not was_open)
+
+
+func navigate_back() -> bool:
+	while not _nav_history.is_empty():
+		var prev: Dictionary = _nav_history.pop_back()
+		var p_kind := String(prev.get("kind", ""))
+		var p_target := String(prev.get("target_id", ""))
+		var p_aux := int(prev.get("aux_idx", -1))
+		if _is_station_valid(p_kind, p_target):
+			_open_modal_state(p_kind, p_target, p_aux, false)
+			return true
+	_update_back_button()
+	return false
+
+
+func _open_modal_state(kind: String, target_id: String, aux_idx: int, emit_open: bool) -> void:
 	_modal_kind = kind
 	_modal_target_id = target_id
 	_modal_aux_idx = aux_idx
 	_last_sample_text = ""
 	_modal_open = true
 	_modal_bg.visible = true
+	_update_back_button()
 	_rebuild_modal_contents()
-	modal_changed.emit(true)
+	if emit_open and _modal_open:
+		modal_changed.emit(true)
+
+
+func _is_station_valid(kind: String, target_id: String) -> bool:
+	if sim == null:
+		return false
+	match kind:
+		"reservoir":
+			return sim.reservoirs.has(target_id)
+		"site":
+			return sim.channels.has(target_id)
+		"light":
+			return sim.lights.has(target_id)
+		"rack":
+			return sim.racks.has(target_id)
+		"water_tap", "prep_bench", "lab_control":
+			return true
+	return false
+
+
+func _format_back_label(prev_title: String) -> String:
+	var clean := prev_title.strip_edges()
+	if clean == "":
+		return "< Back"
+	if clean.length() > 28:
+		var sep_idx := clean.find(" · ")
+		if sep_idx > 0 and sep_idx <= 28:
+			clean = clean.substr(0, sep_idx).strip_edges()
+		else:
+			clean = clean.substr(0, 27).strip_edges() + "…"
+	return "< Back to %s" % clean
+
+
+func _update_back_button() -> void:
+	if _back_btn == null:
+		return
+	if _nav_history.is_empty():
+		_back_btn.visible = false
+		_back_btn.text = "< Back"
+		_back_btn.tooltip_text = ""
+	else:
+		var prev_title := String(_nav_history[_nav_history.size() - 1].get("title", ""))
+		_back_btn.text = _format_back_label(prev_title)
+		_back_btn.tooltip_text = ("Back to " + prev_title) if prev_title != "" else "Back"
+		_back_btn.visible = true
 
 
 func close_modal() -> void:
+	_nav_history.clear()
+	_update_back_button()
 	if not _modal_open:
 		return
 	_modal_open = false
@@ -234,19 +322,34 @@ func _build_ui() -> void:
 	m_root.add_theme_constant_override("separation", 8)
 	_modal_bg.add_child(m_root)
 
-	var hdr := HBoxContainer.new()
-	m_root.add_child(hdr)
-	_modal_title = Label.new()
-	_modal_title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_modal_title.add_theme_font_size_override("font_size", 17)
-	_modal_title.add_theme_color_override("font_color", Color(0.75, 0.94, 1.0))
-	hdr.add_child(_modal_title)
+	var hdr_actions := HBoxContainer.new()
+	hdr_actions.add_theme_constant_override("separation", 8)
+	m_root.add_child(hdr_actions)
+
+	_back_btn = Button.new()
+	_back_btn.text = "< Back"
+	_back_btn.focus_mode = Control.FOCUS_NONE
+	_back_btn.visible = false
+	_back_btn.pressed.connect(navigate_back)
+	hdr_actions.add_child(_back_btn)
+
+	var hdr_spacer := Control.new()
+	hdr_spacer.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	hdr_spacer.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	hdr_actions.add_child(hdr_spacer)
 
 	var close_btn := Button.new()
 	close_btn.text = "Close [Esc]"
 	close_btn.focus_mode = Control.FOCUS_NONE
 	close_btn.pressed.connect(close_modal)
-	hdr.add_child(close_btn)
+	hdr_actions.add_child(close_btn)
+
+	_modal_title = Label.new()
+	_modal_title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_modal_title.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_modal_title.add_theme_font_size_override("font_size", 17)
+	_modal_title.add_theme_color_override("font_color", Color(0.75, 0.94, 1.0))
+	m_root.add_child(_modal_title)
 
 	m_root.add_child(HSeparator.new())
 
@@ -544,6 +647,25 @@ func _build_channel_site_modal() -> void:
 
 	var loop_lbl := _add_info("", Color(0.62, 0.88, 1.0))
 
+	var inspect_res_cb := func():
+		if not sim.channels.has(_modal_target_id):
+			return
+		var cur_rid := String(sim.channels[_modal_target_id]["reservoir_id"])
+		if cur_rid != "" and sim.reservoirs.has(cur_rid):
+			navigate_to_station("reservoir", cur_rid)
+	var inspect_led_cb := func():
+		if not sim.channels.has(_modal_target_id):
+			return
+		var cur_led := sim.get_light_for_channel(sim.channels[_modal_target_id])
+		if not cur_led.is_empty():
+			navigate_to_station("light", String(cur_led["id"]))
+	var link_btns := _add_btn_row([
+		["Inspect Plumbed Reservoir", inspect_res_cb],
+		["Adjust Tier LED Bar", inspect_led_cb],
+	])
+	var inspect_res_btn: Button = link_btns[0]
+	var inspect_led_btn: Button = link_btns[1]
+
 	# Quick batch actions for the whole 6-site channel
 	var harvest_all_cb := func():
 		for i in range(int(ch["site_count"])):
@@ -611,7 +733,8 @@ func _build_channel_site_modal() -> void:
 		var idx := clampi(_modal_aux_idx, 0, int(cur_ch["site_count"]) - 1)
 		_modal_title.text = "%s — Site #%d" % [cur_ch["label"], idx + 1]
 		var res_id := String(cur_ch["reservoir_id"])
-		var res_lbl := String(sim.reservoirs[res_id]["label"]) if (res_id != "" and sim.reservoirs.has(res_id)) else "UNCONNECTED"
+		var has_res := res_id != "" and sim.reservoirs.has(res_id)
+		var res_lbl := String(sim.reservoirs[res_id]["label"]) if has_res else "UNCONNECTED"
 		loop_lbl.text = "Plumbed Loop: %s   |   NFT Film Wetness: %d%%" % [res_lbl, int(round(float(cur_ch["root_wetness"]) * 100.0))]
 
 		site_hdr.text = "Site #%d Microclimate & Physiology" % (idx + 1)
@@ -619,6 +742,12 @@ func _build_channel_site_modal() -> void:
 		var led := sim.get_light_for_channel(cur_ch)
 		var dli := ppfd_now * float(led.get("photoperiod_h", 16.0)) * 3600.0 * 1e-6 if not led.is_empty() else 0.0
 		ppfd_lbl.text = "Canopy PPFD (lights on): %.0f µmol/m²/s   ·   DLI: %.1f mol/m²/d" % [ppfd_now, dli]
+		inspect_res_btn.visible = has_res
+		if has_res:
+			inspect_res_btn.text = "Inspect %s" % res_lbl
+		inspect_led_btn.visible = not led.is_empty()
+		if not led.is_empty():
+			inspect_led_btn.text = "Adjust %s" % String(led["label"])
 
 		var pid := String(cur_ch["site_plants"][idx])
 		if pid == "" or not sim.plants.has(pid):
@@ -773,10 +902,12 @@ func _build_rack_modal() -> void:
 	])
 
 	var default_res := ""
+	var rack_reservoirs: Array[String] = []
 	for rid: String in sim.reservoirs:
 		if sim.reservoirs[rid]["rack_id"] == _modal_target_id:
-			default_res = rid
-			break
+			rack_reservoirs.append(rid)
+			if default_res == "":
+				default_res = rid
 	if default_res == "" and not sim.reservoirs.is_empty():
 		default_res = sim.reservoirs.keys()[0]
 
@@ -802,7 +933,8 @@ func _build_rack_modal() -> void:
 			_add_btn_row([["+ Mount 6-Site NFT Channel", add_ch_cb]])
 		else:
 			var target_cid := ch_id
-			_add_btn_row([["Inspect %s" % sim.channels[target_cid]["label"], func(): open_station("site", target_cid, 0)]])
+			var inspect_ch_cb := func(): navigate_to_station("site", target_cid, 0)
+			_add_btn_row([["Inspect %s" % sim.channels[target_cid]["label"], inspect_ch_cb]])
 		if led_id == "":
 			var add_led_cb := func():
 				sim.add_light(_modal_target_id, tier_i, 140.0)
@@ -811,7 +943,30 @@ func _build_rack_modal() -> void:
 			_add_btn_row([["+ Hang Adjustable LED Bar (140W)", add_led_cb]])
 		else:
 			var target_lid := led_id
-			_add_btn_row([["Adjust %s" % sim.lights[target_lid]["label"], func(): open_station("light", target_lid)]])
+			var adjust_led_cb := func(): navigate_to_station("light", target_lid)
+			_add_btn_row([["Adjust %s" % sim.lights[target_lid]["label"], adjust_led_cb]])
+
+	var res_btns: Dictionary = {}
+	if not rack_reservoirs.is_empty():
+		_modal_body.add_child(HSeparator.new())
+		_add_section("Frame Reservoirs / Sumps")
+		for rid: String in rack_reservoirs:
+			var target_rid := rid
+			var inspect_res_cb := func(): navigate_to_station("reservoir", target_rid)
+			res_btns[target_rid] = _add_btn_row([["", inspect_res_cb]])[0]
+
+	var update_fn := func():
+		if not sim.racks.has(_modal_target_id):
+			close_modal()
+			return
+		for rid: String in res_btns:
+			if sim.reservoirs.has(rid):
+				var rr: Dictionary = sim.reservoirs[rid]
+				(res_btns[rid] as Button).text = "Inspect %s (%.1f L · EC %.2f · pH %.2f)" % [
+					rr["label"], float(rr["water_l"]), float(rr["ec_ds_m"]), float(rr["ph"])
+				]
+	_modal_refresh_fn = update_fn
+	update_fn.call()
 
 
 func _build_lab_control_modal() -> void:
@@ -857,7 +1012,7 @@ func _build_lab_control_modal() -> void:
 	var res_btns: Dictionary = {}
 	for rid: String in sim.reservoirs:
 		var target_rid := rid
-		var jump_cb := func(): open_station("reservoir", target_rid)
+		var jump_cb := func(): navigate_to_station("reservoir", target_rid)
 		res_btns[rid] = _add_btn_row([["", jump_cb]])[0]
 
 	var update_fn := func():
