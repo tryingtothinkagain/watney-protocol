@@ -3601,9 +3601,9 @@ func _build_interior_lights(hab_root: Node3D) -> void:
 	_add_switch_panel(up_root, Vector3(4.755, 1.42, -1.40), PI * 0.5, "BERTH 4", [{"label": "BERTH 4", "fx": fx_b4}])
 
 	var stall_soft := Color(1.0, 0.95, 0.88)
-	var fx_hyg_w := _pendant_fixture(up_root, Vector3(-1.08, 2.74, -2.25), 0.90, 1.25, 6.0, clean_5500k)
-	var mir_w := _fixture_bar(up_root, Vector3(-0.20, 2.06, -2.30), Vector3(0.07, 0.04, 0.68), clean_5500k, 1.9)
-	(fx_hyg_w["diffusers"] as Array).append(mir_w)
+	var vanity_4000k := Color(1.0, 0.96, 0.91) # soft flattering 4000K mirror vanity light (no harsh top-down face shadows)
+	var vanity_y := LIVING_Y + FLOOR_T * 0.5 + 2.01 # 10 cm cleanly above mirror top edge (mirror top = floor_top + 1.91)
+	var fx_hyg_w := _vanity_mirror_fixture(up_root, Vector3(-WALL_T * 0.5, vanity_y, -2.25), -1.0, 0.84, 1.20, 6.0, vanity_4000k)
 	var fx_shw_w := _wall_sconce_fixture(up_root, Vector3(-WALL_T * 0.5, 2.36, -4.25), -1.0, 0.32, 0.42, 3.6, stall_soft)
 	var fx_toi_w := _wall_sconce_fixture(up_root, Vector3(-WALL_T * 0.5, 2.36, -0.55), -1.0, 0.32, 0.42, 3.6, stall_soft)
 	_add_switch_panel(up_root, Vector3(-1.995, 1.42, -1.52), PI * 0.5, "HYGIENE W", [
@@ -3612,9 +3612,7 @@ func _build_interior_lights(hab_root: Node3D) -> void:
 		{"label": "TOILET", "fx": fx_toi_w},
 	])
 
-	var fx_hyg_e := _pendant_fixture(up_root, Vector3(1.08, 2.74, -2.25), 0.90, 1.25, 6.0, clean_5500k)
-	var mir_e := _fixture_bar(up_root, Vector3(0.20, 2.06, -2.30), Vector3(0.07, 0.04, 0.68), clean_5500k, 1.9)
-	(fx_hyg_e["diffusers"] as Array).append(mir_e)
+	var fx_hyg_e := _vanity_mirror_fixture(up_root, Vector3(WALL_T * 0.5, vanity_y, -2.25), 1.0, 0.84, 1.20, 6.0, vanity_4000k)
 	var fx_shw_e := _wall_sconce_fixture(up_root, Vector3(WALL_T * 0.5, 2.36, -4.25), 1.0, 0.32, 0.42, 3.6, stall_soft)
 	var fx_toi_e := _wall_sconce_fixture(up_root, Vector3(WALL_T * 0.5, 2.36, -0.55), 1.0, 0.32, 0.42, 3.6, stall_soft)
 	_add_switch_panel(up_root, Vector3(1.995, 1.42, -1.52), -PI * 0.5, "HYGIENE E", [
@@ -3746,6 +3744,52 @@ func _pendant_fixture(parent: Node3D, pos: Vector3, bar_len: float, energy: floa
 	var bar_sz := Vector3(0.14, 0.045, bar_len) if along_z else Vector3(bar_len, 0.045, 0.14)
 	var diff := _fixture_bar(parent, bar_pos, bar_sz, col, 2.0)
 	var l := _omni_fixture_light(parent, bar_pos - Vector3(0.0, 0.10, 0.0), range_m, energy, col)
+	var diffs: Array[MeshInstance3D] = [diff]
+	return {"light": l, "diffusers": diffs}
+
+func _vanity_mirror_fixture(parent: Node3D, wall_pos: Vector3, inward_x: float, len_z: float, energy: float, range_m: float, col: Color) -> Dictionary:
+	## Wall-mounted bathroom vanity mirror bar light: brushed-steel backplate, cylindrical standoffs,
+	## frosted cylindrical LED diffuser tube + end-caps, and soft front-key OmniLight3D just above mirror
+	var steel_m := _pbr_mat("brushed_steel", Color(0.68, 0.71, 0.74))
+	var dark_m := _pbr_mat("powdercoat", Color(0.24, 0.26, 0.29))
+	# Slim mounting backplate flush on wet wall
+	var plate := _prop_pbr_box(Vector3(0.020, 0.056, len_z + 0.04), dark_m, wall_pos + Vector3(inward_x * 0.010, 0.0, 0.0), parent, false, false)
+	plate.gi_mode = GeometryInstance3D.GI_MODE_DISABLED
+	# Twin cylindrical brushed-steel standoff arms
+	for sz: float in [-len_z * 0.38, len_z * 0.38]:
+		var arm := _prop_cyl(0.009, 0.011, 0.068, steel_m, wall_pos + Vector3(inward_x * 0.040, 0.0, sz), parent, Vector3(0.0, 0.0, PI * 0.5), false, 10)
+		arm.gi_mode = GeometryInstance3D.GI_MODE_DISABLED
+	# Frosted cylindrical LED diffuser tube (per-fixture material so VANITY switch toggles cleanly)
+	var diff := MeshInstance3D.new()
+	var cm := CylinderMesh.new()
+	cm.top_radius = 0.022
+	cm.bottom_radius = 0.022
+	cm.height = len_z
+	cm.radial_segments = 16
+	diff.mesh = cm
+	var m := StandardMaterial3D.new()
+	m.albedo_color = col.lerp(Color.WHITE, 0.55)
+	m.emission_enabled = true
+	m.emission = col
+	m.emission_energy_multiplier = 1.85
+	m.roughness = 0.24
+	diff.material_override = m
+	diff.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	diff.gi_mode = GeometryInstance3D.GI_MODE_DISABLED
+	diff.position = wall_pos + Vector3(inward_x * 0.074, 0.0, 0.0)
+	diff.rotation = Vector3(PI * 0.5, 0.0, 0.0)
+	parent.add_child(diff)
+	# Brushed-steel cylindrical end-caps sealing both ends of the frosted tube
+	for ez: float in [-len_z * 0.5 - 0.008, len_z * 0.5 + 0.008]:
+		var cap := _prop_cyl(0.0245, 0.0245, 0.020, steel_m, wall_pos + Vector3(inward_x * 0.074, 0.0, ez), parent, Vector3(PI * 0.5, 0.0, 0.0), false, 16)
+		cap.gi_mode = GeometryInstance3D.GI_MODE_DISABLED
+
+	var l := _omni_fixture_light(parent, wall_pos + Vector3(inward_x * 0.24, -0.02, 0.0), range_m, energy, col)
+	l.shadow_blur = 2.0
+	l.light_specular = 0.25
+	l.distance_fade_begin = 18.0
+	l.distance_fade_shadow = 12.0
+	l.distance_fade_length = 4.0
 	var diffs: Array[MeshInstance3D] = [diff]
 	return {"light": l, "diffusers": diffs}
 
