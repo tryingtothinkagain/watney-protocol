@@ -59,10 +59,11 @@ func set_move_speed(speed_mps: float) -> void:
 	_move_speed = maxf(speed_mps, 0.0)
 
 func set_outfit(outfit_id: String) -> void:
-	_outfit = outfit_id
+	var normalized := "shower" if outfit_id == "none" else outfit_id
+	_outfit = normalized
 	if _mat_top == null:
 		return
-	match outfit_id:
+	match normalized:
 		"sleepwear":
 			_mat_top.albedo_color = Color(0.42, 0.50, 0.54)
 			_mat_bottom.albedo_color = Color(0.28, 0.33, 0.38)
@@ -71,6 +72,14 @@ func set_outfit(outfit_id: String) -> void:
 				_wrap_mesh.visible = false
 			if _top_mesh != null:
 				_top_mesh.visible = true
+		"shower":
+			_mat_top.albedo_color = _mat_skin.albedo_color
+			_mat_bottom.albedo_color = _mat_skin.albedo_color
+			_mat_foot.albedo_color = _mat_skin.albedo_color
+			if _wrap_mesh != null:
+				_wrap_mesh.visible = false
+			if _top_mesh != null:
+				_top_mesh.visible = false
 		"shower_wrap":
 			_mat_top.albedo_color = _mat_skin.albedo_color
 			_mat_bottom.albedo_color = _mat_skin.albedo_color

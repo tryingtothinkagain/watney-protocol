@@ -19,6 +19,9 @@ var _hyg_outer_triggered: bool = false
 var _shower_stall_triggered: bool = false
 var _stall_closed_during_shower: bool = false
 var _stall_locked_during_shower: bool = false
+var _shower_outfit_unclad_seen: bool = false
+var _sleepwear_seen_entering_shower: bool = false
+var _shower_wrap_applied_while_closed: bool = false
 var _shower_fx_seen_active: bool = false
 var _sink_fx_seen_active: bool = false
 var _max_y_err: float = 0.0
@@ -140,6 +143,18 @@ func _setup_test() -> void:
 				_shower_stall_triggered = true
 		)
 
+	_ctrl.connect("step_completed", func(_idx: int, step: Dictionary) -> void:
+		var lbl := str(step.get("label", ""))
+		if lbl.begins_with("Closing shower stall"):
+			if str(_npc.get("current_outfit")) == "sleepwear":
+				_sleepwear_seen_entering_shower = true
+		elif lbl.begins_with("Showering"):
+			var is_wrap := (str(_npc.get("current_outfit")) == "shower_wrap")
+			var still_closed := (_shower_stall_door != null and bool(_shower_stall_door.call("is_closed", 0.10)) and bool(_shower_stall_door.call("is_privacy_locked")))
+			if is_wrap and still_closed:
+				_shower_wrap_applied_while_closed = true
+	)
+
 	# Speed up timed holds (sleep/wake/shower/brush) 25x while keeping physical walking & doors at 1x real physics!
 	_ctrl.set("hold_time_scale", 25.0)
 	print("Setup OK. Running full H2 morning routine (physical locomotion 1x, timed holds 25x)…")
@@ -150,6 +165,12 @@ func _observe_frame() -> void:
 	var st: Dictionary = _ctrl.call("get_status_summary")
 	var state_name := str(st.get("state_name", ""))
 	if state_name == "shower":
+		var rig_outfit := str(st.get("outfit_id", ""))
+		var vrig: Node = _npc.get("visual_rig")
+		if vrig != null and vrig.has_method("get_current_outfit"):
+			rig_outfit = str(vrig.call("get_current_outfit"))
+		if str(st.get("outfit_id", "")) == "shower" and rig_outfit == "shower":
+			_shower_outfit_unclad_seen = true
 		if _shower_stall_door != null:
 			if bool(_shower_stall_door.call("is_closed", 0.10)):
 				_stall_closed_during_shower = true
@@ -201,6 +222,9 @@ func _verify_completion() -> void:
 	_check(_shower_stall_triggered, "HYGIENE W shower StallSlideDoor must be triggered by NPC proximity")
 	_check(_stall_closed_during_shower, "Shower StallSlideDoor must close during shower")
 	_check(_stall_locked_during_shower, "Shower StallSlideDoor must be privacy-locked during shower")
+	_check(_sleepwear_seen_entering_shower, "NPC must enter shower stall in sleepwear before privacy close")
+	_check(_shower_outfit_unclad_seen, "NPC must switch to outfit 'shower' (unclad) during shower behind closed door")
+	_check(_shower_wrap_applied_while_closed, "NPC must switch to 'shower_wrap' after shower while stall door is still privacy-closed")
 	_check(_shower_fx_seen_active, "Shower spray/steam FX must activate during shower")
 	_check(_sink_fx_seen_active, "Sink water FX must activate during brush_teeth")
 

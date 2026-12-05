@@ -11,11 +11,11 @@ const CREW_NPC_SCENE := preload("res://scenes/npc/crew_npc.tscn")
 ## Floor top = LIVING_Y (0.12) + FLOOR_T * 0.5 (0.07) = 0.19 m
 const FLOOR_TOP := 0.19
 
-## BERTH 1 (137fe81 polished equalized layout): x in [-11.0, -4.6], z in [-5.1, -2.475], door at (-4.6, -3.375)
+## BERTH 1 (ae574d7 sculpted PBR bedding): x in [-11.0, -4.6], z in [-5.1, -2.475], door at (-4.6, -3.375)
 ## Platform bed (1.18 x 1.94 m) in far outer & South corner: center (-10.34, -4.06),
-## pillow-top y = 0.703, duvet y = 0.718, folded cuff y = 0.742, throw y = 0.746, east pillow x = -10.08 z = -3.36
-## Aligned to east/inboard pillow at (-10.02, 0.730, -4.08) so torso clears central lumbar cushion & duvet cuff
-const B1_BED_POS := Vector3(-10.02, 0.730, -4.08)
+## mattress top y = 0.680, duvet top y = 0.740, linen cuff y = 0.771, throw y = 0.770, east pillow x = -10.08 z = -3.36
+## Aligned to east/inboard pillow at (-10.02, 0.758, -4.08) so torso clears central lumbar cushion & sculpted duvet cuff
+const B1_BED_POS := Vector3(-10.02, 0.758, -4.08)
 const B1_BED_YAW := 0.0 # local +Z -> +Z (head/pillows North); local -Z -> -Z (feet South)
 const B1_BED_SIT_POS := Vector3(-9.58, FLOOR_TOP, -3.72)
 const B1_BEDSIDE_POS := Vector3(-9.25, FLOOR_TOP, -3.55)
@@ -36,9 +36,9 @@ const WP_HYG_VESTIBULE := Vector3(-1.52, FLOOR_TOP, -2.25)
 const HYG_W_SHOWER_DOOR_POS := Vector3(-1.524, 1.24, -3.284)
 const WP_SHOWER_DOOR_APPROACH := Vector3(-1.52, FLOOR_TOP, -2.85)
 const WP_SHOWER_INSIDE_ENTRY := Vector3(-1.52, FLOOR_TOP, -3.95)
-## Rain mist head at (-0.49, 2.14, -4.25); drain at (-1.075, 0.196, -4.25)
+## Rain mist head at (-0.50, 2.14, -4.25); drain at (-1.075, 0.196, -4.25)
 const WP_SHOWER_STAND_POS := Vector3(-0.72, FLOOR_TOP, -4.25)
-const SHOWER_RAIN_HEAD_POS := Vector3(-0.49, 2.12, -4.25)
+const SHOWER_RAIN_HEAD_POS := Vector3(-0.50, 2.12, -4.25)
 const SHOWER_FACE_YAW := -PI * 0.5 # face +X toward shower column/mixer
 
 ## Center vanity: counter front edge x = -0.65, basin at (-0.42, 1.06, -2.25), mirror x = -0.184
@@ -137,7 +137,7 @@ func build_morning_routine_steps() -> Array[Dictionary]:
 			"duration": shower_duration_sec,
 			"state": "shower",
 			"face_yaw": SHOWER_FACE_YAW,
-			"outfit_on_start": "shower_wrap",
+			"outfit_on_start": "shower",
 			"outfit_on_exit": "shower_wrap",
 			"fx_id": "shower_spray",
 		},
