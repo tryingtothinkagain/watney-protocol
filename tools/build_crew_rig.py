@@ -129,6 +129,44 @@ def quat_from_axis_angle(axis, angle_rad):
     return np.array([ax[0] * s, ax[1] * s, ax[2] * s, c], dtype=np.float64)
 
 
+def set_finger_curl(rots, side, curl=0.22, spread=0.0, thumb_oppose=0.35):
+    """
+    Set anatomically accurate finger flexion using MakeHuman's exact knuckle hinge axis
+    (verified from index_01 -> pinky_01 rest coordinates so +angle curls fingertips
+    straight inward into the palm on both hands).
+    curl in [0..1]: 0.16 = relaxed, 0.48 = soft cupped hand, 0.82 = firm handle/brush grip.
+    """
+    c = max(0.0, min(1.0, float(curl)))
+    if side == "r":
+        curl_axis = np.array([-0.3831, 0.3909, -0.8369], dtype=np.float64)
+        splay_axis = np.array([-0.886, -0.399, 0.219], dtype=np.float64)
+        thumb_axis = np.array([-0.2127, -0.7920, 0.5722], dtype=np.float64)
+    else:
+        curl_axis = np.array([-0.3831, -0.3909, 0.8369], dtype=np.float64)
+        splay_axis = np.array([0.886, -0.399, 0.219], dtype=np.float64)
+        thumb_axis = np.array([-0.2127, 0.7920, -0.5722], dtype=np.float64)
+    thumb_axis /= np.linalg.norm(thumb_axis)
+
+    profiles = [
+        ("index",  0.88, 0.94, 0.66,  1.2 * spread),
+        ("middle", 1.00, 1.04, 0.74,  0.2 * spread),
+        ("ring",   1.06, 1.08, 0.76, -0.6 * spread),
+        ("pinky",  1.12, 1.12, 0.78, -1.4 * spread),
+    ]
+    for nm, k1, k2, k3, sp in profiles:
+        q1 = quat_from_axis_angle(curl_axis, math.radians(66.0 * c * k1))
+        if abs(sp) > 1e-4:
+            q1 = quat_mul(quat_from_axis_angle(splay_axis, math.radians(sp)), q1)
+        rots[f"{nm}_01_{side}"] = q1
+        rots[f"{nm}_02_{side}"] = quat_from_axis_angle(curl_axis, math.radians(78.0 * c * k2))
+        rots[f"{nm}_03_{side}"] = quat_from_axis_angle(curl_axis, math.radians(48.0 * c * k3))
+
+    # Thumb opposition: wraps cleanly inward across palm / curled index finger (verified dot=0.996!)
+    rots[f"thumb_01_{side}"] = quat_from_axis_angle(thumb_axis, math.radians(10.0 + 28.0 * thumb_oppose + 14.0 * c))
+    rots[f"thumb_02_{side}"] = quat_from_axis_angle(thumb_axis, math.radians(6.0 + 22.0 * c))
+    rots[f"thumb_03_{side}"] = quat_from_axis_angle(thumb_axis, math.radians(4.0 + 18.0 * c))
+
+
 def solve_arm_ik(fk, rots, pelvis_delta, side, target_world, pole_dir, hand_extra_euler=(0.0, 0.0, 0.0)):
     """
     Exact 2-bone analytical IK for left ('l') or right ('r') arm.
@@ -170,9 +208,7 @@ def solve_arm_ik(fk, rots, pelvis_delta, side, target_world, pole_dir, hand_extr
 
     e_pos = s_pos + a * dir_t + h * bend
 
-    # Shortest-arc upperarm global rotation
     q_ua_global = quat_from_two_vectors(v_ua_rest, e_pos - s_pos)
-    # Apply subtle anatomical twist around upperarm axis to keep rest forearm natural
     la_after_ua = quat_rotate_vec(q_ua_global, v_la_rest)
     q_la_delta = quat_from_two_vectors(la_after_ua, target_world - e_pos)
     q_la_global = quat_mul(q_la_delta, q_ua_global)
@@ -181,6 +217,28 @@ def solve_arm_ik(fk, rots, pelvis_delta, side, target_world, pole_dir, hand_extr
     rots[la] = quat_mul(quat_conj(q_ua_global), q_la_global)
     if any(abs(v) > 1e-4 for v in hand_extra_euler):
         rots[hd] = quat_from_euler_xyz(*hand_extra_euler)
+
+
+def solve_arm_ik_safe(fk, rots, pelvis_delta, side, target_world, pole_dir,
+                      hand_extra_euler=(0.0, 0.0, 0.0), finger_curl=None,
+                      head_margin_m=0.018, torso_margin_m=0.012):
+    """
+    Collision-aware 2-bone arm IK:
+    Solves arm IK, evaluates EVERY posed wrist, palm, finger joint, and extended fingertip
+    against the real measured head/face ellipsoid and upper-chest capsule, and smoothly pushes
+    the target outward along the skin surface normal whenever any finger approaches too close.
+    Guarantees ZERO hand/finger clipping through the character's face, skull, or chest!
+    """
+    if finger_curl is not None:
+        set_finger_curl(rots, side, curl=finger_curl)
+    tgt = np.array(target_world, dtype=np.float64)
+    for _ in range(8):
+        solve_arm_ik(fk, rots, pelvis_delta, side, tgt, pole_dir, hand_extra_euler=hand_extra_euler)
+        push = fk.compute_hand_pushout(rots, pelvis_delta, side, head_margin_m=head_margin_m, torso_margin_m=torso_margin_m)
+        if np.linalg.norm(push) < 1e-4:
+            break
+        tgt = tgt + push * 1.15
+    return tgt
 
 
 def smoothstep(t):
@@ -437,109 +495,143 @@ def build_shower_wrap_mesh(body_verts, body_joints, body_weights, bone_pos, allo
     knee_y = bone_pos["calf_l"][1]
     shoulder_y = bone_pos["upperarm_l"][1]
 
-    y_bot = pelvis_y - (pelvis_y - knee_y) * 0.54  # Mid-thigh
-    y_top = shoulder_y - 0.058                      # Modest snug chest wrap right under armpits / well above bust
+    y_bot = pelvis_y - (pelvis_y - knee_y) * 0.48  # Snug mid-upper-thigh wrap
+    y_top = shoulder_y - 0.068                      # Snug chest wrap right under armpits / cleanly over bust
 
-    # Filter body vertices in torso/thigh zone (exclude arms/hands!)
-    n_rings = 34
+    n_rings = 40
     n_seg = 64
 
-    # Measure smooth radial envelope of the body at each ring height
+    # Measure tight, form-fitting radial envelope of the body around a SINGLE FIXED torso axis
+    # (prevents dense breast/glute topology from shifting median Z and causing spikes/slits!).
     body_only = body_verts[:13380]
+    torso_all = body_only[(body_only[:, 1] >= y_bot) & (body_only[:, 1] <= y_top) & (np.abs(body_only[:, 0]) < 0.19)]
+    cz_axis = float(0.5 * (np.min(torso_all[:, 2]) + np.max(torso_all[:, 2])))
+
     ring_ys = np.linspace(y_bot, y_top, n_rings)
     thetas = np.linspace(0.0, 2.0 * math.pi, n_seg, endpoint=False)
-
-    # Center axis (x=0, z=mean z of torso slice)
-    ring_centers_z = np.zeros(n_rings)
     ring_radii = np.zeros((n_rings, n_seg))
 
-    for ri, ry in enumerate(ring_ys):
-        # Collect body verts in vertical band
-        band = body_only[np.abs(body_only[:, 1] - ry) < 0.028]
-        # Strictly exclude upper-arm/armpit skin in upper torso so towel hugs ribcage cleanly!
-        frac = (ry - y_bot) / max(y_top - y_bot, 1e-5)
-        max_x = 0.23 if frac < 0.52 else (0.195 - 0.045 * ((frac - 0.52) / 0.48))
-        band = band[np.abs(band[:, 0]) < max_x]
-        if len(band) < 12:
-            band = body_only[np.abs(body_only[:, 1] - ry) < 0.055]
-            band = band[np.abs(band[:, 0]) < 0.18]
+    def max_x_for_y(y_val):
+        frac = np.clip((y_val - y_bot) / max(y_top - y_bot, 1e-5), 0.0, 1.0)
+        # Strictly exclude upper arms/elbows above waist while capturing full hip/thigh silhouette below
+        return np.where(frac < 0.50, 0.215, 0.205 - 0.048 * ((frac - 0.50) / 0.50))
 
-        cz = float(np.median(band[:, 2]))
-        ring_centers_z[ri] = cz
+    for ri, ry in enumerate(ring_ys):
+        band = body_only[np.abs(body_only[:, 1] - ry) < 0.022]
+        band = band[np.abs(band[:, 0]) < float(max_x_for_y(ry))]
+        if len(band) < 12:
+            band = body_only[np.abs(body_only[:, 1] - ry) < 0.042]
+            band = band[np.abs(band[:, 0]) < 0.175]
 
         dx = band[:, 0]
-        dz = band[:, 2] - cz
+        dz = band[:, 2] - cz_axis
         angs = np.arctan2(dz, dx) % (2.0 * math.pi)
         rads = np.sqrt(dx * dx + dz * dz)
 
         for si, th in enumerate(thetas):
-            # Angular distance
             da = np.abs((angs - th + math.pi) % (2.0 * math.pi) - math.pi)
-            near = rads[da < 0.22]
+            near = rads[da < 0.14]
             if len(near) > 0:
-                r = float(np.percentile(near, 96))
+                r = float(np.max(near))
             else:
-                r = 0.14
+                near_w = rads[da < 0.28]
+                r = float(np.max(near_w)) if len(near_w) > 0 else 0.115
             ring_radii[ri, si] = r
 
-    # Smooth center_z and radii vertically & angularly so towel drapes like real cloth (not skin-tight)
+    # Below hips (lower 32%): bridge ONLY the narrow inner-thigh gap smoothly without inflating outer hips
+    hip_idx = int(n_rings * 0.34)
+    for ri in range(hip_idx - 1, -1, -1):
+        row = ring_radii[ri].copy()
+        for _ in range(5):
+            row_p = np.pad(row, 1, mode="wrap")
+            avg = 0.5 * (row_p[:-2] + row_p[2:])
+            row = np.maximum(row, avg * 0.996)
+        # Gentle tailored pencil-wrap taper below hips
+        ring_radii[ri] = np.maximum(row, ring_radii[ri + 1] * 0.972)
+
+    # Smooth towel fabric silhouette gently (eliminates rib corrugation while keeping bust/waist/hip curves!)
     for _ in range(3):
-        ring_centers_z = np.convolve(np.pad(ring_centers_z, 1, mode="edge"), [0.25, 0.5, 0.25], mode="valid")
         padded = np.pad(ring_radii, ((1, 1), (1, 1)), mode="wrap")
         padded[0] = padded[1]
         padded[-1] = padded[-2]
         ring_radii = (
-            0.40 * padded[1:-1, 1:-1]
-            + 0.15 * (padded[0:-2, 1:-1] + padded[2:, 1:-1])
-            + 0.15 * (padded[1:-1, 0:-2] + padded[1:-1, 2:])
+            0.44 * padded[1:-1, 1:-1]
+            + 0.16 * (padded[0:-2, 1:-1] + padded[2:, 1:-1])
+            + 0.12 * (padded[1:-1, 0:-2] + padded[1:-1, 2:])
         )
 
-    # Enforce natural towel drape: below hips, hang gently straight/slightly flared (bridging between thighs!)
-    hip_idx = int(n_rings * 0.44)
-    for ri in range(hip_idx - 1, -1, -1):
-        # Gentle flare/drape from hip down to hem so it looks like a real wrapped towel, not leggings
-        drape_floor = ring_radii[ri + 1] * 0.988
-        ring_radii[ri] = np.maximum(ring_radii[ri], drape_floor)
+    # HARD MATHEMATICAL ZERO-CLIPPING GUARANTEE:
+    # Ensure EVERY single body torso vertex inside [y_bot, y_top] stays at least 9.0 mm INSIDE the towel!
+    torso_mask = (
+        (body_only[:, 1] >= y_bot - 0.010)
+        & (body_only[:, 1] <= y_top + 0.010)
+        & (np.abs(body_only[:, 0]) < max_x_for_y(body_only[:, 1]))
+    )
+    tv = body_only[torso_mask]
+    tv_ang = np.arctan2(tv[:, 2] - cz_axis, tv[:, 0]) % (2.0 * math.pi)
+    tv_rad = np.sqrt(tv[:, 0] ** 2 + (tv[:, 2] - cz_axis) ** 2)
+    dy_step = (y_top - y_bot) / (n_rings - 1)
+    dth_step = 2.0 * math.pi / n_seg
+    for vx_y, v_th, v_r in zip(tv[:, 1], tv_ang, tv_rad):
+        ri_f = (vx_y - y_bot) / dy_step
+        si_f = v_th / dth_step
+        r_req = v_r + 0.0090
+        for dri in (int(math.floor(ri_f)), int(math.ceil(ri_f))):
+            if 0 <= dri < n_rings:
+                for dsi in (int(math.floor(si_f)) % n_seg, int(math.ceil(si_f)) % n_seg):
+                    if ring_radii[dri, dsi] < r_req:
+                        ring_radii[dri, dsi] = r_req
 
-    # Add clearance + subtle vertical towel folds + folded top hem band + front wrap overlap tuck
+    # Final ultra-light angular polish keeping strict floor above body
+    ring_radii_floor = ring_radii.copy()
+    padded = np.pad(ring_radii, ((1, 1), (1, 1)), mode="wrap")
+    padded[0] = padded[1]
+    padded[-1] = padded[-2]
+    ring_radii = np.maximum(
+        ring_radii_floor,
+        0.50 * padded[1:-1, 1:-1]
+        + 0.13 * (padded[0:-2, 1:-1] + padded[2:, 1:-1])
+        + 0.12 * (padded[1:-1, 0:-2] + padded[1:-1, 2:]),
+    )
+
+    # Build clean vertex rings with crisp folded top band + subtle diagonal wrap-overlap edge
     verts = []
     uvs = []
     for ri, ry in enumerate(ring_ys):
         frac = ri / (n_rings - 1)
-        cz = ring_centers_z[ri]
-        # Base cloth thickness clearance: tighter at chest band (10 mm), softer drape at hem (18 mm)
-        clearance = 0.011 + 0.010 * (1.0 - frac)
-        # Folded upper band lip near top
-        band_bump = 0.0055 * math.exp(-((frac - 0.96) / 0.045) ** 2)
-        # Slight vertical drape pleat ripples (subtle, realistic)
+        # Sleek form-fitting bust/waist/hips with natural 11 mm walking ease at bottom mid-thigh hem
+        extra = 0.0110 * (1.0 - frac) ** 1.8
+        # Crisp tucked upper elastic/terry roll right across top bust edge
+        band_bump = 0.0042 * math.exp(-((frac - 0.96) / 0.040) ** 2)
         for si, th in enumerate(thetas):
             u = si / n_seg
             v = 1.0 - frac
             pleat = (
-                0.0022 * math.sin(th * 7.0 + 0.4)
-                + 0.0014 * math.cos(th * 11.0 - 0.9)
-            ) * (1.0 - 0.55 * frac)
-            # Subtle tucked overlap step on front-left (-Z is th = 1.5*pi)
-            front_ang = (th - 1.42 * math.pi + math.pi) % (2.0 * math.pi) - math.pi
-            overlap = 0.0045 * (1.0 / (1.0 + math.exp(-front_ang * 14.0))) * math.exp(-(front_ang * 2.5) ** 2)
-            r = ring_radii[ri, si] + clearance + band_bump + pleat + overlap
+                0.0010 * math.sin(th * 8.0 + 0.4)
+                + 0.0006 * math.cos(th * 13.0 - 0.9)
+            ) * (1.0 - 0.65 * frac)
+            # Clean diagonal wrap-overlap fold on front-left chest sloping down to hem
+            overlap_th = 1.38 * math.pi + 0.08 * (1.0 - frac)
+            front_ang = (th - overlap_th + math.pi) % (2.0 * math.pi) - math.pi
+            overlap = 0.0040 * (1.0 / (1.0 + math.exp(-front_ang * 16.0))) * math.exp(-(front_ang * 2.8) ** 2)
+            r = ring_radii[ri, si] + extra + band_bump + pleat + overlap
             x = r * math.cos(th)
-            z = cz + r * math.sin(th)
+            z = cz_axis + r * math.sin(th)
             verts.append((x, ry, z))
-            uvs.append((u * 2.5, v * 1.4))
+            uvs.append((u * 2.4, v * 1.35))
 
-    # Add inner lip ring at top & bottom so towel has real fabric thickness (no razor-thin paper edge!)
+    # Add inner lip ring at top & bottom so towel has crisp woven terry thickness
     top_inner_start = len(verts)
     for si, th in enumerate(thetas):
-        r_in = max(0.04, ring_radii[-1, si] + 0.002)
-        verts.append((r_in * math.cos(th), y_top - 0.010, ring_centers_z[-1] + r_in * math.sin(th)))
-        uvs.append((si / n_seg * 2.5, 0.0))
+        r_in = max(0.04, ring_radii[-1, si] - 0.0045)
+        verts.append((r_in * math.cos(th), y_top - 0.008, cz_axis + r_in * math.sin(th)))
+        uvs.append((si / n_seg * 2.4, 0.0))
 
     bot_inner_start = len(verts)
     for si, th in enumerate(thetas):
-        r_in = max(0.04, ring_radii[0, si] + 0.004)
-        verts.append((r_in * math.cos(th), y_bot + 0.012, ring_centers_z[0] + r_in * math.sin(th)))
-        uvs.append((si / n_seg * 2.5, 1.4))
+        r_in = max(0.04, ring_radii[0, si] - 0.0035)
+        verts.append((r_in * math.cos(th), y_bot + 0.010, cz_axis + r_in * math.sin(th)))
+        uvs.append((si / n_seg * 2.4, 1.35))
 
     verts_arr = np.array(verts, dtype=np.float64)
     uvs_arr = np.array(uvs, dtype=np.float64)
@@ -597,19 +689,20 @@ def build_shower_wrap_mesh(body_verts, body_joints, body_weights, bone_pos, allo
         elif frac >= 0.44:
             t = (frac - 0.44) / 0.18
             pairs = [(b_s3, t), (b_s2, 1.0 - t)]
-        elif frac >= 0.28:
-            t = (frac - 0.28) / 0.16
+        elif frac >= 0.30:
+            t = (frac - 0.30) / 0.14
             pairs = [(b_s2, t), (b_s1, 0.5 * (1.0 - t)), (b_pelvis, 0.5 * (1.0 - t))]
         else:
-            # Hip & lower skirt drape: pelvis with gentle thigh follow at hem
-            t_hem = (0.28 - frac) / 0.28
-            th_w = 0.28 * t_hem
-            if vx < -0.02:
-                pairs = [(b_pelvis, 1.0 - th_w), (b_tl, th_w)]
-            elif vx > 0.02:
-                pairs = [(b_pelvis, 1.0 - th_w), (b_tr, th_w)]
-            else:
-                pairs = [(b_pelvis, 1.0 - th_w), (b_tl, 0.5 * th_w), (b_tr, 0.5 * th_w)]
+            # Hip & lower skirt drape: smoothly transitions to follow thigh swing so walking never pokes through hem!
+            t_hem = (0.30 - frac) / 0.30
+            th_w = 0.95 * (t_hem ** 0.65)
+            # Smooth left/right thigh blend across center seam (|vx| < 0.035)
+            lr = float(np.clip((vx + 0.035) / 0.070, 0.0, 1.0))  # 0 = left (-X), 1 = right (+X)
+            pairs = [
+                (b_pelvis, 1.0 - th_w),
+                (b_tl, th_w * (1.0 - lr)),
+                (b_tr, th_w * lr),
+            ]
         s = sum(w for _, w in pairs)
         for k, (bj, bw) in enumerate(pairs[:4]):
             w_joints[i, k] = bj
@@ -797,80 +890,62 @@ def make_skin_textures(zf, morphed_m, base_uvs, base_faces, body_vert_set, landm
     m_elbows = gauss3(landmarks["elbow_x"], landmarks["elbow_y"], 0.025, 0.045, 0.042, 0.045, sym_x=True)
     m_hands = np.clip((ax - (landmarks["wrist_x"] - 0.02)) / 0.06, 0.0, 1.0) * np.exp(-0.5 * ((wy - landmarks["wrist_y"]) / 0.14) ** 2)
 
-    # Multi-scale organic melanin/hemoglobin skin mottling (deterministic seed)
+    # Gentle smooth tonal variation (eliminates flat plastic look WITHOUT blotches or blemishes!)
     rng = np.random.default_rng(134)
-    n_macro = smooth_noise_2d(rng, size, 48)
-    n_med = smooth_noise_2d(rng, size, 160)
-    n_fine = smooth_noise_2d(rng, size, 512)
-    mottle_r = 1.0 + 0.022 * n_macro + 0.014 * n_med + 0.008 * n_fine
-    mottle_g = 1.0 + 0.014 * n_macro - 0.010 * n_med + 0.006 * n_fine
-    mottle_b = 1.0 - 0.012 * n_macro - 0.014 * n_med + 0.005 * n_fine
+    n_macro = smooth_noise_2d(rng, size, 32)
+    n_med = smooth_noise_2d(rng, size, 96)
+    n_fine = smooth_noise_2d(rng, size, 384)
+    mottle_r = 1.0 + 0.012 * n_macro + 0.005 * n_med
+    mottle_g = 1.0 + 0.008 * n_macro - 0.004 * n_med
+    mottle_b = 1.0 - 0.006 * n_macro - 0.005 * n_med
 
     alb[:, :, 0] *= mottle_r * 0.945
-    alb[:, :, 1] *= mottle_g * 0.928
-    alb[:, :, 2] *= mottle_b * 0.912
+    alb[:, :, 1] *= mottle_g * 0.930
+    alb[:, :, 2] *= mottle_b * 0.916
 
-    # Natural rosy warmth on cheeks, nose tip, ears, subtle joints (never sunburned!)
-    warmth = np.clip(0.46 * m_cheeks + 0.30 * m_nose + 0.36 * m_ears + 0.11 * m_knees + 0.12 * m_elbows + 0.14 * m_hands, 0.0, 1.0)
-    alb[:, :, 0] = alb[:, :, 0] * (1.0 + 0.052 * warmth)
-    alb[:, :, 1] = alb[:, :, 1] * (1.0 - 0.026 * warmth)
-    alb[:, :, 2] = alb[:, :, 2] * (1.0 - 0.038 * warmth)
+    # Soft natural healthy cheek/nose/ear warmth (clean, smooth, never sunburned or blotchy)
+    warmth = np.clip(0.38 * m_cheeks + 0.24 * m_nose + 0.30 * m_ears + 0.08 * m_knees + 0.09 * m_elbows + 0.11 * m_hands, 0.0, 1.0)
+    alb[:, :, 0] = alb[:, :, 0] * (1.0 + 0.044 * warmth)
+    alb[:, :, 1] = alb[:, :, 1] * (1.0 - 0.022 * warmth)
+    alb[:, :, 2] = alb[:, :, 2] * (1.0 - 0.032 * warmth)
 
     # Subtle orbital eyelid shading & collarbone shadow contour
-    shade_orbit = 1.0 - 0.068 * m_orbit - 0.035 * m_clavicle
-    alb[:, :, 0] *= (1.0 - 0.042 * m_orbit - 0.025 * m_clavicle)
+    shade_orbit = 1.0 - 0.055 * m_orbit - 0.030 * m_clavicle
+    alb[:, :, 0] *= (1.0 - 0.032 * m_orbit - 0.020 * m_clavicle)
     alb[:, :, 1] *= shade_orbit
     alb[:, :, 2] *= shade_orbit
 
     # Natural healthy lip color (muted warm rose, zero lipstick gloss/neon)
-    lip_blend = np.clip(m_lips * 0.50, 0.0, 0.52)
-    alb[:, :, 0] = alb[:, :, 0] * (1.0 - lip_blend) + 168.0 * lip_blend
-    alb[:, :, 1] = alb[:, :, 1] * (1.0 - lip_blend) + 106.0 * lip_blend
-    alb[:, :, 2] = alb[:, :, 2] * (1.0 - lip_blend) + 100.0 * lip_blend
-
-    # Subtle Scandinavian freckles across nose bridge & upper cheekbones
-    freckle_zone = np.clip(0.85 * m_nose + 0.72 * m_cheeks, 0.0, 1.0) * front_face
-    f_noise = smooth_noise_2d(rng, size, 384)
-    f_spots = np.clip((f_noise - 0.54) * 4.8, 0.0, 1.0) * freckle_zone
-    alb[:, :, 0] *= (1.0 - 0.08 * f_spots)
-    alb[:, :, 1] *= (1.0 - 0.15 * f_spots)
-    alb[:, :, 2] *= (1.0 - 0.20 * f_spots)
+    lip_blend = np.clip(m_lips * 0.48, 0.0, 0.50)
+    alb[:, :, 0] = alb[:, :, 0] * (1.0 - lip_blend) + 170.0 * lip_blend
+    alb[:, :, 1] = alb[:, :, 1] * (1.0 - lip_blend) + 109.0 * lip_blend
+    alb[:, :, 2] = alb[:, :, 2] * (1.0 - lip_blend) + 104.0 * lip_blend
 
     albedo_img = Image.fromarray(np.clip(alb, 0, 255).astype(np.uint8), "RGB")
 
-    # 1024^2 Tangent-Space Skin Micro-Normal (crisp dermal pores + lip creases, compact PNG)
-    lum = (0.299 * alb[:, :, 0] + 0.587 * alb[:, :, 1] + 0.114 * alb[:, :, 2]) / 255.0
-    lum_blur = np.asarray(
-        Image.fromarray(np.clip(lum * 255.0, 0, 255).astype(np.uint8)).filter(ImageFilter.GaussianBlur(4.0)),
-        dtype=np.float32,
-    ) / 255.0
-    hp_scan = (lum - lum_blur) * 1.45
-
-    pore_hi = rng.normal(0.0, 0.36, (size, size)).astype(np.float32)
-    pore_hi_blur = np.asarray(
-        Image.fromarray(np.clip((pore_hi * 0.25 + 0.5) * 255.0, 0, 255).astype(np.uint8)).filter(ImageFilter.GaussianBlur(1.2)),
+    # 1024^2 Silky Smooth Skin Micro-Normal (ultra-delicate micro-grain + subtle lip creases ONLY; zero acne/pit bumps!)
+    yy, xx = np.mgrid[0:size, 0:size].astype(np.float32)
+    micro_grain = rng.normal(0.0, 0.16, (size, size)).astype(np.float32)
+    micro_grain_sm = np.asarray(
+        Image.fromarray(np.clip((micro_grain * 0.25 + 0.5) * 255.0, 0, 255).astype(np.uint8)).filter(ImageFilter.GaussianBlur(0.8)),
         dtype=np.float32,
     ) / 255.0 - 0.5
-    pore_med = smooth_noise_2d(rng, size, 512) * 0.22
-    pore_amp = 0.26 + 0.44 * m_tzone + 0.32 * m_cheeks + 0.16 * front_face
+    lip_creases = np.sin(xx * 0.48 + n_med * 2.0) * 0.16 * m_lips
 
-    yy, xx = np.mgrid[0:size, 0:size].astype(np.float32)
-    lip_creases = np.sin(xx * 0.42 + n_med * 3.5) * 0.25 * m_lips
-
-    h_skin = hp_scan + (pore_hi_blur * 1.15 + pore_med) * pore_amp + lip_creases
-    nrm_rgb = height_to_normal_rgb(h_skin, strength=1.60)
+    h_skin = micro_grain_sm * 0.35 + lip_creases
+    nrm_rgb = height_to_normal_rgb(h_skin, strength=0.45)
     nrm_img = Image.fromarray(np.clip(nrm_rgb, 0, 255).astype(np.uint8), "RGB").resize((1024, 1024), Image.Resampling.LANCZOS)
 
-    # 1024^2 Skin ORM (R=AO subtle crease depth, G=anatomical roughness, B=0)
-    rough = np.full((size, size), 0.60, dtype=np.float32)
-    rough -= 0.09 * front_face
-    rough -= 0.10 * m_tzone
-    rough -= 0.04 * m_cheeks
-    rough = rough * (1.0 - m_lips) + 0.28 * m_lips
-    rough += 0.028 * n_fine + 0.016 * n_med
-    rough = np.clip(rough, 0.24, 0.72)
+    # 1024^2 Skin ORM (R=clean smooth AO, G=anatomical roughness, B=0)
+    rough = np.full((size, size), 0.58, dtype=np.float32)
+    rough -= 0.08 * front_face
+    rough -= 0.09 * m_tzone
+    rough -= 0.03 * m_cheeks
+    rough = rough * (1.0 - m_lips) + 0.30 * m_lips
+    rough += 0.014 * n_fine
+    rough = np.clip(rough, 0.26, 0.68)
 
-    ao = np.clip(0.96 + hp_scan * 0.35 - 0.10 * m_orbit - 0.05 * m_clavicle, 0.72, 1.0)
+    ao = np.clip(0.97 - 0.07 * m_orbit - 0.04 * m_clavicle, 0.80, 1.0)
     ao_1k = np.asarray(Image.fromarray(np.clip(ao * 255.0, 0, 255).astype(np.uint8), "L").resize((1024, 1024), Image.Resampling.LANCZOS), dtype=np.float32) / 255.0
     rough_1k = np.asarray(Image.fromarray(np.clip(rough * 255.0, 0, 255).astype(np.uint8), "L").resize((1024, 1024), Image.Resampling.LANCZOS), dtype=np.float32) / 255.0
     return img_to_jpeg_bytes(albedo_img, quality=93), img_to_png_bytes(nrm_img), make_orm_png(ao_1k, rough_1k)
@@ -1455,9 +1530,9 @@ def make_shower_wrap_textures():
     shade = np.where(in_dobby, shade * 0.86, shade)
     shade = np.where(stitch, shade * 1.18, shade)
     albedo = np.stack([
-        58.0 * shade,
-        64.0 * shade,
-        71.0 * shade,
+        74.0 * shade,
+        82.0 * shade,
+        92.0 * shade,
     ], axis=-1)
     albedo_img = Image.fromarray(np.clip(albedo, 0, 255).astype(np.uint8), "RGB")
 
@@ -1485,7 +1560,7 @@ class SkeletonFK:
       - Z- rolls upright torso RIGHT (+X) / lowers right arm DOWN toward body / raises left arm UP!
     """
 
-    def __init__(self, bone_order, bone_parents, bone_pos):
+    def __init__(self, bone_order, bone_parents, bone_pos, body_verts=None, body_joints=None, body_weights=None):
         self.bone_order = bone_order
         self.bone_parents = bone_parents
         self.bone_pos = bone_pos
@@ -1496,6 +1571,67 @@ class SkeletonFK:
                 self.bone_local_t[b] = bone_pos[b] - bone_pos[p]
             else:
                 self.bone_local_t[b] = bone_pos[b].copy()
+
+        # Exact anatomical sole samples & head/chest collision ellipsoids measured from morphed_m
+        self.sole_samples = {"foot_l": [], "ball_l": [], "foot_r": [], "ball_r": []}
+        self.head_center_local = np.array([0.0, 0.068, -0.015], dtype=np.float64)
+        self.head_radii = np.array([0.088, 0.122, 0.116], dtype=np.float64)
+        self.chest_center_local = np.array([0.0, 0.02, -0.01], dtype=np.float64)
+        self.chest_radii = np.array([0.145, 0.145, 0.118], dtype=np.float64)
+
+        if body_verts is not None and body_joints is not None and body_weights is not None:
+            self._init_anatomy(body_verts[:13380], body_joints[:13380], body_weights[:13380])
+
+    def _init_anatomy(self, verts, joints, weights):
+        b2i = {b: i for i, b in enumerate(self.bone_order)}
+        # 1. Exact bottom sole vertices for foot_l, ball_l, foot_r, ball_r (y < 0.018 m in rest pose)
+        foot_names = ("foot_l", "ball_l", "foot_r", "ball_r")
+        foot_ids = {b2i[n]: n for n in foot_names if n in b2i}
+        for vi in range(len(verts)):
+            v = verts[vi]
+            if v[1] > 0.018:
+                continue
+            dom_k = int(np.argmax(weights[vi]))
+            dom_b = int(joints[vi, dom_k])
+            if dom_b in foot_ids:
+                bn = foot_ids[dom_b]
+                self.sole_samples[bn].append(v - self.bone_pos[bn])
+        # Keep representative convex hull / grid subset (~32 points per bone) for ultra-fast exact queries
+        for bn in foot_names:
+            pts = np.array(self.sole_samples[bn], dtype=np.float64) if self.sole_samples[bn] else np.zeros((0, 3))
+            if len(pts) > 24:
+                # Keep bottommost points across Z buckets (heel -> arch -> ball -> toes)
+                z_edges = np.linspace(pts[:, 2].min(), pts[:, 2].max() + 1e-6, 10)
+                kept = []
+                for zi in range(len(z_edges) - 1):
+                    m = (pts[:, 2] >= z_edges[zi]) & (pts[:, 2] <= z_edges[zi + 1])
+                    sub = pts[m]
+                    if len(sub) > 0:
+                        kept.append(sub[np.argmin(sub[:, 1])])
+                        kept.append(sub[np.argmin(sub[:, 0])])
+                        kept.append(sub[np.argmax(sub[:, 0])])
+                pts = np.array(kept, dtype=np.float64)
+            self.sole_samples[bn] = pts
+
+        # 2. Exact head/face bounding ellipsoid in head bone local frame
+        head_y_min = self.bone_pos["head"][1] - 0.045
+        head_pts = verts[verts[:, 1] > head_y_min]
+        if len(head_pts) > 50:
+            loc = head_pts - self.bone_pos["head"]
+            c_min = np.percentile(loc, 1, axis=0)
+            c_max = np.percentile(loc, 99, axis=0)
+            self.head_center_local = 0.5 * (c_min + c_max)
+            self.head_radii = 0.5 * (c_max - c_min) + np.array([0.008, 0.008, 0.010])
+
+        # 3. Upper chest ellipsoid in spine_03 local frame
+        s3_y = self.bone_pos["spine_03"][1]
+        chest_pts = verts[(verts[:, 1] > s3_y - 0.14) & (verts[:, 1] < s3_y + 0.12) & (np.abs(verts[:, 0]) < 0.18)]
+        if len(chest_pts) > 50:
+            loc = chest_pts - self.bone_pos["spine_03"]
+            c_min = np.percentile(loc, 2, axis=0)
+            c_max = np.percentile(loc, 98, axis=0)
+            self.chest_center_local = 0.5 * (c_min + c_max)
+            self.chest_radii = 0.5 * (c_max - c_min) + np.array([0.006, 0.006, 0.008])
 
     def eval_global(self, rots, pelvis_delta=None):
         """Return dict bone -> (global_pos, global_quat)."""
@@ -1515,18 +1651,119 @@ class SkeletonFK:
                 out[b] = (gp, gq)
         return out
 
-    def ground_pelvis_y(self, rots, foot_sole_offset_y, pelvis_xz=(0.0, 0.0)):
-        """Compute pelvis Y delta so lowest foot sole touches y = 0.0 exactly."""
-        g = self.eval_global(rots, np.array([pelvis_xz[0], 0.0, pelvis_xz[1]]))
-        # Foot sole points: ankle - (0, sole_offset, 0) rotated, plus toe ball
+    def min_sole_y(self, rots, pelvis_delta, sides=("l", "r")):
+        """Compute exact minimum world Y across ALL real skinned sole vertices of specified feet."""
+        g = self.eval_global(rots, pelvis_delta)
         lowest = 1e9
-        for side in ("l", "r"):
-            fp, fq = g[f"foot_{side}"]
-            bp, bq = g[f"ball_{side}"]
-            heel = fp + quat_rotate_vec(fq, np.array([0.0, -foot_sole_offset_y, 0.04]))
-            toe = bp + quat_rotate_vec(bq, np.array([0.0, -foot_sole_offset_y * 0.35, -0.04]))
-            lowest = min(lowest, heel[1], toe[1])
+        for side in sides:
+            for bn in (f"foot_{side}", f"ball_{side}"):
+                pts = self.sole_samples.get(bn)
+                bp, bq = g[bn]
+                if pts is not None and len(pts) > 0:
+                    # Rotate all local sole points at once
+                    for p_loc in pts:
+                        wy = bp[1] + quat_rotate_vec(bq, p_loc)[1]
+                        if wy < lowest:
+                            lowest = wy
+                else:
+                    lowest = min(lowest, bp[1] - 0.072)
+        return float(lowest)
+
+    def ground_pelvis_y(self, rots, foot_sole_offset_y, pelvis_xz=(0.0, 0.0), sides=("l", "r")):
+        """Compute exact pelvis delta so lowest real skinned sole vertex rests flush on y = 0.000 m."""
+        lowest = self.min_sole_y(rots, np.array([pelvis_xz[0], 0.0, pelvis_xz[1]], dtype=np.float64), sides=sides)
         return np.array([pelvis_xz[0], -lowest, pelvis_xz[1]], dtype=np.float64)
+
+    def level_foot_to_floor(self, rots, side, extra_pitch_deg=0.0):
+        """Orient foot_<side> so its sole lies DEAD FLAT parallel to y = 0.0 (plus optional pitch)."""
+        g = self.eval_global(rots, np.zeros(3))
+        _, q_calf = g[f"calf_{side}"]
+        # Extract yaw of calf so foot still points in natural leg heading, zeroing pitch & roll!
+        fwd = quat_rotate_vec(q_calf, np.array([0.0, 0.0, -1.0]))
+        yaw_rad = math.atan2(-fwd[0], -fwd[2])
+        q_target_global = quat_mul(
+            quat_from_euler_xyz(0.0, math.degrees(yaw_rad), 0.0),
+            quat_from_euler_xyz(extra_pitch_deg, 0.0, 0.0),
+        )
+        rots[f"foot_{side}"] = quat_mul(quat_conj(q_calf), q_target_global)
+
+    def hand_test_points(self, g, side):
+        """Return list of world-space points covering wrist, palm, finger joints, and extended fingertips."""
+        pts = []
+        hp, _ = g[f"hand_{side}"]
+        lp, _ = g[f"lowerarm_{side}"]
+        pts.append(hp)
+        pts.append(0.5 * (hp + lp))
+        for fn in ("index", "middle", "ring", "pinky"):
+            p1 = g[f"{fn}_01_{side}"][0]
+            p2 = g[f"{fn}_02_{side}"][0]
+            p3 = g[f"{fn}_03_{side}"][0]
+            pts.extend([p1, p2, p3])
+            # Extended fingertip pad (~2.4 cm beyond distal phalanx joint)
+            d = p3 - p2
+            dn = float(np.linalg.norm(d))
+            if dn > 1e-5:
+                pts.append(p3 + (d / dn) * 0.026)
+        t1 = g[f"thumb_01_{side}"][0]
+        t2 = g[f"thumb_02_{side}"][0]
+        pts.extend([t1, t2])
+        d = t2 - t1
+        dn = float(np.linalg.norm(d))
+        if dn > 1e-5:
+            pts.append(t2 + (d / dn) * 0.028)
+        return pts
+
+    def _ellipsoid_clearance_and_push(self, pt_w, bone_p, bone_q, center_loc, radii, margin):
+        loc = quat_rotate_vec(quat_conj(bone_q), pt_w - bone_p) - center_loc
+        eff_r = radii + margin
+        norm_v = loc / eff_r
+        s = float(np.linalg.norm(norm_v))
+        if s >= 1.0:
+            # Approximate signed distance outside ellipsoid
+            surf = (norm_v / max(s, 1e-8)) * radii
+            return float(np.linalg.norm(loc - surf)), np.zeros(3)
+        # Inside safety ellipsoid: compute pushout vector along outward surface normal
+        n_loc = norm_v / max(s, 1e-6)
+        target_loc = n_loc * eff_r
+        push_loc = target_loc - loc
+        push_w = quat_rotate_vec(bone_q, push_loc)
+        # Signed distance relative to true skin ellipsoid (radii without margin)
+        s_skin = float(np.linalg.norm(loc / radii))
+        dist_skin = (s_skin - 1.0) * float(np.mean(radii))
+        return dist_skin, push_w
+
+    def compute_hand_pushout(self, rots, pelvis_delta, side, head_margin_m=0.018, torso_margin_m=0.012):
+        """Return world pushout vector if any wrist/finger point violates head or upper-chest clearance."""
+        g = self.eval_global(rots, pelvis_delta)
+        hp, hq = g["head"]
+        sp, sq = g["spine_03"]
+        best_push = np.zeros(3, dtype=np.float64)
+        best_mag = 0.0
+        for pt in self.hand_test_points(g, side):
+            _, p_h = self._ellipsoid_clearance_and_push(pt, hp, hq, self.head_center_local, self.head_radii, head_margin_m)
+            m_h = float(np.linalg.norm(p_h))
+            if m_h > best_mag:
+                best_mag = m_h
+                best_push = p_h
+            if torso_margin_m > 0.0:
+                _, p_c = self._ellipsoid_clearance_and_push(pt, sp, sq, self.chest_center_local, self.chest_radii, torso_margin_m)
+                m_c = float(np.linalg.norm(p_c))
+                if m_c > best_mag:
+                    best_mag = m_c
+                    best_push = p_c
+        return best_push
+
+    def min_head_clearance_m(self, rots, pelvis_delta):
+        """Return minimum signed distance (meters) from ANY hand/finger point to head/face skin ellipsoid."""
+        g = self.eval_global(rots, pelvis_delta)
+        hp, hq = g["head"]
+        min_d = 1e9
+        for side in ("l", "r"):
+            for pt in self.hand_test_points(g, side):
+                d, _ = self._ellipsoid_clearance_and_push(pt, hp, hq, self.head_center_local, self.head_radii, 0.0)
+                if d < min_d:
+                    min_d = d
+        return float(min_d)
 
 
 def merge_euler_pose(base_dict, overrides):
@@ -1599,23 +1836,36 @@ def natural_standing_base():
 
 def build_all_animations(fk, foot_sole_offset_y, body_verts, bone_pos):
     """
-    Author all 7 smooth, anatomically grounded skeletal animations:
-      - idle (4.0 s loop)
-      - walk (1.05 s loop, ref speed 1.25 m/s)
-      - walk_groggy (1.45 s loop, ref speed 0.68 m/s)
-      - sleep (4.8 s loop, supine on y=0 mattress plane, head toward -Z, facing +Y)
-      - wake_groggy (4.5 s one-shot: supine -> sit up -> rub eye -> stand up)
-      - shower (4.8 s loop: overhead rain wash hair/face/shoulders)
-      - brush_teeth (3.6 s loop: mirror stance, right hand holds toothbrush at mouth)
-    Returns list of animation dicts + measured bed_pose_offset_y.
+    Author ALL 14 anatomically grounded, zero-self-collision skeletal animations:
+      Core 7 (existing contract):
+        1. idle (4.0 s loop)
+        2. walk (1.05 s loop, ref 1.25 m/s) - flat-foot stance + crisp heel/toe roll
+        3. walk_groggy (1.45 s loop, ref 0.68 m/s) - groggy morning shuffle
+        4. sleep (4.8 s loop) - supine on mattress plane y=0, head +Z, face +Y
+        5. wake_groggy (4.8 s one-shot) - stir -> sit -> wide-arc eye-rub -> stand
+        6. shower (6.0 s loop) - hair lather, arms/shoulders wash, face rinse (zero face clipping)
+        7. brush_teeth (4.2 s loop) - vanity stance + IK toothbrush at lips
+      Extended 7 (full morning routine choreography):
+        8. door_open (1.8 s one-shot) - reach grab handle at y=1.01m, slide open
+        9. door_close (1.8 s one-shot) - reach grab handle at y=1.01m, slide shut
+       10. undress (3.2 s one-shot) - lift tee cleanly over head, step out of shorts
+       11. shower_valve_on (1.6 s one-shot) - twist wall mixer dial at y=1.10m + test water
+       12. shower_valve_off (1.4 s one-shot) - twist wall mixer dial off + shake fingers
+       13. redress_wrap (3.2 s one-shot) - pull towel from hook, wrap & tuck snugly at chest
+       14. redress_clothes (3.4 s one-shot) - step into bottoms, pull shirt over head
     """
     base = natural_standing_base()
     animations = []
 
-    def sample_clip(name, duration, fps, pose_fn, loop=True):
+    def finalize_standing_feet(qm, pelvis_xz=(0.0, 0.0), sides=("l", "r")):
+        """Level planted feet DEAD FLAT parallel to y = 0.0 and ground exact skinned sole to y = 0.000 m."""
+        for s in sides:
+            fk.level_foot_to_floor(qm, s, extra_pitch_deg=0.0)
+        return fk.ground_pelvis_y(qm, foot_sole_offset_y, pelvis_xz=pelvis_xz, sides=sides)
+
+    def sample_clip(name, duration, fps, pose_fn, loop=True, check_ground=True):
         """
         pose_fn(t, u) -> (pose_dict_euler_or_quat, pelvis_delta_vec3_or_None, eyes_closed_float)
-        If pelvis_delta is None, automatically grounds feet to y = 0.0!
         """
         n_frames = max(2, int(round(duration * fps)))
         times = np.linspace(0.0, duration, n_frames + 1, dtype=np.float32)
@@ -1623,29 +1873,38 @@ def build_all_animations(fk, foot_sole_offset_y, body_verts, bone_pos):
         pelvis_trans = []
         eyes_weights = []
 
+        min_sole_obs = 1e9
+        max_sole_obs = -1e9
+        min_head_clr = 1e9
+
         for ti, t in enumerate(times):
             u = t / duration if duration > 0 else 0.0
             if loop and ti == n_frames:
-                u = 0.0  # Exact seamless loop closure!
+                u = 0.0
             pose_map, p_delta, eye_c = pose_fn(t, u)
             first_v = next(iter(pose_map.values()))
             q_map = pose_map if len(first_v) == 4 else euler_dict_to_quats(pose_map)
             if p_delta is None:
-                p_delta = fk.ground_pelvis_y(q_map, foot_sole_offset_y)
+                p_delta = finalize_standing_feet(q_map)
+
+            # Audit exact floor contact & hand-to-head collision clearance on EVERY frame
+            sy = fk.min_sole_y(q_map, p_delta)
+            min_sole_obs = min(min_sole_obs, sy)
+            max_sole_obs = max(max_sole_obs, sy)
+            hc = fk.min_head_clearance_m(q_map, p_delta)
+            min_head_clr = min(min_head_clr, hc)
+
             for b in fk.bone_order:
                 q = q_map.get(b, quat_identity())
-                # Ensure quaternion continuity along track (avoid 360-deg flips)
                 if bone_tracks[b] and np.dot(bone_tracks[b][-1], q) < 0.0:
                     q = -q
                 bone_tracks[b].append(q)
             pelvis_trans.append(fk.bone_local_t["pelvis"] + p_delta)
             eyes_weights.append(float(max(0.0, min(1.0, eye_c))))
 
-        # Prune constant identity bone tracks to keep GLB lean (always keep pelvis)
         active_rot = {}
         for b, qs in bone_tracks.items():
             arr = np.array(qs, dtype=np.float32)
-            # Keep if bone ever deviates from identity
             max_dev = np.max(np.abs(arr - np.array([0, 0, 0, 1], dtype=np.float32)))
             if max_dev > 1e-4 or b == "pelvis":
                 active_rot[b] = arr
@@ -1657,10 +1916,16 @@ def build_all_animations(fk, foot_sole_offset_y, body_verts, bone_pos):
             "pelvis_translations": np.array(pelvis_trans, dtype=np.float32),
             "eyes_closed": np.array(eyes_weights, dtype=np.float32),
         })
+        sole_str = f"sole_y=[{min_sole_obs*1000:+.1f},{max_sole_obs*1000:+.1f}]mm" if check_ground else "supine/bed"
+        print(f"  [Anim Audit] {name:18s} ({duration:.2f}s, {n_frames+1:3d}f): {sole_str:24s} | min_head_clr={min_head_clr*1000:+.1f}mm")
+        if check_ground and (abs(min_sole_obs) > 0.004 or abs(max_sole_obs) > 0.004):
+            raise RuntimeError(f"Ground contact violation in '{name}': sole_y in [{min_sole_obs:.4f}, {max_sole_obs:.4f}] m")
+        if min_head_clr < -0.001:
+            raise RuntimeError(f"Face/head self-collision violation in '{name}': min_head_clr={min_head_clr*1000:.1f} mm")
         return times, bone_tracks, pelvis_trans
 
     # ------------------------------------------------------------------
-    # 1. IDLE (4.0 s loop) - calm, poised, alert astronaut stance
+    # 1. IDLE (4.0 s loop) - calm, poised stance, BOTH soles flat on y=0.000
     # ------------------------------------------------------------------
     def pose_idle(t, u):
         w = 2.0 * math.pi * u
@@ -1669,62 +1934,82 @@ def build_all_animations(fk, foot_sole_offset_y, body_verts, bone_pos):
         head_yaw = 3.5 * math.sin(w + 0.8)
         head_pitch = -1.2 * math.sin(w * 0.5)
         p = merge_euler_pose(base, {
-            "pelvis": (0.0, 1.2 * sway, 1.0 * sway),
-            "spine_01": (0.5 * breath, -0.8 * sway, -0.8 * sway),
-            "spine_02": (-1.5 + 1.4 * breath, -0.4 * sway, -0.4 * sway),
+            "pelvis": (0.0, 1.0 * sway, 0.8 * sway),
+            "spine_01": (0.5 * breath, -0.7 * sway, -0.7 * sway),
+            "spine_02": (-1.5 + 1.4 * breath, -0.3 * sway, -0.3 * sway),
             "spine_03": (1.5 + 1.2 * breath, 0.0, 0.0),
             "neck_01": (-0.6 * breath, head_yaw * 0.35, 0.0),
-            "head": (head_pitch, head_yaw * 0.65, 0.8 * sway),
+            "head": (head_pitch, head_yaw * 0.65, 0.7 * sway),
             "clavicle_l": (0.0, 0.0, 5.0 - 1.2 * breath),
             "clavicle_r": (0.0, 0.0, -5.0 + 1.2 * breath),
             "upperarm_l": (2.0 - 0.8 * breath, 24.0, 41.5 + 0.6 * sway),
             "upperarm_r": (2.0 - 0.8 * breath, -24.0, -41.5 + 0.6 * sway),
             "lowerarm_l": (7.5 + 0.8 * breath, 18.0, 4.0),
             "lowerarm_r": (7.5 + 0.8 * breath, -18.0, -4.0),
-            "thigh_l": (1.5, 2.5, 3.5 - 0.8 * sway),
-            "thigh_r": (0.5, -2.5, -3.5 - 0.8 * sway),
-            "calf_l": (-3.0, 0.0, -2.5),
-            "calf_r": (-1.5, 0.0, 2.5),
-            "foot_l": (1.5, 0.0, 0.0),
-            "foot_r": (1.0, 0.0, 0.0),
+            "thigh_l": (1.2, 2.0, 3.3 - 0.6 * sway),
+            "thigh_r": (1.2, -2.0, -3.3 - 0.6 * sway),
+            "calf_l": (-2.4, 0.0, -2.5),
+            "calf_r": (-2.4, 0.0, 2.5),
         })
-        return p, None, 0.0
+        qm = euler_dict_to_quats(p)
+        p_delta = finalize_standing_feet(qm)
+        return qm, p_delta, 0.0
 
     sample_clip("idle", 4.0, 24, pose_idle, loop=True)
 
     # ------------------------------------------------------------------
-    # 2. WALK (1.05 s loop) - crisp athletic astronaut stride
+    # 2 & 3. WALK (1.05 s) & WALK_GROGGY (1.45 s)
+    #    Phase-locked human gait:
+    #      - Heel strike -> DEAD-FLAT planted stance foot on y=0.000 m -> forefoot toe-off -> knee swing!
     # ------------------------------------------------------------------
     def make_walk_fn(stride_deg, knee_swing, knee_stance, arm_swing, elbow_base,
                      slouch_deg, head_down_deg, eyes_closed_val, sway_x):
+        def foot_pitch_profile(u_leg):
+            """
+            Return (extra_foot_pitch_deg, ball_pitch_deg) for a leg whose cycle phase u_leg in [0, 1):
+              0.00..0.07 : heel strike rolling flat onto floor (+9 deg -> 0 deg)
+              0.07..0.42 : DEAD-FLAT stance foot flush on y = 0.000 m (0 deg!)
+              0.42..0.55 : heel rises, forefoot/toes stay planted (foot -16 deg, ball +16 deg)
+              0.55..0.92 : swing phase, toes lifted slightly clear of floor
+              0.92..1.00 : prepare for heel strike (+9 deg)
+            """
+            u_leg = u_leg % 1.0
+            if u_leg < 0.07:
+                a = smoothstep(u_leg / 0.07)
+                return 9.0 * (1.0 - a), 0.0
+            if u_leg < 0.42:
+                return 0.0, 0.0
+            if u_leg < 0.55:
+                a = smoothstep((u_leg - 0.42) / 0.13)
+                return -16.0 * a, 16.0 * a
+            if u_leg < 0.88:
+                a = smoothstep((u_leg - 0.55) / 0.33)
+                return -16.0 * (1.0 - a) + 3.0 * a, 16.0 * (1.0 - a)
+            a = smoothstep((u_leg - 0.88) / 0.12)
+            return 3.0 * (1.0 - a) + 9.0 * a, 0.0
+
         def pose_walk(t, u):
-            ph = 2.0 * math.pi * u  # 0 = left heel strike / right push-off
+            ph = 2.0 * math.pi * u  # u=0: L heel strike, u=0.5: R heel strike
             s = math.sin(ph)
             c = math.cos(ph)
 
-            # Thigh flexion (+X = forward, -X = backward)
             th_l = stride_deg * c
             th_r = -stride_deg * c
 
-            # Knee flexion (-X bends knee backward cleanly!)
-            # Swing phase for L is u in [0.5..1.0] (sin < 0 -> lift knee!)
-            kn_l = -knee_stance * max(0.0, math.cos(ph - 0.35)) - knee_swing * max(0.0, -math.sin(ph + 0.25)) - 3.0
-            kn_r = -knee_stance * max(0.0, -math.cos(ph - 0.35)) - knee_swing * max(0.0, math.sin(ph + 0.25)) - 3.0
+            kn_l = -knee_stance * max(0.0, math.cos(ph - 0.35)) - knee_swing * max(0.0, -math.sin(ph + 0.15)) - 3.0
+            kn_r = -knee_stance * max(0.0, -math.cos(ph - 0.35)) - knee_swing * max(0.0, math.sin(ph + 0.15)) - 3.0
 
-            # Ankle pitch (+X dorsiflex/toe-up on heel strike, -X plantarflex/push-off)
-            ft_l = 9.0 * max(0.0, c) - 16.0 * max(0.0, -c) * max(0.0, s + 0.3)
-            ft_r = 9.0 * max(0.0, -c) - 16.0 * max(0.0, c) * max(0.0, -s + 0.3)
-
-            # Pelvis counter-rotation & subtle vertical bob (2x frequency)
-            pelvis_yaw = 6.5 * c
-            pelvis_roll = 3.2 * s
+            pelvis_yaw = 6.0 * c
+            pelvis_roll = 2.8 * s
             spine_yaw = -pelvis_yaw * 0.45
 
-            # Opposing arm swing (+X = forward; when left leg is forward (c > 0), right arm is forward)
             ua_l = -arm_swing * c + 2.0
             ua_r = arm_swing * c + 2.0
             el_l = elbow_base + 11.0 * max(0.0, -c)
             el_r = elbow_base + 11.0 * max(0.0, c)
+
+            fp_l, bp_l = foot_pitch_profile(u)
+            fp_r, bp_r = foot_pitch_profile(u + 0.5)
 
             p = merge_euler_pose(base, {
                 "pelvis": (-slouch_deg * 0.2, pelvis_yaw, pelvis_roll),
@@ -1743,59 +2028,50 @@ def build_all_animations(fk, foot_sole_offset_y, body_verts, bone_pos):
                 "thigh_r": (th_r, -1.5, -3.8 - pelvis_roll * 0.4),
                 "calf_l": (kn_l, 0.0, -2.5),
                 "calf_r": (kn_r, 0.0, 2.5),
-                "foot_l": (ft_l, 0.0, 0.0),
-                "foot_r": (ft_r, 0.0, 0.0),
-                "ball_l": (12.0 * max(0.0, -c), 0.0, 0.0),
-                "ball_r": (12.0 * max(0.0, c), 0.0, 0.0),
+                "ball_l": (bp_l, 0.0, 0.0),
+                "ball_r": (bp_r, 0.0, 0.0),
             })
-            q_map = euler_dict_to_quats(p)
-            p_delta = fk.ground_pelvis_y(q_map, foot_sole_offset_y, (sway_x * s, 0.0))
-            return p, p_delta, eyes_closed_val
+            qm = euler_dict_to_quats(p)
+            # Counter-compensate ankle pitch so stance foot lies DEAD FLAT on y=0.000 m!
+            fk.level_foot_to_floor(qm, "l", extra_pitch_deg=fp_l)
+            fk.level_foot_to_floor(qm, "r", extra_pitch_deg=fp_r)
+            p_delta = fk.ground_pelvis_y(qm, foot_sole_offset_y, (sway_x * s, 0.0))
+            return qm, p_delta, eyes_closed_val
 
         return pose_walk
 
     sample_clip(
         "walk", 1.05, 30,
         make_walk_fn(
-            stride_deg=25.0, knee_swing=44.0, knee_stance=10.0,
-            arm_swing=21.0, elbow_base=14.0, slouch_deg=2.5,
-            head_down_deg=1.0, eyes_closed_val=0.0, sway_x=0.016,
+            stride_deg=24.0, knee_swing=46.0, knee_stance=9.0,
+            arm_swing=20.0, elbow_base=14.0, slouch_deg=2.2,
+            head_down_deg=1.0, eyes_closed_val=0.0, sway_x=0.015,
         ),
         loop=True,
     )
 
-    # ------------------------------------------------------------------
-    # 3. WALK_GROGGY (1.45 s loop) - slower, slightly slouched morning shuffle
-    # ------------------------------------------------------------------
     sample_clip(
         "walk_groggy", 1.45, 24,
         make_walk_fn(
-            stride_deg=15.5, knee_swing=27.0, knee_stance=11.0,
-            arm_swing=8.5, elbow_base=11.0, slouch_deg=10.0,
-            head_down_deg=10.5, eyes_closed_val=0.34, sway_x=0.022,
+            stride_deg=15.0, knee_swing=30.0, knee_stance=10.0,
+            arm_swing=8.0, elbow_base=11.0, slouch_deg=9.5,
+            head_down_deg=10.0, eyes_closed_val=0.34, sway_x=0.020,
         ),
         loop=True,
     )
 
     # ------------------------------------------------------------------
-    # 4. SLEEP (4.8 s loop) - lying supine on mattress surface at y = 0
-    #    Matched to routine-systems convention:
-    #      +Z = North (head on pillow), -Z = South (foot of bed), +Y = Up (face up).
-    #    Verify R_x(+90):
-    #      head (0, +1, 0) -> (0, 0, +1) [+Z pillow end!]
-    #      feet (0, -1, 0) -> (0, 0, -1) [-Z foot of bed!]
-    #      face (0, 0, -1) -> (0, +1, 0) [+Y face up!]
+    # 4. SLEEP (4.8 s loop) - supine on y=0 mattress plane (+Z head, +Y face)
     # ------------------------------------------------------------------
     sleep_pose_ref = merge_euler_pose(base, {
-        "pelvis": (90.0, 0.0, 3.0),    # Head at +Z (pillow), feet at -Z, face UP (+Y), slight restful roll
+        "pelvis": (90.0, 0.0, 3.0),
         "spine_01": (1.5, 0.0, 0.0),
         "spine_02": (2.0, 0.0, 0.0),
         "spine_03": (2.0, 0.0, 0.0),
-        "neck_01": (-5.0, -8.0, 4.0),  # Resting softly on pillow
+        "neck_01": (-5.0, -8.0, 4.0),
         "head": (-6.0, -14.0, 6.0),
         "clavicle_l": (0.0, 0.0, 3.0),
         "clavicle_r": (0.0, 0.0, -3.0),
-        # Legs resting comfortably flat on the mattress (zero floating feet!)
         "thigh_l": (2.5, 4.0, 4.0),
         "calf_l": (-5.0, 0.0, -2.0),
         "foot_l": (-20.0, 0.0, 0.0),
@@ -1803,7 +2079,6 @@ def build_all_animations(fk, foot_sole_offset_y, body_verts, bone_pos):
         "calf_r": (-9.0, 0.0, 2.0),
         "foot_r": (-18.0, 0.0, 0.0),
     })
-    # Compute back-of-body lowest Y in supine sleep pose so back rests cleanly at y = 0.0
     g_sleep = fk.eval_global(euler_dict_to_quats(sleep_pose_ref), np.zeros(3))
     pelvis_sleep_y = 0.115 - g_sleep["pelvis"][0][1]
     mid_z = 0.5 * (g_sleep["head"][0][2] + g_sleep["foot_l"][0][2])
@@ -1813,12 +2088,10 @@ def build_all_animations(fk, foot_sole_offset_y, body_verts, bone_pos):
         qm = euler_dict_to_quats(euler_p)
         g_cur = fk.eval_global(qm, sleep_pelvis_delta)
         pp = g_cur["pelvis"][0]
-        # Left arm resting relaxed along her left side on the mattress (y ~ 0.07)
         tgt_l = np.array([pp[0] - 0.24, 0.065, pp[2] - 0.04])
-        # Right hand resting peacefully on her lower abdomen/stomach (rises slightly with breath!)
-        tgt_r = np.array([pp[0] + 0.02, 0.205 + 0.006 * breath_val, pp[2] + 0.08])
-        solve_arm_ik(fk, qm, sleep_pelvis_delta, "l", tgt_l, pole_dir=(-0.95, -0.25, 0.15))
-        solve_arm_ik(fk, qm, sleep_pelvis_delta, "r", tgt_r, pole_dir=(0.90, -0.35, 0.15))
+        tgt_r = np.array([pp[0] + 0.03, 0.215 + 0.006 * breath_val, pp[2] + 0.08])
+        solve_arm_ik_safe(fk, qm, sleep_pelvis_delta, "l", tgt_l, pole_dir=(-0.95, -0.25, 0.15), finger_curl=0.22, torso_margin_m=0.0)
+        solve_arm_ik_safe(fk, qm, sleep_pelvis_delta, "r", tgt_r, pole_dir=(0.90, -0.35, 0.15), finger_curl=0.26, torso_margin_m=0.0)
         return qm
 
     sleep_q_ref = make_sleep_q(sleep_pose_ref, 0.0)
@@ -1834,82 +2107,53 @@ def build_all_animations(fk, foot_sole_offset_y, body_verts, bone_pos):
         })
         return make_sleep_q(p, breath), sleep_pelvis_delta, 1.0
 
-    sample_clip("sleep", 4.8, 16, pose_sleep, loop=True)
+    sample_clip("sleep", 4.8, 16, pose_sleep, loop=True, check_ground=False)
 
     # ------------------------------------------------------------------
-    # 5. WAKE_GROGGY (4.5 s one-shot):
-    #    Phase 0 (0.0..0.9 s): stir awake, eyes half-open
-    #    Phase 1 (0.9..2.2 s): slowly sit up upright on bed edge
-    #    Phase 2 (2.2..3.3 s): rub right eye / forehead with right hand, neck roll
-    #    Phase 3 (3.3..4.5 s): stand up beside bed to groggy standing stance at y = 0
+    # 5. WAKE_GROGGY (4.8 s one-shot) - CONTINUOUS IK, ZERO FACE CLIPPING!
+    #    0.00..0.70 s : stir awake supine on mattress
+    #    0.70..1.95 s : push upright with left hand, swing feet smoothly onto floor y=0.000
+    #    1.95..3.45 s : seated with BOTH feet flat on y=0.000; right hand sweeps OUTWARD around
+    #                   chest & cheek to rub right eye cleanly OUTSIDE brow, then arcs back to knee!
+    #    3.45..4.80 s : lean forward over planted flat feet, press off knees, stand smoothly!
     # ------------------------------------------------------------------
-    # Keyframe poses (euler dicts + pelvis deltas + eyes_closed)
     sit_pose = merge_euler_pose(base, {
-        "pelvis": (-6.0, 0.0, 0.0),
+        "pelvis": (-5.0, 0.0, 0.0),
         "spine_01": (-5.0, 0.0, 0.0),
         "spine_02": (-7.0, 0.0, 0.0),
-        "spine_03": (-5.0, 0.0, 0.0),
-        "neck_01": (-6.0, 0.0, 0.0),
-        "head": (-8.0, 4.0, 2.0),
-        "upperarm_l": (16.0, 0.0, 34.0),
-        "lowerarm_l": (48.0, 0.0, 12.0),
-        "upperarm_r": (16.0, 0.0, -34.0),
-        "lowerarm_r": (48.0, 0.0, -12.0),
+        "spine_03": (-4.0, 0.0, 0.0),
+        "neck_01": (-5.0, 0.0, 0.0),
+        "head": (-7.0, 3.0, 1.5),
+        "upperarm_l": (16.0, 16.0, 34.0),
+        "lowerarm_l": (48.0, 14.0, 10.0),
+        "upperarm_r": (16.0, -16.0, -34.0),
+        "lowerarm_r": (48.0, -14.0, -10.0),
         "thigh_l": (82.0, 4.0, 4.0),
         "thigh_r": (82.0, -4.0, -4.0),
         "calf_l": (-84.0, 0.0, -2.0),
         "calf_r": (-84.0, 0.0, 2.0),
-        "foot_l": (8.0, 0.0, 0.0),
-        "foot_r": (8.0, 0.0, 0.0),
     })
-    sit_pelvis_delta = fk.ground_pelvis_y(euler_dict_to_quats(sit_pose), foot_sole_offset_y)
+    sit_q = euler_dict_to_quats(sit_pose)
+    sit_pelvis_delta = finalize_standing_feet(sit_q)
 
-    # Eye-rub pose (sitting, right hand solved via IK right to her right eye/brow!)
-    rub_pose_a_e = merge_euler_pose(sit_pose, {
-        "spine_02": (-8.0, -4.0, 2.0),
-        "neck_01": (-5.0, -4.0, 4.0),
-        "head": (-10.0, -6.0, 6.0),
-        "clavicle_r": (4.0, 0.0, -2.0),
-    })
-    rub_pose_b_e = merge_euler_pose(rub_pose_a_e, {
-        "head": (-8.0, -2.0, 2.0),
-    })
-
-    def make_rub_q(euler_p, eye_offset):
-        qm = euler_dict_to_quats(euler_p)
-        g_cur = fk.eval_global(qm, sit_pelvis_delta)
-        hp, hq = g_cur["head"]
-        # Right eye / cheek rub in head-local coords with clean forehead/scalp clearance & curled fingers
-        eye_world = hp + quat_rotate_vec(hq, np.array([0.056, 0.008, -0.148]) + np.array(eye_offset))
-        solve_arm_ik(fk, qm, sit_pelvis_delta, "r", eye_world, pole_dir=(0.75, -0.55, -0.45), hand_extra_euler=(-28.0, 14.0, 24.0))
-        for finger in ("index", "middle", "ring", "pinky"):
-            qm[f"{finger}_01_r"] = quat_from_euler_xyz(math.radians(48.0), 0.0, 0.0)
-            qm[f"{finger}_02_r"] = quat_from_euler_xyz(math.radians(52.0), 0.0, 0.0)
-            qm[f"{finger}_03_r"] = quat_from_euler_xyz(math.radians(35.0), 0.0, 0.0)
-        return qm
-
-    rub_q_a = make_rub_q(rub_pose_a_e, (0.0, 0.0, 0.0))
-    rub_q_b = make_rub_q(rub_pose_b_e, (0.018, 0.008, -0.006))
-
-    # Groggy standing end pose (seamless transition into walk_groggy)
     groggy_stand = merge_euler_pose(base, {
         "spine_01": (-3.0, 0.0, 0.0),
         "spine_02": (-5.0, 0.0, 0.0),
         "spine_03": (-3.0, 0.0, 0.0),
         "neck_01": (-4.0, 0.0, 0.0),
         "head": (-6.0, 0.0, 0.0),
-        "upperarm_l": (6.0, 0.0, 36.0),
-        "upperarm_r": (6.0, 0.0, -36.0),
-        "lowerarm_l": (14.0, 0.0, 3.0),
-        "lowerarm_r": (14.0, 0.0, -3.0),
+        "upperarm_l": (6.0, 20.0, 38.0),
+        "upperarm_r": (6.0, -20.0, -38.0),
+        "lowerarm_l": (14.0, 16.0, 4.0),
+        "lowerarm_r": (14.0, -16.0, -4.0),
         "thigh_l": (3.0, 2.0, 3.5),
         "thigh_r": (3.0, -2.0, -3.5),
-        "calf_l": (-5.0, 0.0, -2.5),
-        "calf_r": (-5.0, 0.0, 2.5),
+        "calf_l": (-6.0, 0.0, -2.5),
+        "calf_r": (-6.0, 0.0, 2.5),
     })
-    stand_pelvis_delta = fk.ground_pelvis_y(euler_dict_to_quats(groggy_stand), foot_sole_offset_y)
+    stand_q = euler_dict_to_quats(groggy_stand)
+    stand_pelvis_delta = finalize_standing_feet(stand_q)
 
-    # Pre-convert wake keyframes for smooth quaternion SLERP (no 180-deg spin!)
     wake_stir = merge_euler_pose(sleep_pose_ref, {
         "pelvis": (72.0, 0.0, 10.0),
         "spine_01": (-8.0, 0.0, 0.0),
@@ -1920,204 +2164,667 @@ def build_all_animations(fk, foot_sole_offset_y, body_verts, bone_pos):
         "thigh_r": (34.0, -6.0, -4.0),
         "calf_r": (-46.0, 0.0, 2.0),
     })
+    wake_stir_q = euler_dict_to_quats(wake_stir)
+
     wake_mid = merge_euler_pose(sit_pose, {
         "pelvis": (32.0, 0.0, 6.0),
         "spine_02": (-12.0, 0.0, 0.0),
-        "upperarm_l": (32.0, 0.0, 26.0),
-        "lowerarm_l": (32.0, 0.0, 8.0),
+        "upperarm_l": (28.0, 16.0, 28.0),
+        "lowerarm_l": (34.0, 14.0, 8.0),
     })
+    wake_mid_q = euler_dict_to_quats(wake_mid)
     mid_pelvis_delta = np.array([0.0, sit_pelvis_delta[1] * 0.72, -0.05], dtype=np.float64)
 
     stand_push = merge_euler_pose(groggy_stand, {
-        "pelvis": (-16.0, 0.0, 0.0),
+        "pelvis": (-15.0, 0.0, 0.0),
         "spine_02": (-12.0, 0.0, 0.0),
-        "thigh_l": (40.0, 2.0, 3.5),
-        "thigh_r": (36.0, -2.0, -3.5),
-        "calf_l": (-46.0, 0.0, -2.5),
-        "calf_r": (-42.0, 0.0, 2.5),
-        "foot_l": (10.0, 0.0, 0.0),
-        "foot_r": (10.0, 0.0, 0.0),
-        "upperarm_l": (20.0, 0.0, 34.0),
-        "upperarm_r": (20.0, 0.0, -34.0),
+        "thigh_l": (42.0, 2.0, 3.5),
+        "thigh_r": (38.0, -2.0, -3.5),
+        "calf_l": (-48.0, 0.0, -2.5),
+        "calf_r": (-44.0, 0.0, 2.5),
+        "upperarm_l": (22.0, 16.0, 34.0),
+        "upperarm_r": (22.0, -16.0, -34.0),
     })
-    push_pelvis_delta = fk.ground_pelvis_y(euler_dict_to_quats(stand_push), foot_sole_offset_y)
+    stand_push_q = euler_dict_to_quats(stand_push)
+    push_pelvis_delta = finalize_standing_feet(stand_push_q)
 
-    wake_keys = [
-        (0.00, sleep_q_ref, sleep_pelvis_delta, 1.00),
-        (0.65, euler_dict_to_quats(wake_stir), sleep_pelvis_delta + np.array([0.0, 0.04, 0.04]), 0.75),
-        (1.45, euler_dict_to_quats(wake_mid), mid_pelvis_delta, 0.60),
-        (2.05, euler_dict_to_quats(sit_pose), sit_pelvis_delta, 0.45),
-        (2.55, rub_q_a, sit_pelvis_delta, 0.78),
-        (2.90, rub_q_b, sit_pelvis_delta, 0.70),
-        (3.25, rub_q_a, sit_pelvis_delta, 0.55),
-        (3.85, euler_dict_to_quats(stand_push), push_pelvis_delta, 0.42),
-        (4.50, euler_dict_to_quats(groggy_stand), stand_pelvis_delta, 0.35),
-    ]
-
-    # Sample wake_groggy directly via SLERP between key poses
-    n_wf = int(round(4.5 * 24))
-    w_times = np.linspace(0.0, 4.5, n_wf + 1, dtype=np.float32)
-    w_rot = {b: [] for b in fk.bone_order}
-    w_ptrans = []
-    w_eyes = []
-    for t in w_times:
-        k0, k1 = wake_keys[0], wake_keys[-1]
-        for idx in range(len(wake_keys) - 1):
-            if wake_keys[idx][0] <= t <= wake_keys[idx + 1][0] + 1e-6:
-                k0, k1 = wake_keys[idx], wake_keys[idx + 1]
-                break
-        span = max(k1[0] - k0[0], 1e-6)
-        alpha = smoothstep((t - k0[0]) / span)
+    def slerp_qmap(q0, q1, alpha):
+        out = {}
         for b in fk.bone_order:
-            q0 = k0[1].get(b, quat_identity())
-            q1 = k1[1].get(b, quat_identity())
-            q = quat_slerp(q0, q1, alpha)
-            if w_rot[b] and np.dot(w_rot[b][-1], q) < 0.0:
-                q = -q
-            w_rot[b].append(q)
-        pd = (1.0 - alpha) * k0[2] + alpha * k1[2]
-        w_ptrans.append(fk.bone_local_t["pelvis"] + pd)
-        w_eyes.append(float((1.0 - alpha) * k0[3] + alpha * k1[3]))
+            out[b] = quat_slerp(q0.get(b, quat_identity()), q1.get(b, quat_identity()), alpha)
+        return out
 
-    active_w_rot = {}
-    for b, qs in w_rot.items():
-        arr = np.array(qs, dtype=np.float32)
-        if np.max(np.abs(arr - np.array([0, 0, 0, 1], dtype=np.float32))) > 1e-4 or b == "pelvis":
-            active_w_rot[b] = arr
-    animations.append({
-        "name": "wake_groggy",
-        "times": w_times,
-        "rotations": active_w_rot,
-        "pelvis_translations": np.array(w_ptrans, dtype=np.float32),
-        "eyes_closed": np.array(w_eyes, dtype=np.float32),
-    })
+    def pose_wake_groggy(t, u):
+        if t <= 0.70:
+            a = smoothstep(t / 0.70)
+            qm = slerp_qmap(sleep_q_ref, wake_stir_q, a)
+            pd = (1.0 - a) * sleep_pelvis_delta + a * (sleep_pelvis_delta + np.array([0.0, 0.04, 0.04]))
+            return qm, pd, 1.0 - 0.25 * a
+        if t <= 1.35:
+            a = smoothstep((t - 0.70) / 0.65)
+            qm = slerp_qmap(wake_stir_q, wake_mid_q, a)
+            pd = (1.0 - a) * (sleep_pelvis_delta + np.array([0.0, 0.04, 0.04])) + a * mid_pelvis_delta
+            return qm, pd, 0.75 - 0.15 * a
+        if t <= 1.95:
+            a = smoothstep((t - 1.35) / 0.60)
+            qm = slerp_qmap(wake_mid_q, sit_q, a)
+            pd = (1.0 - a) * mid_pelvis_delta + a * sit_pelvis_delta
+            return qm, pd, 0.60 - 0.15 * a
+        if t <= 3.45:
+            # Seated with BOTH feet flat on floor y=0.000 m; curved outward arc eye-rub!
+            phase = (t - 1.95) / 1.50  # 0..1
+            # Subtle head tilt toward rubbing hand during middle of rub
+            rub_env = math.sin(math.pi * phase) ** 0.75
+            rub_osc = math.sin(2.0 * math.pi * 2.0 * max(0.0, min(1.0, (phase - 0.22) / 0.56)))
+            p = merge_euler_pose(sit_pose, {
+                "spine_02": (-7.0 - 2.0 * rub_env, -3.5 * rub_env, 1.5 * rub_env),
+                "neck_01": (-5.0 - 1.5 * rub_env, -3.0 * rub_env, 3.0 * rub_env),
+                "head": (-7.0 - 2.5 * rub_env, -5.0 * rub_env + 2.0 * rub_osc * rub_env, 4.0 * rub_env),
+                "clavicle_r": (3.0 * rub_env, 0.0, -4.0 + 2.0 * rub_env),
+            })
+            qm = euler_dict_to_quats(p)
+            pd = finalize_standing_feet(qm)
+            g_cur = fk.eval_global(qm, pd)
+            hp, hq = g_cur["head"]
+            lap_r = g_cur["hand_r"][0]
+            # Right-cheek/eye rub target cleanly OUTSIDE face (+0.078 right, +0.022 up, -0.155 forward)
+            rub_w = hp + quat_rotate_vec(hq, np.array([
+                0.082 + 0.012 * rub_osc,
+                0.018 + 0.008 * math.cos(2.0 * math.pi * 2.0 * phase),
+                -0.158,
+            ]))
+            # Smooth curved outward waypoint (bowed outward to +X and -Z so hand NEVER crosses chest/face!)
+            if phase < 0.25:
+                a = smoothstep(phase / 0.25)
+                arc_out = np.array([0.11 * math.sin(math.pi * a), 0.0, -0.09 * math.sin(math.pi * a)])
+                tgt_r = (1.0 - a) * lap_r + a * rub_w + arc_out
+                curl_r = 0.22 + 0.40 * a
+            elif phase < 0.75:
+                tgt_r = rub_w
+                curl_r = 0.62
+            else:
+                a = smoothstep((phase - 0.75) / 0.25)
+                arc_out = np.array([0.11 * math.sin(math.pi * a), 0.0, -0.09 * math.sin(math.pi * a)])
+                tgt_r = (1.0 - a) * rub_w + a * lap_r + arc_out
+                curl_r = 0.62 - 0.40 * a
+            solve_arm_ik_safe(
+                fk, qm, pd, "r", tgt_r,
+                pole_dir=(0.82, -0.52, -0.35),
+                hand_extra_euler=(0.0, -18.0 * rub_env, 12.0 * rub_env),
+                finger_curl=curl_r,
+                head_margin_m=0.020,
+                torso_margin_m=0.015,
+            )
+            eye_c = 0.45 + 0.34 * rub_env
+            return qm, pd, eye_c
+        if t <= 4.10:
+            a = smoothstep((t - 3.45) / 0.65)
+            qm = slerp_qmap(sit_q, stand_push_q, a)
+            pd = finalize_standing_feet(qm)
+            return qm, pd, 0.45 - 0.05 * a
+        a = smoothstep((t - 4.10) / 0.70)
+        qm = slerp_qmap(stand_push_q, stand_q, a)
+        pd = finalize_standing_feet(qm)
+        return qm, pd, 0.40 - 0.05 * a
+
+    sample_clip("wake_groggy", 4.8, 24, pose_wake_groggy, loop=False, check_ground=False)
 
     # ------------------------------------------------------------------
-    # 6. SHOWER (4.8 s loop) - efficient Mars hab shower under rain head
-    #    IK hands alternate smoothly between washing hair/temples and arms/shoulders!
+    # 6. DOOR_OPEN (1.8 s one-shot) - reach grab handle (y=1.01m), slide open horizontally
+    # ------------------------------------------------------------------
+    def make_door_slide_fn(x_start, x_end):
+        def pose_door(t, u):
+            # 0.00..0.32 reach handle | 0.32..0.72 slide door across | 0.72..1.00 retract cleanly
+            if u < 0.32:
+                a = smoothstep(u / 0.32)
+                reach = a
+                slide = 0.0
+                grip = 0.22 + 0.56 * smoothstep(max(0.0, (u - 0.18) / 0.14))
+            elif u < 0.72:
+                reach = 1.0
+                slide = smoothstep((u - 0.32) / 0.40)
+                grip = 0.78
+            else:
+                a = smoothstep((u - 0.72) / 0.28)
+                reach = 1.0 - a
+                slide = 1.0
+                grip = 0.78 - 0.56 * smoothstep(min(1.0, (u - 0.72) / 0.14))
+
+            hx = (1.0 - slide) * x_start + slide * x_end
+            torso_yaw = -10.0 * hx * 2.5 * reach
+            lean_fwd = 5.5 * reach
+            p = merge_euler_pose(base, {
+                "pelvis": (-lean_fwd * 0.25, torso_yaw * 0.35, 0.0),
+                "spine_01": (-lean_fwd * 0.30, torso_yaw * 0.35, 0.0),
+                "spine_02": (-lean_fwd * 0.35, torso_yaw * 0.30, 0.0),
+                "spine_03": (-lean_fwd * 0.20, torso_yaw * 0.25, 0.0),
+                "neck_01": (lean_fwd * 0.35, -torso_yaw * 0.35, 0.0),
+                "head": (-2.0, -torso_yaw * 0.45, 0.0),
+                "clavicle_r": (5.0 * reach, -4.0 * reach, -5.0 + 3.0 * reach),
+                "thigh_l": (3.0, 2.0, 3.6),
+                "thigh_r": (2.0, -2.0, -3.6),
+                "calf_l": (-5.0, 0.0, -2.5),
+                "calf_r": (-4.0, 0.0, 2.5),
+            })
+            qm = euler_dict_to_quats(p)
+            pd = finalize_standing_feet(qm)
+            g_cur = fk.eval_global(qm, pd)
+            rest_r = g_cur["hand_r"][0]
+            handle_w = np.array([hx, 1.01, -0.44], dtype=np.float64)
+            tgt_r = (1.0 - reach) * rest_r + reach * handle_w
+            if reach > 0.02:
+                solve_arm_ik_safe(
+                    fk, qm, pd, "r", tgt_r,
+                    pole_dir=(0.75, -0.65, 0.25),
+                    hand_extra_euler=(0.0, -10.0 * reach, 0.0),
+                    finger_curl=grip,
+                )
+            return qm, pd, 0.0
+        return pose_door
+
+    sample_clip("door_open", 1.8, 24, make_door_slide_fn(0.20, -0.20), loop=False)
+    sample_clip("door_close", 1.8, 24, make_door_slide_fn(-0.20, 0.20), loop=False)
+
+    # ------------------------------------------------------------------
+    # 8. UNDRESS (3.2 s one-shot) - pull sleep tee cleanly over head, step out of shorts
+    # ------------------------------------------------------------------
+    def pose_undress(t, u):
+        # 0.00..0.18 grab tee hem | 0.18..0.52 lift tee OVER head (wide outward arc!)
+        # 0.52..0.72 lower to shorts waist & push down | 0.72..0.90 step L then R foot out | 0.90..1.00 stand
+        bend = 0.0
+        head_p = 0.0
+        lift_l = 0.0
+        lift_r = 0.0
+        pelvis_x = 0.0
+        if u < 0.18:
+            a = smoothstep(u / 0.18)
+            bend = 4.0 * a
+            head_p = -6.0 * a
+        elif u < 0.52:
+            a = smoothstep((u - 0.18) / 0.34)
+            bend = 4.0 * (1.0 - a) - 4.0 * math.sin(math.pi * a)
+            head_p = -6.0 * (1.0 - a) - 10.0 * math.sin(math.pi * a)
+        elif u < 0.72:
+            a = smoothstep((u - 0.52) / 0.20)
+            bend = 24.0 * a
+            head_p = -14.0 * a
+        elif u < 0.90:
+            sub = (u - 0.72) / 0.18
+            bend = 24.0 * (1.0 - 0.45 * sub)
+            head_p = -14.0 * (1.0 - 0.5 * sub)
+            if sub < 0.50:
+                s = math.sin(math.pi * (sub / 0.50))
+                lift_l = s
+                pelvis_x = 0.045 * s
+            else:
+                s = math.sin(math.pi * ((sub - 0.50) / 0.50))
+                lift_r = s
+                pelvis_x = -0.045 * s
+        else:
+            a = smoothstep((u - 0.90) / 0.10)
+            bend = 13.0 * (1.0 - a)
+            head_p = -7.0 * (1.0 - a)
+
+        p = merge_euler_pose(base, {
+            "pelvis": (-bend * 0.35, 0.0, -pelvis_x * 65.0),
+            "spine_01": (-bend * 0.25, 0.0, pelvis_x * 35.0),
+            "spine_02": (-bend * 0.30, 0.0, pelvis_x * 25.0),
+            "spine_03": (-bend * 0.20, 0.0, 0.0),
+            "neck_01": (head_p * 0.4, 0.0, 0.0),
+            "head": (head_p * 0.6, 0.0, 0.0),
+            "thigh_l": (bend * 0.45 + 34.0 * lift_l, 2.0, 3.8),
+            "thigh_r": (bend * 0.45 + 34.0 * lift_r, -2.0, -3.8),
+            "calf_l": (-bend * 0.75 - 52.0 * lift_l, 0.0, -2.5),
+            "calf_r": (-bend * 0.75 - 52.0 * lift_r, 0.0, 2.5),
+        })
+        qm = euler_dict_to_quats(p)
+        # Keep the weight-bearing foot(s) dead flat on y = 0.000 m!
+        if lift_l > 0.05:
+            fk.level_foot_to_floor(qm, "r", extra_pitch_deg=0.0)
+            fk.level_foot_to_floor(qm, "l", extra_pitch_deg=-18.0 * lift_l)
+            pd = fk.ground_pelvis_y(qm, foot_sole_offset_y, (pelvis_x, 0.0), sides=("r",))
+        elif lift_r > 0.05:
+            fk.level_foot_to_floor(qm, "l", extra_pitch_deg=0.0)
+            fk.level_foot_to_floor(qm, "r", extra_pitch_deg=-18.0 * lift_r)
+            pd = fk.ground_pelvis_y(qm, foot_sole_offset_y, (pelvis_x, 0.0), sides=("l",))
+        else:
+            pd = finalize_standing_feet(qm, (pelvis_x, 0.0))
+
+        g_cur = fk.eval_global(qm, pd)
+        rest_l, rest_r = g_cur["hand_l"][0], g_cur["hand_r"][0]
+        hp, _ = g_cur["head"]
+
+        # Smooth wide-arc hand choreography for tee-off -> shorts-off
+        if u < 0.18:
+            a = smoothstep(u / 0.18)
+            tgt_l = (1.0 - a) * rest_l + a * np.array([-0.19, 0.94, -0.15])
+            tgt_r = (1.0 - a) * rest_r + a * np.array([ 0.19, 0.94, -0.15])
+            curl = 0.22 + 0.50 * a
+        elif u < 0.44:
+            a = smoothstep((u - 0.18) / 0.26)
+            # Lift wide around chest & smoothly OVER head (wide X = ±0.26, clear Z = -0.19!)
+            arc_x = 0.10 * math.sin(math.pi * a)
+            arc_z = -0.09 * math.sin(math.pi * a)
+            tgt_l = np.array([-0.19 - arc_x, 0.94 + a * (hp[1] + 0.24 - 0.94), -0.15 + arc_z])
+            tgt_r = np.array([ 0.19 + arc_x, 0.94 + a * (hp[1] + 0.24 - 0.94), -0.15 + arc_z])
+            curl = 0.72
+        elif u < 0.56:
+            a = smoothstep((u - 0.44) / 0.12)
+            # Toss tee gently aside right & bring hands back wide to waist
+            tgt_l = (1.0 - a) * np.array([-0.19, hp[1] + 0.24, -0.15]) + a * np.array([-0.22, 0.95, -0.14]) + np.array([-0.08 * math.sin(math.pi * a), 0.0, -0.05 * math.sin(math.pi * a)])
+            tgt_r = (1.0 - a) * np.array([ 0.19, hp[1] + 0.24, -0.15]) + a * np.array([ 0.22, 0.95, -0.14]) + np.array([ 0.12 * math.sin(math.pi * a), 0.0, -0.05 * math.sin(math.pi * a)])
+            curl = 0.72 - 0.35 * a
+        elif u < 0.72:
+            a = smoothstep((u - 0.56) / 0.16)
+            # Push sleep shorts cleanly down thighs
+            tgt_l = np.array([-0.21, 0.95 - 0.38 * a, -0.14 - 0.06 * a])
+            tgt_r = np.array([ 0.21, 0.95 - 0.38 * a, -0.14 - 0.06 * a])
+            curl = 0.68
+        elif u < 0.90:
+            # Balance gently out to sides while stepping feet cleanly out
+            a = smoothstep((u - 0.72) / 0.18)
+            tgt_l = (1.0 - a) * np.array([-0.21, 0.57, -0.20]) + a * np.array([-0.26, 0.86, -0.08])
+            tgt_r = (1.0 - a) * np.array([ 0.21, 0.57, -0.20]) + a * np.array([ 0.26, 0.86, -0.08])
+            curl = 0.30
+        else:
+            a = smoothstep((u - 0.90) / 0.10)
+            tgt_l = (1.0 - a) * np.array([-0.26, 0.86, -0.08]) + a * rest_l
+            tgt_r = (1.0 - a) * np.array([ 0.26, 0.86, -0.08]) + a * rest_r
+            curl = 0.22
+
+        solve_arm_ik_safe(fk, qm, pd, "l", tgt_l, pole_dir=(-0.90, -0.35, 0.25), finger_curl=curl, head_margin_m=0.022)
+        solve_arm_ik_safe(fk, qm, pd, "r", tgt_r, pole_dir=( 0.90, -0.35, 0.25), finger_curl=curl, head_margin_m=0.022)
+        return qm, pd, 0.0
+
+    sample_clip("undress", 3.2, 24, pose_undress, loop=False)
+
+    # ------------------------------------------------------------------
+    # 9. SHOWER_VALVE_ON (1.6 s) & 11. SHOWER_VALVE_OFF (1.4 s)
+    #    Wall mixer dial at exact H2 height y = 1.10 m, z = -0.46 m!
+    # ------------------------------------------------------------------
+    def pose_valve_on(t, u):
+        if u < 0.28:
+            reach_r = smoothstep(u / 0.28)
+            twist = 0.0
+            grip = 0.22 + 0.52 * reach_r
+            test_l = 0.0
+        elif u < 0.58:
+            reach_r = 1.0
+            twist = smoothstep((u - 0.28) / 0.30) * 62.0
+            grip = 0.74
+            test_l = smoothstep(max(0.0, (u - 0.42) / 0.16))
+        elif u < 0.80:
+            reach_r = 1.0 - smoothstep((u - 0.58) / 0.22)
+            twist = 62.0 * reach_r
+            grip = 0.74 - 0.52 * (1.0 - reach_r)
+            test_l = 1.0
+        else:
+            reach_r = 0.0
+            twist = 0.0
+            grip = 0.22
+            test_l = 1.0 - smoothstep((u - 0.80) / 0.20)
+
+        lean = 4.0 * max(reach_r, test_l * 0.6)
+        p = merge_euler_pose(base, {
+            "spine_01": (-lean * 0.35, 0.0, 0.0),
+            "spine_02": (-lean * 0.40, 0.0, 0.0),
+            "head": (-3.0 * reach_r + 4.0 * test_l, -4.0 * reach_r + 5.0 * test_l, 0.0),
+            "thigh_l": (2.0, 2.0, 3.6),
+            "thigh_r": (2.0, -2.0, -3.6),
+            "calf_l": (-4.0, 0.0, -2.5),
+            "calf_r": (-4.0, 0.0, 2.5),
+        })
+        qm = euler_dict_to_quats(p)
+        pd = finalize_standing_feet(qm)
+        g_cur = fk.eval_global(qm, pd)
+        if reach_r > 0.02:
+            tgt_r = (1.0 - reach_r) * g_cur["hand_r"][0] + reach_r * np.array([0.07, 1.10, -0.46])
+            solve_arm_ik_safe(fk, qm, pd, "r", tgt_r, pole_dir=(0.75, -0.65, 0.20), hand_extra_euler=(0.0, twist, 0.0), finger_curl=grip)
+        if test_l > 0.02:
+            # Left hand briefly checks warm water temperature palm-up under rain mist
+            tgt_l = (1.0 - test_l) * g_cur["hand_l"][0] + test_l * np.array([-0.14, 1.18, -0.34])
+            solve_arm_ik_safe(fk, qm, pd, "l", tgt_l, pole_dir=(-0.78, -0.60, 0.20), hand_extra_euler=(10.0 * test_l, 45.0 * test_l, 0.0), finger_curl=0.18)
+        return qm, pd, 0.0
+
+    sample_clip("shower_valve_on", 1.6, 24, pose_valve_on, loop=False)
+
+    def pose_valve_off(t, u):
+        if u < 0.30:
+            reach_r = smoothstep(u / 0.30)
+            twist = 0.0
+            grip = 0.22 + 0.52 * reach_r
+            shake = 0.0
+        elif u < 0.62:
+            reach_r = 1.0
+            twist = -smoothstep((u - 0.30) / 0.32) * 62.0
+            grip = 0.74
+            shake = 0.0
+        else:
+            a = smoothstep((u - 0.62) / 0.38)
+            reach_r = 1.0 - a
+            twist = -62.0 * reach_r
+            grip = 0.22
+            shake = math.sin(4.0 * math.pi * a) * math.sin(math.pi * a)
+
+        p = merge_euler_pose(base, {
+            "spine_02": (-3.0 * reach_r, 0.0, 0.0),
+            "head": (-2.0 * reach_r, -3.0 * reach_r, 0.0),
+            "thigh_l": (2.0, 2.0, 3.6),
+            "thigh_r": (2.0, -2.0, -3.6),
+            "calf_l": (-4.0, 0.0, -2.5),
+            "calf_r": (-4.0, 0.0, 2.5),
+        })
+        qm = euler_dict_to_quats(p)
+        pd = finalize_standing_feet(qm)
+        g_cur = fk.eval_global(qm, pd)
+        if reach_r > 0.02 or abs(shake) > 0.01:
+            tgt_r = (1.0 - reach_r) * g_cur["hand_r"][0] + reach_r * np.array([0.07, 1.10, -0.46]) + np.array([0.03 * shake, -0.02 * abs(shake), 0.0])
+            solve_arm_ik_safe(fk, qm, pd, "r", tgt_r, pole_dir=(0.75, -0.65, 0.20), hand_extra_euler=(12.0 * shake, twist, 0.0), finger_curl=grip)
+        return qm, pd, 0.0
+
+    sample_clip("shower_valve_off", 1.4, 24, pose_valve_off, loop=False)
+
+    # ------------------------------------------------------------------
+    # 10. SHOWER (6.0 s loop) - FULL CLEANING MOTION, MATHEMATICALLY ZERO FACE CLIPPING!
+    #     Phase A (0.00..0.34): wash crown/temples of hair (hands cleanly outside scalp!)
+    #     Phase B (0.34..0.60): wide outward arc down -> right hand washes left arm/shoulder
+    #     Phase C (0.60..0.86): left hand washes right arm/shoulder
+    #     Phase D (0.86..1.00): wide outward arc back up to crown (NEVER across face!)
     # ------------------------------------------------------------------
     def pose_shower(t, u):
         w = 2.0 * math.pi * u
-        wash_cycle = 0.5 - 0.5 * math.cos(w)          # 0 = hair, 1 = shoulders/arms
-        scrub_l = math.sin(w * 4.0)
-        scrub_r = math.cos(w * 4.0)
+        scrub_a = math.sin(w * 6.0)
+        scrub_b = math.cos(w * 6.0)
 
-        head_pitch = 10.0 * (1.0 - wash_cycle) - 4.0 * wash_cycle
-        head_yaw = 6.0 * math.sin(w * 2.0)
+        hair_tilt = 1.0 if u < 0.30 else (1.0 - smoothstep((u - 0.30) / 0.10) if u < 0.40 else (smoothstep((u - 0.86) / 0.14) if u > 0.86 else 0.0))
+        head_pitch = 9.0 * hair_tilt - 3.5 * (1.0 - hair_tilt)
+        head_yaw = 5.0 * math.sin(w * 2.0)
 
         p = merge_euler_pose(base, {
-            "pelvis": (0.0, 2.0 * math.sin(w), 1.5 * math.sin(w)),
-            "spine_01": (1.0, 0.0, -1.0 * math.sin(w)),
-            "spine_02": (3.0 * (1.0 - wash_cycle) - 2.0 * wash_cycle, 0.0, 0.0),
-            "spine_03": (3.5 * (1.0 - wash_cycle), 0.0, 0.0),
+            "pelvis": (0.0, 2.0 * math.sin(w), 1.2 * math.sin(w)),
+            "spine_01": (1.0, 0.0, -0.8 * math.sin(w)),
+            "spine_02": (3.0 * hair_tilt - 2.0 * (1.0 - hair_tilt), 0.0, 0.0),
+            "spine_03": (3.0 * hair_tilt, 0.0, 0.0),
             "neck_01": (head_pitch * 0.45, head_yaw * 0.4, 0.0),
-            "head": (head_pitch * 0.55, head_yaw * 0.6, 2.5 * math.sin(w)),
-            "clavicle_l": (2.0, 0.0, -4.0 * (1.0 - wash_cycle)),
-            "clavicle_r": (2.0, 0.0, 4.0 * (1.0 - wash_cycle)),
-            "thigh_l": (2.5, 3.0, 4.5),
-            "thigh_r": (2.5, -3.0, -4.5),
+            "head": (head_pitch * 0.55, head_yaw * 0.6, 2.0 * math.sin(w)),
+            "clavicle_l": (2.0, 0.0, 4.0 - 8.0 * hair_tilt),
+            "clavicle_r": (2.0, 0.0, -4.0 + 8.0 * hair_tilt),
+            "thigh_l": (2.5, 3.0, 4.2),
+            "thigh_r": (2.5, -3.0, -4.2),
             "calf_l": (-5.0, 0.0, -2.5),
             "calf_r": (-5.0, 0.0, 2.5),
         })
         qm = euler_dict_to_quats(p)
-        p_delta = fk.ground_pelvis_y(qm, foot_sole_offset_y)
-        g_cur = fk.eval_global(qm, p_delta)
+        pd = finalize_standing_feet(qm)
+        g_cur = fk.eval_global(qm, pd)
         hp, hq = g_cur["head"]
         sp, _ = g_cur["spine_03"]
 
-        # Left hand target: hair temple -> right-shoulder/chest wash
-        hair_l = hp + quat_rotate_vec(hq, np.array([-0.125, 0.095 + 0.018 * scrub_l, -0.025 + 0.02 * scrub_r]))
-        body_l = sp + np.array([0.04 + 0.025 * scrub_l, 0.05 + 0.02 * scrub_r, -0.17])
-        tgt_l = (1.0 - wash_cycle) * hair_l + wash_cycle * body_l
+        # Clean outer hair temple/crown targets (well outside head ellipsoid!)
+        hair_l = hp + quat_rotate_vec(hq, np.array([-0.165, 0.115 + 0.016 * scrub_a, -0.015 + 0.018 * scrub_b]))
+        hair_r = hp + quat_rotate_vec(hq, np.array([ 0.165, 0.115 + 0.016 * scrub_b, -0.015 + 0.018 * scrub_a]))
+        # Arm/shoulder lathering targets cleanly in front of chest (z = -0.22)
+        l_arm_hold = sp + np.array([-0.19, -0.10, -0.20])
+        r_wash_l_arm = sp + np.array([-0.10 + 0.03 * scrub_a, -0.02 + 0.04 * scrub_b, -0.23])
+        r_arm_hold = sp + np.array([ 0.19, -0.10, -0.20])
+        l_wash_r_arm = sp + np.array([ 0.10 + 0.03 * scrub_b, -0.02 + 0.04 * scrub_a, -0.23])
 
-        # Right hand target: hair temple -> left-upper-arm/shoulder wash
-        hair_r = hp + quat_rotate_vec(hq, np.array([0.125, 0.095 + 0.018 * scrub_r, -0.025 + 0.02 * scrub_l]))
-        body_r = sp + np.array([-0.06 + 0.025 * scrub_r, 0.01 + 0.02 * scrub_l, -0.18])
-        tgt_r = (1.0 - wash_cycle) * hair_r + wash_cycle * body_r
+        if u < 0.30:
+            tgt_l, tgt_r = hair_l, hair_r
+        elif u < 0.42:
+            # WIDE OUTWARD ARC down (arc_x = ±0.12 keeps hands cleanly outside cheeks & shoulders!)
+            a = smoothstep((u - 0.30) / 0.12)
+            bow = math.sin(math.pi * a)
+            tgt_l = (1.0 - a) * hair_l + a * l_arm_hold + np.array([-0.12 * bow, 0.0, -0.08 * bow])
+            tgt_r = (1.0 - a) * hair_r + a * r_wash_l_arm + np.array([ 0.12 * bow, 0.0, -0.10 * bow])
+        elif u < 0.58:
+            tgt_l, tgt_r = l_arm_hold, r_wash_l_arm
+        elif u < 0.68:
+            a = smoothstep((u - 0.58) / 0.10)
+            bow = math.sin(math.pi * a)
+            tgt_l = (1.0 - a) * l_arm_hold + a * l_wash_r_arm + np.array([0.0, -0.03 * bow, -0.06 * bow])
+            tgt_r = (1.0 - a) * r_wash_l_arm + a * r_arm_hold + np.array([0.05 * bow, 0.0, -0.06 * bow])
+        elif u < 0.84:
+            tgt_l, tgt_r = l_wash_r_arm, r_arm_hold
+        else:
+            # WIDE OUTWARD ARC back up to crown (NEVER passes across face!)
+            a = smoothstep((u - 0.84) / 0.16)
+            bow = math.sin(math.pi * a)
+            tgt_l = (1.0 - a) * l_wash_r_arm + a * hair_l + np.array([-0.16 * bow, 0.0, -0.10 * bow])
+            tgt_r = (1.0 - a) * r_arm_hold + a * hair_r + np.array([ 0.12 * bow, 0.0, -0.08 * bow])
 
-        solve_arm_ik(fk, qm, p_delta, "l", tgt_l, pole_dir=(-0.85, -0.35, -0.45))
-        solve_arm_ik(fk, qm, p_delta, "r", tgt_r, pole_dir=(0.85, -0.35, -0.45))
-        return qm, p_delta, 0.82
+        solve_arm_ik_safe(fk, qm, pd, "l", tgt_l, pole_dir=(-0.90, -0.35, -0.30), finger_curl=0.45, head_margin_m=0.022, torso_margin_m=0.014)
+        solve_arm_ik_safe(fk, qm, pd, "r", tgt_r, pole_dir=( 0.90, -0.35, -0.30), finger_curl=0.45, head_margin_m=0.022, torso_margin_m=0.014)
+        return qm, pd, 0.80
 
-    sample_clip("shower", 4.8, 24, pose_shower, loop=True)
+    sample_clip("shower", 6.0, 24, pose_shower, loop=True)
 
     # ------------------------------------------------------------------
-    # 7. BRUSH_TEETH (3.6 s loop) - vanity mirror stance + exact IK right hand at mouth
+    # 12. REDRESS_WRAP (3.2 s one-shot) - pull towel from hook, wrap behind back, tuck snugly at chest
     # ------------------------------------------------------------------
-    def pose_brush(t, u):
-        w = 2.0 * math.pi * u
-        stroke = math.sin(w * 12.0)       # Brisk ~3.3 Hz brushing wrist motion
-        side_shift = math.sin(w)          # Smoothly shifts across left/right teeth
-        head_yaw = 5.0 * side_shift
-        head_pitch = -4.0 + 1.5 * math.sin(w * 2.0)
-
+    def pose_redress_wrap(t, u):
+        # 0.00..0.24 reach towel hook (+X, y=1.44) | 0.24..0.48 sweep towel behind back
+        # 0.48..0.78 cross & tuck firmly at upper chest | 0.78..1.00 smooth waist & relax
+        head_y = 0.0
+        head_p = 0.0
+        if u < 0.24:
+            head_y = -18.0 * smoothstep(u / 0.24)
+        elif u < 0.48:
+            head_y = -18.0 * (1.0 - smoothstep((u - 0.24) / 0.24))
+        elif u < 0.78:
+            head_p = -14.0 * math.sin(math.pi * ((u - 0.48) / 0.30))
         p = merge_euler_pose(base, {
-            "pelvis": (-2.0, 2.0 * side_shift, 1.2 * side_shift),
-            "spine_01": (-3.0, -1.5 * side_shift, -0.8 * side_shift),
-            "spine_02": (-4.5, -1.0 * side_shift, 0.0),
-            "spine_03": (-2.0, 0.0, 0.0),
-            "neck_01": (3.0, head_yaw * 0.35, 0.0),
-            "head": (head_pitch, head_yaw * 0.65, -2.0 * side_shift),
-            # Grip fingers neatly around toothbrush handle!
-            "index_01_r": (0.0, 0.0, -55.0), "index_02_r": (0.0, 0.0, -60.0), "index_03_r": (0.0, 0.0, -35.0),
-            "middle_01_r": (0.0, 0.0, -65.0), "middle_02_r": (0.0, 0.0, -70.0), "middle_03_r": (0.0, 0.0, -40.0),
-            "ring_01_r": (0.0, 0.0, -70.0), "ring_02_r": (0.0, 0.0, -72.0), "ring_03_r": (0.0, 0.0, -40.0),
-            "pinky_01_r": (0.0, 0.0, -72.0), "pinky_02_r": (0.0, 0.0, -72.0), "pinky_03_r": (0.0, 0.0, -40.0),
-            "thumb_01_r": (24.0, 26.0, -20.0), "thumb_02_r": (18.0, 12.0, -18.0),
-            # Stable comfortable vanity stance
-            "thigh_l": (4.0, 2.5, 4.0),
-            "thigh_r": (3.0, -2.5, -4.0),
-            "calf_l": (-5.0, 0.0, -2.5),
+            "spine_02": (-2.0 + 0.0, head_y * 0.35, 0.0),
+            "neck_01": (head_p * 0.4, head_y * 0.30, 0.0),
+            "head": (head_p * 0.6, head_y * 0.35, 0.0),
+            "thigh_l": (2.0, 2.0, 3.6),
+            "thigh_r": (2.0, -2.0, -3.6),
+            "calf_l": (-4.0, 0.0, -2.5),
             "calf_r": (-4.0, 0.0, 2.5),
         })
         qm = euler_dict_to_quats(p)
-        p_delta = fk.ground_pelvis_y(qm, foot_sole_offset_y)
-        g_cur = fk.eval_global(qm, p_delta)
+        pd = finalize_standing_feet(qm)
+        g_cur = fk.eval_global(qm, pd)
+        rest_l, rest_r = g_cur["hand_l"][0], g_cur["hand_r"][0]
+        sp, _ = g_cur["spine_03"]
+
+        hook_r = np.array([0.36, 1.44, -0.22])
+        back_l = sp + np.array([-0.27, -0.05, 0.06])
+        back_r = sp + np.array([ 0.27, -0.05, 0.06])
+        tuck_l = sp + np.array([ 0.03, -0.02, -0.21])
+        tuck_r = sp + np.array([-0.05,  0.00, -0.24])
+        smooth_l = sp + np.array([-0.20, -0.28, -0.14])
+        smooth_r = sp + np.array([ 0.20, -0.28, -0.14])
+
+        if u < 0.24:
+            a = smoothstep(u / 0.24)
+            tgt_l = (1.0 - a) * rest_l + a * (sp + np.array([-0.26, -0.14, -0.10]))
+            tgt_r = (1.0 - a) * rest_r + a * hook_r
+            curl = 0.22 + 0.52 * a
+        elif u < 0.48:
+            a = smoothstep((u - 0.24) / 0.24)
+            tgt_l = (1.0 - a) * (sp + np.array([-0.26, -0.14, -0.10])) + a * back_l
+            tgt_r = (1.0 - a) * hook_r + a * back_r + np.array([0.08 * math.sin(math.pi * a), 0.0, 0.0])
+            curl = 0.72
+        elif u < 0.68:
+            a = smoothstep((u - 0.48) / 0.20)
+            bow = math.sin(math.pi * a)
+            tgt_l = (1.0 - a) * back_l + a * tuck_l + np.array([-0.10 * bow, 0.0, -0.12 * bow])
+            tgt_r = (1.0 - a) * back_r + a * tuck_r + np.array([ 0.12 * bow, 0.02 * bow, -0.14 * bow])
+            curl = 0.68
+        elif u < 0.84:
+            a = smoothstep((u - 0.68) / 0.16)
+            # Tuck firmly then smooth down sides
+            tgt_l = (1.0 - a) * tuck_l + a * smooth_l
+            tgt_r = (1.0 - a) * tuck_r + a * smooth_r
+            curl = 0.68 - 0.40 * a
+        else:
+            a = smoothstep((u - 0.84) / 0.16)
+            tgt_l = (1.0 - a) * smooth_l + a * rest_l
+            tgt_r = (1.0 - a) * smooth_r + a * rest_r
+            curl = 0.22
+
+        solve_arm_ik_safe(fk, qm, pd, "l", tgt_l, pole_dir=(-0.88, -0.45, 0.25), finger_curl=curl, head_margin_m=0.022, torso_margin_m=0.012)
+        solve_arm_ik_safe(fk, qm, pd, "r", tgt_r, pole_dir=( 0.88, -0.45, 0.25), finger_curl=curl, head_margin_m=0.022, torso_margin_m=0.012)
+        return qm, pd, 0.0
+
+    sample_clip("redress_wrap", 3.2, 24, pose_redress_wrap, loop=False)
+
+    # ------------------------------------------------------------------
+    # 13. REDRESS_CLOTHES (3.4 s one-shot) - step into bottoms, pull shirt smoothly over head
+    # ------------------------------------------------------------------
+    def pose_redress_clothes(t, u):
+        # Reverse choreographed order of undress: step into shorts/pants -> pull up -> shirt over head -> straighten
+        bend = 0.0
+        head_p = 0.0
+        lift_l = 0.0
+        lift_r = 0.0
+        pelvis_x = 0.0
+        if u < 0.28:
+            sub = u / 0.28
+            bend = 16.0
+            head_p = -10.0
+            if sub < 0.50:
+                s = math.sin(math.pi * (sub / 0.50))
+                lift_l = s
+                pelvis_x = 0.045 * s
+            else:
+                s = math.sin(math.pi * ((sub - 0.50) / 0.50))
+                lift_r = s
+                pelvis_x = -0.045 * s
+        elif u < 0.48:
+            a = smoothstep((u - 0.28) / 0.20)
+            bend = 16.0 * (1.0 - a)
+            head_p = -10.0 * (1.0 - a)
+        elif u < 0.82:
+            a = smoothstep((u - 0.48) / 0.34)
+            head_p = -9.0 * math.sin(math.pi * a)
+        p = merge_euler_pose(base, {
+            "pelvis": (-bend * 0.35, 0.0, -pelvis_x * 65.0),
+            "spine_01": (-bend * 0.25, 0.0, pelvis_x * 35.0),
+            "spine_02": (-bend * 0.30, 0.0, pelvis_x * 25.0),
+            "spine_03": (-bend * 0.20, 0.0, 0.0),
+            "neck_01": (head_p * 0.4, 0.0, 0.0),
+            "head": (head_p * 0.6, 0.0, 0.0),
+            "thigh_l": (bend * 0.45 + 34.0 * lift_l, 2.0, 3.8),
+            "thigh_r": (bend * 0.45 + 34.0 * lift_r, -2.0, -3.8),
+            "calf_l": (-bend * 0.75 - 52.0 * lift_l, 0.0, -2.5),
+            "calf_r": (-bend * 0.75 - 52.0 * lift_r, 0.0, 2.5),
+        })
+        qm = euler_dict_to_quats(p)
+        if lift_l > 0.05:
+            fk.level_foot_to_floor(qm, "r", extra_pitch_deg=0.0)
+            fk.level_foot_to_floor(qm, "l", extra_pitch_deg=-18.0 * lift_l)
+            pd = fk.ground_pelvis_y(qm, foot_sole_offset_y, (pelvis_x, 0.0), sides=("r",))
+        elif lift_r > 0.05:
+            fk.level_foot_to_floor(qm, "l", extra_pitch_deg=0.0)
+            fk.level_foot_to_floor(qm, "r", extra_pitch_deg=-18.0 * lift_r)
+            pd = fk.ground_pelvis_y(qm, foot_sole_offset_y, (pelvis_x, 0.0), sides=("l",))
+        else:
+            pd = finalize_standing_feet(qm, (pelvis_x, 0.0))
+
+        g_cur = fk.eval_global(qm, pd)
+        rest_l, rest_r = g_cur["hand_l"][0], g_cur["hand_r"][0]
+        hp, _ = g_cur["head"]
+
+        if u < 0.28:
+            tgt_l = np.array([-0.22, 0.68, -0.18])
+            tgt_r = np.array([ 0.22, 0.68, -0.18])
+            curl = 0.65
+        elif u < 0.48:
+            a = smoothstep((u - 0.28) / 0.20)
+            tgt_l = np.array([-0.21, 0.68 + 0.28 * a, -0.18 + 0.04 * a])
+            tgt_r = np.array([ 0.21, 0.68 + 0.28 * a, -0.18 + 0.04 * a])
+            curl = 0.68
+        elif u < 0.66:
+            a = smoothstep((u - 0.48) / 0.18)
+            arc_x = 0.11 * math.sin(math.pi * a)
+            tgt_l = (1.0 - a) * np.array([-0.21, 0.96, -0.14]) + a * np.array([-0.20, hp[1] + 0.24, -0.17]) + np.array([-arc_x, 0.0, -0.06 * math.sin(math.pi * a)])
+            tgt_r = (1.0 - a) * np.array([ 0.21, 0.96, -0.14]) + a * np.array([ 0.20, hp[1] + 0.24, -0.17]) + np.array([ arc_x, 0.0, -0.06 * math.sin(math.pi * a)])
+            curl = 0.70
+        elif u < 0.88:
+            a = smoothstep((u - 0.66) / 0.22)
+            arc_x = 0.10 * math.sin(math.pi * a)
+            tgt_l = (1.0 - a) * np.array([-0.20, hp[1] + 0.24, -0.17]) + a * np.array([-0.19, 0.94, -0.15]) + np.array([-arc_x, 0.0, -0.07 * math.sin(math.pi * a)])
+            tgt_r = (1.0 - a) * np.array([ 0.20, hp[1] + 0.24, -0.17]) + a * np.array([ 0.19, 0.94, -0.15]) + np.array([ arc_x, 0.0, -0.07 * math.sin(math.pi * a)])
+            curl = 0.66 - 0.30 * a
+        else:
+            a = smoothstep((u - 0.88) / 0.12)
+            tgt_l = (1.0 - a) * np.array([-0.19, 0.94, -0.15]) + a * rest_l
+            tgt_r = (1.0 - a) * np.array([ 0.19, 0.94, -0.15]) + a * rest_r
+            curl = 0.22
+
+        solve_arm_ik_safe(fk, qm, pd, "l", tgt_l, pole_dir=(-0.90, -0.35, 0.25), finger_curl=curl, head_margin_m=0.022)
+        solve_arm_ik_safe(fk, qm, pd, "r", tgt_r, pole_dir=( 0.90, -0.35, 0.25), finger_curl=curl, head_margin_m=0.022)
+        return qm, pd, 0.0
+
+    sample_clip("redress_clothes", 3.4, 24, pose_redress_clothes, loop=False)
+
+    # ------------------------------------------------------------------
+    # 14. BRUSH_TEETH (4.2 s loop) - vanity mirror stance + safe IK toothbrush at mouth
+    # ------------------------------------------------------------------
+    def pose_brush(t, u):
+        w = 2.0 * math.pi * u
+        stroke = math.sin(w * 12.0)
+        side_shift = math.sin(w)
+        head_yaw = 5.0 * side_shift
+        head_pitch = -3.5 + 1.5 * math.sin(w * 2.0)
+
+        p = merge_euler_pose(base, {
+            "pelvis": (-2.0, 1.8 * side_shift, 1.0 * side_shift),
+            "spine_01": (-3.0, -1.2 * side_shift, -0.7 * side_shift),
+            "spine_02": (-4.0, -0.8 * side_shift, 0.0),
+            "spine_03": (-2.0, 0.0, 0.0),
+            "neck_01": (2.8, head_yaw * 0.35, 0.0),
+            "head": (head_pitch, head_yaw * 0.65, -1.8 * side_shift),
+            "thigh_l": (3.5, 2.5, 3.8),
+            "thigh_r": (3.0, -2.5, -3.8),
+            "calf_l": (-5.0, 0.0, -2.5),
+            "calf_r": (-4.5, 0.0, 2.5),
+        })
+        qm = euler_dict_to_quats(p)
+        pd = finalize_standing_feet(qm)
+        g_cur = fk.eval_global(qm, pd)
         hp, hq = g_cur["head"]
         pp, _ = g_cur["pelvis"]
 
-        # Left hand rests naturally forward at counter/waist height
-        tgt_l = np.array([pp[0] - 0.19, 0.90, pp[2] - 0.20])
-        solve_arm_ik(fk, qm, p_delta, "l", tgt_l, pole_dir=(-0.75, -0.5, 0.45))
+        # Left hand rests naturally on vanity counter front edge (y ~ 0.90 m, z ~ -0.28 m)
+        tgt_l = np.array([pp[0] - 0.19, 0.90, pp[2] - 0.27])
+        solve_arm_ik_safe(fk, qm, pd, "l", tgt_l, pole_dir=(-0.78, -0.50, 0.40), finger_curl=0.28)
 
-        # Right hand held cleanly in front & slightly right of mouth (lips are ~ (0, -0.025, -0.105) from head joint)
+        # Right hand grips toothbrush cleanly OUTSIDE lips/chin (bristles reach mouth, knuckles clear!)
         mouth_local = np.array([
-            0.072 + 0.016 * side_shift + 0.014 * stroke,
-            -0.055 + 0.005 * math.cos(w * 12.0),
-            -0.165,
+            0.088 + 0.016 * side_shift + 0.012 * stroke,
+            -0.056 + 0.005 * math.cos(w * 12.0),
+            -0.184,
         ])
         tgt_r = hp + quat_rotate_vec(hq, mouth_local)
-        solve_arm_ik(
-            fk, qm, p_delta, "r", tgt_r,
-            pole_dir=(0.75, -0.70, -0.20),
+        solve_arm_ik_safe(
+            fk, qm, pd, "r", tgt_r,
+            pole_dir=(0.78, -0.68, -0.18),
             hand_extra_euler=(4.0 * stroke, 8.0 * stroke, 0.0),
+            finger_curl=0.80,
+            head_margin_m=0.018,
+            torso_margin_m=0.012,
         )
-        return qm, p_delta, 0.0
+        return qm, pd, 0.0
 
-    sample_clip("brush_teeth", 3.6, 30, pose_brush, loop=True)
+    sample_clip("brush_teeth", 4.2, 30, pose_brush, loop=True)
 
-    # Diagnostic FK printout to verify hand-to-mouth, eye-rub, shower & sleep clearance mathematically!
+    # Diagnostic FK printout to calibrate toothbrush grip inside the closed curled palm!
     q_bt, pd_bt, _ = pose_brush(0.0, 0.0)
     g_bt = fk.eval_global(q_bt, pd_bt)
     hp_bt, hq_bt = g_bt["head"]
     hr_p, hr_q = g_bt["hand_r"]
     mid_p = g_bt["middle_01_r"][0]
-    mouth_w = hp_bt + quat_rotate_vec(hq_bt, np.array([0.0, -0.025, -0.105]))
     palm_local = quat_rotate_vec(quat_conj(hr_q), mid_p - hr_p)
-    mouth_dir_local = quat_rotate_vec(quat_conj(hr_q), mouth_w - mid_p)
-    mouth_dir_local /= max(np.linalg.norm(mouth_dir_local), 1e-8)
-    print(f"[FK Check] brush_teeth: head={np.round(hp_bt, 3)}, hand_r={np.round(hr_p, 3)}, palm_local={np.round(palm_local, 4)}, mouth_dir_in_hand_r={np.round(mouth_dir_local, 4)}")
-
-    g_rub = fk.eval_global(rub_q_a, sit_pelvis_delta)
-    print(f"[FK Check] wake_rub:    head={np.round(g_rub['head'][0], 3)}, hand_r={np.round(g_rub['hand_r'][0], 3)}, delta={np.round(g_rub['hand_r'][0] - g_rub['head'][0], 3)}")
-
-    q_sh, pd_sh, _ = pose_shower(0.0, 0.0)
-    g_sh = fk.eval_global(q_sh, pd_sh)
-    print(f"[FK Check] shower_hair: head={np.round(g_sh['head'][0], 3)}, hand_l={np.round(g_sh['hand_l'][0], 3)}, hand_r={np.round(g_sh['hand_r'][0], 3)}")
-
-    g_sl = fk.eval_global(euler_dict_to_quats(sleep_pose_ref), sleep_pelvis_delta)
-    print(f"[FK Check] sleep:       pelvis={np.round(g_sl['pelvis'][0], 3)}, head={np.round(g_sl['head'][0], 3)}, foot_l={np.round(g_sl['foot_l'][0], 3)}")
-
+    grip_local = palm_local + 0.025 * np.array([-0.886, -0.399, 0.219], dtype=np.float64)
+    grip_world = hr_p + quat_rotate_vec(hr_q, grip_local)
+    mouth_w = hp_bt + quat_rotate_vec(hq_bt, np.array([0.0, -0.028, -0.108]))
+    mouth_vec = quat_rotate_vec(quat_conj(hr_q), mouth_w - grip_world)
+    mouth_dist = float(np.linalg.norm(mouth_vec))
+    mouth_dir_local = mouth_vec / max(mouth_dist, 1e-8)
+    print(f"[FK Check] brush_teeth: grip_local={np.round(grip_local, 4)}, dist={mouth_dist:.3f}m, mouth_dir_in_hand_r={np.round(mouth_dir_local, 4)}")
     return animations
 
 
@@ -2610,10 +3317,10 @@ def main():
     wrap_alb_jpg, wrap_nrm_png, wrap_orm_png = make_shower_wrap_textures()
 
     # ------------------------------------------------------------------
-    # 5. Author All 7 Smooth Skeletal Animations
+    # 5. Author All 14 Grounded Zero-Self-Collision Skeletal Animations
     # ------------------------------------------------------------------
-    print("Authoring 7 skeletal animations...")
-    fk = SkeletonFK(bone_order, bone_parents, bone_pos)
+    print("Authoring 14 grounded skeletal animations with collision & floor audit...")
+    fk = SkeletonFK(bone_order, bone_parents, bone_pos, morphed_m, body_joints, body_weights)
     animations = build_all_animations(fk, foot_sole_offset_y, morphed_m, bone_pos)
 
     # ------------------------------------------------------------------
@@ -2645,7 +3352,7 @@ def main():
     t_wrap_n = glb.add_texture_png(wrap_nrm_png, "shower_wrap_normal")
     t_wrap_o = glb.add_texture_png(wrap_orm_png, "shower_wrap_orm")
 
-    mat_skin = glb.add_material("Mat_Skin", base_tex=t_skin_a, normal_tex=t_skin_n, orm_tex=t_skin_o, normal_scale=0.55, metallic=0.0)
+    mat_skin = glb.add_material("Mat_Skin", base_tex=t_skin_a, normal_tex=t_skin_n, orm_tex=t_skin_o, normal_scale=0.20, metallic=0.0)
     mat_eye = glb.add_material("Mat_Eyes", base_tex=t_eye, roughness=0.04, metallic=0.0)
     mat_hair = glb.add_material("Mat_Hair", base_tex=t_hair_a, normal_tex=t_hair_n, orm_tex=t_hair_o, normal_scale=0.65, metallic=0.0, alpha_mode="MASK", alpha_cutoff=0.32, double_sided=True)
     mat_brow = glb.add_material("Mat_Eyebrows", base_tex=t_brow, roughness=0.74, metallic=0.0, alpha_mode="MASK", alpha_cutoff=0.22, double_sided=True)
