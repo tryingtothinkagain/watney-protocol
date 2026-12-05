@@ -90,6 +90,7 @@ func _ready() -> void:
 	var closeup_path := ""
 	var audit_dir := ""
 	var routine_dir := ""
+	var auto_play_routine := false
 	for arg in args:
 		if arg.begins_with("--capture-preview="):
 			preview_path = arg.substr("--capture-preview=".length())
@@ -99,9 +100,13 @@ func _ready() -> void:
 			audit_dir = arg.substr("--capture-audit=".length())
 		elif arg.begins_with("--capture-routine="):
 			routine_dir = arg.substr("--capture-routine=".length())
+		elif arg == "--play-routine":
+			auto_play_routine = true
 
 	if not preview_path.is_empty() or not closeup_path.is_empty() or not audit_dir.is_empty() or not routine_dir.is_empty():
 		call_deferred("_run_cli_captures", preview_path, closeup_path, audit_dir, routine_dir)
+	elif auto_play_routine:
+		call_deferred("_start_live_routine")
 
 
 func _process(delta: float) -> void:
