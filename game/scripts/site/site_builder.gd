@@ -64,6 +64,7 @@ var _mesh_cache: Dictionary = {}
 var _cove_keys: Dictionary = {}
 var _bullnose_keys: Dictionary = {}
 var _stair_bounces: Array[Dictionary] = []
+var _ambient_zones: Array[Dictionary] = []
 
 func _ready() -> void:
 	print("SiteBuilder: building blockout…")
@@ -3489,11 +3490,11 @@ func _build_h2_roof(hab_root: Node3D) -> void:
 
 	var pitch := (ox1 - ox0) / float(ROOF_PANEL_COUNT)
 	var gap := 0.015 # 3.0 cm crisp architectural reveal groove between adjacent N-S prefab spans
-	var overhang := 0.09 # 9.0 cm rounded drip-edge overhang so semicircular bullnose clears outer walls cleanly
+	var overhang := 0.10 # 10.0 cm rounded drip-edge overhang so semicircular bullnose clears outer walls cleanly
 	var roof_z0 := oz0 - overhang
 	var roof_z1 := oz1 + overhang
-	var panel_t := 0.24
-	var eave_r := panel_t * 0.5 # 0.12 m semicircular rounded bullnose at N, S, outer W & outer E edges
+	var panel_t := 0.26 # 26 cm slab ensures >= 4 cm solid vertical overlap across every 22 cm bay step
+	var eave_r := panel_t * 0.5 # 0.13 m semicircular rounded bullnose at N, S, outer W & outer E edges
 	var step_edge_r := 0.085 # smooth quarter-round shoulder on stepped bay crests
 	var z_segs := 40
 	var u_segs := 4
@@ -3629,19 +3630,18 @@ func _build_h2_roof(hab_root: Node3D) -> void:
 						Vector3(x0, ycb + dy0, zb), n0
 					)
 			elif is_step_w:
-				# Solid lavacrete step bulkhead down to lower neighbor bay + smoothly rounded top crest
-				var ya_lo_w := minf(ya_w, _roof_panel_y(rise_prev, za, 1.0) + 0.02)
-				var yb_lo_w := minf(yb_w, _roof_panel_y(rise_prev, zb, 1.0) + 0.02)
+				# Solid lavacrete step cheek from this panel's soffit up to smoothly rounded top crest
+				# (panel_t=0.26 > 0.22 step diff, so soffit already overlaps 4 cm below lower neighbor's top — zero drop below ceiling!)
 				var ya_w_top := _roof_panel_y(rise, za, clampf((top_x0_a - px_mid) / half_w, -1.0, 1.0)) + panel_t
 				var yb_w_top := _roof_panel_y(rise, zb, clampf((top_x0_b - px_mid) / half_w, -1.0, 1.0)) + panel_t
 				var ya_w_sh := ya_w_top - sr_w_a
 				var yb_w_sh := yb_w_top - sr_w_b
 				_st_flat_quad(
 					st_panels,
-					Vector3(px0, ya_lo_w, za),
+					Vector3(px0, ya_w, za),
 					Vector3(px0, ya_w_sh, za),
 					Vector3(px0, yb_w_sh, zb),
-					Vector3(px0, yb_lo_w, zb),
+					Vector3(px0, yb_w, zb),
 					Vector3(-1.0, 0.0, 0.0)
 				)
 				if sr_w_a > 0.001 or sr_w_b > 0.001:
@@ -3695,18 +3695,16 @@ func _build_h2_roof(hab_root: Node3D) -> void:
 						Vector3(x0, ycb + dy0, zb), n0
 					)
 			elif is_step_e:
-				var ya_lo_e := minf(ya_e, _roof_panel_y(rise_next, za, -1.0) + 0.02)
-				var yb_lo_e := minf(yb_e, _roof_panel_y(rise_next, zb, -1.0) + 0.02)
 				var ya_e_top := _roof_panel_y(rise, za, clampf((top_x1_a - px_mid) / half_w, -1.0, 1.0)) + panel_t
 				var yb_e_top := _roof_panel_y(rise, zb, clampf((top_x1_b - px_mid) / half_w, -1.0, 1.0)) + panel_t
 				var ya_e_sh := ya_e_top - sr_e_a
 				var yb_e_sh := yb_e_top - sr_e_b
 				_st_flat_quad(
 					st_panels,
-					Vector3(px1, yb_lo_e, zb),
+					Vector3(px1, yb_e, zb),
 					Vector3(px1, yb_e_sh, zb),
 					Vector3(px1, ya_e_sh, za),
-					Vector3(px1, ya_lo_e, za),
+					Vector3(px1, ya_e, za),
 					Vector3(1.0, 0.0, 0.0)
 				)
 				if sr_e_a > 0.001 or sr_e_b > 0.001:
@@ -3810,22 +3808,36 @@ func _build_h2_roof(hab_root: Node3D) -> void:
 			_add_bullnose_corner(st_panels, Vector3(bot_x1, yc_s, roof_z0), eave_r, 1.0, -1.0, cap_segs, bevel_segs)
 			_add_bullnose_corner(st_panels, Vector3(bot_x1, yc_n, roof_z1), eave_r, 1.0, 1.0, cap_segs, bevel_segs)
 
-		# Recessed dark architectural weather gasket strictly inside prefab section seam (zero bar protrusion!)
+		# Recessed dark architectural weather gasket strictly inside the 3 cm prefab reveal groove
+		# and strictly inside the vertical overlap band [max(y_left,y_right), min(y_left,y_right)+panel_t]
+		# so it NEVER clips below any ceiling soffit or above any roof panel top!
 		if i < ROOF_PANEL_COUNT - 1:
 			var seam_x := slot_x1
-			var s_x0 := seam_x - gap - 0.008
-			var s_x1 := seam_x + gap + 0.008
+			var s_x0 := seam_x - gap
+			var s_x1 := seam_x + gap
 			var seal_z0 := roof_z0 + 0.04
 			var seal_z1 := roof_z1 - 0.04
 			for iz in range(z_segs):
-				var za := lerpf(seal_z0, seal_z1, float(iz) / float(z_segs))
-				var zb := lerpf(seal_z0, seal_z1, float(iz + 1) / float(z_segs))
-				var y_min_a := minf(_roof_panel_y(rise, za, 1.0), _roof_panel_y(rise_next, za, -1.0))
-				var y_min_b := minf(_roof_panel_y(rise, zb, 1.0), _roof_panel_y(rise_next, zb, -1.0))
-				var ya_lo := y_min_a + 0.045
-				var yb_lo := y_min_b + 0.045
-				var ya_hi := y_min_a + panel_t - 0.035
-				var yb_hi := y_min_b + panel_t - 0.035
+				var pza := lerpf(roof_z0, roof_z1, float(iz) / float(z_segs))
+				var pzb := lerpf(roof_z0, roof_z1, float(iz + 1) / float(z_segs))
+				var za := maxf(pza, seal_z0)
+				var zb := minf(pzb, seal_z1)
+				if zb <= za + 0.0005:
+					continue
+				var y_l_a := _roof_panel_y(rise, za, 1.0)
+				var y_r_a := _roof_panel_y(rise_next, za, -1.0)
+				var y_l_b := _roof_panel_y(rise, zb, 1.0)
+				var y_r_b := _roof_panel_y(rise_next, zb, -1.0)
+				var ov_lo_a := maxf(y_l_a, y_r_a)
+				var ov_hi_a := minf(y_l_a, y_r_a) + panel_t
+				var ov_lo_b := maxf(y_l_b, y_r_b)
+				var ov_hi_b := minf(y_l_b, y_r_b) + panel_t
+				var rec_a := minf(0.045, maxf(0.008, (ov_hi_a - ov_lo_a) * 0.28))
+				var rec_b := minf(0.045, maxf(0.008, (ov_hi_b - ov_lo_b) * 0.28))
+				var ya_lo := ov_lo_a + rec_a
+				var yb_lo := ov_lo_b + rec_b
+				var ya_hi := ov_hi_a - rec_a
+				var yb_hi := ov_hi_b - rec_b
 				_st_flat_quad(
 					st_seals,
 					Vector3(s_x0, ya_lo, za),
@@ -3842,33 +3854,30 @@ func _build_h2_roof(hab_root: Node3D) -> void:
 					Vector3(s_x0, yb_hi, zb),
 					Vector3(0.0, 1.0, 0.0)
 				)
-				# Internal light-blocking L-baffle strictly tucked INSIDE the higher panel (never visible outside!)
-				var ba := maxf(za, oz0 + 0.06)
-				var bb := minf(zb, oz1 - 0.06)
+				# Shadows-only internal photon-tight seam blocker (100% invisible to camera; blocks all sun/sky light)
+				var ba := maxf(za, oz0 + 0.04)
+				var bb := minf(zb, oz1 - 0.04)
 				if bb > ba + 0.001:
-					var y_lo_m := minf(_roof_panel_y(rise, ba, 1.0), _roof_panel_y(rise_next, ba, -1.0)) + 0.05
-					var y_lo_m2 := minf(_roof_panel_y(rise, bb, 1.0), _roof_panel_y(rise_next, bb, -1.0)) + 0.05
-					var y_hi_m := maxf(_roof_panel_y(rise, ba, 1.0), _roof_panel_y(rise_next, ba, -1.0)) + 0.12
-					var y_hi_m2 := maxf(_roof_panel_y(rise, bb, 1.0), _roof_panel_y(rise_next, bb, -1.0)) + 0.12
-					var bx_vert := seam_x + (gap + 0.045) if rise_next > rise else (seam_x - (gap + 0.045) if rise > rise_next else seam_x)
+					var bm_a := (ov_lo_a + ov_hi_a) * 0.5
+					var bm_b := (ov_lo_b + ov_hi_b) * 0.5
 					_st_flat_quad(
 						st_barrier,
-						Vector3(bx_vert, y_lo_m, ba),
-						Vector3(bx_vert, y_hi_m, ba),
-						Vector3(bx_vert, y_hi_m2, bb),
-						Vector3(bx_vert, y_lo_m2, bb),
-						Vector3(-1.0, 0.0, 0.0)
-					)
-					_st_flat_quad(
-						st_barrier,
-						Vector3(seam_x - 0.08, y_lo_m + 0.04, ba),
-						Vector3(seam_x + 0.08, y_lo_m + 0.04, ba),
-						Vector3(seam_x + 0.08, y_lo_m2 + 0.04, bb),
-						Vector3(seam_x - 0.08, y_lo_m2 + 0.04, bb),
+						Vector3(seam_x - 0.06, bm_a, ba),
+						Vector3(seam_x + 0.06, bm_a, ba),
+						Vector3(seam_x + 0.06, bm_b, bb),
+						Vector3(seam_x - 0.06, bm_b, bb),
 						Vector3(0.0, 1.0, 0.0)
 					)
+					_st_flat_quad(
+						st_barrier,
+						Vector3(seam_x, minf(y_l_a, y_r_a) + 0.02, ba),
+						Vector3(seam_x, maxf(y_l_a, y_r_a) + panel_t - 0.02, ba),
+						Vector3(seam_x, maxf(y_l_b, y_r_b) + panel_t - 0.02, bb),
+						Vector3(seam_x, minf(y_l_b, y_r_b) + 0.02, bb),
+						Vector3(-1.0, 0.0, 0.0)
+					)
 			var ye_lo_s := y_eave + 0.045
-			var ye_hi_s := y_eave + panel_t - 0.035
+			var ye_hi_s := y_eave + panel_t - 0.045
 			_st_flat_quad(st_seals, Vector3(s_x1, ye_lo_s, seal_z0), Vector3(s_x1, ye_hi_s, seal_z0), Vector3(s_x0, ye_hi_s, seal_z0), Vector3(s_x0, ye_lo_s, seal_z0), Vector3(0.0, 0.0, -1.0))
 			_st_flat_quad(st_seals, Vector3(s_x0, ye_lo_s, seal_z1), Vector3(s_x0, ye_hi_s, seal_z1), Vector3(s_x1, ye_hi_s, seal_z1), Vector3(s_x1, ye_lo_s, seal_z1), Vector3(0.0, 0.0, 1.0))
 
@@ -3903,7 +3912,7 @@ func _build_h2_roof(hab_root: Node3D) -> void:
 	mi_barrier.name = "RoofLightBarrier"
 	mi_barrier.mesh = st_barrier.commit()
 	mi_barrier.material_override = barrier_mat
-	mi_barrier.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_DOUBLE_SIDED
+	mi_barrier.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_SHADOWS_ONLY
 	root.add_child(mi_barrier)
 
 func _trim_csg_to_roof() -> void:
@@ -4188,9 +4197,9 @@ func _build_interior_lights(hab_root: Node3D) -> void:
 		{"label": "KITCHEN", "fx": fx_kitchen},
 	])
 
-	# --- UPSTAIRS HALLWAYS (1 light & 1 switch per hallway) ---
-	var fx_whall := _pendant_fixture(up_root, Vector3(-3.38, 2.72, -2.25), 1.05, 1.15, 6.8, warm_5500k)
-	var fx_ehall := _pendant_fixture(up_root, Vector3(3.38, 2.72, -2.25), 1.05, 1.15, 6.8, warm_5500k)
+	# --- UPSTAIRS HALLWAYS (1 N-S linear pendant & 1 switch per hallway) ---
+	var fx_whall := _pendant_fixture(up_root, Vector3(-3.38, 2.72, -2.25), 1.65, 1.15, 6.8, warm_5500k, true)
+	var fx_ehall := _pendant_fixture(up_root, Vector3(3.38, 2.72, -2.25), 1.65, 1.15, 6.8, warm_5500k, true)
 	_add_switch_panel(up_root, Vector3(-2.305, 1.42, -0.25), -PI * 0.5, "W HALL", [{"label": "W HALL", "fx": fx_whall}])
 	_add_switch_panel(up_root, Vector3(2.305, 1.42, -0.25), PI * 0.5, "E HALL", [{"label": "E HALL", "fx": fx_ehall}])
 
@@ -4294,9 +4303,208 @@ func _build_interior_lights(hab_root: Node3D) -> void:
 		"from_basement": stair_from_basement,
 		"from_living": stair_from_living,
 	})
+
+	# --- PER-ROOM CHEAP AMBIENT BOUNCE VOLUMES (ReflectionProbe ambient boxes) ---
+	# Sized strictly inside each room's 30 cm printed wall centerlines (blend_distance=0.06) so
+	# ambient bounce fills shadows cleanly without bleeding into adjacent dark rooms or outside roofs.
+	var up_y0 := 0.06 # 13 cm below living floor top (+0.19), 21 cm above basement ceiling (-0.15)
+	var up_y1 := 2.90 # safely beneath exterior roof top (>= 2.96 m) across all eaves
+	var dn_y0 := BASEMENT_Y + FLOOR_T * 0.5 - 0.06 # -2.74 m
+	var dn_y1 := BASEMENT_CEIL_Y + 0.06 # -0.09 m (28 cm below living floor top)
+
+	var amb_berth := Color(1.0, 0.87, 0.74)
+	var amb_common := Color(1.0, 0.91, 0.80)
+	var amb_hyg := Color(1.0, 0.94, 0.88)
+	var amb_lab := Color(0.96, 0.93, 0.89)
+	var amb_player := Color(0.95, 0.96, 0.92)
+	var amb_med := Color(0.95, 0.98, 0.98)
+	var amb_storm := Color(1.0, 0.88, 0.75)
+
+	# Living deck closed rooms (binary on/off; Hygiene scales across vanity/shower/toilet)
+	_register_ambient_zone(
+		[_add_ambient_probe(up_root, "Amb_Berth1", -11.07, -4.68, up_y0, up_y1, -5.17, -2.555, amb_berth)],
+		[[fx_b1["light"], 1.0]], 0.24
+	)
+	_register_ambient_zone(
+		[_add_ambient_probe(up_root, "Amb_Berth2", -11.07, -4.68, up_y0, up_y1, -2.395, 0.22, amb_berth)],
+		[[fx_b2["light"], 1.0]], 0.24
+	)
+	_register_ambient_zone(
+		[_add_ambient_probe(up_root, "Amb_Berth3", 4.68, 11.07, up_y0, up_y1, -5.17, -2.555, amb_berth)],
+		[[fx_b3["light"], 1.0]], 0.24
+	)
+	_register_ambient_zone(
+		[_add_ambient_probe(up_root, "Amb_Berth4", 4.68, 11.07, up_y0, up_y1, -2.395, 0.22, amb_berth)],
+		[[fx_b4["light"], 1.0]], 0.24
+	)
+	_register_ambient_zone(
+		[_add_ambient_probe(up_root, "Amb_HallW", -4.52, -2.23, up_y0, up_y1, -5.17, 0.28, amb_common)],
+		[[fx_whall["light"], 1.0]], 0.22
+	)
+	_register_ambient_zone(
+		[_add_ambient_probe(up_root, "Amb_HallE", 2.23, 4.52, up_y0, up_y1, -5.17, 0.28, amb_common)],
+		[[fx_ehall["light"], 1.0]], 0.22
+	)
+	_register_ambient_zone(
+		[_add_ambient_probe(up_root, "Amb_HygieneW", -2.07, -0.08, up_y0, up_y1, -5.17, 0.22, amb_hyg)],
+		[[fx_hyg_w["light"], 1.0], [fx_shw_w["light"], 0.5], [fx_toi_w["light"], 0.5]], 0.26, 0.80
+	)
+	_register_ambient_zone(
+		[_add_ambient_probe(up_root, "Amb_HygieneE", 0.08, 2.07, up_y0, up_y1, -5.17, 0.22, amb_hyg)],
+		[[fx_hyg_e["light"], 1.0], [fx_shw_e["light"], 0.5], [fx_toi_e["light"], 0.5]], 0.26, 0.80
+	)
+
+	# Open ground-level common area (gradual scaling across all 6 switches + inset upper vault fill)
+	var amb_common_lo := _add_ambient_probe(up_root, "Amb_CommonMain", -11.07, 11.07, up_y0, up_y1, 0.38, 5.57, amb_common)
+	var amb_common_hi := _add_ambient_probe(up_root, "Amb_CommonVault", -5.50, 5.50, 2.82, 3.65, 0.45, 4.15, amb_common)
+	_register_ambient_zone(
+		[amb_common_lo, amb_common_hi],
+		[
+			[fx_teleops["light"], 1.0],
+			[fx_lounge["light"], 1.0],
+			[fx_w_common["light"], 1.0],
+			[fx_center["light"], 1.35],
+			[fx_dining["light"], 1.0],
+			[fx_kitchen["light"], 1.0],
+		],
+		0.28,
+		0.85
+	)
+
+	# Basement closed rooms (binary on/off)
+	_register_ambient_zone(
+		[_add_ambient_probe(down_root, "Amb_LabA", -11.07, -5.655, dn_y0, dn_y1, -5.17, -0.88, amb_lab)],
+		[[fx_lab_a["light"], 1.0]], 0.24
+	)
+	_register_ambient_zone(
+		[_add_ambient_probe(down_root, "Amb_LabB", -5.495, -0.08, dn_y0, dn_y1, -5.17, -0.88, amb_lab)],
+		[[fx_lab_b["light"], 1.0]], 0.24
+	)
+	_register_ambient_zone(
+		[_add_ambient_probe(down_root, "Amb_LabC", 0.08, 5.495, dn_y0, dn_y1, -5.17, -0.88, amb_lab)],
+		[[fx_lab_c["light"], 1.0]], 0.24
+	)
+	_register_ambient_zone(
+		[_add_ambient_probe(down_root, "Amb_PlayerLab", 5.655, 11.07, dn_y0, dn_y1, -5.17, -0.88, amb_player)],
+		[[fx_lab_p["light"], 1.0]], 0.28
+	)
+	_register_ambient_zone(
+		[_add_ambient_probe(down_root, "Amb_StormHaven", -11.07, -6.78, dn_y0, dn_y1, 0.88, 5.57, amb_storm)],
+		[[fx_storm["light"], 1.0]], 0.22
+	)
+	_register_ambient_zone(
+		[_add_ambient_probe(down_root, "Amb_Medical", -6.62, -2.48, dn_y0, dn_y1, 0.88, 5.57, amb_med)],
+		[[fx_med["light"], 1.0]], 0.28
+	)
+
+	# Open main basement zone: Spine + Open Shared Storage (gradual scaling across switches)
+	_register_ambient_zone(
+		[_add_ambient_probe(down_root, "Amb_BasementSpine", -11.07, 11.07, dn_y0, dn_y1, -0.72, 0.72, amb_lab)],
+		[
+			[fx_sp1["light"], 1.0],
+			[fx_sp2["light"], 1.0],
+			[fx_sp3["light"], 1.0],
+			[fx_sp4["light"], 1.0],
+			[fx_st_w["light"], 0.45],
+			[fx_st_e["light"], 0.35],
+		],
+		0.26,
+		0.85
+	)
+	_register_ambient_zone(
+		[_add_ambient_probe(down_root, "Amb_BasementStorage", -2.32, 11.07, dn_y0, dn_y1, 0.72, 5.57, amb_lab)],
+		[
+			[fx_st_w["light"], 1.2],
+			[fx_st_e["light"], 1.2],
+			[fx_sp2["light"], 0.25],
+			[fx_sp3["light"], 0.35],
+			[fx_sp4["light"], 0.30],
+		],
+		0.26,
+		0.85
+	)
+
 	_update_stair_bounce()
+	_update_ambient_zones()
 	_batch_static_boxes(up_root)
 	_batch_static_boxes(down_root)
+
+func _add_ambient_probe(
+	parent: Node3D,
+	probe_name: String,
+	x0: float,
+	x1: float,
+	y0: float,
+	y1: float,
+	z0: float,
+	z1: float,
+	col: Color
+) -> ReflectionProbe:
+	## Zero-steady-state-cost interior ReflectionProbe ambient bounce volume bounded to a room/zone.
+	## Starts in UPDATE_ONCE (zero GPU cost off-screen); the first time the room enters the camera
+	## frustum, a lightweight VisibleOnScreenNotifier3D primes its Forward+ atlas slot for 2 frames
+	## on empty cull layer 20, then permanently locks UPDATE_ONCE and frees itself.
+	var rp := ReflectionProbe.new()
+	rp.name = probe_name
+	rp.position = Vector3((x0 + x1) * 0.5, (y0 + y1) * 0.5, (z0 + z1) * 0.5)
+	rp.size = Vector3(maxf(0.1, x1 - x0), maxf(0.1, y1 - y0), maxf(0.1, z1 - z0))
+	rp.interior = true
+	rp.update_mode = ReflectionProbe.UPDATE_ONCE
+	rp.cull_mask = 1 << 19 # empty unused layer 20 (zero geometry drawn during 2-frame atlas prime)
+	rp.intensity = 0.0
+	rp.ambient_mode = ReflectionProbe.AMBIENT_COLOR
+	rp.ambient_color = col
+	rp.ambient_color_energy = 0.0
+	rp.blend_distance = 0.06
+	rp.box_projection = false
+	parent.add_child(rp)
+
+	var notifier := VisibleOnScreenNotifier3D.new()
+	notifier.aabb = AABB(-rp.size * 0.5, rp.size)
+	rp.add_child(notifier)
+	notifier.screen_entered.connect(_on_ambient_probe_entered.bind(rp, notifier), CONNECT_ONE_SHOT)
+	return rp
+
+func _on_ambient_probe_entered(rp: ReflectionProbe, notifier: VisibleOnScreenNotifier3D) -> void:
+	if not is_instance_valid(rp):
+		return
+	rp.update_mode = ReflectionProbe.UPDATE_ALWAYS
+	await get_tree().process_frame
+	await get_tree().process_frame
+	if is_instance_valid(rp):
+		rp.update_mode = ReflectionProbe.UPDATE_ONCE
+	if is_instance_valid(notifier):
+		notifier.queue_free()
+
+func _register_ambient_zone(
+	probes: Array,
+	weighted_lights: Array,
+	max_energy: float,
+	curve: float = 1.0
+) -> void:
+	_ambient_zones.append({
+		"probes": probes,
+		"lights": weighted_lights,
+		"max_energy": max_energy,
+		"curve": curve,
+	})
+
+func _update_ambient_zones() -> void:
+	for zone: Dictionary in _ambient_zones:
+		var sum_w := 0.0
+		var max_w := 0.0
+		for pair: Array in zone["lights"]:
+			var l: Light3D = pair[0]
+			var w: float = float(pair[1])
+			max_w += w
+			if l != null and l.visible:
+				sum_w += w
+		var frac := clampf(sum_w / maxf(0.001, max_w), 0.0, 1.0)
+		var energy := float(zone["max_energy"]) * pow(frac, float(zone["curve"])) if frac > 0.001 else 0.0
+		for p in zone["probes"]:
+			var rp := p as ReflectionProbe
+			if rp != null:
+				rp.ambient_color_energy = energy
 
 func _update_stair_bounce() -> void:
 	for entry: Dictionary in _stair_bounces:
@@ -4621,7 +4829,10 @@ func _add_switch_panel(parent: Node3D, pos: Vector3, facing_yaw: float, title: S
 		for d in fx["diffusers"]:
 			diffs.append(d)
 		sw.setup(sw_label, fx["light"], diffs, pivot, lmat, true)
-		sw.toggled.connect(func(_on: bool) -> void: _update_stair_bounce())
+		sw.toggled.connect(func(_on: bool) -> void:
+			_update_stair_bounce()
+			_update_ambient_zones()
+		)
 
 func _bake_static_shell() -> void:
 	## Convert each hab's PrintShellCSG into a pure static MeshInstance3D for fast rendering and crisp occlusion
