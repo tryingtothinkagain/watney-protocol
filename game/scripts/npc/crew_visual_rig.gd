@@ -33,13 +33,16 @@ const LOOPING_STATES := {
 	"brush_teeth": true,
 }
 
-const VALID_OUTFITS := ["sleepwear", "duty_jumpsuit", "shower_wrap"]
+const VALID_OUTFITS := ["sleepwear", "duty_jumpsuit", "shower_wrap", "shower"]
+const OUTFIT_ALIASES := {
+	"none": "shower",
+}
 
 const WALK_REF_SPEED_MPS := 1.25
 const WALK_GROGGY_REF_SPEED_MPS := 0.68
 const EYE_HEIGHT_M := 1.568
 
-@export_enum("sleepwear", "duty_jumpsuit", "shower_wrap")
+@export_enum("sleepwear", "duty_jumpsuit", "shower_wrap", "shower")
 var initial_outfit: String = "sleepwear"
 
 @export_enum("idle", "sleep", "wake_groggy", "walk_groggy", "walk", "shower", "brush_teeth")
@@ -113,8 +116,9 @@ func set_move_speed(speed_mps: float) -> void:
 
 
 func set_outfit(outfit_id: String) -> void:
-	var chosen := outfit_id if outfit_id in VALID_OUTFITS else "sleepwear"
-	if chosen != outfit_id:
+	var normalized: String = OUTFIT_ALIASES.get(outfit_id, outfit_id)
+	var chosen := normalized if normalized in VALID_OUTFITS else "sleepwear"
+	if chosen != normalized:
 		push_warning("CrewVisualRig: unsupported outfit '%s', falling back to 'sleepwear'" % outfit_id)
 	_current_outfit = chosen
 
