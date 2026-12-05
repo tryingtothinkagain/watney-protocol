@@ -159,29 +159,108 @@ func rebuild_all_hardware_visuals() -> void:
 
 
 func _rebuild_auto_hoses() -> void:
+	## Route every NFT channel's gravity drain downcomer and pressurized feed riser cleanly
+	## along the rear rack plane (z = -depth/2 + 0.06, well behind all lower channels, lettuce
+	## canopies, and LED bars) down into the service zone below Tier 1 before turning into the sump.
 	var feed_mat := factory.pbr_mat("rubber", Color(0.11, 0.12, 0.14))
 	var drain_mat := factory.pbr_mat("hdpe", Color(0.32, 0.36, 0.40))
+	var tee_mat := factory.pbr_mat("anodized_alu", Color(0.24, 0.27, 0.30))
+
 	for ch_id: String in sim.channels:
 		var ch: Dictionary = sim.channels[ch_id]
 		var res_id := String(ch["reservoir_id"])
 		if res_id == "" or not _ch_visuals.has(ch_id) or not _res_visuals.has(res_id):
 			continue
-		var rk: Dictionary = sim.racks[ch["rack_id"]]
-		var ch_root: Node3D = _ch_visuals[ch_id]["root"]
+		var rack_id := String(ch["rack_id"])
+		if not sim.racks.has(rack_id) or not _rack_nodes.has(rack_id):
+			continue
+		var rk: Dictionary = sim.racks[rack_id]
+		var res_data: Dictionary = sim.reservoirs[res_id]
+		var rack_node: Node3D = _rack_nodes[rack_id]
 		var res_root: Node3D = _res_visuals[res_id]["root"]
-		var half_len := (float(rk["width_m"]) - 0.14) * 0.5 - 0.04
-		var ch_xform := _node_world_xform(ch_root)
+		var rack_xform := _node_world_xform(rack_node)
 		var res_xform := _node_world_xform(res_root)
 
-		var drain_start := ch_xform * Vector3(-half_len, -0.07, 0.0)
-		var drain_end := res_xform * Vector3(-0.10, 0.36, -0.04)
-		var feed_start := res_xform * Vector3(0.34 if float(sim.reservoirs[res_id]["capacity_l"]) >= 25.0 else 0.18, 0.15, 0.0)
-		var feed_end := ch_xform * Vector3(half_len, -0.06, 0.0)
+		var ti := clampi(int(ch["tier_idx"]), 0, rk["tier_heights"].size() - 1)
+		var tray_y := float(rk["tier_heights"][ti])
+		var low_tier_y := float(rk["tier_heights"][0])
+		var len_x := float(rk["width_m"]) - 0.14
+		var rack_d := float(rk["depth_m"])
+		var rear_z := -rack_d * 0.5 + 0.065 # behind channel (-0.07) & lettuce canopy (-0.14), inside rear rail
+		var drain_x := -len_x * 0.5 + 0.03
+		var feed_x := len_x * 0.5 - 0.02
 
-		var drain_mid := Vector3(drain_start.x, lerpf(drain_start.y, drain_end.y, 0.55), drain_start.z)
-		var feed_mid := Vector3(feed_end.x, lerpf(feed_start.y, feed_end.y, 0.45), feed_end.z)
-		factory.add_curved_hose(_hose_root, [drain_start, drain_mid, Vector3(drain_end.x, drain_end.y + 0.08, drain_end.z), drain_end], 0.011, drain_mat)
-		factory.add_curved_hose(_hose_root, [feed_start, Vector3(feed_start.x, feed_start.y + 0.12, feed_start.z), feed_mid, feed_end], 0.007, feed_mat)
+		# Exact local outlet heights accounting for 1.4 deg channel slope
+		var slope_dy := sin(deg_to_rad(1.4)) * (len_x * 0.5 - 0.03)
+		var drain_y := tray_y - slope_dy - 0.095
+		var feed_y := tray_y + slope_dy - 0.078
+
+		# Service manifold plane sits safely below Tier 1 underside (0.76 - 0.04 = 0.72) and just above sump lid (~0.50)
+		var service_y := minf(low_tier_y - 0.21, 0.55)
+		var same_rack := String(res_data["rack_id"]) == rack_id
+		var is_sump := float(res_data["capacity_l"]) >= 25.0
+
+		# --- 1. GRAVITY DRAIN DOWNCOMER ---
+		# Offset each tier slightly on X at the rear manifold so parallel downcomers never clip each other
+		var manifold_x := drain_x - float(ti) * 0.026
+		var d_p0 := rack_xform * Vector3(drain_x, drain_y, 0.0)
+		var d_p1 := rack_xform * Vector3(drain_x, drain_y, rear_z)
+		var d_p2 := rack_xform * Vector3(manifold_x, drain_y, rear_z)
+		var d_p3 := rack_xform * Vector3(manifold_x, service_y, rear_z)
+
+		var drain_port_local := Vector3(-0.14 if is_sump else -0.02, 0.37 if is_sump else 0.36, -0.08 if is_sump else -0.03)
+		var d_end := res_xform * drain_port_local
+		var d_above_end := Vector3(d_end.x, maxf(d_end.y + 0.06, rack_xform.origin.y + service_y), d_end.z)
+
+		var drain_pts: Array[Vector3] = [d_p0, d_p1]
+		if ti > 0:
+			drain_pts.append(d_p2)
+		drain_pts.append(d_p3)
+		if same_rack:
+			var d_rear_align := rack_xform * Vector3(-0.22 if is_sump else -0.10, service_y, rear_z)
+			drain_pts.append(d_rear_align)
+			drain_pts.append(d_above_end)
+			drain_pts.append(d_end)
+		else:
+			# Cross-rack / standalone floor carboy: drop along rear of rack to low level, then route across floor
+			var low_y := 0.14
+			var d_floor := rack_xform * Vector3(manifold_x, low_y, rear_z)
+			var d_res_low := Vector3(d_end.x, rack_xform.origin.y + low_y, d_end.z)
+			drain_pts.append(d_floor)
+			drain_pts.append(d_res_low)
+			drain_pts.append(d_end)
+		factory.add_curved_hose(_hose_root, drain_pts, 0.011, drain_mat)
+		# Small mounting clamp collar where rear vertical downcomer passes behind the rail
+		factory.add_cyl(_hose_root, 0.016, 0.016, 0.022, d_p2 if ti > 0 else d_p1, tee_mat, Vector3.ZERO, 10)
+
+		# --- 2. PRESSURIZED SUPPLY RISER HOSE ---
+		var supply_x := feed_x + float(ti) * 0.018
+		var pump_out_local := Vector3(0.368 if is_sump else 0.148, 0.17, 0.0)
+		var f_start := res_xform * pump_out_local
+		var f_end := rack_xform * Vector3(feed_x, feed_y, 0.0)
+		var f_rear_top := rack_xform * Vector3(supply_x, feed_y, rear_z)
+		var f_rear_bot := rack_xform * Vector3(supply_x, 0.22, rear_z)
+
+		var feed_pts: Array[Vector3] = [f_start]
+		if same_rack:
+			var f_pump_rear := rack_xform * Vector3(0.30 if is_sump else 0.10, 0.22, rear_z)
+			feed_pts.append(Vector3(f_start.x, rack_xform.origin.y + 0.22, f_start.z))
+			feed_pts.append(f_pump_rear)
+			feed_pts.append(f_rear_bot)
+			feed_pts.append(f_rear_top)
+			if ti > 0:
+				feed_pts.append(rack_xform * Vector3(feed_x, feed_y, rear_z))
+			feed_pts.append(f_end)
+		else:
+			var f_low := Vector3(f_start.x, rack_xform.origin.y + 0.12, f_start.z)
+			var f_rack_low := rack_xform * Vector3(supply_x, 0.12, rear_z)
+			feed_pts.append(f_low)
+			feed_pts.append(f_rack_low)
+			feed_pts.append(f_rear_top)
+			if ti > 0:
+				feed_pts.append(rack_xform * Vector3(feed_x, feed_y, rear_z))
+			feed_pts.append(f_end)
+		factory.add_curved_hose(_hose_root, feed_pts, 0.007, feed_mat)
 
 
 func _node_world_xform(n: Node3D) -> Transform3D:

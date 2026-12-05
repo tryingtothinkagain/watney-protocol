@@ -2,6 +2,7 @@ extends SceneTree
 ## Headless verification for HydroSim granular chemistry, lettuce physiology, and power/water ledgers.
 
 const HydroSimScript := preload("res://scripts/hydro/hydro_sim.gd")
+const HydroHudScript := preload("res://scripts/hydro/hydro_hud.gd")
 
 func _init() -> void:
 	var failures: Array[String] = []
@@ -9,6 +10,7 @@ func _init() -> void:
 	_test_28_day_manual_and_peristaltic_growth(failures)
 	_test_pump_failure_wilt_and_interrupt(failures)
 	_test_led_height_ppfd_and_power_ledger(failures)
+	_test_hud_buttons_persist_stationary_cursor(failures)
 
 	if failures.is_empty():
 		print("PASS: all HydroSim verification checks succeeded.")
@@ -138,3 +140,100 @@ func _test_led_height_ppfd_and_power_ledger(failures: Array[String]) -> void:
 	for _h in range(24):
 		sim.step_hour(1.0)
 	_assert(absf(sim.total_energy_kwh - 1.28) < 0.005, "24h energy ledger exact: expected 1.28 kWh, got %.4f kWh" % sim.total_energy_kwh, failures)
+
+
+func _collect_buttons(node: Node, out: Array[Button]) -> void:
+	if node is Button:
+		out.append(node as Button)
+	for c in node.get_children():
+		_collect_buttons(c, out)
+
+
+func _find_btn(btns: Array[Button], label_substr: String) -> Button:
+	for b in btns:
+		if b.text.find(label_substr) >= 0:
+			return b
+	return null
+
+
+func _test_hud_buttons_persist_stationary_cursor(failures: Array[String]) -> void:
+	print("[Test 5] Stationary-cursor HUD button persistence across refresh ticks & clicks...")
+	var sim = HydroSimScript.new()
+	var rk: String = sim.add_rack("rack_2tier", Vector3.ZERO, 0.0)
+	var res: String = sim.add_reservoir("sump_30l", rk, Vector3.ZERO)
+	var ch: String = sim.add_channel(rk, 0, res, 6)
+	var led: String = sim.add_light(rk, 0)
+
+	var hud = HydroHudScript.new()
+	root.add_child(hud)
+	hud.setup(sim)
+
+	# 1. Water Tap modal: +2 L clicked twice across refresh ticks without recreating button
+	hud.open_station("water_tap", "utility_tap")
+	var btns: Array[Button] = []
+	_collect_buttons(hud._modal_body, btns)
+	var btn_2l := _find_btn(btns, "+2 L")
+	_assert(btn_2l != null, "Water Tap modal has '+2 L' button", failures)
+	var id_2l := btn_2l.get_instance_id()
+	hud._process(0.25)
+	hud._process(0.25)
+	btn_2l.pressed.emit()
+	hud._process(0.25)
+	btn_2l.pressed.emit()
+	_assert(is_instance_valid(btn_2l) and not btn_2l.is_queued_for_deletion(), "Water Tap '+2 L' button never destroyed across ticks/clicks", failures)
+	var btns_after: Array[Button] = []
+	_collect_buttons(hud._modal_body, btns_after)
+	_assert(_find_btn(btns_after, "+2 L").get_instance_id() == id_2l, "Water Tap '+2 L' kept exact same Button instance", failures)
+	_assert(absf(sim.carboy_water_l - 4.0) < 0.01, "Two stationary clicks on '+2 L' drew 4.0 L (got %.2f L)" % sim.carboy_water_l, failures)
+
+	# 2. Reservoir modal: Pour +2 L and +10 mL keep exact same Button instances
+	hud.open_station("reservoir", res)
+	btns.clear()
+	_collect_buttons(hud._modal_body, btns)
+	var btn_pour := _find_btn(btns, "Pour +2 L")
+	var btn_dose := _find_btn(btns, "+10 mL")
+	var id_pour := btn_pour.get_instance_id()
+	var id_dose := btn_dose.get_instance_id()
+	btn_pour.pressed.emit()
+	hud._process(0.25)
+	btn_pour.pressed.emit()
+	btn_dose.pressed.emit()
+	hud._process(0.25)
+	btn_dose.pressed.emit()
+	_assert(is_instance_valid(btn_pour) and btn_pour.get_instance_id() == id_pour, "Reservoir 'Pour +2 L' button persisted across clicks/ticks", failures)
+	_assert(is_instance_valid(btn_dose) and btn_dose.get_instance_id() == id_dose, "Reservoir '+10 mL' button persisted across clicks/ticks", failures)
+	_assert(absf(sim.reservoirs[res]["water_l"] - 4.0) < 0.01, "Two stationary clicks on 'Pour +2 L' poured 4.0 L (got %.2f L)" % sim.reservoirs[res]["water_l"], failures)
+
+	# 3. Lab Control modal: +6 Hours persists across 0.2s ticks and repeated clicks
+	hud.open_station("lab_control")
+	btns.clear()
+	_collect_buttons(hud._modal_body, btns)
+	var btn_6h := _find_btn(btns, "+6 Hours")
+	var id_6h := btn_6h.get_instance_id()
+	hud._process(0.25)
+	btn_6h.pressed.emit()
+	hud._process(0.25)
+	btn_6h.pressed.emit()
+	_assert(is_instance_valid(btn_6h) and btn_6h.get_instance_id() == id_6h, "Lab Control '+6 Hours' button persisted across ticks/clicks", failures)
+	_assert(absf(sim.sim_hours - 12.0) < 0.05, "Two stationary clicks on '+6 Hours' advanced 12.0 h (got %.2f h)" % sim.sim_hours, failures)
+
+	# 4. Site & Light modals open and survive refresh ticks cleanly
+	hud.open_station("site", ch, 0)
+	btns.clear()
+	_collect_buttons(hud._modal_body, btns)
+	var btn_seed := _find_btn(btns, "Seed All Empty")
+	var id_seed := btn_seed.get_instance_id()
+	btn_seed.pressed.emit()
+	hud._process(0.25)
+	_assert(is_instance_valid(btn_seed) and btn_seed.get_instance_id() == id_seed, "Site modal button persisted across click & tick", failures)
+
+	hud.open_station("light", led)
+	btns.clear()
+	_collect_buttons(hud._modal_body, btns)
+	var btn_pwr := _find_btn(btns, "Power:")
+	var id_pwr := btn_pwr.get_instance_id()
+	btn_pwr.pressed.emit()
+	hud._process(0.25)
+	_assert(is_instance_valid(btn_pwr) and btn_pwr.get_instance_id() == id_pwr, "Light modal power button persisted across click & tick", failures)
+
+	hud.queue_free()
