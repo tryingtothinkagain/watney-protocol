@@ -6,8 +6,9 @@ extends Node3D
 ##   Drag LMB : Orbit camera | Mouse Wheel : Zoom | R : Reset camera
 ##
 ## CLI capture flags (pass after `--` to godot):
-##   --capture-preview=<abs_path.png>   Captures the hero front/3-quarter showcase image and quits.
-##   --capture-audit=<abs_dir>          Captures multi-outfit & multi-pose verification PNGs and quits.
+##   --capture-preview=<abs_path.png>   Captures the hero front/3-quarter showcase image.
+##   --capture-closeup=<abs_path.png>   Captures the head/shoulders/fabric detail close-up.
+##   --capture-audit=<abs_dir>          Captures multi-outfit & multi-pose verification PNGs.
 
 const CrewVisualRigScene := preload("res://scenes/npc/crew_visual_rig.tscn")
 
@@ -44,6 +45,8 @@ var _outfit_idx: int = 0
 
 
 func _ready() -> void:
+	get_viewport().msaa_3d = Viewport.MSAA_4X
+	get_viewport().use_taa = true
 	_setup_environment()
 	_setup_studio_floor_and_gauge()
 	_setup_camera()
@@ -54,15 +57,19 @@ func _ready() -> void:
 
 	# Handle automated CLI screenshot verification if requested
 	var args := OS.get_cmdline_user_args()
+	var preview_path := ""
+	var closeup_path := ""
+	var audit_dir := ""
 	for arg in args:
 		if arg.begins_with("--capture-preview="):
-			var out_path := arg.substr("--capture-preview=".length())
-			call_deferred("_run_capture_preview", out_path)
-			return
+			preview_path = arg.substr("--capture-preview=".length())
+		elif arg.begins_with("--capture-closeup="):
+			closeup_path = arg.substr("--capture-closeup=".length())
 		elif arg.begins_with("--capture-audit="):
-			var out_dir := arg.substr("--capture-audit=".length())
-			call_deferred("_run_capture_audit", out_dir)
-			return
+			audit_dir = arg.substr("--capture-audit=".length())
+
+	if not preview_path.is_empty() or not closeup_path.is_empty() or not audit_dir.is_empty():
+		call_deferred("_run_cli_captures", preview_path, closeup_path, audit_dir)
 
 
 func _setup_environment() -> void:
@@ -71,22 +78,22 @@ func _setup_environment() -> void:
 	env.background_color = Color(0.11, 0.125, 0.145)
 	env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
 	env.ambient_light_color = Color(0.76, 0.80, 0.86)
-	env.ambient_light_energy = 0.48
+	env.ambient_light_energy = 0.34
 	env.tonemap_mode = Environment.TONE_MAPPER_ACES
-	env.tonemap_exposure = 0.96
+	env.tonemap_exposure = 0.88
 	env.ssao_enabled = true
 	env.ssao_radius = 0.35
-	env.ssao_intensity = 0.8
+	env.ssao_intensity = 0.85
 
 	var we := WorldEnvironment.new()
 	we.environment = env
 	add_child(we)
 
-	# Warm Mars-hab residential key light (front-right-above, balanced so skin tones stay rich)
+	# Warm Mars-hab residential key light (front-right-above, calibrated so fair skin highlights never clip)
 	var key := DirectionalLight3D.new()
 	key.name = "KeyLight"
 	key.light_color = Color(1.0, 0.94, 0.87)
-	key.light_energy = 1.25
+	key.light_energy = 0.96
 	key.shadow_enabled = true
 	key.shadow_bias = 0.015
 	key.directional_shadow_max_distance = 12.0
@@ -97,7 +104,7 @@ func _setup_environment() -> void:
 	var fill := OmniLight3D.new()
 	fill.name = "FillLight"
 	fill.light_color = Color(0.78, 0.87, 1.0)
-	fill.light_energy = 0.65
+	fill.light_energy = 0.52
 	fill.omni_range = 8.0
 	fill.position = Vector3(-2.4, 1.7, -2.0)
 	add_child(fill)
@@ -343,9 +350,34 @@ func _save_viewport(path: String) -> void:
 	print("Saved screenshot: %s (err=%d, %dx%d)" % [path, err, img.get_width(), img.get_height()])
 
 
-func _run_capture_preview(out_path: String) -> void:
+func _run_cli_captures(preview_path: String, closeup_path: String, audit_dir: String) -> void:
 	if _hud != null:
 		_hud.visible = false
+
+	# Warm up TAA & Forward+ shader pipeline and measure sustained GPU FPS
+	await _wait_frames(18)
+	var t0 := Time.get_ticks_usec()
+	const BENCH_FRAMES := 60
+	await _wait_frames(BENCH_FRAMES)
+	var elapsed_s := float(Time.get_ticks_usec() - t0) / 1_000_000.0
+	var avg_fps := float(BENCH_FRAMES) / maxf(elapsed_s, 0.0001)
+	var avg_ms := (elapsed_s * 1000.0) / float(BENCH_FRAMES)
+	print("GPU_BENCH: %.1f FPS (%.2f ms/frame over %d frames, %dx%d, MSAA4x+TAA)" % [
+		avg_fps, avg_ms, BENCH_FRAMES,
+		get_viewport().size.x, get_viewport().size.y,
+	])
+
+	if not preview_path.is_empty():
+		await _capture_preview_shot(preview_path)
+	if not closeup_path.is_empty():
+		await _capture_closeup_shot(closeup_path)
+	if not audit_dir.is_empty():
+		await _capture_audit_shots(audit_dir)
+
+	get_tree().quit(0)
+
+
+func _capture_preview_shot(out_path: String) -> void:
 	# Clean full-body front/3-quarter showcase (head to toe, warm Mars-hab lighting)
 	_rig.call("set_outfit", "sleepwear")
 	_rig.call("play_state", "idle", 0.0)
@@ -359,19 +391,33 @@ func _run_capture_preview(out_path: String) -> void:
 	_dist = 2.82
 	_target_y = 0.86
 	_update_camera()
-	await _wait_frames(8)
+	await _wait_frames(14)
 	_save_viewport(out_path)
-	get_tree().quit(0)
 
 
-func _run_capture_audit(out_dir: String) -> void:
-	if _hud != null:
-		_hud.visible = false
+func _capture_closeup_shot(out_path: String) -> void:
+	# Head, eyes, brows, hair & heather-cotton crew-neck shoulder close-up
+	_rig.call("set_outfit", "sleepwear")
+	_rig.call("play_state", "idle", 0.0)
+	var ap := _rig.get("_anim_player") as AnimationPlayer
+	if ap != null:
+		ap.seek(0.25, true)
+		ap.pause()
+	_rig.transform = Transform3D.IDENTITY
+	_yaw_deg = -16.0
+	_pitch_deg = -2.0
+	_dist = 0.82
+	_target_y = 1.50
+	_update_camera()
+	await _wait_frames(14)
+	_save_viewport(out_path)
 
+
+func _capture_audit_shots(out_dir: String) -> void:
 	var shots := [
 		# [filename, outfit, state, seek_t, yaw, pitch, dist, target_y, on_bed]
 		["01_sleepwear_3q.png", "sleepwear", "idle", 0.2, -22.0, -4.0, 2.55, 0.90, false],
-		["02_face_closeup.png", "sleepwear", "idle", 0.2, -16.0, -2.0, 0.85, 1.54, false],
+		["02_face_closeup.png", "sleepwear", "idle", 0.2, -16.0, -2.0, 0.82, 1.50, false],
 		["03_duty_jumpsuit.png", "duty_jumpsuit", "idle", 0.2, -24.0, -4.0, 2.55, 0.90, false],
 		["04_shower_wrap.png", "shower_wrap", "idle", 0.2, -24.0, -4.0, 2.55, 0.90, false],
 		["05_sleep_bed.png", "sleepwear", "sleep", 0.5, -52.0, -34.0, 2.35, 0.14, true],
@@ -401,14 +447,12 @@ func _run_capture_audit(out_dir: String) -> void:
 		_dist = s[6]
 		_target_y = s[7]
 		_update_camera()
-		await _wait_frames(5)
+		await _wait_frames(12)
 		_save_viewport(out_dir.path_join(fname))
 
-	# Print exact stats for all 3 outfits
+	# Print exact stats for all 4 outfits
 	for oid in OUTFITS:
 		_rig.call("set_outfit", oid)
 		await _wait_frames(2)
 		var stats: Dictionary = _rig.call("get_mesh_stats")
 		print("OUTFIT_STATS %s: %s" % [oid, JSON.stringify(stats)])
-
-	get_tree().quit(0)

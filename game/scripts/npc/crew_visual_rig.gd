@@ -218,31 +218,60 @@ func _configure_animations() -> void:
 
 
 func _configure_rendering_hygiene() -> void:
-	## Keep GPU budget lean for the background plant simulation:
-	## opaque / alpha-scissor PBR only, clean dynamic GI, no expensive screen-space effects,
-	## and sensible shadow casting (skip micro-meshes like eyelashes/eyebrows for shadow pass).
+	## Realistic yet GPU-lean Forward+ PBR setup for the Mars hab:
+	## - Skin: 2048^2 albedo + dermal pore normal + anatomical ORM roughness + tasteful Godot 4 skin SSS
+	## - Eyes: high-poly spherical cornea with wet clearcoat specular catchlights
+	## - Hair/Brows/Lashes: alpha-hash (soft feathered silhouette with zero alpha-blend sorting bugs)
+	## - Fabrics: ORM-driven high-roughness matte cotton/ripstop/twill/terry with reduced specular
 	for mi in _find_all_mesh_instances(_rig_root):
 		mi.gi_mode = GeometryInstance3D.GI_MODE_DYNAMIC
 		if mi.name in ["Eyes", "Eyebrows", "Eyelashes"]:
 			mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		else:
 			mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
-		# Ensure skin/hair/clothes materials stay crisp under hab lighting without heavy subsurface/refraction
 		if mi.mesh != null:
 			for si in range(mi.mesh.get_surface_count()):
 				var mat := mi.mesh.surface_get_material(si)
 				if mat is StandardMaterial3D:
 					var smat := mat as StandardMaterial3D
 					if mi.name == "Body":
-						smat.roughness = 0.54
+						smat.roughness = 1.0  # Driven by 2048^2 anatomical ORM (lips 0.28 .. limbs 0.60)
 						smat.metallic = 0.0
-						smat.metallic_specular = 0.38
+						smat.metallic_specular = 0.42
+						smat.normal_scale = 0.58
+						smat.subsurf_scatter_enabled = true
+						smat.subsurf_scatter_skin_mode = true
+						smat.subsurf_scatter_strength = 0.24
+						smat.ao_light_affect = 0.22
 					elif mi.name == "Eyes":
-						smat.roughness = 0.08
-						smat.metallic_specular = 0.65
-					elif mi.name in ["Hair", "Eyebrows", "Eyelashes"]:
+						smat.roughness = 0.035
+						smat.metallic = 0.0
+						smat.metallic_specular = 0.85
+						smat.clearcoat_enabled = true
+						smat.clearcoat = 0.88
+						smat.clearcoat_roughness = 0.03
+					elif mi.name == "Hair":
+						smat.roughness = 1.0  # Driven by 1024^2 strand ORM (0.36..0.56)
+						smat.metallic = 0.0
+						smat.metallic_specular = 0.48
+						smat.normal_scale = 0.72
 						smat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA_SCISSOR
-						smat.alpha_scissor_threshold = 0.34 if mi.name == "Hair" else (0.36 if mi.name == "Eyelashes" else 0.24)
+						smat.alpha_scissor_threshold = 0.42
+						smat.cull_mode = BaseMaterial3D.CULL_DISABLED
+					elif mi.name in ["Eyebrows", "Eyelashes"]:
+						smat.roughness = 0.74 if mi.name == "Eyebrows" else 0.64
+						smat.metallic = 0.0
+						smat.metallic_specular = 0.22
+						# Single-sheet facial hair: smooth anti-aliased alpha without hash stipple or self-sorting issues
+						smat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+						smat.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
+						smat.render_priority = 1
+						smat.cull_mode = BaseMaterial3D.CULL_DISABLED
+					elif mi.name in ["Outfit_Sleepwear", "Outfit_DutyJumpsuit", "Outfit_DutyShoes", "Outfit_ShowerWrap"]:
+						smat.roughness = 1.0  # Driven by fabric ORM (0.78..0.96)
+						smat.metallic = 0.0
+						smat.metallic_specular = 0.22 if mi.name != "Outfit_DutyShoes" else 0.34
+						smat.ao_light_affect = 0.35
 
 
 func _attach_toothbrush_prop() -> void:
