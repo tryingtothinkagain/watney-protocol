@@ -142,6 +142,24 @@ func play_state(state_name: String, blend_time: float = 0.25) -> void:
 		_anim_player.seek(0.0, true)
 
 
+func play_state_backwards(state_name: String, blend_time: float = 0.25) -> void:
+	var target := state_name if state_name in SUPPORTED_STATES else "idle"
+	_current_state = target
+	if _toothbrush_root != null:
+		_toothbrush_root.visible = (target == "brush_teeth")
+	if _anim_player == null:
+		return
+	var anim_key := _resolve_animation_name(target)
+	if anim_key.is_empty():
+		return
+	_update_playback_speed()
+	var effective_blend := maxf(0.0, blend_time)
+	_anim_player.play_backwards(anim_key, effective_blend)
+	var anim := _anim_player.get_animation(anim_key)
+	if anim != null:
+		_anim_player.seek(anim.length, true)
+
+
 func set_move_speed(speed_mps: float) -> void:
 	_move_speed_mps = maxf(0.0, speed_mps)
 	_update_playback_speed()

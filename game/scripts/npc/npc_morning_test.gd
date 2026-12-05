@@ -34,28 +34,30 @@ const WP_HYG_VESTIBULE := Vector3(-1.52, FLOOR_TOP, -2.25)
 
 ## South shower stall: divider z = -3.35, clear doorway x in [-1.958, -1.090], center x = -1.524
 const HYG_W_SHOWER_DOOR_POS := Vector3(-1.524, 1.24, -3.284)
-const WP_SHOWER_DOOR_APPROACH := Vector3(-1.52, FLOOR_TOP, -2.85)
-const WP_SHOWER_INSIDE_ENTRY := Vector3(-1.52, FLOOR_TOP, -3.95)
-## Rain mist head at (-0.50, 2.14, -4.25); drain at (-1.075, 0.196, -4.25)
-const WP_SHOWER_STAND_POS := Vector3(-0.72, FLOOR_TOP, -4.25)
+const WP_SHOWER_DOOR_APPROACH := Vector3(-1.60, FLOOR_TOP, -2.84)
+const WP_SHOWER_INSIDE_HANDLE := Vector3(-1.52, FLOOR_TOP, -3.72)
+## Rain mist head at (-0.50, 2.14, -4.25); mixer dial at (-0.235, floor+1.10, -4.25)
+const WP_SHOWER_STAND_POS := Vector3(-0.68, FLOOR_TOP, -4.25)
 const SHOWER_RAIN_HEAD_POS := Vector3(-0.50, 2.12, -4.25)
 const SHOWER_FACE_YAW := -PI * 0.5 # face +X toward shower column/mixer
+const SHOWER_DOOR_OUT_YAW := 0.0 # face -Z (South) toward exterior shower door handle
+const SHOWER_DOOR_IN_YAW := PI # face +Z (North) toward interior shower door handle
 
 ## Center vanity: counter front edge x = -0.65, basin at (-0.42, 1.06, -2.25), mirror x = -0.184
 const WP_SHOWER_EXIT_CLEAR := Vector3(-1.52, FLOOR_TOP, -2.55)
-const WP_VANITY_STAND_POS := Vector3(-1.02, FLOOR_TOP, -2.25)
+const WP_VANITY_STAND_POS := Vector3(-1.00, FLOOR_TOP, -2.25)
 const VANITY_FAUCET_SPOUT_POS := Vector3(-0.35, 1.21, -2.25)
 const VANITY_FACE_YAW := -PI * 0.5 # face +X toward mirror & sink
 
 ## F6 camera viewpoints (collision-free, outside door triggers & NPC path)
 const CAM_BERTH1_POS := Vector3(-5.85, FLOOR_TOP, -4.15)
 const CAM_HALL_POS := Vector3(-3.38, FLOOR_TOP, -0.35)
-const CAM_HYG_WATCH_POS := Vector3(-2.75, FLOOR_TOP, -2.25)
+const CAM_HYG_WATCH_POS := Vector3(-1.72, FLOOR_TOP, -1.55)
 
 @export var auto_start: bool = true
 @export var sleep_duration_sec: float = 30.0
-@export var wake_duration_sec: float = 4.5
-@export var shower_duration_sec: float = 12.0
+@export var wake_duration_sec: float = 4.8
+@export var shower_duration_sec: float = 10.0
 @export var brush_duration_sec: float = 10.0
 
 var npc: CharacterBody3D = null
@@ -67,11 +69,35 @@ var _hud_label: Label = null
 
 func _ready() -> void:
 	name = "NpcMorningTest"
+	var auto_watch := false
+	for arg in OS.get_cmdline_user_args():
+		if arg.begins_with("--sleep-sec="):
+			sleep_duration_sec = maxf(0.5, float(arg.substr("--sleep-sec=".length())))
+		elif arg == "--watch-npc":
+			auto_watch = true
 	_spawn_npc()
 	_build_fixture_fx()
 	_build_compact_hud()
+	call_deferred("_configure_shower_door_manual_mode")
 	if auto_start:
 		start_morning_test()
+	if auto_watch:
+		call_deferred("teleport_camera_to_watch", true)
+
+func _configure_shower_door_manual_mode() -> void:
+	if not is_inside_tree():
+		return
+	var best: Node3D = null
+	var best_d := 1.2
+	for d in get_tree().get_nodes_in_group("slide_door"):
+		if d is Node3D and is_instance_valid(d):
+			var d3 := d as Node3D
+			var dist := Vector2(d3.global_position.x - HYG_W_SHOWER_DOOR_POS.x, d3.global_position.z - HYG_W_SHOWER_DOOR_POS.z).length()
+			if dist < best_d:
+				best_d = dist
+				best = d3
+	if best != null and best.has_method("set_manual_npc_open"):
+		best.call("set_manual_npc_open", true)
 
 func _spawn_npc() -> void:
 	var inst := CREW_NPC_SCENE.instantiate()
@@ -81,6 +107,20 @@ func _spawn_npc() -> void:
 	controller = npc.get_node_or_null("RoutineController")
 
 func build_morning_routine_steps() -> Array[Dictionary]:
+	## Complete 13-step choreographed morning routine inside H2 Berth 1 & HYGIENE W:
+	##  1. Sleeping -> Getting out of bed (wake_groggy, sitting on edge rubbing eye, standing up)
+	##  2. Groggily walking over to HYGIENE W (walk_groggy)
+	##  3. Physically opening the shower door (door_open synced to StallSlideDoor handle)
+	##  4. Entering the shower stall (walk_groggy)
+	##  5. Physically closing the shower door behind her (door_close synced to StallSlideDoor)
+	##  6. Stepping to mixer column & undressing behind closed door (undress -> outfit="shower")
+	##  7. Turning on the shower mixer dial (shower_valve_on -> spray & steam ON)
+	##  8. Cleaning herself under active rainhead spray (shower)
+	##  9. Turning off the shower mixer dial (shower_valve_off -> spray & steam OFF)
+	## 10. Re-dressing in form-fitting towel wrap (redress_wrap -> outfit="shower_wrap")
+	## 11. Physically opening the shower door to exit (door_open synced to StallSlideDoor)
+	## 12. Walking out of the shower to the vanity (walk)
+	## 13. Brushing her teeth in front of the vanity mirror (brush_teeth + sink faucet)
 	return [
 		{
 			"type": "sleep",
@@ -93,12 +133,12 @@ func build_morning_routine_steps() -> Array[Dictionary]:
 		},
 		{
 			"type": "wake",
-			"label": "Waking up groggy",
+			"label": "Getting out of bed",
 			"duration": wake_duration_sec,
-			"stir_sec": 0.65,
-			"sit_sec": 2.05,
-			"stand_start_sec": 3.25,
-			"stand_end_sec": 4.25,
+			"stir_sec": 0.70,
+			"sit_sec": 1.95,
+			"stand_start_sec": 3.45,
+			"stand_end_sec": 4.70,
 			"sit_pos": B1_BED_SIT_POS,
 			"sit_yaw": B1_BEDSIDE_YAW,
 			"stand_pos": B1_BEDSIDE_POS,
@@ -108,56 +148,138 @@ func build_morning_routine_steps() -> Array[Dictionary]:
 		},
 		{
 			"type": "move",
-			"label": "Walking groggily to shower",
+			"label": "Groggily walking to hygiene area",
 			"state": "walk_groggy",
-			"speed": 0.75,
+			"speed": 0.72,
 			"arrive_dist": 0.14,
-			"final_yaw": SHOWER_FACE_YAW,
+			"final_yaw": SHOWER_DOOR_OUT_YAW,
 			"waypoints": [
 				WP_B1_DOOR_APPROACH,
 				WP_HALL_SOUTH,
 				WP_HALL_HYG_APPROACH,
 				WP_HYG_VESTIBULE,
 				WP_SHOWER_DOOR_APPROACH,
-				WP_SHOWER_INSIDE_ENTRY,
+			],
+		},
+		{
+			"type": "door_interact",
+			"label": "Opening shower door",
+			"state": "door_open",
+			"duration": 1.8,
+			"door_pos": HYG_W_SHOWER_DOOR_POS,
+			"face_yaw": SHOWER_DOOR_OUT_YAW,
+			"start_open": 0.0,
+			"end_open": 1.0,
+			"reverse_anim": false,
+		},
+		{
+			"type": "move",
+			"label": "Entering shower stall",
+			"state": "walk_groggy",
+			"speed": 0.68,
+			"arrive_dist": 0.12,
+			"final_yaw": SHOWER_DOOR_IN_YAW,
+			"waypoints": [
+				WP_SHOWER_INSIDE_HANDLE,
+			],
+		},
+		{
+			"type": "door_interact",
+			"label": "Closing shower stall door",
+			"state": "door_close",
+			"duration": 1.8,
+			"door_pos": HYG_W_SHOWER_DOOR_POS,
+			"face_yaw": SHOWER_DOOR_IN_YAW,
+			"start_open": 1.0,
+			"end_open": 0.0,
+			"reverse_anim": true,
+		},
+		{
+			"type": "move",
+			"label": "Stepping to shower fixtures",
+			"state": "walk_groggy",
+			"speed": 0.65,
+			"arrive_dist": 0.10,
+			"final_yaw": SHOWER_FACE_YAW,
+			"waypoints": [
 				WP_SHOWER_STAND_POS,
 			],
 		},
 		{
-			"type": "door_privacy",
-			"label": "Closing shower stall",
-			"door_pos": HYG_W_SHOWER_DOOR_POS,
-			"closed": true,
-			"wait_settled": true,
-			"timeout": 2.0,
+			"type": "interact",
+			"label": "Undressing (HYGIENE W)",
+			"duration": 3.2,
+			"state": "undress",
+			"face_yaw": SHOWER_FACE_YAW,
+			"outfit_at_sec": 1.55,
+			"outfit_mid": "shower",
 		},
 		{
 			"type": "interact",
-			"label": "Showering (HYGIENE W)",
+			"label": "Turning on shower",
+			"duration": 1.6,
+			"state": "shower_valve_on",
+			"face_yaw": SHOWER_FACE_YAW,
+			"fx_id": "shower_spray",
+			"fx_on_at_sec": 0.85,
+			"fx_persist_on_exit": true,
+		},
+		{
+			"type": "interact",
+			"label": "Cleaning herself (HYGIENE W)",
 			"duration": shower_duration_sec,
 			"state": "shower",
 			"face_yaw": SHOWER_FACE_YAW,
-			"outfit_on_start": "shower",
-			"outfit_on_exit": "shower_wrap",
 			"fx_id": "shower_spray",
+			"fx_persist_on_exit": true,
 		},
 		{
-			"type": "door_privacy",
-			"label": "Opening shower stall",
-			"door_pos": HYG_W_SHOWER_DOOR_POS,
-			"closed": false,
-			"open_after": true,
-			"wait_settled": true,
-			"timeout": 2.0,
+			"type": "interact",
+			"label": "Turning off shower",
+			"duration": 1.4,
+			"state": "shower_valve_off",
+			"face_yaw": SHOWER_FACE_YAW,
+			"fx_id": "shower_spray",
+			"fx_off_at_sec": 0.72,
+		},
+		{
+			"type": "interact",
+			"label": "Wrapping towel (HYGIENE W)",
+			"duration": 3.2,
+			"state": "redress_wrap",
+			"face_yaw": SHOWER_FACE_YAW,
+			"outfit_at_sec": 1.15,
+			"outfit_mid": "shower_wrap",
 		},
 		{
 			"type": "move",
-			"label": "Stepping out to vanity",
+			"label": "Stepping to shower door",
+			"state": "walk",
+			"speed": 0.95,
+			"arrive_dist": 0.12,
+			"final_yaw": SHOWER_DOOR_IN_YAW,
+			"waypoints": [
+				WP_SHOWER_INSIDE_HANDLE,
+			],
+		},
+		{
+			"type": "door_interact",
+			"label": "Opening shower door to exit",
+			"state": "door_open",
+			"duration": 1.8,
+			"door_pos": HYG_W_SHOWER_DOOR_POS,
+			"face_yaw": SHOWER_DOOR_IN_YAW,
+			"start_open": 0.0,
+			"end_open": 1.0,
+			"reverse_anim": true,
+		},
+		{
+			"type": "move",
+			"label": "Walking out of shower",
 			"state": "walk",
 			"speed": 1.05,
 			"arrive_dist": 0.12,
 			"waypoints": [
-				WP_SHOWER_INSIDE_ENTRY,
 				WP_SHOWER_EXIT_CLEAR,
 			],
 		},
@@ -168,7 +290,7 @@ func build_morning_routine_steps() -> Array[Dictionary]:
 		},
 		{
 			"type": "move",
-			"label": "Approaching vanity sink",
+			"label": "Approaching vanity mirror",
 			"state": "walk",
 			"speed": 1.05,
 			"arrive_dist": 0.10,
@@ -179,7 +301,7 @@ func build_morning_routine_steps() -> Array[Dictionary]:
 		},
 		{
 			"type": "interact",
-			"label": "Brushing teeth (Vanity)",
+			"label": "Brushing teeth in front of mirror",
 			"duration": brush_duration_sec,
 			"state": "brush_teeth",
 			"face_yaw": VANITY_FACE_YAW,
@@ -196,6 +318,7 @@ func build_morning_routine_steps() -> Array[Dictionary]:
 func start_morning_test() -> void:
 	if controller == null:
 		return
+	_configure_shower_door_manual_mode()
 	controller.call("set_routine", build_morning_routine_steps(), true)
 
 func restart_morning_test() -> void:

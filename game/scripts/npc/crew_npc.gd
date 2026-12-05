@@ -25,7 +25,7 @@ func _ready() -> void:
 	floor_max_angle = deg_to_rad(60.0)
 	floor_constant_speed = true
 	floor_block_on_wall = true
-	safe_margin = 0.01
+	safe_margin = 0.001
 	_mount_visual_rig()
 
 func _mount_visual_rig() -> void:
@@ -50,10 +50,13 @@ func _mount_visual_rig() -> void:
 	visual_rig = proxy
 	using_real_rig = false
 
-func play_state(state_name: String, blend_time: float = 0.25) -> void:
+func play_state(state_name: String, blend_time: float = 0.25, backwards: bool = false) -> void:
 	current_state = state_name
 	if visual_rig != null and visual_rig.has_method("play_state"):
-		visual_rig.call("play_state", state_name, blend_time)
+		if backwards and visual_rig.has_method("play_state_backwards"):
+			visual_rig.call("play_state_backwards", state_name, blend_time)
+		else:
+			visual_rig.call("play_state", state_name, blend_time)
 
 func set_move_speed(speed_mps: float) -> void:
 	current_move_speed = speed_mps

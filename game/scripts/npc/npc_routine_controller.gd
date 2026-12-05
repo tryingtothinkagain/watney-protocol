@@ -26,7 +26,7 @@ var _wake_start_yaw: float = 0.0
 var _wake_start_vis_xf: Transform3D = Transform3D.IDENTITY
 var _wake_stood_up: bool = false
 
-# Move state
+# Move / interact state
 var _wp_index: int = 0
 var _waiting_for_door: bool = false
 var _door_wait_timer: float = 0.0
@@ -34,6 +34,9 @@ var _stall_timer: float = 0.0
 var _stall_anchor: Vector3 = Vector3.ZERO
 var _stall_nudge_sign: float = 1.0
 var _triggered_doors_this_step: Dictionary = {}
+var _mid_outfit_applied: bool = false
+var _mid_fx_applied: bool = false
+var _active_door_node: Node3D = null
 
 # Registered fixture FX nodes (fx_id -> Node)
 var _fx_registry: Dictionary = {}
@@ -141,11 +144,11 @@ func _reset_all_doors() -> void:
 		if d != null and is_instance_valid(d) and d.has_method("reset_door"):
 			d.call("reset_door")
 
-func _apply_state(state_name: String, blend_time: float = 0.25) -> void:
+func _apply_state(state_name: String, blend_time: float = 0.25, backwards: bool = false) -> void:
 	if state_name.is_empty() or _npc == null:
 		return
 	if _npc.has_method("play_state"):
-		_npc.call("play_state", state_name, blend_time)
+		_npc.call("play_state", state_name, blend_time, backwards)
 	if state_history.is_empty() or state_history[-1] != state_name:
 		state_history.append(state_name)
 
@@ -171,6 +174,9 @@ func _advance_step() -> void:
 	_door_wait_timer = 0.0
 	_stall_timer = 0.0
 	_triggered_doors_this_step.clear()
+	_mid_outfit_applied = false
+	_mid_fx_applied = false
+	_active_door_node = null
 
 	if _step_index >= _steps.size():
 		_active = false
@@ -244,6 +250,24 @@ func _on_enter_step(step: Dictionary) -> void:
 			if door_r != null and door_r.has_method("release_open"):
 				door_r.call("release_open")
 				_record_door_event(door_r, "release")
+		"door_interact":
+			if _npc.has_method("set_physics_enabled"):
+				_npc.call("set_physics_enabled", true)
+			if _npc.has_method("set_visual_local_transform"):
+				_npc.call("set_visual_local_transform", Transform3D.IDENTITY)
+			_npc.velocity.x = 0.0
+			_npc.velocity.z = 0.0
+			_set_move_speed(0.0)
+			var d_node := _find_nearest_door(step.get("door_pos", _npc.global_position) as Vector3, 2.0)
+			_active_door_node = d_node
+			if d_node != null:
+				if d_node.has_method("set_manual_control"):
+					d_node.call("set_manual_control", true)
+				if d_node.has_method("set_open_fraction_direct"):
+					d_node.call("set_open_fraction_direct", float(step.get("start_open", 0.0)))
+				var end_o := float(step.get("end_open", 1.0))
+				_record_door_event(d_node, "hand_open" if end_o > 0.5 else "hand_close")
+			_apply_state(str(step.get("state", "door_open")), 0.18, bool(step.get("reverse_anim", false)))
 		"interact":
 			if _npc.has_method("set_physics_enabled"):
 				_npc.call("set_physics_enabled", true)
@@ -252,8 +276,9 @@ func _on_enter_step(step: Dictionary) -> void:
 			_npc.velocity.x = 0.0
 			_npc.velocity.z = 0.0
 			_set_move_speed(0.0)
-			_apply_state(str(step.get("state", "idle")), 0.25)
-			set_fx_active(str(step.get("fx_id", "")), true)
+			_apply_state(str(step.get("state", "idle")), 0.22, bool(step.get("reverse_anim", false)))
+			if not step.has("fx_on_at_sec") and not step.has("fx_off_at_sec"):
+				set_fx_active(str(step.get("fx_id", "")), true)
 		"idle":
 			if _npc.has_method("set_physics_enabled"):
 				_npc.call("set_physics_enabled", true)
@@ -270,7 +295,31 @@ func _on_enter_step(step: Dictionary) -> void:
 func _on_exit_step(step: Dictionary) -> void:
 	var stype := str(step.get("type", ""))
 	if stype == "interact":
-		set_fx_active(str(step.get("fx_id", "")), false)
+		var mid_outfit := str(step.get("outfit_mid", ""))
+		if not mid_outfit.is_empty() and not _mid_outfit_applied:
+			_apply_outfit(mid_outfit)
+			_mid_outfit_applied = true
+		var fx_id := str(step.get("fx_id", ""))
+		if step.has("fx_on_at_sec") and not _mid_fx_applied:
+			set_fx_active(fx_id, true)
+			_mid_fx_applied = true
+		elif step.has("fx_off_at_sec") and not _mid_fx_applied:
+			set_fx_active(fx_id, false)
+			_mid_fx_applied = true
+		if not bool(step.get("fx_persist_on_exit", false)):
+			set_fx_active(fx_id, false)
+	elif stype == "door_interact":
+		if _active_door_node != null and is_instance_valid(_active_door_node):
+			var end_open := float(step.get("end_open", 1.0))
+			if _active_door_node.has_method("set_open_fraction_direct"):
+				_active_door_node.call("set_open_fraction_direct", end_open)
+			if end_open <= 0.05:
+				if _active_door_node.has_method("set_privacy_closed"):
+					_active_door_node.call("set_privacy_closed", true)
+			else:
+				if _active_door_node.has_method("request_open"):
+					_active_door_node.call("request_open", true)
+		_active_door_node = null
 	var exit_outfit := str(step.get("outfit_on_exit", ""))
 	if not exit_outfit.is_empty():
 		_apply_outfit(exit_outfit)
@@ -300,11 +349,36 @@ func _physics_process(delta: float) -> void:
 			_process_door_privacy(step)
 		"door_release":
 			_advance_step()
+		"door_interact":
+			_step_elapsed += hold_dt
+			_apply_gravity_only(delta)
+			if step.has("face_yaw") and not is_nan(float(step["face_yaw"])):
+				_turn_toward_yaw(float(step["face_yaw"]), default_turn_speed * 1.4, delta)
+			var dur_d := maxf(float(step.get("duration", 1.8)), 0.05)
+			var u := clampf(_step_elapsed / dur_d, 0.0, 1.0)
+			# Sync physical door travel directly to Tessa's hand grab-and-slide phase [0.32..0.72]
+			var slide_u := clampf((u - 0.32) / 0.40, 0.0, 1.0)
+			var smooth_s := slide_u * slide_u * (3.0 - 2.0 * slide_u)
+			if _active_door_node != null and is_instance_valid(_active_door_node) and _active_door_node.has_method("set_open_fraction_direct"):
+				var start_o := float(step.get("start_open", 0.0))
+				var end_o := float(step.get("end_open", 1.0))
+				_active_door_node.call("set_open_fraction_direct", lerpf(start_o, end_o, smooth_s))
+			if _step_elapsed >= dur_d:
+				_advance_step()
 		"interact":
 			_step_elapsed += hold_dt
 			_apply_gravity_only(delta)
 			if step.has("face_yaw") and not is_nan(float(step["face_yaw"])):
 				_turn_toward_yaw(float(step["face_yaw"]), default_turn_speed, delta)
+			if not _mid_outfit_applied and step.has("outfit_mid") and _step_elapsed >= float(step.get("outfit_at_sec", 0.0)):
+				_apply_outfit(str(step["outfit_mid"]))
+				_mid_outfit_applied = true
+			if not _mid_fx_applied and step.has("fx_on_at_sec") and _step_elapsed >= float(step["fx_on_at_sec"]):
+				set_fx_active(str(step.get("fx_id", "")), true)
+				_mid_fx_applied = true
+			elif not _mid_fx_applied and step.has("fx_off_at_sec") and _step_elapsed >= float(step["fx_off_at_sec"]):
+				set_fx_active(str(step.get("fx_id", "")), false)
+				_mid_fx_applied = true
 			if _step_elapsed >= float(step.get("duration", 1.0)):
 				_advance_step()
 		"idle":
@@ -551,6 +625,8 @@ func _find_blocking_door_ahead(pos: Vector3, dir: Vector3, wp_dist: float) -> No
 			continue
 		var dot := (to_d / d_xz).dot(dir)
 		if dot < 0.45:
+			continue
+		if d3.has_method("is_manual_npc_open") and bool(d3.call("is_manual_npc_open")):
 			continue
 		if d3.has_method("is_open") and not bool(d3.call("is_open", 0.78)):
 			return d3

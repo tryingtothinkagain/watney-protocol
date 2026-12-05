@@ -148,7 +148,7 @@ func _setup_test() -> void:
 		if lbl.begins_with("Closing shower stall"):
 			if str(_npc.get("current_outfit")) == "sleepwear":
 				_sleepwear_seen_entering_shower = true
-		elif lbl.begins_with("Showering"):
+		elif lbl.begins_with("Wrapping towel"):
 			var is_wrap := (str(_npc.get("current_outfit")) == "shower_wrap")
 			var still_closed := (_shower_stall_door != null and bool(_shower_stall_door.call("is_closed", 0.10)) and bool(_shower_stall_door.call("is_privacy_locked")))
 			if is_wrap and still_closed:
@@ -193,7 +193,17 @@ func _verify_completion() -> void:
 		"sleep",
 		"wake_groggy",
 		"walk_groggy",
+		"door_open",
+		"walk_groggy",
+		"door_close",
+		"walk_groggy",
+		"undress",
+		"shower_valve_on",
 		"shower",
+		"shower_valve_off",
+		"redress_wrap",
+		"walk",
+		"door_open",
 		"walk",
 		"brush_teeth",
 		"idle",
