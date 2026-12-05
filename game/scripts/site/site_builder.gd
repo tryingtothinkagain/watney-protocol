@@ -6,9 +6,12 @@ const LightSwitchScript := preload("res://scripts/site/light_switch.gd")
 const AirlockControllerScript := preload("res://scripts/site/airlock_controller.gd")
 const AirlockButtonScript := preload("res://scripts/site/airlock_button.gd")
 const HydroLabManagerScript := preload("res://scripts/hydro/hydro_lab_manager.gd")
+const MarsClockScript := preload("res://scripts/world/mars_clock.gd")
 const LavacreteShader := preload("res://shaders/lavacrete.gdshader")
 const HabFloorShader := preload("res://shaders/hab_floor.gdshader")
 const TunnelBrickShader := preload("res://shaders/tunnel_brick.gdshader")
+const MarsRegolithShader := preload("res://shaders/mars_regolith.gdshader")
+const MarsSkyShader := preload("res://shaders/mars_sky.gdshader")
 
 const MARS := Color(0.55, 0.32, 0.18)
 const CONCRETE := Color(0.62, 0.58, 0.52)
@@ -65,6 +68,8 @@ var _cove_keys: Dictionary = {}
 var _bullnose_keys: Dictionary = {}
 var _stair_bounces: Array[Dictionary] = []
 var _ambient_zones: Array[Dictionary] = []
+var mars_clock: Node = null
+var _mars_ground_mat: ShaderMaterial = null
 
 func _ready() -> void:
 	print("SiteBuilder: building blockout…")
@@ -899,25 +904,32 @@ func _label(text: String, pos: Vector3, parent: Node3D = self, size_px: int = 48
 	return l
 
 func _build_ground() -> void:
-	# Cut all 3 aligned hab footprints (H1=-30, H2=0, H3=+30) past exterior shell faces so Mars grade
-	# never overlaps any basement wall, while keeping solid overburden ground above both tunnels.
-	var half_x := H2_X1 + WALL_T + 0.02 # 11.32 m
-	var gz0 := H2_Z0 - WALL_T - 0.02 # -5.42 m
-	var gz1 := H2_Z1 + WALL_T + 0.02 # +5.82 m
-	var world_x0 := -85.0
-	var world_x1 := 85.0
-	var world_z0 := -45.0
-	var world_z1 := 45.0
+	# Cut all 3 aligned hab footprints (H1=-30, H2=0, H3=+30) cleanly along the exterior printed
+	# wall centerlines (15 cm inside the 30 cm outer shell, 15 cm outside basement interiors) so
+	# Mars regolith meets every hab perimeter with zero gap and never pokes into any basement.
+	var half_x := H2_X1 + WALL_T * 0.5 # 11.15 m (mid-wall of 11.00..11.30 shell)
+	var gz0 := H2_Z0 - WALL_T * 0.5 # -5.25 m (mid-wall of -5.40..-5.10 shell)
+	var gz1 := H2_Z1 + WALL_T * 0.5 # +5.65 m (mid-wall of +5.50..+5.80 shell)
+	var world_x0 := -180.0
+	var world_x1 := 180.0
+	var world_z0 := -120.0
+	var world_z1 := 120.0
 	# Grade top at -0.02, bottom at -0.14 (clears buried circular tunnel outer crown at -0.16!)
 	var ground_h := 0.12
 	var ground_yc := -0.08
 	var g_root := Node3D.new()
 	g_root.name = "MarsGround"
 	add_child(g_root)
-	# Full-width south & north aprons
-	_box(Vector3(world_x1 - world_x0, ground_h, gz0 - world_z0), MARS, Vector3((world_x0 + world_x1) * 0.5, ground_yc, (world_z0 + gz0) * 0.5), g_root)
-	_box(Vector3(world_x1 - world_x0, ground_h, world_z1 - gz1), MARS, Vector3((world_x0 + world_x1) * 0.5, ground_yc, (gz1 + world_z1) * 0.5), g_root)
-	# Mid-band strips flanking H1, H2, H3 (and spanning over the H1-H2 and H2-H3 buried tunnels)
+
+	if _mars_ground_mat == null:
+		_mars_ground_mat = ShaderMaterial.new()
+		_mars_ground_mat.shader = MarsRegolithShader
+
+	# Full-width south & north aprons + mid-band strips flanking H1, H2, H3
+	var ground_slabs := [
+		[Vector3(world_x1 - world_x0, ground_h, gz0 - world_z0), Vector3((world_x0 + world_x1) * 0.5, ground_yc, (world_z0 + gz0) * 0.5)],
+		[Vector3(world_x1 - world_x0, ground_h, world_z1 - gz1), Vector3((world_x0 + world_x1) * 0.5, ground_yc, (gz1 + world_z1) * 0.5)],
+	]
 	var mid_zc := (gz0 + gz1) * 0.5
 	var mid_dz := gz1 - gz0
 	var x_strips := [
@@ -929,69 +941,105 @@ func _build_ground() -> void:
 	for s: Array in x_strips:
 		var sx0: float = float(s[0])
 		var sx1: float = float(s[1])
-		_box(Vector3(sx1 - sx0, ground_h, mid_dz), MARS, Vector3((sx0 + sx1) * 0.5, ground_yc, mid_zc), g_root)
-	_batch_static_boxes(g_root)
-	# Primary Mars midday sun + soft shadow-casting Mars sky-dome bounce fill lights.
-	# All 3 cast shadows so sealed hab interiors stay 100% dark when switches are OFF, while outdoor
-	# midday shadows receive rich dusty Martian sky ambient instead of harsh pitch-black shadow wells.
+		ground_slabs.append([Vector3(sx1 - sx0, ground_h, mid_dz), Vector3((sx0 + sx1) * 0.5, ground_yc, mid_zc)])
+
+	for slab: Array in ground_slabs:
+		var sz: Vector3 = slab[0]
+		var pos: Vector3 = slab[1]
+		var mi := MeshInstance3D.new()
+		var bm := BoxMesh.new()
+		bm.size = sz
+		mi.mesh = bm
+		mi.material_override = _mars_ground_mat
+		mi.position = pos
+		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
+		g_root.add_child(mi)
+		var body := StaticBody3D.new()
+		body.collision_layer = 1
+		body.collision_mask = 0
+		var cs := CollisionShape3D.new()
+		var bs := BoxShape3D.new()
+		bs.size = sz
+		cs.shape = bs
+		body.add_child(cs)
+		mi.add_child(body)
+
+	# Primary Mars sun + soft shadow-casting Mars sky-dome bounce fill lights, driven over the
+	# 24h 37m Martian sol by MarsClock. 4-split cascades + tight normal bias ensure zero interior
+	# sunlight bleed at any viewing distance or grazing solar angle across H1/H2/H3.
 	var sun := DirectionalLight3D.new()
 	sun.name = "MarsSun"
 	sun.rotation_degrees = Vector3(-48, 28, 0)
 	sun.light_color = Color(1.0, 0.94, 0.86)
-	sun.light_energy = 1.35
+	sun.light_energy = 1.42
 	sun.light_indirect_energy = 0.0
 	sun.shadow_enabled = true
-	sun.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_2_SPLITS
-	sun.directional_shadow_max_distance = 130.0
-	sun.shadow_bias = 0.02
-	sun.shadow_normal_bias = 0.55
-	sun.shadow_blur = 2.2
+	sun.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_4_SPLITS
+	sun.directional_shadow_split_1 = 0.08
+	sun.directional_shadow_split_2 = 0.22
+	sun.directional_shadow_split_3 = 0.50
+	sun.directional_shadow_blend_splits = true
+	sun.directional_shadow_max_distance = 180.0
+	sun.directional_shadow_fade_start = 0.88
+	sun.directional_shadow_pancake_size = 32.0
+	sun.shadow_bias = 0.015
+	sun.shadow_normal_bias = 0.24
+	sun.shadow_blur = 2.0
 	sun.light_bake_mode = Light3D.BAKE_DISABLED
 	add_child(sun)
 
 	var sky_fill_1 := DirectionalLight3D.new()
 	sky_fill_1.name = "MarsSkyFillSE"
-	sky_fill_1.rotation_degrees = Vector3(-34, 128, 0)
+	# Shines from North-East (+Z, +X) toward South-West so shaded north front walls & airlocks
+	# receive soft warm Martian sky-dome fill (while still casting shadows so dark interiors stay sealed).
+	sky_fill_1.rotation_degrees = Vector3(-34, 38, 0)
 	sky_fill_1.light_color = Color(0.98, 0.78, 0.62)
 	sky_fill_1.light_energy = 0.90
 	sky_fill_1.light_specular = 0.12
 	sky_fill_1.light_indirect_energy = 0.0
 	sky_fill_1.shadow_enabled = true
-	sky_fill_1.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_2_SPLITS
-	sky_fill_1.directional_shadow_max_distance = 130.0
-	sky_fill_1.shadow_bias = 0.02
-	sky_fill_1.shadow_normal_bias = 0.55
-	sky_fill_1.shadow_blur = 2.6
+	sky_fill_1.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_4_SPLITS
+	sky_fill_1.directional_shadow_split_1 = 0.08
+	sky_fill_1.directional_shadow_split_2 = 0.24
+	sky_fill_1.directional_shadow_split_3 = 0.52
+	sky_fill_1.directional_shadow_blend_splits = true
+	sky_fill_1.directional_shadow_max_distance = 150.0
+	sky_fill_1.directional_shadow_fade_start = 0.88
+	sky_fill_1.directional_shadow_pancake_size = 30.0
+	sky_fill_1.shadow_bias = 0.015
+	sky_fill_1.shadow_normal_bias = 0.24
+	sky_fill_1.shadow_blur = 2.4
 	sky_fill_1.light_bake_mode = Light3D.BAKE_DISABLED
 	add_child(sky_fill_1)
 
 	var sky_fill_2 := DirectionalLight3D.new()
 	sky_fill_2.name = "MarsSkyFillWSW"
-	sky_fill_2.rotation_degrees = Vector3(-36, -108, 0)
+	# Shines from North-West (+Z, -X) toward South-East to balance sky-dome bounce across both north & west faces.
+	sky_fill_2.rotation_degrees = Vector3(-34, -44, 0)
 	sky_fill_2.light_color = Color(0.96, 0.76, 0.60)
 	sky_fill_2.light_energy = 0.72
 	sky_fill_2.light_specular = 0.10
 	sky_fill_2.light_indirect_energy = 0.0
 	sky_fill_2.shadow_enabled = true
-	sky_fill_2.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_2_SPLITS
-	sky_fill_2.directional_shadow_max_distance = 130.0
-	sky_fill_2.shadow_bias = 0.02
-	sky_fill_2.shadow_normal_bias = 0.55
-	sky_fill_2.shadow_blur = 2.6
+	sky_fill_2.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_4_SPLITS
+	sky_fill_2.directional_shadow_split_1 = 0.08
+	sky_fill_2.directional_shadow_split_2 = 0.24
+	sky_fill_2.directional_shadow_split_3 = 0.52
+	sky_fill_2.directional_shadow_blend_splits = true
+	sky_fill_2.directional_shadow_max_distance = 150.0
+	sky_fill_2.directional_shadow_fade_start = 0.88
+	sky_fill_2.directional_shadow_pancake_size = 30.0
+	sky_fill_2.shadow_bias = 0.015
+	sky_fill_2.shadow_normal_bias = 0.24
+	sky_fill_2.shadow_blur = 2.4
 	sky_fill_2.light_bake_mode = Light3D.BAKE_DISABLED
 	add_child(sky_fill_2)
 
 	var env := WorldEnvironment.new()
 	var e := Environment.new()
 	var sky := Sky.new()
-	var sky_mat := ProceduralSkyMaterial.new()
-	sky_mat.sky_top_color = Color(0.56, 0.36, 0.25)
-	sky_mat.sky_horizon_color = Color(0.84, 0.57, 0.38)
-	sky_mat.sky_curve = 0.18
-	sky_mat.ground_bottom_color = Color(0.45, 0.26, 0.16)
-	sky_mat.ground_horizon_color = Color(0.76, 0.50, 0.33)
-	sky_mat.sun_angle_max = 18.0
-	sky_mat.sun_curve = 0.12
+	var sky_mat := ShaderMaterial.new()
+	sky_mat.shader = MarsSkyShader
 	sky.sky_material = sky_mat
 	e.background_mode = Environment.BG_SKY
 	e.sky = sky
@@ -1021,6 +1069,11 @@ func _build_ground() -> void:
 	env.environment = e
 	add_child(env)
 
+	mars_clock = MarsClockScript.new()
+	mars_clock.name = "MarsClock"
+	add_child(mars_clock)
+	mars_clock.call("setup", sun, sky_fill_1, sky_fill_2, sky_mat, e, 1, MarsClockScript.DEFAULT_START_MINUTES)
+
 func _build_hab_shell(hab_root: Node3D, hab_name: String, living_size: Vector3) -> void:
 	var root := Node3D.new()
 	root.name = "ShellProps"
@@ -1034,7 +1087,6 @@ func _build_hab_shell(hab_root: Node3D, hab_name: String, living_size: Vector3) 
 	_print_csg.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_DOUBLE_SIDED
 	hab_root.add_child(_print_csg)
 	_printed_shell(root, H2_X0, H2_X1, H2_Z0, H2_Z1, wall_y0, wall_h, PRINT, 3.6, true)
-	_regolith_berm(root, living_size.x, living_size.z)
 	_box(Vector3(living_size.x + 2.5, 0.22, living_size.z + 2.5), CONCRETE_DARK, Vector3(0, -2.8, 0), root)
 	_label(hab_name, Vector3(0, 5.1, 0), root, 48)
 
@@ -1145,33 +1197,6 @@ func _shell_corner_mesh(
 			parent
 		)
 		leaf.rotation.y = -um + PI * 0.5
-
-func _regolith_berm(parent: Node3D, w: float, d: float) -> void:
-	## Exterior ring only — split cleanly on +Z front face around the walk-through EVA airlock & ramp.
-	var thick := 2.4
-	var h1 := 0.55
-	var h2 := 0.95
-	# +Z front skirt split around x = -2.8..+2.8 so the exterior airlock module & ramp exit onto Mars
-	var full_half := w * 0.5 + thick
-	var gap_half := 2.8
-	var wing_w := full_half - gap_half
-	var wing_cx := gap_half + wing_w * 0.5
-	_box(Vector3(wing_w, h1, thick), MARS.darkened(0.05), Vector3(-wing_cx, h1 * 0.35, d * 0.5 + thick * 0.45), parent)
-	_box(Vector3(wing_w, h1, thick), MARS.darkened(0.05), Vector3(wing_cx, h1 * 0.35, d * 0.5 + thick * 0.45), parent)
-	# -Z south skirt
-	_box(Vector3(w + thick * 2.0, h1, thick), MARS.darkened(0.05), Vector3(0, h1 * 0.35, -d * 0.5 - thick * 0.45), parent)
-	# ±X skirts
-	_box(Vector3(thick, h1, d + thick), MARS.darkened(0.08), Vector3(w * 0.5 + thick * 0.45, h1 * 0.35, 0), parent)
-	_box(Vector3(thick, h1, d + thick), MARS.darkened(0.08), Vector3(-w * 0.5 - thick * 0.45, h1 * 0.35, 0), parent)
-	# Outer corner piles (outside the footprint)
-	for sx in [-1.0, 1.0]:
-		for sz in [-1.0, 1.0]:
-			_box(
-				Vector3(2.6, h2, 2.6),
-				MARS.darkened(0.18),
-				Vector3(sx * (w * 0.5 + 1.1), h2 * 0.4, sz * (d * 0.5 + 1.1)),
-				parent
-			)
 
 func _airlock_node(parent: Node3D, half_depth: float) -> void:
 	## Exterior pressurized EVA airlock vestibule module docked to the prefab north bulkhead
@@ -2177,10 +2202,12 @@ func _build_airlock_interior(root: Node3D, ftop: float) -> void:
 	c_tube.rotation = Vector3(PI * 0.5, 0.0, 0.0)
 	ctrl.add_child(c_tube)
 
-	var chamber_light := _omni_fixture_light(ctrl, Vector3(0.0, ftop + 2.24, ch_zc), 5.8, 1.10, Color(0.95, 0.98, 1.0))
+	var chamber_light := _omni_fixture_light(ctrl, Vector3(0.0, ftop + 2.12, ch_zc), 5.8, 1.10, Color(0.95, 0.98, 1.0))
 	chamber_light.shadow_blur = 1.8
-	chamber_light.distance_fade_begin = 20.0
-	chamber_light.distance_fade_shadow = 12.0
+	chamber_light.shadow_normal_bias = 0.35
+	chamber_light.distance_fade_begin = 22.0
+	chamber_light.distance_fade_length = 5.0
+	chamber_light.distance_fade_shadow = 30.0 # always > begin+length so airlock light never bleeds through closed bulkhead at range
 
 	# Header status LED strips (inner facing hab -Z, outer facing Mars +Z)
 	var inner_led_mat := StandardMaterial3D.new()
@@ -3881,9 +3908,9 @@ func _build_h2_roof(hab_root: Node3D) -> void:
 			_st_flat_quad(st_seals, Vector3(s_x1, ye_lo_s, seal_z0), Vector3(s_x1, ye_hi_s, seal_z0), Vector3(s_x0, ye_hi_s, seal_z0), Vector3(s_x0, ye_lo_s, seal_z0), Vector3(0.0, 0.0, -1.0))
 			_st_flat_quad(st_seals, Vector3(s_x0, ye_lo_s, seal_z1), Vector3(s_x0, ye_hi_s, seal_z1), Vector3(s_x1, ye_hi_s, seal_z1), Vector3(s_x1, ye_lo_s, seal_z1), Vector3(0.0, 0.0, 1.0))
 
-	# Hidden perimeter eave drop-skirt centered inside SHELL_S/N/W/E wall thickness (blocks 100% of low sun/corner leaks)
-	var sk_bot := y_eave - 0.14
-	var sk_top := y_eave + 0.14
+	# Hidden perimeter eave drop-skirt centered inside SHELL_S/N/W/E wall thickness (blocks 100% of low sun/corner & night interior leaks)
+	var sk_bot := y_eave - 0.16
+	var sk_top := y_eave + panel_t - 0.01
 	_st_flat_quad(st_barrier, Vector3(wx0, sk_bot, wz0), Vector3(wx0, sk_top, wz0), Vector3(wx1, sk_top, wz0), Vector3(wx1, sk_bot, wz0), Vector3(0.0, 0.0, -1.0))
 	_st_flat_quad(st_barrier, Vector3(wx1, sk_bot, H2_Z1 + t2), Vector3(wx1, sk_top, H2_Z1 + t2), Vector3(wx0, sk_top, H2_Z1 + t2), Vector3(wx0, sk_bot, H2_Z1 + t2), Vector3(0.0, 0.0, 1.0))
 	_st_flat_quad(st_barrier, Vector3(wx0, sk_bot, wz0), Vector3(wx0, sk_top, wz0), Vector3(wx0, sk_top, H2_Z1 + t2), Vector3(wx0, sk_bot, H2_Z1 + t2), Vector3(-1.0, 0.0, 0.0))
@@ -3894,6 +3921,7 @@ func _build_h2_roof(hab_root: Node3D) -> void:
 	mi_panels.mesh = st_panels.commit()
 	mi_panels.material_override = _ensure_roof_print_mat()
 	mi_panels.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_DOUBLE_SIDED
+	mi_panels.extra_cull_margin = 6.0
 	root.add_child(mi_panels)
 	mi_panels.create_trimesh_collision()
 
@@ -3902,6 +3930,7 @@ func _build_h2_roof(hab_root: Node3D) -> void:
 	mi_seals.mesh = st_seals.commit()
 	mi_seals.material_override = _mat(Color(0.20, 0.19, 0.19), 0.90)
 	mi_seals.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_DOUBLE_SIDED
+	mi_seals.extra_cull_margin = 6.0
 	root.add_child(mi_seals)
 
 	var barrier_mat := StandardMaterial3D.new()
@@ -3913,6 +3942,7 @@ func _build_h2_roof(hab_root: Node3D) -> void:
 	mi_barrier.mesh = st_barrier.commit()
 	mi_barrier.material_override = barrier_mat
 	mi_barrier.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_SHADOWS_ONLY
+	mi_barrier.extra_cull_margin = 6.0
 	root.add_child(mi_barrier)
 
 func _trim_csg_to_roof() -> void:
@@ -4308,7 +4338,7 @@ func _build_interior_lights(hab_root: Node3D) -> void:
 	# Sized strictly inside each room's 30 cm printed wall centerlines (blend_distance=0.06) so
 	# ambient bounce fills shadows cleanly without bleeding into adjacent dark rooms or outside roofs.
 	var up_y0 := 0.06 # 13 cm below living floor top (+0.19), 21 cm above basement ceiling (-0.15)
-	var up_y1 := 2.90 # safely beneath exterior roof top (>= 2.96 m) across all eaves
+	var up_y1 := 2.74 # strictly beneath exterior roof top (>= 2.93 m) across all eaves so night roof stays dark
 	var dn_y0 := BASEMENT_Y + FLOOR_T * 0.5 - 0.06 # -2.74 m
 	var dn_y1 := BASEMENT_CEIL_Y + 0.06 # -0.09 m (28 cm below living floor top)
 
@@ -4356,7 +4386,7 @@ func _build_interior_lights(hab_root: Node3D) -> void:
 
 	# Open ground-level common area (gradual scaling across all 6 switches + inset upper vault fill)
 	var amb_common_lo := _add_ambient_probe(up_root, "Amb_CommonMain", -11.07, 11.07, up_y0, up_y1, 0.38, 5.57, amb_common)
-	var amb_common_hi := _add_ambient_probe(up_root, "Amb_CommonVault", -5.50, 5.50, 2.82, 3.65, 0.45, 4.15, amb_common)
+	var amb_common_hi := _add_ambient_probe(up_root, "Amb_CommonVault", -5.20, 5.20, 2.70, 3.45, 0.45, 3.20, amb_common)
 	_register_ambient_zone(
 		[amb_common_lo, amb_common_hi],
 		[
@@ -4707,13 +4737,15 @@ func _omni_fixture_light(parent: Node3D, pos: Vector3, range_m: float, energy: f
 	l.light_bake_mode = Light3D.BAKE_DYNAMIC
 	l.shadow_enabled = true
 	l.omni_shadow_mode = OmniLight3D.SHADOW_CUBE
-	l.shadow_bias = 0.04
-	l.shadow_normal_bias = 1.6
+	l.shadow_bias = 0.035
+	l.shadow_normal_bias = 0.45
 	l.shadow_blur = 1.0
 	l.distance_fade_enabled = true
-	l.distance_fade_begin = 24.0
-	l.distance_fade_shadow = 15.0
-	l.distance_fade_length = 5.0
+	l.distance_fade_begin = 26.0
+	l.distance_fade_length = 6.0
+	# Keep shadow fade strictly beyond light fade (26+6=32 m) so lit far rooms never drop shadows
+	# and bleed through solid walls/floors into dark spaces at >15 m viewing distances.
+	l.distance_fade_shadow = 34.0
 	parent.add_child(l)
 	return l
 
@@ -4848,6 +4880,7 @@ func _bake_static_shell() -> void:
 				mi.mesh = baked_mesh
 				mi.material_override = _ensure_print_mat()
 				mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_DOUBLE_SIDED
+				mi.extra_cull_margin = 6.0
 				mi.transform = csg.transform
 				if baked_shape != null:
 					var body := StaticBody3D.new()
