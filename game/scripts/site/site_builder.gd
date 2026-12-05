@@ -3,6 +3,8 @@ extends Node3D
 
 const SlideDoorScript := preload("res://scripts/site/slide_door.gd")
 const LightSwitchScript := preload("res://scripts/site/light_switch.gd")
+const AirlockControllerScript := preload("res://scripts/site/airlock_controller.gd")
+const AirlockButtonScript := preload("res://scripts/site/airlock_button.gd")
 const HydroLabManagerScript := preload("res://scripts/hydro/hydro_lab_manager.gd")
 const LavacreteShader := preload("res://shaders/lavacrete.gdshader")
 const HabFloorShader := preload("res://shaders/hab_floor.gdshader")
@@ -928,22 +930,71 @@ func _build_ground() -> void:
 		var sx1: float = float(s[1])
 		_box(Vector3(sx1 - sx0, ground_h, mid_dz), MARS, Vector3((sx0 + sx1) * 0.5, ground_yc, mid_zc), g_root)
 	_batch_static_boxes(g_root)
+	# Primary Mars midday sun + soft shadow-casting Mars sky-dome bounce fill lights.
+	# All 3 cast shadows so sealed hab interiors stay 100% dark when switches are OFF, while outdoor
+	# midday shadows receive rich dusty Martian sky ambient instead of harsh pitch-black shadow wells.
 	var sun := DirectionalLight3D.new()
-	sun.rotation_degrees = Vector3(-55, 20, 0)
-	sun.light_energy = 1.3
+	sun.name = "MarsSun"
+	sun.rotation_degrees = Vector3(-48, 28, 0)
+	sun.light_color = Color(1.0, 0.94, 0.86)
+	sun.light_energy = 1.35
 	sun.light_indirect_energy = 0.0
 	sun.shadow_enabled = true
 	sun.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_2_SPLITS
-	sun.directional_shadow_max_distance = 120.0
-	sun.shadow_bias = 0.03
-	sun.shadow_normal_bias = 1.5
+	sun.directional_shadow_max_distance = 130.0
+	sun.shadow_bias = 0.02
+	sun.shadow_normal_bias = 0.55
+	sun.shadow_blur = 2.2
 	sun.light_bake_mode = Light3D.BAKE_DISABLED
 	add_child(sun)
+
+	var sky_fill_1 := DirectionalLight3D.new()
+	sky_fill_1.name = "MarsSkyFillSE"
+	sky_fill_1.rotation_degrees = Vector3(-34, 128, 0)
+	sky_fill_1.light_color = Color(0.98, 0.78, 0.62)
+	sky_fill_1.light_energy = 0.90
+	sky_fill_1.light_specular = 0.12
+	sky_fill_1.light_indirect_energy = 0.0
+	sky_fill_1.shadow_enabled = true
+	sky_fill_1.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_2_SPLITS
+	sky_fill_1.directional_shadow_max_distance = 130.0
+	sky_fill_1.shadow_bias = 0.02
+	sky_fill_1.shadow_normal_bias = 0.55
+	sky_fill_1.shadow_blur = 2.6
+	sky_fill_1.light_bake_mode = Light3D.BAKE_DISABLED
+	add_child(sky_fill_1)
+
+	var sky_fill_2 := DirectionalLight3D.new()
+	sky_fill_2.name = "MarsSkyFillWSW"
+	sky_fill_2.rotation_degrees = Vector3(-36, -108, 0)
+	sky_fill_2.light_color = Color(0.96, 0.76, 0.60)
+	sky_fill_2.light_energy = 0.72
+	sky_fill_2.light_specular = 0.10
+	sky_fill_2.light_indirect_energy = 0.0
+	sky_fill_2.shadow_enabled = true
+	sky_fill_2.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_2_SPLITS
+	sky_fill_2.directional_shadow_max_distance = 130.0
+	sky_fill_2.shadow_bias = 0.02
+	sky_fill_2.shadow_normal_bias = 0.55
+	sky_fill_2.shadow_blur = 2.6
+	sky_fill_2.light_bake_mode = Light3D.BAKE_DISABLED
+	add_child(sky_fill_2)
+
 	var env := WorldEnvironment.new()
 	var e := Environment.new()
-	e.background_mode = Environment.BG_COLOR
-	e.background_color = Color(0.68, 0.44, 0.25)
-	# Zero ambient & zero background sky reflections: 100% pitch black inside when all switches are OFF
+	var sky := Sky.new()
+	var sky_mat := ProceduralSkyMaterial.new()
+	sky_mat.sky_top_color = Color(0.56, 0.36, 0.25)
+	sky_mat.sky_horizon_color = Color(0.84, 0.57, 0.38)
+	sky_mat.sky_curve = 0.18
+	sky_mat.ground_bottom_color = Color(0.45, 0.26, 0.16)
+	sky_mat.ground_horizon_color = Color(0.76, 0.50, 0.33)
+	sky_mat.sun_angle_max = 18.0
+	sky_mat.sun_curve = 0.12
+	sky.sky_material = sky_mat
+	e.background_mode = Environment.BG_SKY
+	e.sky = sky
+	# Zero global unshadowed ambient so sealed hab interiors stay dark when switches are OFF
 	e.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
 	e.ambient_light_color = Color(0.0, 0.0, 0.0)
 	e.ambient_light_energy = 0.0
@@ -983,7 +1034,6 @@ func _build_hab_shell(hab_root: Node3D, hab_name: String, living_size: Vector3) 
 	hab_root.add_child(_print_csg)
 	_printed_shell(root, H2_X0, H2_X1, H2_Z0, H2_Z1, wall_y0, wall_h, PRINT, 3.6, true)
 	_regolith_berm(root, living_size.x, living_size.z)
-	_airlock_node(root, living_size.z * 0.5)
 	_box(Vector3(living_size.x + 2.5, 0.22, living_size.z + 2.5), CONCRETE_DARK, Vector3(0, -2.8, 0), root)
 	_label(hab_name, Vector3(0, 5.1, 0), root, 48)
 
@@ -1066,11 +1116,6 @@ func _printed_shell(
 			var bz := (z1 - z0) - 2.0 * r
 			_box(Vector3(0.05, bead_h * 0.7, bz), stripe, Vector3(wx0 - t * 0.5 - 0.02, ly, (z0 + z1) * 0.5), parent, 1.0, false)
 			_box(Vector3(0.05, bead_h * 0.7, bz), stripe, Vector3(wx1 + t * 0.5 + 0.02, ly, (z0 + z1) * 0.5), parent, 1.0, false)
-	var glass := Color(0.45, 0.62, 0.75)
-	for wz in [-2.5, 0.0, 2.5]:
-		if wz > z0 + r and wz < z1 - r:
-			_box(Vector3(0.05, 0.85, 1.4), glass, Vector3(wx0 - t * 0.5 - 0.02, (LIVING_Y + 1.45 if use_csg else y0 + 1.45), wz), parent, 0.55, false)
-			_box(Vector3(0.05, 0.85, 1.4), glass, Vector3(wx1 + t * 0.5 + 0.02, (LIVING_Y + 1.45 if use_csg else y0 + 1.45), wz), parent, 0.55, false)
 
 func _shell_corner_csg(cx: float, cz: float, yc: float, h: float, r: float, t: float, a0: float, a1: float) -> void:
 	var segs := 8
@@ -1101,12 +1146,18 @@ func _shell_corner_mesh(
 		leaf.rotation.y = -um + PI * 0.5
 
 func _regolith_berm(parent: Node3D, w: float, d: float) -> void:
-	## Exterior ring only — never a slab through the interior (that blocked upstairs).
+	## Exterior ring only — split cleanly on +Z front face around the walk-through EVA airlock & ramp.
 	var thick := 2.4
 	var h1 := 0.55
 	var h2 := 0.95
-	# ±Z skirts
-	_box(Vector3(w + thick * 2.0, h1, thick), MARS.darkened(0.05), Vector3(0, h1 * 0.35, d * 0.5 + thick * 0.45), parent)
+	# +Z front skirt split around x = -2.8..+2.8 so the exterior airlock module & ramp exit onto Mars
+	var full_half := w * 0.5 + thick
+	var gap_half := 2.8
+	var wing_w := full_half - gap_half
+	var wing_cx := gap_half + wing_w * 0.5
+	_box(Vector3(wing_w, h1, thick), MARS.darkened(0.05), Vector3(-wing_cx, h1 * 0.35, d * 0.5 + thick * 0.45), parent)
+	_box(Vector3(wing_w, h1, thick), MARS.darkened(0.05), Vector3(wing_cx, h1 * 0.35, d * 0.5 + thick * 0.45), parent)
+	# -Z south skirt
 	_box(Vector3(w + thick * 2.0, h1, thick), MARS.darkened(0.05), Vector3(0, h1 * 0.35, -d * 0.5 - thick * 0.45), parent)
 	# ±X skirts
 	_box(Vector3(thick, h1, d + thick), MARS.darkened(0.08), Vector3(w * 0.5 + thick * 0.45, h1 * 0.35, 0), parent)
@@ -1824,91 +1875,409 @@ func _build_dining_props(root: Node3D, ftop: float) -> void:
 			_prop_cyl(0.013, 0.014, 0.40, leg_m, up_p, root, Vector3.ZERO, false, 8)
 	_label("DINING", Vector3(tx, ftop + 1.45, tz), root, 26)
 
+func _build_airlock_hatch(
+	parent: Node3D,
+	center_pos: Vector3,
+	door_m: Material,
+	frame_m: Material,
+	jamb_m: Material,
+	bolt_m: Material,
+	hazard_m: Material,
+	glass_m: Material
+) -> AnimatableBody3D:
+	## Motorized brushed-titanium sliding pressure hatch with transparent armored viewport porthole
+	var body := AnimatableBody3D.new()
+	body.name = "PressureHatch"
+	body.sync_to_physics = false
+	body.position = center_pos
+	parent.add_child(body)
+
+	var w := 1.44
+	var h := 2.14
+	var t := 0.09
+	var shape := CollisionShape3D.new()
+	var cbox := BoxShape3D.new()
+	cbox.size = Vector3(w, h, t)
+	shape.shape = cbox
+	body.add_child(shape)
+
+	# 4 solid titanium panels framing a real see-through armored window at eye level (local y = +0.44)
+	var win_w := 0.48
+	var win_h := 0.34
+	var win_y := 0.44
+	var bot_h := (h * 0.5 + win_y) - win_h * 0.5 # 1.34 m
+	var top_h := (h * 0.5 - win_y) - win_h * 0.5 # 0.46 m
+	var side_w := (w - win_w) * 0.5 # 0.48 m
+
+	var panels := [
+		[Vector3(w, bot_h, t), Vector3(0.0, -h * 0.5 + bot_h * 0.5, 0.0)],
+		[Vector3(w, top_h, t), Vector3(0.0, h * 0.5 - top_h * 0.5, 0.0)],
+		[Vector3(side_w, win_h, t), Vector3(-win_w * 0.5 - side_w * 0.5, win_y, 0.0)],
+		[Vector3(side_w, win_h, t), Vector3(win_w * 0.5 + side_w * 0.5, win_y, 0.0)],
+	]
+	for p: Array in panels:
+		var mi := _prop_pbr_box(p[0], door_m, p[1], body, false, true)
+		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_DOUBLE_SIDED
+		mi.gi_mode = GeometryInstance3D.GI_MODE_DYNAMIC
+
+	# Transparent armored double-pane glass pane inside window opening
+	var pane := MeshInstance3D.new()
+	var pbm := BoxMesh.new()
+	pbm.size = Vector3(win_w, win_h, 0.018)
+	pane.mesh = pbm
+	pane.material_override = glass_m
+	pane.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	pane.position = Vector3(0.0, win_y, 0.0)
+	body.add_child(pane)
+
+	# Both faces: stiffener bar, hazard kickplate, window bezel surround, tubular cam-lock dogging handle & latch rod
+	for face: float in [-1.0, 1.0]:
+		var fz := face * (t * 0.5 + 0.009)
+		_prop_pbr_box(Vector3(w - 0.14, 0.055, 0.018), frame_m, Vector3(0.0, 0.0, fz), body, false, false)
+		_prop_pbr_box(Vector3(w - 0.10, 0.075, 0.014), hazard_m, Vector3(0.0, -h * 0.5 + 0.24, fz), body, false, false)
+		# 4-sided porthole bezel frame
+		var bz := face * (t * 0.5 + 0.008)
+		_prop_pbr_box(Vector3(win_w + 0.08, 0.036, 0.022), frame_m, Vector3(0.0, win_y + win_h * 0.5 + 0.018, bz), body, false, false)
+		_prop_pbr_box(Vector3(win_w + 0.08, 0.036, 0.022), frame_m, Vector3(0.0, win_y - win_h * 0.5 - 0.018, bz), body, false, false)
+		_prop_pbr_box(Vector3(0.036, win_h + 0.02, 0.022), frame_m, Vector3(-win_w * 0.5 - 0.018, win_y, bz), body, false, false)
+		_prop_pbr_box(Vector3(0.036, win_h + 0.02, 0.022), frame_m, Vector3(win_w * 0.5 + 0.018, win_y, bz), body, false, false)
+		# Heavy stainless dogging mechanism & vertical latch rod on east (strike) edge
+		_prop_pbr_box(Vector3(0.11, 0.26, 0.034), jamb_m, Vector3(0.46, -0.02, face * (t * 0.5 + 0.015)), body, false, false)
+		_add_bar_handle(body, Vector3(0.46, -0.02, face * (t * 0.5 + 0.032)), 0.44, "y", Vector3(0.0, 0.0, face), bolt_m, 0.014)
+		_prop_cyl(0.011, 0.011, 1.72, bolt_m, Vector3(0.55, 0.0, face * (t * 0.5 + 0.016)), body, Vector3.ZERO, false, 10)
+	return body
+
+func _add_airlock_button(
+	parent: Node3D,
+	ctrl: Node,
+	action: String,
+	pos: Vector3,
+	hit_size: Vector3,
+	btn_rot: Vector3,
+	btn_mat: Material,
+	radius: float = 0.032
+) -> void:
+	var btn := AirlockButtonScript.new()
+	btn.name = "AirlockBtn_" + action
+	btn.position = pos
+	parent.add_child(btn)
+	btn.call("setup", ctrl, action)
+	var cs := CollisionShape3D.new()
+	var box := BoxShape3D.new()
+	box.size = hit_size
+	cs.shape = box
+	btn.add_child(cs)
+	_prop_cyl(radius, radius * 1.08, 0.024, btn_mat, Vector3.ZERO, btn, btn_rot, false, 14)
+
 func _build_airlock_interior(root: Node3D, ftop: float) -> void:
-	## Beefy bolted-in prefab EVA airlock pressure cassette: powdercoat steel bulkhead,
-	## brushed titanium pressure hatch, hex bolts, tubular cam-lock dogging bar, walnut boot bench
+	## Complete functional walk-through EVA Airlock Module:
+	## bolted inner & outer titanium bulkheads, twin motorized sliding hatches with transparent armored portholes,
+	## curved-vault pressurized chamber with EVA suit racks & piping, external O2/N2 tanks,
+	## 3 interactive [Click / F] control consoles, live kPa status displays, exterior porch, handrails & Mars ramp.
 	var frame_m := _pbr_mat("powdercoat", Color(0.24, 0.26, 0.29))
+	var hull_m := _pbr_mat("powdercoat", Color(0.46, 0.48, 0.51))
 	var jamb_m := _pbr_mat("powdercoat", Color(0.18, 0.20, 0.23))
-	var door_m := _pbr_mat("brushed_steel", Color(0.48, 0.51, 0.56))
+	var door_m := _pbr_mat("brushed_steel", Color(0.50, 0.53, 0.58))
 	var bolt_m := _pbr_mat("brushed_steel", Color(0.72, 0.75, 0.78))
-	var hazard_m := _pbr_mat("powdercoat", Color(0.82, 0.65, 0.22))
-	var glass_m := _pbr_mat("ceramic", Color(0.09, 0.13, 0.18))
+	var brass_m := _pbr_mat("brushed_brass", Color(0.72, 0.56, 0.26))
+	var hazard_m := _pbr_mat("powdercoat", Color(0.84, 0.64, 0.18))
 	var wood_m := _pbr_mat("wood", Color(0.50, 0.40, 0.31))
-	var btn_grn_m := _pbr_mat("powdercoat", Color(0.24, 0.65, 0.36))
-	var btn_red_m := _pbr_mat("powdercoat", Color(0.75, 0.22, 0.18))
+	var tank_m := _pbr_mat("ceramic", Color(0.84, 0.85, 0.86))
+	var btn_grn_m := _pbr_mat("powdercoat", Color(0.24, 0.72, 0.38))
+	var btn_amb_m := _pbr_mat("powdercoat", Color(0.86, 0.56, 0.16))
+	var glass_m := StandardMaterial3D.new()
+	glass_m.albedo_color = Color(0.58, 0.76, 0.84, 0.26)
+	glass_m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	glass_m.roughness = 0.08
+	glass_m.metallic = 0.12
+
 	var open_w := 1.64
 	var open_h := 2.26
 	var collar_w := 0.16
 	var flange_d := 0.048
-	var wall_in_z := H2_Z1
-	var wall_out_z := H2_Z1 + WALL_T
-	var wall_mid_z := H2_Z1 + WALL_T * 0.5
+	var wall_in_z := H2_Z1 # 5.50
+	var wall_out_z := H2_Z1 + WALL_T # 5.80
+	var wall_mid_z := H2_Z1 + WALL_T * 0.5 # 5.65
 
-	# Deep full-depth through-wall titanium bulkhead jamb liner
+	# Static geometry subtree (auto-batched) + animated/interactive controller subtree
+	var st_root := Node3D.new()
+	st_root.name = "AirlockStatic"
+	root.add_child(st_root)
+	var ctrl: Node3D = AirlockControllerScript.new()
+	ctrl.name = "AirlockController"
+	root.add_child(ctrl)
+
+	# --- 1. INNER BULKHEAD CASSETTE IN SHELL_N (z = 5.50..5.80) ---
 	var liner_d := WALL_T + flange_d * 2.0
 	var liner_t := 0.12
-	_prop_pbr_box(Vector3(liner_t, open_h, liner_d), jamb_m, Vector3(-open_w * 0.5 + liner_t * 0.5, ftop + open_h * 0.5, wall_mid_z), root, true, true)
-	_prop_pbr_box(Vector3(liner_t, open_h, liner_d), jamb_m, Vector3(open_w * 0.5 - liner_t * 0.5, ftop + open_h * 0.5, wall_mid_z), root, true, true)
-	_prop_pbr_box(Vector3(open_w, liner_t, liner_d), jamb_m, Vector3(0.0, ftop + open_h - liner_t * 0.5, wall_mid_z), root, true, true)
-	_prop_pbr_box(Vector3(open_w + collar_w * 2.0, 0.032, liner_d + 0.08), door_m, Vector3(0.0, ftop + 0.016, wall_mid_z), root, false, false)
+	_prop_pbr_box(Vector3(liner_t, open_h, liner_d), jamb_m, Vector3(-open_w * 0.5 + liner_t * 0.5, ftop + open_h * 0.5, wall_mid_z), st_root, true, true)
+	_prop_pbr_box(Vector3(liner_t, open_h, liner_d), jamb_m, Vector3(open_w * 0.5 - liner_t * 0.5, ftop + open_h * 0.5, wall_mid_z), st_root, true, true)
+	_prop_pbr_box(Vector3(open_w, liner_t, liner_d), jamb_m, Vector3(0.0, ftop + open_h - liner_t * 0.5, wall_mid_z), st_root, true, true)
+	_prop_pbr_box(Vector3(open_w + collar_w * 2.0, 0.020, liner_d + 0.08), door_m, Vector3(0.0, ftop + 0.010, wall_mid_z), st_root, false, false)
 
-	# Heavy bolted steel mounting flanges wrapping BOTH faces of the printed wall
 	for face_z: float in [wall_in_z - flange_d * 0.5, wall_out_z + flange_d * 0.5]:
-		_prop_pbr_box(Vector3(collar_w, open_h + collar_w, flange_d), frame_m, Vector3(-open_w * 0.5 - collar_w * 0.5 + 0.02, ftop + (open_h + collar_w) * 0.5, face_z), root, false, true)
-		_prop_pbr_box(Vector3(collar_w, open_h + collar_w, flange_d), frame_m, Vector3(open_w * 0.5 + collar_w * 0.5 - 0.02, ftop + (open_h + collar_w) * 0.5, face_z), root, false, true)
-		_prop_pbr_box(Vector3(open_w + collar_w * 2.0, collar_w, flange_d), frame_m, Vector3(0.0, ftop + open_h + collar_w * 0.5 - 0.02, face_z), root, false, true)
+		_prop_pbr_box(Vector3(collar_w, open_h + collar_w, flange_d), frame_m, Vector3(-open_w * 0.5 - collar_w * 0.5 + 0.02, ftop + (open_h + collar_w) * 0.5, face_z), st_root, false, true)
+		_prop_pbr_box(Vector3(collar_w, open_h + collar_w, flange_d), frame_m, Vector3(open_w * 0.5 + collar_w * 0.5 - 0.02, ftop + (open_h + collar_w) * 0.5, face_z), st_root, false, true)
+		_prop_pbr_box(Vector3(open_w + collar_w * 2.0, collar_w, flange_d), frame_m, Vector3(0.0, ftop + open_h + collar_w * 0.5 - 0.02, face_z), st_root, false, true)
 
-	# Hexagonal steel anchor bolt heads along the interior mounting flange
 	var bolt_z := wall_in_z - flange_d - 0.008
 	for side: float in [-1.0, 1.0]:
 		var bx := side * (open_w * 0.5 + collar_w * 0.5 - 0.02)
 		for by_off: float in [0.24, 0.72, 1.20, 1.68, 2.16]:
-			_prop_cyl(0.018, 0.018, 0.018, bolt_m, Vector3(bx, ftop + by_off, bolt_z), root, Vector3(PI * 0.5, 0.0, 0.0), false, 6)
+			_prop_cyl(0.018, 0.018, 0.018, bolt_m, Vector3(bx, ftop + by_off, bolt_z), st_root, Vector3(PI * 0.5, 0.0, 0.0), false, 6)
 	for bx_top: float in [-0.60, -0.20, 0.20, 0.60]:
-		_prop_cyl(0.018, 0.018, 0.018, bolt_m, Vector3(bx_top, ftop + open_h + collar_w * 0.5 - 0.02, bolt_z), root, Vector3(PI * 0.5, 0.0, 0.0), false, 6)
+		_prop_cyl(0.018, 0.018, 0.018, bolt_m, Vector3(bx_top, ftop + open_h + collar_w * 0.5 - 0.02, bolt_z), st_root, Vector3(PI * 0.5, 0.0, 0.0), false, 6)
 
-	# Heavy utility pressure-hatch door leaf
-	var door_w := 1.36
-	var door_h := 2.10
-	var door_z := wall_mid_z - 0.04
-	var door_leaf := _prop_pbr_box(Vector3(door_w, door_h, 0.14), door_m, Vector3(0.0, ftop + 0.032 + door_h * 0.5, door_z), root, true, true)
-	door_leaf.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_DOUBLE_SIDED
-	var leaf_in_z := door_z - 0.075
-	_prop_pbr_box(Vector3(door_w - 0.12, 0.06, 0.022), frame_m, Vector3(0.0, ftop + 1.08, leaf_in_z), root, false, false)
-	_prop_pbr_box(Vector3(door_w - 0.08, 0.075, 0.018), hazard_m, Vector3(0.0, ftop + 0.28, leaf_in_z), root, false, false)
-	# Armored double-pane viewport porthole window
-	_prop_pbr_box(Vector3(0.50, 0.38, 0.028), frame_m, Vector3(0.0, ftop + 1.54, leaf_in_z), root, false, false)
-	_prop_pbr_box(Vector3(0.40, 0.28, 0.016), glass_m, Vector3(0.0, ftop + 1.54, leaf_in_z - 0.010), root, false, false)
-	# Heavy stainless tubular cam-lock dogging handle + cylindrical vertical latch rods
-	_prop_pbr_box(Vector3(0.11, 0.26, 0.042), jamb_m, Vector3(0.48, ftop + 1.06, leaf_in_z - 0.018), root, false, false)
-	_add_bar_handle(root, Vector3(0.48, ftop + 1.06, leaf_in_z - 0.038), 0.44, "y", Vector3(0.0, 0.0, -1.0), bolt_m, 0.014)
-	_prop_cyl(0.012, 0.012, 1.72, bolt_m, Vector3(0.56, ftop + 1.08, leaf_in_z - 0.018), root, Vector3.ZERO, false, 10)
+	# --- 2. PRESSURIZED EVA AIRLOCK CHAMBER (z = 5.80..8.40, interior x = -1.65..+1.65) ---
+	var ch_z0 := wall_out_z # 5.80
+	var ch_z1 := 8.40
+	var ch_zc := (ch_z0 + ch_z1) * 0.5 # 7.10
+	var ch_len := ch_z1 - ch_z0 # 2.60
+	var ch_hw := 1.65
+	var ch_wall_t := 0.14
+	var ch_wall_h := 2.28
 
-	# Integrated green PRESSURIZED status indicator strip
-	_emissive_box(Vector3(0.46, 0.038, 0.022), Color(0.35, 0.95, 0.55), Color(0.25, 0.92, 0.48), 1.6, Vector3(0.0, ftop + open_h + collar_w * 0.5 - 0.02, bolt_z - 0.004), root)
+	# Solid deck floor slab extending cleanly from SHELL_N through chamber & exterior porch (z = 5.50..9.72)
+	var deck_h := ftop + 0.02 # 0.21 m down to Mars grade (-0.02)
+	_prop_pbr_box(Vector3(ch_hw * 2.0 + 0.40, deck_h, (ch_z1 + 0.26) - wall_in_z), jamb_m, Vector3(0.0, ftop - deck_h * 0.5, (wall_in_z + ch_z1 + 0.26) * 0.5), st_root, true, true)
+	# Chamber perforated steel dust-trap floor grating
+	for gi in range(12):
+		var gz := ch_z0 + 0.22 + float(gi) * 0.195
+		_prop_pbr_box(Vector3(ch_hw * 2.0 - 0.24, 0.012, 0.085), frame_m, Vector3(0.0, ftop + 0.006, gz), st_root, false, false)
 
-	# Wall-mounted airlock control console with round physical push-buttons
+	# East side pressure wall (full length z = 5.80..8.40) + West side pressure wall (between pockets z = 6.02..8.18)
+	_prop_pbr_box(Vector3(ch_wall_t, ch_wall_h, ch_len + 0.26), hull_m, Vector3(ch_hw + ch_wall_t * 0.5, ftop + ch_wall_h * 0.5, ch_zc + 0.13), st_root, true, true)
+	_prop_pbr_box(Vector3(ch_wall_t, ch_wall_h, 2.16), hull_m, Vector3(-ch_hw - ch_wall_t * 0.5, ftop + ch_wall_h * 0.5, ch_zc), st_root, true, true)
+
+	# Armored external West door-pocket housings (tucked cleanly under sloped roof eave)
+	var pocket_h := 2.20
+	for pz: float in [5.92, 8.28]:
+		_prop_pbr_box(Vector3(0.62, pocket_h, 0.22), frame_m, Vector3(-ch_hw - 0.31, ftop + pocket_h * 0.5, pz), st_root, true, true)
+		_prop_pbr_box(Vector3(0.08, pocket_h, 0.26), jamb_m, Vector3(-ch_hw - 0.62, ftop + pocket_h * 0.5, pz), st_root, false, false)
+	# Interior chamber side-bulkhead returns framing inner & outer hatch openings (x = -1.65..-0.76 and +0.76..+1.65)
+	for bz_wall: float in [ch_z0 + 0.04, ch_z1 + 0.13]:
+		var wt := 0.08 if bz_wall < 7.0 else 0.26
+		for sx: float in [-1.0, 1.0]:
+			var wing_w := ch_hw - open_w * 0.5 + 0.12 # 0.95 m
+			var wx := sx * (open_w * 0.5 - 0.12 + wing_w * 0.5)
+			if bz_wall > 7.0 or sx > 0.0:
+				_prop_pbr_box(Vector3(wing_w, ch_wall_h, wt), hull_m, Vector3(wx, ftop + ch_wall_h * 0.5, bz_wall), st_root, true, true)
+
+	# Vaulted aerospace pressure roof (3-segment arched deck: sloped shoulders + flat crown, NO plain box roof!)
+	var roof_len := ch_len + 0.34
+	var roof_zc := ch_zc + 0.11
+	_prop_pbr_box(Vector3(1.90, 0.14, roof_len), hull_m, Vector3(0.0, ftop + 2.52, roof_zc), st_root, true, true)
+	for sx: float in [-1.0, 1.0]:
+		_prop_pbr_box(Vector3(1.10, 0.13, roof_len), hull_m, Vector3(sx * 1.38, ftop + 2.38, roof_zc), st_root, true, true, Vector3(0.0, 0.0, -sx * 0.26))
+	# 5 exterior structural hoop ribs wrapping the curved pressure hull
+	for ri in range(5):
+		var rz := ch_z0 + 0.22 + float(ri) * 0.56
+		_prop_pbr_box(Vector3(1.98, 0.18, 0.09), frame_m, Vector3(0.0, ftop + 2.55, rz), st_root, false, true)
+		for sx: float in [-1.0, 1.0]:
+			_prop_pbr_box(Vector3(1.16, 0.17, 0.09), frame_m, Vector3(sx * 1.40, ftop + 2.41, rz), st_root, false, true, Vector3(0.0, 0.0, -sx * 0.26))
+			_prop_pbr_box(Vector3(0.09, ch_wall_h + 0.06, 0.09), frame_m, Vector3(sx * (ch_hw + ch_wall_t + 0.02), ftop + ch_wall_h * 0.5, rz), st_root, false, false)
+
+	# Twin external cylindrical O2 & N2 high-pressure gas bottles cradled on the East roof shoulder
+	for ti in range(2):
+		var tx := ch_hw + 0.34
+		var ty := ftop + 1.55 + float(ti) * 0.42
+		_prop_cyl(0.14, 0.14, 1.70, tank_m, Vector3(tx, ty, ch_zc), st_root, Vector3(PI * 0.5, 0.0, 0.0), false, 16)
+		_prop_cyl(0.045, 0.135, 0.14, brass_m, Vector3(tx, ty, ch_zc + 0.90), st_root, Vector3(PI * 0.5, 0.0, 0.0), false, 12)
+		for strap_z: float in [ch_zc - 0.52, ch_zc + 0.52]:
+			_prop_cyl(0.152, 0.152, 0.055, frame_m, Vector3(tx, ty, strap_z), st_root, Vector3(PI * 0.5, 0.0, 0.0), false, 14)
+
+	# --- 3. OUTER BULKHEAD COLLAR (z = 8.40..8.66) ---
+	var outer_z0 := ch_z1 # 8.40
+	var outer_z1 := 8.66
+	var outer_mid := (outer_z0 + outer_z1) * 0.5
+	var out_liner_d := (outer_z1 - outer_z0) + 0.08
+	_prop_pbr_box(Vector3(liner_t, open_h, out_liner_d), jamb_m, Vector3(-open_w * 0.5 + liner_t * 0.5, ftop + open_h * 0.5, outer_mid), st_root, true, true)
+	_prop_pbr_box(Vector3(liner_t, open_h, out_liner_d), jamb_m, Vector3(open_w * 0.5 - liner_t * 0.5, ftop + open_h * 0.5, outer_mid), st_root, true, true)
+	_prop_pbr_box(Vector3(open_w, 0.34, out_liner_d), jamb_m, Vector3(0.0, ftop + open_h - 0.05, outer_mid), st_root, true, true)
+	# Bolted exterior Mars flange + hex bolts
+	var ext_fl_z := outer_z1 + 0.024
+	_prop_pbr_box(Vector3(collar_w, open_h + collar_w, 0.048), frame_m, Vector3(-open_w * 0.5 - collar_w * 0.5 + 0.02, ftop + (open_h + collar_w) * 0.5, ext_fl_z), st_root, false, true)
+	_prop_pbr_box(Vector3(collar_w, open_h + collar_w, 0.048), frame_m, Vector3(open_w * 0.5 + collar_w * 0.5 - 0.02, ftop + (open_h + collar_w) * 0.5, ext_fl_z), st_root, false, true)
+	_prop_pbr_box(Vector3(open_w + collar_w * 2.0, collar_w, 0.048), frame_m, Vector3(0.0, ftop + open_h + collar_w * 0.5 - 0.02, ext_fl_z), st_root, false, true)
+	for side: float in [-1.0, 1.0]:
+		var bx := side * (open_w * 0.5 + collar_w * 0.5 - 0.02)
+		for by_off: float in [0.24, 0.72, 1.20, 1.68, 2.16]:
+			_prop_cyl(0.018, 0.018, 0.018, bolt_m, Vector3(bx, ftop + by_off, ext_fl_z + 0.032), st_root, Vector3(PI * 0.5, 0.0, 0.0), false, 6)
+	# Upper bulkhead header infill above outer hatch up to vaulted roof
+	_prop_pbr_box(Vector3(ch_hw * 2.0 + 0.28, 0.34, 0.26), hull_m, Vector3(0.0, ftop + 2.38, outer_mid), st_root, true, true)
+
+	# --- 4. INTERIOR AIRLOCK FITTINGS (EVA suit-up bench, suit racks, pressure manifold) ---
+	# West wall: grained walnut EVA suit-up bench + cylindrical stainless helmet/suit hooks
+	_prop_pbr_box(Vector3(0.38, 0.042, 1.50), wood_m, Vector3(-ch_hw + 0.21, ftop + 0.44, ch_zc), st_root, true, false)
+	for bz_leg: float in [ch_zc - 0.62, ch_zc + 0.62]:
+		_prop_cyl(0.018, 0.020, 0.42, frame_m, Vector3(-ch_hw + 0.32, ftop + 0.21, bz_leg), st_root, Vector3.ZERO, false, 10)
+	_prop_cyl(0.014, 0.014, 1.48, bolt_m, Vector3(-ch_hw + 0.14, ftop + 1.66, ch_zc), st_root, Vector3(PI * 0.5, 0.0, 0.0), false, 10)
+	for hz: float in [ch_zc - 0.48, ch_zc, ch_zc + 0.48]:
+		_prop_cyl(0.010, 0.012, 0.16, bolt_m, Vector3(-ch_hw + 0.08, ftop + 1.66, hz), st_root, Vector3(0.0, 0.0, PI * 0.5), false, 8)
+		_prop_cyl(0.055, 0.055, 0.024, frame_m, Vector3(-ch_hw + 0.04, ftop + 1.84, hz), st_root, Vector3(0.0, 0.0, PI * 0.5), false, 12)
+	# East wall: vertical cylindrical O2/N2 equalizer manifold pipes & brass isolation valve wheels
+	for pz_pipe: float in [ch_zc - 0.72, ch_zc - 0.56]:
+		_prop_cyl(0.024, 0.024, 2.15, bolt_m, Vector3(ch_hw - 0.05, ftop + 1.12, pz_pipe), st_root, Vector3.ZERO, false, 10)
+		_prop_cyl(0.058, 0.058, 0.018, brass_m, Vector3(ch_hw - 0.09, ftop + 1.32, pz_pipe), st_root, Vector3(0.0, 0.0, PI * 0.5), false, 14)
+
+	# --- 5. EXTERIOR MARS PORCH, CYLINDRICAL HANDRAILS & GENTLE ACCESS RAMP ---
+	var porch_z0 := outer_z1 # 8.66
+	var porch_z1 := 9.72
+	var porch_w := 2.90
+	_prop_pbr_box(Vector3(porch_w, deck_h, porch_z1 - porch_z0), frame_m, Vector3(0.0, ftop - deck_h * 0.5, (porch_z0 + porch_z1) * 0.5), st_root, true, true)
+	for pi in range(5):
+		_prop_pbr_box(Vector3(porch_w - 0.18, 0.012, 0.10), door_m, Vector3(0.0, ftop + 0.006, porch_z0 + 0.14 + float(pi) * 0.19), st_root, false, false)
+
+	# Smooth sloped access ramp from porch (z=9.72, y=0.19) to Mars regolith grade (z=11.16, y=-0.02)
+	var ramp_run := 1.44
+	var ramp_drop := ftop + 0.02 # 0.21 m
+	var ramp_len := sqrt(ramp_run * ramp_run + ramp_drop * ramp_drop)
+	var ramp_ang := atan2(ramp_drop, ramp_run) # ~8.3 deg gentle slope
+	var ramp_t := 0.10
+	var ramp_zc := porch_z1 + ramp_run * 0.5
+	var ramp_yc := (ftop - 0.02) * 0.5 - ramp_t * 0.5 * cos(ramp_ang)
+	_prop_pbr_box(Vector3(2.30, ramp_t, ramp_len), frame_m, Vector3(0.0, ramp_yc, ramp_zc), st_root, true, true, Vector3(ramp_ang, 0.0, 0.0))
+	# Side safety curbs & cylindrical yellow handrails flanking porch and ramp
+	for sx: float in [-1.0, 1.0]:
+		var rx := sx * 1.24
+		# Porch stanchions + horizontal top/mid rails
+		for pz_st: float in [porch_z0 + 0.10, porch_z1 - 0.04]:
+			_prop_cyl(0.020, 0.022, 1.00, frame_m, Vector3(rx, ftop + 0.50, pz_st), st_root, Vector3.ZERO, false, 10)
+		for ry_bar: float in [0.54, 0.98]:
+			_prop_cyl(0.018, 0.018, porch_z1 - porch_z0, hazard_m, Vector3(rx, ftop + ry_bar, (porch_z0 + porch_z1) * 0.5), st_root, Vector3(PI * 0.5, 0.0, 0.0), false, 10)
+		# Ramp lower stanchion + sloped handrails
+		_prop_cyl(0.020, 0.022, 1.00, frame_m, Vector3(rx, -0.02 + 0.50, porch_z1 + ramp_run - 0.06), st_root, Vector3.ZERO, false, 10)
+		for ry_bar: float in [0.54, 0.98]:
+			_prop_cyl(0.018, 0.018, ramp_len, hazard_m, Vector3(rx, (ftop - 0.02) * 0.5 + ry_bar, ramp_zc), st_root, Vector3(PI * 0.5 + ramp_ang, 0.0, 0.0), false, 10)
+
+	# --- 6. MOTORIZED SLIDING PRESSURE HATCHES (Inner + Outer) ---
+	var hatch_y := ftop + 0.02 + 1.07 # bottom clears floor by 2 cm
+	var inner_hatch := _build_airlock_hatch(ctrl, Vector3(0.0, hatch_y, ch_z0 + 0.08), door_m, frame_m, jamb_m, bolt_m, hazard_m, glass_m)
+	var outer_hatch := _build_airlock_hatch(ctrl, Vector3(0.0, hatch_y, outer_z0 - 0.08), door_m, frame_m, jamb_m, bolt_m, hazard_m, glass_m)
+
+	# --- 7. DYNAMIC CHAMBER LIGHT, STATUS STRIPS & LIVE kPa READOUTS ---
+	var chamber_tube_mat := StandardMaterial3D.new()
+	chamber_tube_mat.albedo_color = Color.WHITE
+	chamber_tube_mat.emission_enabled = true
+	chamber_tube_mat.emission = Color(0.95, 0.98, 1.0)
+	chamber_tube_mat.emission_energy_multiplier = 1.75
+	chamber_tube_mat.roughness = 0.25
+	var c_tube := MeshInstance3D.new()
+	var c_cyl := CylinderMesh.new()
+	c_cyl.top_radius = 0.028
+	c_cyl.bottom_radius = 0.028
+	c_cyl.height = 1.20
+	c_cyl.radial_segments = 14
+	c_tube.mesh = c_cyl
+	c_tube.material_override = chamber_tube_mat
+	c_tube.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	c_tube.gi_mode = GeometryInstance3D.GI_MODE_DISABLED
+	c_tube.position = Vector3(0.0, ftop + 2.41, ch_zc)
+	c_tube.rotation = Vector3(PI * 0.5, 0.0, 0.0)
+	ctrl.add_child(c_tube)
+
+	var chamber_light := _omni_fixture_light(ctrl, Vector3(0.0, ftop + 2.24, ch_zc), 5.8, 1.10, Color(0.95, 0.98, 1.0))
+	chamber_light.shadow_blur = 1.8
+	chamber_light.distance_fade_begin = 20.0
+	chamber_light.distance_fade_shadow = 12.0
+
+	# Header status LED strips (inner facing hab -Z, outer facing Mars +Z)
+	var inner_led_mat := StandardMaterial3D.new()
+	inner_led_mat.emission_enabled = true
+	var inner_led := MeshInstance3D.new()
+	var led_bm := BoxMesh.new()
+	led_bm.size = Vector3(0.52, 0.040, 0.022)
+	inner_led.mesh = led_bm
+	inner_led.material_override = inner_led_mat
+	inner_led.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	inner_led.position = Vector3(0.0, ftop + open_h + collar_w * 0.5 - 0.02, bolt_z - 0.004)
+	ctrl.add_child(inner_led)
+
+	var outer_led_mat := StandardMaterial3D.new()
+	outer_led_mat.emission_enabled = true
+	var outer_led := MeshInstance3D.new()
+	outer_led.mesh = led_bm
+	outer_led.material_override = outer_led_mat
+	outer_led.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	outer_led.position = Vector3(0.0, ftop + open_h + collar_w * 0.5 - 0.02, ext_fl_z + 0.032)
+	ctrl.add_child(outer_led)
+
+	# --- 8. THREE INTERACTIVE AIRLOCK CONSOLES (Hab-Side, Inside Chamber, Mars Exterior) ---
+	# 8a. Hab-side console (x=+1.16, z=wall_in_z, facing South -Z into living room)
 	var con_x := 1.16
-	_prop_pbr_box(Vector3(0.28, 0.42, 0.055), jamb_m, Vector3(con_x, ftop + 1.38, wall_in_z - 0.028), root, false, false)
-	_emissive_box(Vector3(0.22, 0.16, 0.010), Color(0.16, 0.42, 0.30), Color(0.22, 0.80, 0.52), 1.1, Vector3(con_x, ftop + 1.46, wall_in_z - 0.058), root)
-	_prop_cyl(0.026, 0.028, 0.020, btn_grn_m, Vector3(con_x - 0.06, ftop + 1.28, wall_in_z - 0.060), root, Vector3(PI * 0.5, 0.0, 0.0), false, 14)
-	_prop_cyl(0.026, 0.028, 0.020, btn_red_m, Vector3(con_x + 0.06, ftop + 1.28, wall_in_z - 0.060), root, Vector3(PI * 0.5, 0.0, 0.0), false, 14)
+	_prop_pbr_box(Vector3(0.32, 0.46, 0.060), jamb_m, Vector3(con_x, ftop + 1.38, wall_in_z - 0.030), st_root, false, false)
+	_prop_pbr_box(Vector3(0.26, 0.14, 0.012), frame_m, Vector3(con_x, ftop + 1.48, wall_in_z - 0.060), st_root, false, false)
+	var hab_readout := Label3D.new()
+	hab_readout.text = "101.3 kPa · READY"
+	hab_readout.font_size = 24
+	hab_readout.pixel_size = 0.0014
+	hab_readout.outline_size = 2
+	hab_readout.position = Vector3(con_x, ftop + 1.48, wall_in_z - 0.070)
+	hab_readout.rotation = Vector3(0.0, PI, 0.0)
+	ctrl.add_child(hab_readout)
+	_add_airlock_button(ctrl, ctrl, "hab_side", Vector3(con_x, ftop + 1.28, wall_in_z - 0.065), Vector3(0.38, 0.50, 0.16), Vector3(PI * 0.5, 0.0, 0.0), btn_grn_m, 0.034)
 
-	# Recessed metal dust-trap grate boot mat
-	_prop_pbr_box(Vector3(1.76, 0.018, 0.70), jamb_m, Vector3(0.0, ftop + 0.009, 5.06), root, false, false)
+	# 8b. Interior Chamber console (East wall x=+ch_hw, z=ch_zc, facing West -X)
+	var ch_con_x := ch_hw - 0.035
+	_prop_pbr_box(Vector3(0.070, 0.56, 0.58), jamb_m, Vector3(ch_con_x, ftop + 1.34, ch_zc + 0.10), st_root, false, false)
+	_prop_pbr_box(Vector3(0.012, 0.22, 0.48), frame_m, Vector3(ch_con_x - 0.036, ftop + 1.46, ch_zc + 0.10), st_root, false, false)
+	var chamber_readout := Label3D.new()
+	chamber_readout.text = "101.3 kPa\nHAB PRESS\nINNER READY"
+	chamber_readout.font_size = 26
+	chamber_readout.pixel_size = 0.00145
+	chamber_readout.outline_size = 2
+	chamber_readout.position = Vector3(ch_con_x - 0.048, ftop + 1.46, ch_zc + 0.10)
+	chamber_readout.rotation = Vector3(0.0, -PI * 0.5, 0.0)
+	ctrl.add_child(chamber_readout)
+	# Two clearly separated interactive buttons: South = TO HAB (Green), North = TO MARS EVA (Amber)
+	_add_airlock_button(ctrl, ctrl, "to_hab", Vector3(ch_con_x - 0.042, ftop + 1.18, ch_zc - 0.04), Vector3(0.16, 0.26, 0.24), Vector3(0.0, 0.0, PI * 0.5), btn_grn_m, 0.034)
+	_add_airlock_button(ctrl, ctrl, "to_eva", Vector3(ch_con_x - 0.042, ftop + 1.18, ch_zc + 0.24), Vector3(0.16, 0.26, 0.24), Vector3(0.0, 0.0, PI * 0.5), btn_amb_m, 0.034)
+	var lbl_hab := Label3D.new()
+	lbl_hab.text = "HAB"
+	lbl_hab.font_size = 22
+	lbl_hab.pixel_size = 0.0012
+	lbl_hab.position = Vector3(ch_con_x - 0.048, ftop + 1.26, ch_zc - 0.04)
+	lbl_hab.rotation = Vector3(0.0, -PI * 0.5, 0.0)
+	ctrl.add_child(lbl_hab)
+	var lbl_eva := Label3D.new()
+	lbl_eva.text = "MARS EVA"
+	lbl_eva.font_size = 22
+	lbl_eva.pixel_size = 0.0012
+	lbl_eva.position = Vector3(ch_con_x - 0.048, ftop + 1.26, ch_zc + 0.24)
+	lbl_eva.rotation = Vector3(0.0, -PI * 0.5, 0.0)
+	ctrl.add_child(lbl_eva)
+
+	# 8c. Exterior Mars console (east of outer hatch on porch, facing North +Z toward Mars)
+	var ext_con_x := 1.14
+	var ext_con_z := outer_z1 + 0.04
+	_prop_pbr_box(Vector3(0.32, 0.46, 0.065), jamb_m, Vector3(ext_con_x, ftop + 1.38, ext_con_z), st_root, false, false)
+	_prop_pbr_box(Vector3(0.26, 0.14, 0.012), frame_m, Vector3(ext_con_x, ftop + 1.48, ext_con_z + 0.034), st_root, false, false)
+	var mars_readout := Label3D.new()
+	mars_readout.text = "HAB PRESS · CYCLE"
+	mars_readout.font_size = 24
+	mars_readout.pixel_size = 0.0014
+	mars_readout.outline_size = 2
+	mars_readout.position = Vector3(ext_con_x, ftop + 1.48, ext_con_z + 0.044)
+	ctrl.add_child(mars_readout)
+	_add_airlock_button(ctrl, ctrl, "mars_side", Vector3(ext_con_x, ftop + 1.28, ext_con_z + 0.038), Vector3(0.38, 0.50, 0.18), Vector3(PI * 0.5, 0.0, 0.0), btn_amb_m, 0.034)
+
+	ctrl.call("setup", inner_hatch, Vector3(-1.42, 0.0, 0.0), outer_hatch, Vector3(-1.42, 0.0, 0.0), chamber_light, chamber_tube_mat, inner_led_mat, outer_led_mat, chamber_readout, hab_readout, mars_readout)
+
+	# --- 9. HAB-SIDE DUST-TRAP MAT, BOOT BENCH & SUIT-SCRUBBER LOCKER ---
+	_prop_pbr_box(Vector3(1.76, 0.018, 0.70), jamb_m, Vector3(0.0, ftop + 0.009, 5.06), st_root, false, false)
 	for gi in range(6):
 		var gz := 4.78 + float(gi) * 0.11
-		_prop_pbr_box(Vector3(1.64, 0.022, 0.045), frame_m, Vector3(0.0, ftop + 0.012, gz), root, false, false)
+		_prop_pbr_box(Vector3(1.64, 0.022, 0.045), frame_m, Vector3(0.0, ftop + 0.012, gz), st_root, false, false)
 
-	# Grained walnut EVA boot bench & powdercoat suit-scrubber locker
-	_prop_pbr_box(Vector3(0.86, 0.044, 0.36), wood_m, Vector3(-1.55, ftop + 0.44, 5.26), root, true, true)
+	_prop_pbr_box(Vector3(0.86, 0.044, 0.36), wood_m, Vector3(-1.55, ftop + 0.44, 5.26), st_root, true, true)
 	for bx: float in [-1.92, -1.18]:
-		_prop_pbr_box(Vector3(0.04, 0.42, 0.32), frame_m, Vector3(bx, ftop + 0.21, 5.26), root, false, false)
-	_prop_pbr_box(Vector3(0.78, 0.025, 0.28), frame_m, Vector3(-1.55, ftop + 0.14, 5.26), root, false, false)
-	_prop_pbr_box(Vector3(0.52, 1.55, 0.32), frame_m, Vector3(1.72, ftop + 0.78, 5.32), root, true, true)
-	_prop_pbr_box(Vector3(0.46, 1.44, 0.02), door_m, Vector3(1.72, ftop + 0.78, 5.15), root, false, false)
-	_add_bar_handle(root, Vector3(1.54, ftop + 0.92, 5.14), 0.22, "y", Vector3(0.0, 0.0, -1.0), bolt_m, 0.008)
-	_label("AIRLOCK", Vector3(0.0, ftop + open_h + 0.30, 5.38), root, 22)
+		_prop_pbr_box(Vector3(0.04, 0.42, 0.32), frame_m, Vector3(bx, ftop + 0.21, 5.26), st_root, false, false)
+	_prop_pbr_box(Vector3(0.78, 0.025, 0.28), frame_m, Vector3(-1.55, ftop + 0.14, 5.26), st_root, false, false)
+	_prop_pbr_box(Vector3(0.52, 1.55, 0.32), frame_m, Vector3(1.72, ftop + 0.78, 5.32), st_root, true, true)
+	_prop_pbr_box(Vector3(0.46, 1.44, 0.02), door_m, Vector3(1.72, ftop + 0.78, 5.15), st_root, false, false)
+	_add_bar_handle(st_root, Vector3(1.54, ftop + 0.92, 5.14), 0.22, "y", Vector3(0.0, 0.0, -1.0), bolt_m, 0.008)
+	_label("AIRLOCK", Vector3(0.0, ftop + open_h + 0.30, 5.38), st_root, 22)
+	_label("EVA AIRLOCK", Vector3(0.0, ftop + open_h + 0.48, ext_fl_z + 0.14), st_root, 24)
 
 func _add_hygiene_pod(
 	parent: Node3D,
@@ -2998,18 +3367,19 @@ func _roof_panel_rise(px_mid: float) -> float:
 	return 0.68
 
 func _roof_arch_profile(z: float) -> float:
-	## North-south barrel arch profile (0 at south/north outer shell eaves, north-biased crown)
+	## Smooth C2 north-south barrel arch profile (finite slope at eaves, north-biased crown)
 	var oz0 := H2_Z0 - WALL_T
 	var oz1 := H2_Z1 + WALL_T
 	var z_mid := (oz0 + oz1) * 0.5
 	var z_half := (oz1 - oz0) * 0.5
 	var nz := clampf((z - z_mid) / z_half, -1.0, 1.0)
-	return pow(maxf(0.0, 1.0 - nz * nz), 0.78) * (1.0 + 0.16 * nz)
+	var c := maxf(0.0, cos(nz * PI * 0.5))
+	return pow(c, 1.30) * (1.0 + 0.14 * nz)
 
 func _roof_panel_y(rise: float, z: float, u: float) -> float:
 	var y_eave := LIVING_Y + LIVING_WALL_H
 	var az := _roof_arch_profile(z)
-	var belly := 0.032 * maxf(0.0, 1.0 - u * u) * az
+	var belly := 0.028 * maxf(0.0, 1.0 - u * u) * az
 	return y_eave + rise * az + belly
 
 func _roof_inner_y(x: float, z: float) -> float:
@@ -3057,6 +3427,37 @@ func _st_smooth_quad(
 	st.set_normal(nd)
 	st.add_vertex(d)
 
+func _add_bullnose_corner(
+	st: SurfaceTool,
+	center: Vector3,
+	radius: float,
+	sx: float,
+	sz: float,
+	v_segs: int,
+	u_segs: int
+) -> void:
+	## Watertight smooth quarter-sphere fillet uniting outer W/E bullnose with N/S eave bullnose
+	for iv in range(v_segs):
+		var v0 := lerpf(PI * 0.5, -PI * 0.5, float(iv) / float(v_segs))
+		var v1 := lerpf(PI * 0.5, -PI * 0.5, float(iv + 1) / float(v_segs))
+		for iu in range(u_segs):
+			var u0 := lerpf(0.0, PI * 0.5, float(iu) / float(u_segs))
+			var u1 := lerpf(0.0, PI * 0.5, float(iu + 1) / float(u_segs))
+			var n00 := Vector3(sx * cos(v0) * cos(u0), sin(v0), sz * cos(v0) * sin(u0)).normalized()
+			var n10 := Vector3(sx * cos(v1) * cos(u0), sin(v1), sz * cos(v1) * sin(u0)).normalized()
+			var n11 := Vector3(sx * cos(v1) * cos(u1), sin(v1), sz * cos(v1) * sin(u1)).normalized()
+			var n01 := Vector3(sx * cos(v0) * cos(u1), sin(v0), sz * cos(v0) * sin(u1)).normalized()
+			var p00 := center + n00 * radius
+			var p10 := center + n10 * radius
+			var p11 := center + n11 * radius
+			var p01 := center + n01 * radius
+			var n_avg := (n00 + n10 + n11 + n01).normalized()
+			# Godot front faces have CW winding viewed from outside: (b-a)x(c-a) points inward (< 0 with n_avg)
+			if (p10 - p00).cross(p11 - p00).dot(n_avg) > 0.0:
+				_st_smooth_quad(st, p00, n00, p01, n01, p11, n11, p10, n10)
+			else:
+				_st_smooth_quad(st, p00, n00, p10, n10, p11, n11, p01, n01)
+
 func _panel_normal(rise: float, z: float, u: float, half_w: float, is_top: bool) -> Vector3:
 	var eps_z := 0.04
 	var dz := (_roof_panel_y(rise, z + eps_z, u) - _roof_panel_y(rise, z - eps_z, u)) / (2.0 * eps_z)
@@ -3087,13 +3488,17 @@ func _build_h2_roof(hab_root: Node3D) -> void:
 	var y_eave := LIVING_Y + LIVING_WALL_H
 
 	var pitch := (ox1 - ox0) / float(ROOF_PANEL_COUNT)
-	var gap := 0.015 # 3.0 cm crisp architectural reveal groove between adjacent N-S spans
-	var overhang := 0.02 # 2.0 cm exterior drip-edge overhang so roof fascia never coplanar-overlaps outer walls
+	var gap := 0.015 # 3.0 cm crisp architectural reveal groove between adjacent N-S prefab spans
+	var overhang := 0.09 # 9.0 cm rounded drip-edge overhang so semicircular bullnose clears outer walls cleanly
 	var roof_z0 := oz0 - overhang
 	var roof_z1 := oz1 + overhang
 	var panel_t := 0.24
-	var z_segs := 24
+	var eave_r := panel_t * 0.5 # 0.12 m semicircular rounded bullnose at N, S, outer W & outer E edges
+	var step_edge_r := 0.085 # smooth quarter-round shoulder on stepped bay crests
+	var z_segs := 40
 	var u_segs := 4
+	var cap_segs := 8
+	var bevel_segs := 5
 
 	var st_panels := SurfaceTool.new()
 	st_panels.begin(Mesh.PRIMITIVE_TRIANGLES)
@@ -3110,115 +3515,317 @@ func _build_h2_roof(hab_root: Node3D) -> void:
 		var px_mid := (slot_x0 + slot_x1) * 0.5
 		var half_w := maxf(0.1, (px1 - px0) * 0.5)
 		var rise := _roof_panel_rise(px_mid)
+		var rise_prev := _roof_panel_rise(slot_x0 - pitch * 0.5) if i > 0 else -1.0
+		var rise_next := _roof_panel_rise(slot_x1 + pitch * 0.5) if i < ROOF_PANEL_COUNT - 1 else -1.0
+		var is_outer_w := (i == 0)
+		var is_outer_e := (i == ROOF_PANEL_COUNT - 1)
+		var is_step_w := (i > 0) and (rise > rise_prev + 0.01)
+		var is_step_e := (i < ROOF_PANEL_COUNT - 1) and (rise > rise_next + 0.01)
+		var bot_x0 := (px0 + eave_r) if is_outer_w else px0
+		var bot_x1 := (px1 - eave_r) if is_outer_e else px1
 
 		for iz in range(z_segs):
 			var za := lerpf(roof_z0, roof_z1, float(iz) / float(z_segs))
 			var zb := lerpf(roof_z0, roof_z1, float(iz + 1) / float(z_segs))
+			var az_a := _roof_arch_profile(za)
+			var az_b := _roof_arch_profile(zb)
+			var sr_w_a := (step_edge_r * clampf(az_a * 2.5, 0.0, 1.0)) if is_step_w else 0.0
+			var sr_w_b := (step_edge_r * clampf(az_b * 2.5, 0.0, 1.0)) if is_step_w else 0.0
+			var sr_e_a := (step_edge_r * clampf(az_a * 2.5, 0.0, 1.0)) if is_step_e else 0.0
+			var sr_e_b := (step_edge_r * clampf(az_b * 2.5, 0.0, 1.0)) if is_step_e else 0.0
+			var top_x0_a := bot_x0 if is_outer_w else (px0 + sr_w_a)
+			var top_x0_b := bot_x0 if is_outer_w else (px0 + sr_w_b)
+			var top_x1_a := bot_x1 if is_outer_e else (px1 - sr_e_a)
+			var top_x1_b := bot_x1 if is_outer_e else (px1 - sr_e_b)
 
-			# Curved underside soffit + outer armored top (4 cross-strips per narrow panel for concave belly)
+			# Curved underside soffit (bot_x0..bot_x1) + smooth outer top (top_x0..top_x1)
 			for iu in range(u_segs):
-				var ua := lerpf(-1.0, 1.0, float(iu) / float(u_segs))
-				var ub := lerpf(-1.0, 1.0, float(iu + 1) / float(u_segs))
-				var xa := lerpf(px0, px1, float(iu) / float(u_segs))
-				var xb := lerpf(px0, px1, float(iu + 1) / float(u_segs))
+				var t0 := float(iu) / float(u_segs)
+				var t1 := float(iu + 1) / float(u_segs)
+				var xa_b := lerpf(bot_x0, bot_x1, t0)
+				var xb_b := lerpf(bot_x0, bot_x1, t1)
+				var ua_b := clampf((xa_b - px_mid) / half_w, -1.0, 1.0)
+				var ub_b := clampf((xb_b - px_mid) / half_w, -1.0, 1.0)
 
-				var y00 := _roof_panel_y(rise, za, ua)
-				var y10 := _roof_panel_y(rise, za, ub)
-				var y01 := _roof_panel_y(rise, zb, ua)
-				var y11 := _roof_panel_y(rise, zb, ub)
+				var y00_b := _roof_panel_y(rise, za, ua_b)
+				var y10_b := _roof_panel_y(rise, za, ub_b)
+				var y01_b := _roof_panel_y(rise, zb, ua_b)
+				var y11_b := _roof_panel_y(rise, zb, ub_b)
 
-				var n00_b := _panel_normal(rise, za, ua, half_w, false)
-				var n10_b := _panel_normal(rise, za, ub, half_w, false)
-				var n01_b := _panel_normal(rise, zb, ua, half_w, false)
-				var n11_b := _panel_normal(rise, zb, ub, half_w, false)
-				# Underside soffit (-Y)
+				var n00_b := _panel_normal(rise, za, ua_b, half_w, false)
+				var n10_b := _panel_normal(rise, za, ub_b, half_w, false)
+				var n01_b := _panel_normal(rise, zb, ua_b, half_w, false)
+				var n11_b := _panel_normal(rise, zb, ub_b, half_w, false)
 				_st_smooth_quad(
 					st_panels,
-					Vector3(xa, y00, za), n00_b,
-					Vector3(xa, y01, zb), n01_b,
-					Vector3(xb, y11, zb), n11_b,
-					Vector3(xb, y10, za), n10_b
+					Vector3(xa_b, y00_b, za), n00_b,
+					Vector3(xa_b, y01_b, zb), n01_b,
+					Vector3(xb_b, y11_b, zb), n11_b,
+					Vector3(xb_b, y10_b, za), n10_b
 				)
 
-				var n00_t := _panel_normal(rise, za, ua, half_w, true)
-				var n10_t := _panel_normal(rise, za, ub, half_w, true)
-				var n01_t := _panel_normal(rise, zb, ua, half_w, true)
-				var n11_t := _panel_normal(rise, zb, ub, half_w, true)
-				# Top exterior shell (+Y)
+				var x00_t := lerpf(top_x0_a, top_x1_a, t0)
+				var x10_t := lerpf(top_x0_a, top_x1_a, t1)
+				var x01_t := lerpf(top_x0_b, top_x1_b, t0)
+				var x11_t := lerpf(top_x0_b, top_x1_b, t1)
+				var u00_t := clampf((x00_t - px_mid) / half_w, -1.0, 1.0)
+				var u10_t := clampf((x10_t - px_mid) / half_w, -1.0, 1.0)
+				var u01_t := clampf((x01_t - px_mid) / half_w, -1.0, 1.0)
+				var u11_t := clampf((x11_t - px_mid) / half_w, -1.0, 1.0)
+				var y00_t := _roof_panel_y(rise, za, u00_t) + panel_t
+				var y10_t := _roof_panel_y(rise, za, u10_t) + panel_t
+				var y01_t := _roof_panel_y(rise, zb, u01_t) + panel_t
+				var y11_t := _roof_panel_y(rise, zb, u11_t) + panel_t
+				var n00_t := _panel_normal(rise, za, u00_t, half_w, true)
+				var n10_t := _panel_normal(rise, za, u10_t, half_w, true)
+				var n01_t := _panel_normal(rise, zb, u01_t, half_w, true)
+				var n11_t := _panel_normal(rise, zb, u11_t, half_w, true)
 				_st_smooth_quad(
 					st_panels,
-					Vector3(xa, y00 + panel_t, za), n00_t,
-					Vector3(xb, y10 + panel_t, za), n10_t,
-					Vector3(xb, y11 + panel_t, zb), n11_t,
-					Vector3(xa, y01 + panel_t, zb), n01_t
+					Vector3(x00_t, y00_t, za), n00_t,
+					Vector3(x10_t, y10_t, za), n10_t,
+					Vector3(x11_t, y11_t, zb), n11_t,
+					Vector3(x01_t, y01_t, zb), n01_t
 				)
 
-			# Continuous internal photon-tight shadow barrier embedded mid-thickness inside each span
-			var yb0 := _roof_panel_y(rise, za, 0.0) + 0.11
-			var yb1 := _roof_panel_y(rise, zb, 0.0) + 0.11
-			_st_flat_quad(
-				st_barrier,
-				Vector3(slot_x0 - 0.02, yb0, za),
-				Vector3(slot_x1 + 0.02, yb0, za),
-				Vector3(slot_x1 + 0.02, yb1, zb),
-				Vector3(slot_x0 - 0.02, yb1, zb),
-				Vector3(0.0, 1.0, 0.0)
-			)
+			# Continuous internal photon-tight shadow barrier strictly inset inside shell perimeter (zero poke-through!)
+			var ba := maxf(za, oz0 + 0.06)
+			var bb := minf(zb, oz1 - 0.06)
+			if bb > ba + 0.001:
+				var bx0 := maxf(slot_x0 - 0.02, ox0 + 0.06)
+				var bx1 := minf(slot_x1 + 0.02, ox1 - 0.06)
+				var yb0 := _roof_panel_y(rise, ba, 0.0) + 0.10
+				var yb1 := _roof_panel_y(rise, bb, 0.0) + 0.10
+				_st_flat_quad(
+					st_barrier,
+					Vector3(bx0, yb0, ba),
+					Vector3(bx1, yb0, ba),
+					Vector3(bx1, yb1, bb),
+					Vector3(bx0, yb1, bb),
+					Vector3(0.0, 1.0, 0.0)
+				)
 
-			# Crisp vertical side cheeks (-X and +X) exposing panel edges & CHAPEA height steps
-			var ya_edge := _roof_panel_y(rise, za, -1.0)
-			var yb_edge := _roof_panel_y(rise, zb, -1.0)
-			_st_flat_quad(
-				st_panels,
-				Vector3(px0, ya_edge, za),
-				Vector3(px0, ya_edge + panel_t, za),
-				Vector3(px0, yb_edge + panel_t, zb),
-				Vector3(px0, yb_edge, zb),
-				Vector3(-1.0, 0.0, 0.0)
-			)
-			_st_flat_quad(
-				st_panels,
-				Vector3(px1, yb_edge, zb),
-				Vector3(px1, yb_edge + panel_t, zb),
-				Vector3(px1, ya_edge + panel_t, za),
-				Vector3(px1, ya_edge, za),
-				Vector3(1.0, 0.0, 0.0)
-			)
+			# West (-X) edge: full semicircular bullnose on outermost West edge, smooth shoulder + solid riser on bay step, crisp edge at prefab seam
+			var ua_w_edge := clampf((bot_x0 - px_mid) / half_w, -1.0, 1.0)
+			var ya_w := _roof_panel_y(rise, za, ua_w_edge)
+			var yb_w := _roof_panel_y(rise, zb, ua_w_edge)
+			if is_outer_w:
+				var yca := ya_w + eave_r
+				var ycb := yb_w + eave_r
+				for ic in range(cap_segs):
+					var a0 := lerpf(PI * 1.5, PI * 0.5, float(ic) / float(cap_segs))
+					var a1 := lerpf(PI * 1.5, PI * 0.5, float(ic + 1) / float(cap_segs))
+					var x0 := bot_x0 + cos(a0) * eave_r
+					var x1 := bot_x0 + cos(a1) * eave_r
+					var dy0 := sin(a0) * eave_r
+					var dy1 := sin(a1) * eave_r
+					var n0 := Vector3(cos(a0), sin(a0), 0.0).normalized()
+					var n1 := Vector3(cos(a1), sin(a1), 0.0).normalized()
+					_st_smooth_quad(
+						st_panels,
+						Vector3(x0, yca + dy0, za), n0,
+						Vector3(x1, yca + dy1, za), n1,
+						Vector3(x1, ycb + dy1, zb), n1,
+						Vector3(x0, ycb + dy0, zb), n0
+					)
+			elif is_step_w:
+				# Solid lavacrete step bulkhead down to lower neighbor bay + smoothly rounded top crest
+				var ya_lo_w := minf(ya_w, _roof_panel_y(rise_prev, za, 1.0) + 0.02)
+				var yb_lo_w := minf(yb_w, _roof_panel_y(rise_prev, zb, 1.0) + 0.02)
+				var ya_w_top := _roof_panel_y(rise, za, clampf((top_x0_a - px_mid) / half_w, -1.0, 1.0)) + panel_t
+				var yb_w_top := _roof_panel_y(rise, zb, clampf((top_x0_b - px_mid) / half_w, -1.0, 1.0)) + panel_t
+				var ya_w_sh := ya_w_top - sr_w_a
+				var yb_w_sh := yb_w_top - sr_w_b
+				_st_flat_quad(
+					st_panels,
+					Vector3(px0, ya_lo_w, za),
+					Vector3(px0, ya_w_sh, za),
+					Vector3(px0, yb_w_sh, zb),
+					Vector3(px0, yb_lo_w, zb),
+					Vector3(-1.0, 0.0, 0.0)
+				)
+				if sr_w_a > 0.001 or sr_w_b > 0.001:
+					for ib in range(bevel_segs):
+						var a0 := lerpf(PI, PI * 0.5, float(ib) / float(bevel_segs))
+						var a1 := lerpf(PI, PI * 0.5, float(ib + 1) / float(bevel_segs))
+						var x0a := top_x0_a + cos(a0) * sr_w_a
+						var x1a := top_x0_a + cos(a1) * sr_w_a
+						var x0b := top_x0_b + cos(a0) * sr_w_b
+						var x1b := top_x0_b + cos(a1) * sr_w_b
+						var n0 := Vector3(cos(a0), sin(a0), 0.0).normalized()
+						var n1 := Vector3(cos(a1), sin(a1), 0.0).normalized()
+						_st_smooth_quad(
+							st_panels,
+							Vector3(x0a, ya_w_sh + sin(a0) * sr_w_a, za), n0,
+							Vector3(x1a, ya_w_sh + sin(a1) * sr_w_a, za), n1,
+							Vector3(x1b, yb_w_sh + sin(a1) * sr_w_b, zb), n1,
+							Vector3(x0b, yb_w_sh + sin(a0) * sr_w_b, zb), n0
+						)
+			else:
+				_st_flat_quad(
+					st_panels,
+					Vector3(px0, ya_w, za),
+					Vector3(px0, ya_w + panel_t, za),
+					Vector3(px0, yb_w + panel_t, zb),
+					Vector3(px0, yb_w, zb),
+					Vector3(-1.0, 0.0, 0.0)
+				)
 
-		# South & north panel end caps at eaves
+			# East (+X) edge: full semicircular bullnose on outermost East edge, smooth shoulder + solid riser on bay step, crisp edge at prefab seam
+			var ua_e_edge := clampf((bot_x1 - px_mid) / half_w, -1.0, 1.0)
+			var ya_e := _roof_panel_y(rise, za, ua_e_edge)
+			var yb_e := _roof_panel_y(rise, zb, ua_e_edge)
+			if is_outer_e:
+				var yca := ya_e + eave_r
+				var ycb := yb_e + eave_r
+				for ic in range(cap_segs):
+					var a0 := lerpf(PI * 0.5, -PI * 0.5, float(ic) / float(cap_segs))
+					var a1 := lerpf(PI * 0.5, -PI * 0.5, float(ic + 1) / float(cap_segs))
+					var x0 := bot_x1 + cos(a0) * eave_r
+					var x1 := bot_x1 + cos(a1) * eave_r
+					var dy0 := sin(a0) * eave_r
+					var dy1 := sin(a1) * eave_r
+					var n0 := Vector3(cos(a0), sin(a0), 0.0).normalized()
+					var n1 := Vector3(cos(a1), sin(a1), 0.0).normalized()
+					_st_smooth_quad(
+						st_panels,
+						Vector3(x0, yca + dy0, za), n0,
+						Vector3(x1, yca + dy1, za), n1,
+						Vector3(x1, ycb + dy1, zb), n1,
+						Vector3(x0, ycb + dy0, zb), n0
+					)
+			elif is_step_e:
+				var ya_lo_e := minf(ya_e, _roof_panel_y(rise_next, za, -1.0) + 0.02)
+				var yb_lo_e := minf(yb_e, _roof_panel_y(rise_next, zb, -1.0) + 0.02)
+				var ya_e_top := _roof_panel_y(rise, za, clampf((top_x1_a - px_mid) / half_w, -1.0, 1.0)) + panel_t
+				var yb_e_top := _roof_panel_y(rise, zb, clampf((top_x1_b - px_mid) / half_w, -1.0, 1.0)) + panel_t
+				var ya_e_sh := ya_e_top - sr_e_a
+				var yb_e_sh := yb_e_top - sr_e_b
+				_st_flat_quad(
+					st_panels,
+					Vector3(px1, yb_lo_e, zb),
+					Vector3(px1, yb_e_sh, zb),
+					Vector3(px1, ya_e_sh, za),
+					Vector3(px1, ya_lo_e, za),
+					Vector3(1.0, 0.0, 0.0)
+				)
+				if sr_e_a > 0.001 or sr_e_b > 0.001:
+					for ib in range(bevel_segs):
+						var a0 := lerpf(PI * 0.5, 0.0, float(ib) / float(bevel_segs))
+						var a1 := lerpf(PI * 0.5, 0.0, float(ib + 1) / float(bevel_segs))
+						var x0a := top_x1_a + cos(a0) * sr_e_a
+						var x1a := top_x1_a + cos(a1) * sr_e_a
+						var x0b := top_x1_b + cos(a0) * sr_e_b
+						var x1b := top_x1_b + cos(a1) * sr_e_b
+						var n0 := Vector3(cos(a0), sin(a0), 0.0).normalized()
+						var n1 := Vector3(cos(a1), sin(a1), 0.0).normalized()
+						_st_smooth_quad(
+							st_panels,
+							Vector3(x0a, ya_e_sh + sin(a0) * sr_e_a, za), n0,
+							Vector3(x1a, ya_e_sh + sin(a1) * sr_e_a, za), n1,
+							Vector3(x1b, yb_e_sh + sin(a1) * sr_e_b, zb), n1,
+							Vector3(x0b, yb_e_sh + sin(a0) * sr_e_b, zb), n0
+						)
+			else:
+				_st_flat_quad(
+					st_panels,
+					Vector3(px1, yb_e, zb),
+					Vector3(px1, yb_e + panel_t, zb),
+					Vector3(px1, ya_e + panel_t, za),
+					Vector3(px1, ya_e, za),
+					Vector3(1.0, 0.0, 0.0)
+				)
+
+		# Smooth semicircular rounded bullnose eave lips along South (-Z) and North (+Z) roof ends (bot_x0..bot_x1)
 		var ye_s := _roof_panel_y(rise, roof_z0, 0.0)
 		var ye_n := _roof_panel_y(rise, roof_z1, 0.0)
-		_st_flat_quad(
-			st_panels,
-			Vector3(px1, ye_s, roof_z0),
-			Vector3(px1, ye_s + panel_t, roof_z0),
-			Vector3(px0, ye_s + panel_t, roof_z0),
-			Vector3(px0, ye_s, roof_z0),
-			Vector3(0.0, 0.0, -1.0)
-		)
-		_st_flat_quad(
-			st_panels,
-			Vector3(px0, ye_n, roof_z1),
-			Vector3(px0, ye_n + panel_t, roof_z1),
-			Vector3(px1, ye_n + panel_t, roof_z1),
-			Vector3(px1, ye_n, roof_z1),
-			Vector3(0.0, 0.0, 1.0)
-		)
+		var yc_s := ye_s + eave_r
+		var yc_n := ye_n + eave_r
+		for ic in range(cap_segs):
+			var a0 := lerpf(PI * 0.5, -PI * 0.5, float(ic) / float(cap_segs))
+			var a1 := lerpf(PI * 0.5, -PI * 0.5, float(ic + 1) / float(cap_segs))
+			var dy0 := sin(a0) * eave_r
+			var dy1 := sin(a1) * eave_r
+			var dz0 := cos(a0) * eave_r
+			var dz1 := cos(a1) * eave_r
+			var n0_s := Vector3(0.0, sin(a0), -cos(a0)).normalized()
+			var n1_s := Vector3(0.0, sin(a1), -cos(a1)).normalized()
+			_st_smooth_quad(
+				st_panels,
+				Vector3(bot_x0, yc_s + dy0, roof_z0 - dz0), n0_s,
+				Vector3(bot_x0, yc_s + dy1, roof_z0 - dz1), n1_s,
+				Vector3(bot_x1, yc_s + dy1, roof_z0 - dz1), n1_s,
+				Vector3(bot_x1, yc_s + dy0, roof_z0 - dz0), n0_s
+			)
+			var n0_n := Vector3(0.0, sin(a0), cos(a0)).normalized()
+			var n1_n := Vector3(0.0, sin(a1), cos(a1)).normalized()
+			_st_smooth_quad(
+				st_panels,
+				Vector3(bot_x1, yc_n + dy0, roof_z1 + dz0), n0_n,
+				Vector3(bot_x1, yc_n + dy1, roof_z1 + dz1), n1_n,
+				Vector3(bot_x0, yc_n + dy1, roof_z1 + dz1), n1_n,
+				Vector3(bot_x0, yc_n + dy0, roof_z1 + dz0), n0_n
+			)
+			# Crisp flat semicircular side-end caps where bullnose meets an interior prefab section seam
+			if not is_outer_w:
+				_st_flat_quad(
+					st_panels,
+					Vector3(px0, yc_s, roof_z0),
+					Vector3(px0, yc_s + dy0, roof_z0 - dz0),
+					Vector3(px0, yc_s + dy1, roof_z0 - dz1),
+					Vector3(px0, yc_s, roof_z0),
+					Vector3(-1.0, 0.0, 0.0)
+				)
+				_st_flat_quad(
+					st_panels,
+					Vector3(px0, yc_n, roof_z1),
+					Vector3(px0, yc_n + dy1, roof_z1 + dz1),
+					Vector3(px0, yc_n + dy0, roof_z1 + dz0),
+					Vector3(px0, yc_n, roof_z1),
+					Vector3(-1.0, 0.0, 0.0)
+				)
+			if not is_outer_e:
+				_st_flat_quad(
+					st_panels,
+					Vector3(px1, yc_s, roof_z0),
+					Vector3(px1, yc_s + dy1, roof_z0 - dz1),
+					Vector3(px1, yc_s + dy0, roof_z0 - dz0),
+					Vector3(px1, yc_s, roof_z0),
+					Vector3(1.0, 0.0, 0.0)
+				)
+				_st_flat_quad(
+					st_panels,
+					Vector3(px1, yc_n, roof_z1),
+					Vector3(px1, yc_n + dy0, roof_z1 + dz0),
+					Vector3(px1, yc_n + dy1, roof_z1 + dz1),
+					Vector3(px1, yc_n, roof_z1),
+					Vector3(1.0, 0.0, 0.0)
+				)
 
-		# Continuous dark recessed joint seal between panel i and panel i+1 (100% solid, zero gaps)
+		# Smooth quarter-sphere outer corners uniting outer W/E bullnose with N/S eave bullnose (zero sharp corners!)
+		if is_outer_w:
+			_add_bullnose_corner(st_panels, Vector3(bot_x0, yc_s, roof_z0), eave_r, -1.0, -1.0, cap_segs, bevel_segs)
+			_add_bullnose_corner(st_panels, Vector3(bot_x0, yc_n, roof_z1), eave_r, -1.0, 1.0, cap_segs, bevel_segs)
+		if is_outer_e:
+			_add_bullnose_corner(st_panels, Vector3(bot_x1, yc_s, roof_z0), eave_r, 1.0, -1.0, cap_segs, bevel_segs)
+			_add_bullnose_corner(st_panels, Vector3(bot_x1, yc_n, roof_z1), eave_r, 1.0, 1.0, cap_segs, bevel_segs)
+
+		# Recessed dark architectural weather gasket strictly inside prefab section seam (zero bar protrusion!)
 		if i < ROOF_PANEL_COUNT - 1:
 			var seam_x := slot_x1
-			var rise_next := _roof_panel_rise(slot_x1 + pitch * 0.5)
-			var s_x0 := seam_x - gap - 0.025
-			var s_x1 := seam_x + gap + 0.025
+			var s_x0 := seam_x - gap - 0.008
+			var s_x1 := seam_x + gap + 0.008
+			var seal_z0 := roof_z0 + 0.04
+			var seal_z1 := roof_z1 - 0.04
 			for iz in range(z_segs):
-				var za := lerpf(roof_z0, roof_z1, float(iz) / float(z_segs))
-				var zb := lerpf(roof_z0, roof_z1, float(iz + 1) / float(z_segs))
-				var ya_lo := minf(_roof_panel_y(rise, za, 1.0), _roof_panel_y(rise_next, za, -1.0)) + 0.055
-				var yb_lo := minf(_roof_panel_y(rise, zb, 1.0), _roof_panel_y(rise_next, zb, -1.0)) + 0.055
-				var ya_hi := maxf(_roof_panel_y(rise, za, 1.0), _roof_panel_y(rise_next, za, -1.0)) + panel_t - 0.015
-				var yb_hi := maxf(_roof_panel_y(rise, zb, 1.0), _roof_panel_y(rise_next, zb, -1.0)) + panel_t - 0.015
-				# Recessed dark seal underside (shadow groove)
+				var za := lerpf(seal_z0, seal_z1, float(iz) / float(z_segs))
+				var zb := lerpf(seal_z0, seal_z1, float(iz + 1) / float(z_segs))
+				var y_min_a := minf(_roof_panel_y(rise, za, 1.0), _roof_panel_y(rise_next, za, -1.0))
+				var y_min_b := minf(_roof_panel_y(rise, zb, 1.0), _roof_panel_y(rise_next, zb, -1.0))
+				var ya_lo := y_min_a + 0.045
+				var yb_lo := y_min_b + 0.045
+				var ya_hi := y_min_a + panel_t - 0.035
+				var yb_hi := y_min_b + panel_t - 0.035
 				_st_flat_quad(
 					st_seals,
 					Vector3(s_x0, ya_lo, za),
@@ -3227,7 +3834,6 @@ func _build_h2_roof(hab_root: Node3D) -> void:
 					Vector3(s_x1, ya_lo, za),
 					Vector3(0.0, -1.0, 0.0)
 				)
-				# Top weather seal
 				_st_flat_quad(
 					st_seals,
 					Vector3(s_x0, ya_hi, za),
@@ -3236,40 +3842,35 @@ func _build_h2_roof(hab_root: Node3D) -> void:
 					Vector3(s_x0, yb_hi, zb),
 					Vector3(0.0, 1.0, 0.0)
 				)
-				# Continuous vertical closure wall along every step & seam (zero threshold holes!)
-				var face_n := Vector3(-1.0, 0.0, 0.0) if rise_next >= rise else Vector3(1.0, 0.0, 0.0)
-				if rise_next >= rise:
+				# Internal light-blocking L-baffle strictly tucked INSIDE the higher panel (never visible outside!)
+				var ba := maxf(za, oz0 + 0.06)
+				var bb := minf(zb, oz1 - 0.06)
+				if bb > ba + 0.001:
+					var y_lo_m := minf(_roof_panel_y(rise, ba, 1.0), _roof_panel_y(rise_next, ba, -1.0)) + 0.05
+					var y_lo_m2 := minf(_roof_panel_y(rise, bb, 1.0), _roof_panel_y(rise_next, bb, -1.0)) + 0.05
+					var y_hi_m := maxf(_roof_panel_y(rise, ba, 1.0), _roof_panel_y(rise_next, ba, -1.0)) + 0.12
+					var y_hi_m2 := maxf(_roof_panel_y(rise, bb, 1.0), _roof_panel_y(rise_next, bb, -1.0)) + 0.12
+					var bx_vert := seam_x + (gap + 0.045) if rise_next > rise else (seam_x - (gap + 0.045) if rise > rise_next else seam_x)
 					_st_flat_quad(
-						st_seals,
-						Vector3(seam_x, ya_lo - 0.02, za),
-						Vector3(seam_x, ya_hi + 0.01, za),
-						Vector3(seam_x, yb_hi + 0.01, zb),
-						Vector3(seam_x, yb_lo - 0.02, zb),
-						face_n
+						st_barrier,
+						Vector3(bx_vert, y_lo_m, ba),
+						Vector3(bx_vert, y_hi_m, ba),
+						Vector3(bx_vert, y_hi_m2, bb),
+						Vector3(bx_vert, y_lo_m2, bb),
+						Vector3(-1.0, 0.0, 0.0)
 					)
-				else:
 					_st_flat_quad(
-						st_seals,
-						Vector3(seam_x, yb_lo - 0.02, zb),
-						Vector3(seam_x, yb_hi + 0.01, zb),
-						Vector3(seam_x, ya_hi + 0.01, za),
-						Vector3(seam_x, ya_lo - 0.02, za),
-						face_n
+						st_barrier,
+						Vector3(seam_x - 0.08, y_lo_m + 0.04, ba),
+						Vector3(seam_x + 0.08, y_lo_m + 0.04, ba),
+						Vector3(seam_x + 0.08, y_lo_m2 + 0.04, bb),
+						Vector3(seam_x - 0.08, y_lo_m2 + 0.04, bb),
+						Vector3(0.0, 1.0, 0.0)
 					)
-				# Also bridge the vertical step inside the hidden photon barrier
-				_st_flat_quad(
-					st_barrier,
-					Vector3(seam_x, ya_lo - 0.02, za),
-					Vector3(seam_x, ya_hi + 0.01, za),
-					Vector3(seam_x, yb_hi + 0.01, zb),
-					Vector3(seam_x, yb_lo - 0.02, zb),
-					Vector3(-1.0, 0.0, 0.0)
-				)
-			# South & north end caps sealing every panel seam right at the eaves
-			var ye_lo_s := y_eave - 0.04
-			var ye_hi_s := y_eave + panel_t - 0.01
-			_st_flat_quad(st_seals, Vector3(s_x1, ye_lo_s, roof_z0), Vector3(s_x1, ye_hi_s, roof_z0), Vector3(s_x0, ye_hi_s, roof_z0), Vector3(s_x0, ye_lo_s, roof_z0), Vector3(0.0, 0.0, -1.0))
-			_st_flat_quad(st_seals, Vector3(s_x0, ye_lo_s, roof_z1), Vector3(s_x0, ye_hi_s, roof_z1), Vector3(s_x1, ye_hi_s, roof_z1), Vector3(s_x1, ye_lo_s, roof_z1), Vector3(0.0, 0.0, 1.0))
+			var ye_lo_s := y_eave + 0.045
+			var ye_hi_s := y_eave + panel_t - 0.035
+			_st_flat_quad(st_seals, Vector3(s_x1, ye_lo_s, seal_z0), Vector3(s_x1, ye_hi_s, seal_z0), Vector3(s_x0, ye_hi_s, seal_z0), Vector3(s_x0, ye_lo_s, seal_z0), Vector3(0.0, 0.0, -1.0))
+			_st_flat_quad(st_seals, Vector3(s_x0, ye_lo_s, seal_z1), Vector3(s_x0, ye_hi_s, seal_z1), Vector3(s_x1, ye_hi_s, seal_z1), Vector3(s_x1, ye_lo_s, seal_z1), Vector3(0.0, 0.0, 1.0))
 
 	# Hidden perimeter eave drop-skirt centered inside SHELL_S/N/W/E wall thickness (blocks 100% of low sun/corner leaks)
 	var sk_bot := y_eave - 0.14
@@ -3328,8 +3929,8 @@ func _trim_csg_to_roof() -> void:
 		else:
 			zones.append({"x0": sx0, "x1": sx1, "rise": rise})
 
-	var z_segs := 24
-	var y_embed := 0.06 # tuck wall tops 6 cm into the 24 cm thick roof slab (zero gaps, zero poke-through)
+	var z_segs := 40
+	var y_embed := 0.04 # tuck wall tops 4 cm into the 24 cm thick roof slab (zero gaps, zero poke-through)
 	var y_top := y_eave + ROOF_WALL_EXTRA_H + 0.50
 	var mat := _ensure_print_mat()
 
@@ -3604,22 +4205,24 @@ func _build_interior_lights(hab_root: Node3D) -> void:
 	_add_switch_panel(up_root, Vector3(4.755, 1.42, -1.40), PI * 0.5, "BERTH 4", [{"label": "BERTH 4", "fx": fx_b4}])
 
 	var stall_soft := Color(1.0, 0.95, 0.88)
-	var fx_hyg_w := _pendant_fixture(up_root, Vector3(-1.08, 2.74, -2.25), 0.90, 1.25, 6.0, clean_5500k)
-	var mir_w := _fixture_bar(up_root, Vector3(-0.20, 2.06, -2.30), Vector3(0.07, 0.04, 0.68), clean_5500k, 1.9)
-	(fx_hyg_w["diffusers"] as Array).append(mir_w)
-	var fx_shw_w := _wall_sconce_fixture(up_root, Vector3(-WALL_T * 0.5, 2.36, -4.25), -1.0, 0.32, 0.42, 3.6, stall_soft)
-	var fx_toi_w := _wall_sconce_fixture(up_root, Vector3(-WALL_T * 0.5, 2.36, -0.55), -1.0, 0.32, 0.42, 3.6, stall_soft)
+	var vanity_4000k := Color(1.0, 0.96, 0.91) # soft flattering 4000K mirror vanity light (no harsh top-down face shadows)
+	var vanity_y := LIVING_Y + FLOOR_T * 0.5 + 2.01 # 10 cm cleanly above mirror top edge (mirror top = floor_top + 1.91)
+	var hyg_mid_x := 1.075 # exact midpoint between wet wall (±0.15) and corridor wall (±2.00)
+	var hyg_south_z := H2_Z0 # inner face of SHELL_S inside shower stalls (-5.10)
+	var hyg_north_z := 0.30 - WALL_T * 0.5 # inner face of hygiene north wall inside toilet cubicles (+0.15)
+
+	var fx_hyg_w := _vanity_mirror_fixture(up_root, Vector3(-WALL_T * 0.5, vanity_y, -2.25), -1.0, 0.84, 1.20, 6.0, vanity_4000k)
+	var fx_shw_w := _wall_sconce_fixture(up_root, Vector3(-hyg_mid_x, vanity_y, hyg_south_z), Vector3(0.0, 0.0, 1.0), 0.48, 0.65, 4.2, stall_soft)
+	var fx_toi_w := _wall_sconce_fixture(up_root, Vector3(-hyg_mid_x, vanity_y, hyg_north_z), Vector3(0.0, 0.0, -1.0), 0.48, 0.65, 4.2, stall_soft)
 	_add_switch_panel(up_root, Vector3(-1.995, 1.42, -1.52), PI * 0.5, "HYGIENE W", [
 		{"label": "VANITY", "fx": fx_hyg_w},
 		{"label": "SHOWER", "fx": fx_shw_w},
 		{"label": "TOILET", "fx": fx_toi_w},
 	])
 
-	var fx_hyg_e := _pendant_fixture(up_root, Vector3(1.08, 2.74, -2.25), 0.90, 1.25, 6.0, clean_5500k)
-	var mir_e := _fixture_bar(up_root, Vector3(0.20, 2.06, -2.30), Vector3(0.07, 0.04, 0.68), clean_5500k, 1.9)
-	(fx_hyg_e["diffusers"] as Array).append(mir_e)
-	var fx_shw_e := _wall_sconce_fixture(up_root, Vector3(WALL_T * 0.5, 2.36, -4.25), 1.0, 0.32, 0.42, 3.6, stall_soft)
-	var fx_toi_e := _wall_sconce_fixture(up_root, Vector3(WALL_T * 0.5, 2.36, -0.55), 1.0, 0.32, 0.42, 3.6, stall_soft)
+	var fx_hyg_e := _vanity_mirror_fixture(up_root, Vector3(WALL_T * 0.5, vanity_y, -2.25), 1.0, 0.84, 1.20, 6.0, vanity_4000k)
+	var fx_shw_e := _wall_sconce_fixture(up_root, Vector3(hyg_mid_x, vanity_y, hyg_south_z), Vector3(0.0, 0.0, 1.0), 0.48, 0.65, 4.2, stall_soft)
+	var fx_toi_e := _wall_sconce_fixture(up_root, Vector3(hyg_mid_x, vanity_y, hyg_north_z), Vector3(0.0, 0.0, -1.0), 0.48, 0.65, 4.2, stall_soft)
 	_add_switch_panel(up_root, Vector3(1.995, 1.42, -1.52), -PI * 0.5, "HYGIENE E", [
 		{"label": "VANITY", "fx": fx_hyg_e},
 		{"label": "SHOWER", "fx": fx_shw_e},
@@ -3752,35 +4355,95 @@ func _pendant_fixture(parent: Node3D, pos: Vector3, bar_len: float, energy: floa
 	var diffs: Array[MeshInstance3D] = [diff]
 	return {"light": l, "diffusers": diffs}
 
-func _wall_sconce_fixture(parent: Node3D, wall_pos: Vector3, inward_x: float, len_z: float, energy: float, range_m: float, col: Color) -> Dictionary:
-	## Compact wet-rated wall bulkhead sconce mounted on an E/W wall face (inward_x = -1 or +1)
-	var bezel := MeshInstance3D.new()
-	var bbm := BoxMesh.new()
-	bbm.size = Vector3(0.042, 0.088, len_z + 0.045)
-	bezel.mesh = bbm
-	bezel.material_override = _mat(Color(0.24, 0.25, 0.28), 0.50)
-	bezel.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	bezel.gi_mode = GeometryInstance3D.GI_MODE_DISABLED
-	bezel.position = wall_pos + Vector3(inward_x * 0.021, 0.0, 0.0)
-	parent.add_child(bezel)
-
+func _vanity_mirror_fixture(parent: Node3D, wall_pos: Vector3, inward_x: float, len_z: float, energy: float, range_m: float, col: Color) -> Dictionary:
+	## Wall-mounted bathroom vanity mirror bar light: brushed-steel backplate, cylindrical standoffs,
+	## frosted cylindrical LED diffuser tube + end-caps, and soft front-key OmniLight3D just above mirror
+	var steel_m := _pbr_mat("brushed_steel", Color(0.68, 0.71, 0.74))
+	var dark_m := _pbr_mat("powdercoat", Color(0.24, 0.26, 0.29))
+	# Slim mounting backplate flush on wet wall
+	var plate := _prop_pbr_box(Vector3(0.020, 0.056, len_z + 0.04), dark_m, wall_pos + Vector3(inward_x * 0.010, 0.0, 0.0), parent, false, false)
+	plate.gi_mode = GeometryInstance3D.GI_MODE_DISABLED
+	# Twin cylindrical brushed-steel standoff arms
+	for sz: float in [-len_z * 0.38, len_z * 0.38]:
+		var arm := _prop_cyl(0.009, 0.011, 0.068, steel_m, wall_pos + Vector3(inward_x * 0.040, 0.0, sz), parent, Vector3(0.0, 0.0, PI * 0.5), false, 10)
+		arm.gi_mode = GeometryInstance3D.GI_MODE_DISABLED
+	# Frosted cylindrical LED diffuser tube (per-fixture material so VANITY switch toggles cleanly)
 	var diff := MeshInstance3D.new()
-	var dbm := BoxMesh.new()
-	dbm.size = Vector3(0.036, 0.056, len_z)
-	diff.mesh = dbm
+	var cm := CylinderMesh.new()
+	cm.top_radius = 0.022
+	cm.bottom_radius = 0.022
+	cm.height = len_z
+	cm.radial_segments = 16
+	diff.mesh = cm
 	var m := StandardMaterial3D.new()
-	m.albedo_color = col.lerp(Color.WHITE, 0.50)
+	m.albedo_color = col.lerp(Color.WHITE, 0.55)
 	m.emission_enabled = true
 	m.emission = col
-	m.emission_energy_multiplier = 1.45
-	m.roughness = 0.30
+	m.emission_energy_multiplier = 1.85
+	m.roughness = 0.24
 	diff.material_override = m
 	diff.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	diff.gi_mode = GeometryInstance3D.GI_MODE_DISABLED
-	diff.position = wall_pos + Vector3(inward_x * 0.042, 0.0, 0.0)
+	diff.position = wall_pos + Vector3(inward_x * 0.074, 0.0, 0.0)
+	diff.rotation = Vector3(PI * 0.5, 0.0, 0.0)
 	parent.add_child(diff)
+	# Brushed-steel cylindrical end-caps sealing both ends of the frosted tube
+	for ez: float in [-len_z * 0.5 - 0.008, len_z * 0.5 + 0.008]:
+		var cap := _prop_cyl(0.0245, 0.0245, 0.020, steel_m, wall_pos + Vector3(inward_x * 0.074, 0.0, ez), parent, Vector3(PI * 0.5, 0.0, 0.0), false, 16)
+		cap.gi_mode = GeometryInstance3D.GI_MODE_DISABLED
 
-	var l := _omni_fixture_light(parent, wall_pos + Vector3(inward_x * 0.22, -0.04, 0.0), range_m, energy, col)
+	var l := _omni_fixture_light(parent, wall_pos + Vector3(inward_x * 0.24, -0.02, 0.0), range_m, energy, col)
+	l.shadow_blur = 2.0
+	l.light_specular = 0.25
+	l.distance_fade_begin = 18.0
+	l.distance_fade_shadow = 12.0
+	l.distance_fade_length = 4.0
+	var diffs: Array[MeshInstance3D] = [diff]
+	return {"light": l, "diffusers": diffs}
+
+func _wall_sconce_fixture(parent: Node3D, wall_pos: Vector3, inward_dir: Vector3, tube_len: float, energy: float, range_m: float, col: Color) -> Dictionary:
+	## Wet-rated cylindrical LED wall sconce matching the vanity bar (works on N/S or E/W walls)
+	var steel_m := _pbr_mat("brushed_steel", Color(0.68, 0.71, 0.74))
+	var dark_m := _pbr_mat("powdercoat", Color(0.24, 0.26, 0.29))
+	var n := inward_dir.normalized()
+	var along_x := absf(n.z) >= absf(n.x)
+	var bar_axis := Vector3(1.0, 0.0, 0.0) if along_x else Vector3(0.0, 0.0, 1.0)
+	var tube_rot := Vector3(0.0, 0.0, PI * 0.5) if along_x else Vector3(PI * 0.5, 0.0, 0.0)
+	var arm_rot := Vector3(PI * 0.5, 0.0, 0.0) if along_x else Vector3(0.0, 0.0, PI * 0.5)
+	var plate_size := Vector3(tube_len + 0.04, 0.056, 0.020) if along_x else Vector3(0.020, 0.056, tube_len + 0.04)
+
+	var plate := _prop_pbr_box(plate_size, dark_m, wall_pos + n * 0.010, parent, false, false)
+	plate.gi_mode = GeometryInstance3D.GI_MODE_DISABLED
+	for s: float in [-tube_len * 0.36, tube_len * 0.36]:
+		var arm := _prop_cyl(0.009, 0.011, 0.068, steel_m, wall_pos + n * 0.040 + bar_axis * s, parent, arm_rot, false, 10)
+		arm.gi_mode = GeometryInstance3D.GI_MODE_DISABLED
+
+	var diff := MeshInstance3D.new()
+	var cm := CylinderMesh.new()
+	cm.top_radius = 0.021
+	cm.bottom_radius = 0.021
+	cm.height = tube_len
+	cm.radial_segments = 16
+	diff.mesh = cm
+	var m := StandardMaterial3D.new()
+	m.albedo_color = col.lerp(Color.WHITE, 0.55)
+	m.emission_enabled = true
+	m.emission = col
+	m.emission_energy_multiplier = 1.65
+	m.roughness = 0.24
+	diff.material_override = m
+	diff.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	diff.gi_mode = GeometryInstance3D.GI_MODE_DISABLED
+	diff.position = wall_pos + n * 0.072
+	diff.rotation = tube_rot
+	parent.add_child(diff)
+	for e: float in [-tube_len * 0.5 - 0.008, tube_len * 0.5 + 0.008]:
+		var cap := _prop_cyl(0.0235, 0.0235, 0.020, steel_m, wall_pos + n * 0.072 + bar_axis * e, parent, tube_rot, false, 16)
+		cap.gi_mode = GeometryInstance3D.GI_MODE_DISABLED
+
+	var l := _omni_fixture_light(parent, wall_pos + n * 0.24 + Vector3(0.0, -0.02, 0.0), range_m, energy, col)
+	l.shadow_blur = 2.0
+	l.light_specular = 0.25
 	l.distance_fade_begin = 14.0
 	l.distance_fade_shadow = 10.0
 	l.distance_fade_length = 4.0
