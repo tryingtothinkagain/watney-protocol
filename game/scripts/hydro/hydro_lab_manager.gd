@@ -18,6 +18,7 @@ const LAB_Z1 := -1.10
 var sim: HydroSimScript = null
 var factory: HydroMeshFactoryScript = null
 var hud: HydroHudScript = null
+var mars_clock: Node = null
 
 var _hardware_root: Node3D = null
 var _hose_root: Node3D = null
@@ -25,6 +26,8 @@ var _rack_nodes: Dictionary = {}   # rack_id -> Node3D
 var _res_visuals: Dictionary = {}  # res_id -> dict
 var _ch_visuals: Dictionary = {}   # ch_id -> dict
 var _led_visuals: Dictionary = {}  # led_id -> dict
+var _tap_total_lbl: Label3D = null
+var _bench_meter_lbl: Label3D = null
 
 # Free-form Build Mode state
 var build_mode: bool = false
@@ -39,6 +42,8 @@ var _ghost_target_id: String = ""
 
 var _sync_accum: float = 0.0
 var _rotor_angle: float = 0.0
+var _last_mars_total_min: float = 0.0
+var _suppress_clock_signal: bool = false
 
 
 func _ready() -> void:
@@ -63,9 +68,120 @@ func _ready() -> void:
 	hud.name = "HydroHud"
 	add_child(hud)
 	hud.setup(sim)
+	hud.set_time_callbacks(bunk_skip_synced, set_world_clock_rate, set_world_clock_paused)
 	hud.build_mode_requested.connect(func(active: bool): set_build_mode(active))
 	hud.rebuild_visuals_requested.connect(func(): rebuild_all_hardware_visuals())
+
+	_try_auto_bind_mars_clock()
+	if mars_clock == null:
+		call_deferred("_try_auto_bind_mars_clock")
 	print("HydroLabManager ready in H2 Player Lab + Utility Water Tap.")
+
+
+func _try_auto_bind_mars_clock() -> void:
+	if mars_clock != null and is_instance_valid(mars_clock):
+		return
+	var found: Node = null
+	var p := get_parent()
+	if p != null:
+		found = p.get_node_or_null("MarsClock")
+		if found == null and "mars_clock" in p:
+			var candidate: Variant = p.get("mars_clock")
+			if candidate is Node:
+				found = candidate as Node
+	if found == null and get_tree() != null and get_tree().root != null:
+		found = get_tree().root.find_child("MarsClock", true, false)
+	if found != null:
+		bind_mars_clock(found)
+
+
+func bind_mars_clock(clock: Node) -> void:
+	if mars_clock != null and is_instance_valid(mars_clock):
+		if mars_clock.has_signal("time_changed") and mars_clock.is_connected("time_changed", _on_mars_time_changed):
+			mars_clock.disconnect("time_changed", _on_mars_time_changed)
+	mars_clock = clock
+	if mars_clock == null:
+		if sim != null:
+			sim.mars_clock_linked = false
+		return
+	_last_mars_total_min = _get_mars_total_minutes(mars_clock)
+	_sync_sim_from_mars_clock()
+	if mars_clock.has_signal("time_changed") and not mars_clock.is_connected("time_changed", _on_mars_time_changed):
+		mars_clock.connect("time_changed", _on_mars_time_changed)
+	if hud != null:
+		hud.refresh_status()
+
+
+func _get_mars_total_minutes(clock: Node) -> float:
+	var cur_sol := maxi(1, int(clock.get("sol")))
+	var cur_min := float(clock.get("minutes_in_sol"))
+	var sol_len := maxf(60.0, float(clock.get("sol_length_minutes")))
+	return float(cur_sol - 1) * sol_len + cur_min
+
+
+func _sync_sim_from_mars_clock() -> void:
+	if sim == null or mars_clock == null or not is_instance_valid(mars_clock):
+		return
+	sim.sync_mars_clock(
+		int(mars_clock.get("sol")),
+		float(mars_clock.get("minutes_in_sol")),
+		float(mars_clock.get("sol_length_minutes")),
+		float(mars_clock.get("time_scale_min_per_sec")),
+		bool(mars_clock.get("paused"))
+	)
+
+
+func _on_mars_time_changed(new_sol: int, new_minutes_in_sol: float) -> void:
+	if _suppress_clock_signal or sim == null or mars_clock == null or not is_instance_valid(mars_clock):
+		return
+	var sol_len := maxf(60.0, float(mars_clock.get("sol_length_minutes")))
+	var new_total_min := float(maxi(1, new_sol) - 1) * sol_len + new_minutes_in_sol
+	var delta_min := new_total_min - _last_mars_total_min
+	_last_mars_total_min = new_total_min
+	if delta_min > 0.0:
+		sim.advance_world_hours(delta_min / 60.0)
+	_sync_sim_from_mars_clock()
+
+
+func set_world_clock_rate(min_per_sec: float) -> void:
+	var rate := maxf(0.0, min_per_sec)
+	if mars_clock != null and is_instance_valid(mars_clock):
+		mars_clock.set("paused", false)
+		mars_clock.set("time_scale_min_per_sec", rate)
+		_sync_sim_from_mars_clock()
+	elif sim != null:
+		sim.paused = false
+		sim.time_scale = rate * 60.0
+
+
+func set_world_clock_paused(is_paused: bool) -> void:
+	if mars_clock != null and is_instance_valid(mars_clock):
+		mars_clock.set("paused", is_paused)
+		_sync_sim_from_mars_clock()
+	elif sim != null:
+		sim.paused = is_paused
+
+
+func bunk_skip_synced(hours: float) -> Dictionary:
+	if sim == null:
+		return {}
+	if mars_clock != null and is_instance_valid(mars_clock):
+		_sync_sim_from_mars_clock()
+	var res: Dictionary = sim.bunk_skip(hours)
+	var elapsed_h := float(res.get("elapsed_h", 0.0))
+	if mars_clock != null and is_instance_valid(mars_clock) and elapsed_h > 0.0:
+		var sol_len := maxf(60.0, float(mars_clock.get("sol_length_minutes")))
+		var total_min := _get_mars_total_minutes(mars_clock) + elapsed_h * 60.0
+		var new_sol := int(floor(total_min / sol_len)) + 1
+		var new_min := fposmod(total_min, sol_len)
+		_suppress_clock_signal = true
+		mars_clock.call("set_time", new_sol, new_min)
+		_last_mars_total_min = _get_mars_total_minutes(mars_clock)
+		_suppress_clock_signal = false
+		_sync_sim_from_mars_clock()
+	if hud != null:
+		hud.refresh_status()
+	return res
 
 
 func is_modal_open() -> bool:
@@ -76,11 +192,13 @@ func _build_fixed_lab_stations() -> void:
 	# 1. Basement Utility Water Outlet across the spinal hall on North wall of Shared Storage
 	var tap := factory.build_utility_water_station(self, _get_prompt, _on_interact)
 	tap.position = Vector3(8.36, FLOOR_Y, 5.44)
+	_tap_total_lbl = tap.get_node_or_null("TotalizerLabel") as Label3D
 
-	# 2. Agronomist Prep Bench against the West wall of H2 Player Lab (3 nutrient jugs, seed tray, handheld meter, protocol tablet)
+	# 2. Agronomist Prep Bench against the West wall of H2 Player Lab (3 nutrient jugs, seed tray, benchtop EC/pH meter, lab scale, protocol tablet)
 	var bench := factory.build_prep_bench(self, _get_prompt, _on_interact)
 	bench.position = Vector3(6.14, FLOOR_Y, -3.05)
 	bench.rotation_degrees = Vector3(0.0, 90.0, 0.0)
+	_bench_meter_lbl = bench.get_node_or_null("BenchMeterLabel") as Label3D
 
 
 func _seed_starter_agronomist_layout() -> void:
@@ -279,7 +397,11 @@ func _node_world_xform(n: Node3D) -> Transform3D:
 func _process(delta: float) -> void:
 	if sim == null:
 		return
-	sim.tick_realtime(delta)
+	if mars_clock != null and is_instance_valid(mars_clock):
+		# World time progression is driven continuously by MarsClock.time_changed
+		_sync_sim_from_mars_clock()
+	else:
+		sim.tick_realtime(delta)
 	_sync_accum += delta
 	if _sync_accum >= 0.12:
 		var dt := _sync_accum
@@ -373,19 +495,41 @@ func _sync_all_visuals(dt: float) -> void:
 		var spot: SpotLight3D = v["spot"]
 		spot.visible = is_on
 		spot.light_energy = dim * 2.1
+		if v.has("driver_led_mat"):
+			var drv_mat: StandardMaterial3D = v["driver_led_mat"]
+			var dcol := Color(0.26, 0.96, 0.52) if is_on else Color(0.88, 0.52, 0.18)
+			drv_mat.albedo_color = dcol
+			drv_mat.emission = dcol
 
-	# 3. Sync Every Living Lettuce Plant Mesh
+	# 3. Sync Every Living Lettuce Plant Mesh & NFT Channel Flow Indicator
 	for ch_id: String in _ch_visuals:
 		if not sim.channels.has(ch_id):
 			continue
 		var ch: Dictionary = sim.channels[ch_id]
 		var v: Dictionary = _ch_visuals[ch_id]
+		if v.has("flow_led_mat"):
+			var fmat: StandardMaterial3D = v["flow_led_mat"]
+			var wet := float(ch["root_wetness"])
+			var fcol := Color(0.20, 0.88, 1.0) if wet >= 0.50 else (Color(0.95, 0.65, 0.18) if wet >= 0.15 else Color(0.68, 0.20, 0.16))
+			fmat.albedo_color = fcol
+			fmat.emission = fcol
+			fmat.emission_energy_multiplier = 1.6 if wet >= 0.50 else 0.7
 		var pnodes: Array = v["plant_nodes"]
 		var lmats: Array = v["leaf_mats"]
 		for i in range(mini(pnodes.size(), int(ch["site_count"]))):
 			var pid := String(ch["site_plants"][i])
 			var pdata: Dictionary = sim.plants[pid] if (pid != "" and sim.plants.has(pid)) else {}
 			factory.update_plant_visual(pnodes[i], lmats[i], pdata)
+
+	# 4. Sync Fixed Station Readouts (Utility Water Totalizer + Prep Bench Digital Meter)
+	if _tap_total_lbl != null:
+		_tap_total_lbl.text = "%.1f L DRAWN\nCARBOY %.1f/10L" % [sim.total_water_drawn_l, sim.carboy_water_l]
+	if _bench_meter_lbl != null and not sim.reservoirs.is_empty():
+		var first_r: Dictionary = sim.reservoirs[sim.reservoirs.keys()[0]]
+		if float(first_r["water_l"]) > 0.1:
+			_bench_meter_lbl.text = "pH %.2f\n%.2f dS/m" % [float(first_r["ph"]), float(first_r["ec_ds_m"])]
+		else:
+			_bench_meter_lbl.text = "STANDBY\nCAL OK"
 
 
 # ==============================================================================
@@ -498,8 +642,7 @@ func handle_build_key(keycode: int) -> bool:
 			hud.open_station("lab_control")
 		return true
 	if keycode == KEY_T and not is_modal_open():
-		sim.bunk_skip(24.0)
-		hud.refresh_status()
+		bunk_skip_synced(24.0)
 		return true
 
 	if not build_mode:

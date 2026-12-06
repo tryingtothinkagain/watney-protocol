@@ -57,6 +57,13 @@ var paused: bool = false
 var time_scale: float = 1.0 # 1.0 = real-time, 60.0 = 1 min/s, 600.0 = 10 min/s, 3600.0 = 1 hr/s
 var _accum_hours: float = 0.0
 
+# Optional live link to Martian world clock (MarsClock: 24h 37m sol, 5 in-game min/s default)
+var mars_clock_linked: bool = false
+var world_sol: int = 1
+var world_minutes_in_sol: float = 540.0
+var world_sol_length_min: float = 1477.0
+var world_time_scale_min_per_sec: float = 5.0
+
 # Ambient cabin conditions (pressurized H2 Player Lab)
 var cabin_temp_c: float = 23.0
 var cabin_rh: float = 0.65
@@ -542,6 +549,11 @@ func is_light_on_now(led: Dictionary) -> bool:
 		return false
 	if photo >= 23.99:
 		return true
+	if mars_clock_linked:
+		var sol_hours := maxf(1.0, world_sol_length_min / 60.0)
+		# Align default 16h photoperiod to Martian daytime (06:00 -> 22:00 sol time)
+		var hour_of_sol := fposmod((world_minutes_in_sol / 60.0) - 6.0 + float(led["phase_offset_h"]), sol_hours)
+		return hour_of_sol < photo
 	var hour_of_day := fposmod(sim_hours + float(led["phase_offset_h"]), 24.0)
 	return hour_of_day < photo
 
@@ -638,6 +650,34 @@ func _recompute_instant_power() -> void:
 # SIMULATION STEPPING & BUNK SKIP WITH ALERT INTERRUPTS
 # ==============================================================================
 
+func sync_mars_clock(sol: int, minutes_in_sol: float, sol_length_min: float, rate_min_per_sec: float, is_paused: bool) -> void:
+	mars_clock_linked = true
+	world_sol = maxi(1, sol)
+	world_sol_length_min = maxf(60.0, sol_length_min)
+	world_minutes_in_sol = fposmod(minutes_in_sol, world_sol_length_min)
+	world_time_scale_min_per_sec = maxf(0.0, rate_min_per_sec)
+	paused = is_paused
+	time_scale = world_time_scale_min_per_sec * 60.0
+	_recompute_instant_power()
+
+
+func advance_world_hours(delta_h: float) -> void:
+	if delta_h <= 0.0:
+		_recompute_instant_power()
+		return
+	_accum_hours += delta_h
+	while _accum_hours >= 1.0:
+		_accum_hours -= 1.0
+		step_hour(1.0)
+	# Step continuously in ~1-minute slices (~0.015h = ~0.18s real time at 5 min/s) for smooth live progression
+	if _accum_hours >= 0.015:
+		var step := _accum_hours
+		_accum_hours = 0.0
+		step_hour(step)
+	else:
+		_recompute_instant_power()
+
+
 func tick_realtime(delta_s: float) -> void:
 	if paused or time_scale <= 0.0:
 		_recompute_instant_power()
@@ -687,6 +727,11 @@ func step_hour(dt_h: float) -> void:
 	if dt_h <= 0.0:
 		return
 	sim_hours += dt_h
+	if mars_clock_linked:
+		world_minutes_in_sol += dt_h * 60.0
+		while world_minutes_in_sol >= world_sol_length_min:
+			world_minutes_in_sol -= world_sol_length_min
+			world_sol += 1
 
 	# 1. Accumulate power for lights, pumps, and peristaltic controllers
 	var step_w := 0.0
@@ -1189,6 +1234,11 @@ func _all_steps_done(steps: Array) -> bool:
 
 
 func format_clock() -> String:
+	if mars_clock_linked:
+		var whole_min := int(floor(world_minutes_in_sol)) % int(maxf(1.0, world_sol_length_min))
+		var hour := whole_min / 60
+		var minute := whole_min % 60
+		return "Sol %d · %02d:%02d" % [world_sol, hour, minute]
 	var day := int(floor(sim_hours / 24.0)) + 1
 	var hour := int(floor(fposmod(sim_hours, 24.0)))
 	var minute := int(floor(fposmod(sim_hours * 60.0, 60.0)))

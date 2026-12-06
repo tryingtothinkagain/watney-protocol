@@ -3,6 +3,8 @@ extends SceneTree
 
 const HydroSimScript := preload("res://scripts/hydro/hydro_sim.gd")
 const HydroHudScript := preload("res://scripts/hydro/hydro_hud.gd")
+const HydroLabManagerScript := preload("res://scripts/hydro/hydro_lab_manager.gd")
+const MarsClockScript := preload("res://scripts/world/mars_clock.gd")
 
 func _init() -> void:
 	var failures: Array[String] = []
@@ -12,6 +14,7 @@ func _init() -> void:
 	_test_led_height_ppfd_and_power_ledger(failures)
 	_test_hud_buttons_persist_stationary_cursor(failures)
 	_test_modal_navigation_history_and_back(failures)
+	_test_mars_clock_drives_hydro_sim_automatically(failures)
 
 	if failures.is_empty():
 		print("PASS: all HydroSim verification checks succeeded.")
@@ -332,3 +335,83 @@ func _test_modal_navigation_history_and_back(failures: Array[String]) -> void:
 	_assert(hud._modal_kind == "water_tap" and not back_btn.visible and hud.get_nav_history_depth() == 0, "Fresh open_station clears history stack and hides Back", failures)
 
 	hud.queue_free()
+
+
+func _test_mars_clock_drives_hydro_sim_automatically(failures: Array[String]) -> void:
+	print("[Test 7] MarsClock automatic continuous hydro progression & lockstep bunk-skip...")
+	var holder := Node3D.new()
+	root.add_child(holder)
+
+	var clock = MarsClockScript.new()
+	clock.name = "MarsClock"
+	holder.add_child(clock)
+	clock.setup(null, null, null, null, null, 1, MarsClockScript.DEFAULT_START_MINUTES)
+
+	var mgr = HydroLabManagerScript.new()
+	holder.add_child(mgr)
+	if mgr.sim == null:
+		mgr._ready()
+
+	_assert(mgr.mars_clock == clock, "HydroLabManager auto-bound sibling MarsClock", failures)
+	_assert(mgr.sim.mars_clock_linked, "HydroSim flagged mars_clock_linked", failures)
+	_assert(mgr.sim.format_clock() == "Sol 1 · 09:00", "HydroSim clock matches MarsClock Sol 1 09:00 (got '%s')" % mgr.sim.format_clock(), failures)
+
+	# Commission the starter NFT rack loop
+	var res_id: String = mgr.sim.reservoirs.keys()[0]
+	var ch_id: String = mgr.sim.channels.keys()[0]
+	for _trip in range(2):
+		mgr.sim.draw_utility_water(10.0)
+		mgr.sim.pour_carboy_into_reservoir(res_id, 10.0)
+	mgr.sim.dose_reservoir_from_jug(res_id, "part_a", 200.0)
+	mgr.sim.dose_reservoir_from_jug(res_id, "part_b", 200.0)
+	mgr.sim.dose_reservoir_from_jug(res_id, "ph_down", 5.0)
+	mgr.sim.set_pump_on(res_id, true)
+	mgr.sim.seed_all_empty(ch_id)
+
+	var pid: String = mgr.sim.channels[ch_id]["site_plants"][2]
+	var dry_before: float = float(mgr.sim.plants[pid]["dry_kg"])
+	var water_before: float = float(mgr.sim.reservoirs[res_id]["water_l"])
+
+	# Advance ONLY MarsClock._process (60 real seconds at 5 min/s = 5.0 Martian hours) — zero manual hydro step calls!
+	for _s in range(60):
+		clock._process(1.0)
+
+	var dry_after: float = float(mgr.sim.plants[pid]["dry_kg"])
+	var water_after: float = float(mgr.sim.reservoirs[res_id]["water_l"])
+	_assert(absf(mgr.sim.sim_hours - 5.0) < 0.05, "MarsClock auto-advanced HydroSim by ~5.0h (got %.3fh)" % mgr.sim.sim_hours, failures)
+	_assert(mgr.sim.format_clock() == "Sol 1 · 14:00", "HydroSim clock stayed synced to Sol 1 14:00 (got '%s')" % mgr.sim.format_clock(), failures)
+	_assert(dry_after > dry_before, "Plant dry mass grew automatically from MarsClock (%.6f -> %.6f kg)" % [dry_before, dry_after], failures)
+	_assert(mgr.sim.total_transpired_l > 0.0 and water_after < water_before, "Water uptake reduced reservoir automatically (%.4f -> %.4f L)" % [water_before, water_after], failures)
+	_assert(mgr.sim.total_energy_kwh > 0.3, "Power kWh ledger accumulated automatically (%.3f kWh)" % mgr.sim.total_energy_kwh, failures)
+
+	# Pausing MarsClock pauses automatic hydro progression
+	var h_before_pause: float = mgr.sim.sim_hours
+	clock.paused = true
+	clock._process(2.0)
+	_assert(absf(mgr.sim.sim_hours - h_before_pause) < 0.001, "Paused MarsClock halts automatic HydroSim stepping", failures)
+	clock.paused = false
+
+	# Synced bunk skip advances BOTH HydroSim and MarsClock together without double-stepping
+	var clock_min_before: float = float(clock.sol - 1) * float(clock.sol_length_minutes) + float(clock.minutes_in_sol)
+	var h_before_skip: float = mgr.sim.sim_hours
+	mgr.bunk_skip_synced(6.0)
+	var clock_min_after: float = float(clock.sol - 1) * float(clock.sol_length_minutes) + float(clock.minutes_in_sol)
+	_assert(absf((mgr.sim.sim_hours - h_before_skip) - 6.0) < 0.01, "bunk_skip_synced advanced HydroSim exactly +6.0h (got %.3fh)" % (mgr.sim.sim_hours - h_before_skip), failures)
+	_assert(absf((clock_min_after - clock_min_before) - 360.0) < 0.5, "bunk_skip_synced advanced MarsClock exactly +360 min (got %.1f min)" % (clock_min_after - clock_min_before), failures)
+
+	# Lab Control HUD button '+6 Hours' also keeps MarsClock + HydroSim in lockstep
+	mgr.hud.open_station("lab_control")
+	var btns: Array[Button] = []
+	_collect_buttons(mgr.hud._modal_body, btns)
+	var live_btn := _find_btn(btns, "Live (5m/s)")
+	var btn_6h := _find_btn(btns, "+6 Hours")
+	_assert(live_btn != null and btn_6h != null, "Lab Control shows MarsClock Live (5m/s) and +6 Hours controls", failures)
+	var min_pre_hud: float = float(clock.sol - 1) * float(clock.sol_length_minutes) + float(clock.minutes_in_sol)
+	var h_pre_hud: float = mgr.sim.sim_hours
+	btn_6h.pressed.emit()
+	var min_post_hud: float = float(clock.sol - 1) * float(clock.sol_length_minutes) + float(clock.minutes_in_sol)
+	_assert(absf((mgr.sim.sim_hours - h_pre_hud) - 6.0) < 0.01, "HUD '+6 Hours' advanced HydroSim +6.0h", failures)
+	_assert(absf((min_post_hud - min_pre_hud) - 360.0) < 0.5, "HUD '+6 Hours' advanced MarsClock +360 min in lockstep", failures)
+
+	root.remove_child(holder)
+	holder.free()

@@ -11,6 +11,9 @@ signal build_mode_requested(active: bool)
 signal rebuild_visuals_requested()
 
 var sim: HydroSimScript = null
+var _bunk_skip_cb: Callable = Callable()
+var _clock_rate_cb: Callable = Callable()
+var _clock_pause_cb: Callable = Callable()
 
 # Always-visible compact HUD widgets
 var _clock_lbl: Label = null
@@ -44,6 +47,12 @@ func setup(p_sim: HydroSimScript) -> void:
 	layer = 5
 	_build_ui()
 	refresh_status()
+
+
+func set_time_callbacks(bunk_skip_cb: Callable, clock_rate_cb: Callable, clock_pause_cb: Callable) -> void:
+	_bunk_skip_cb = bunk_skip_cb
+	_clock_rate_cb = clock_rate_cb
+	_clock_pause_cb = clock_pause_cb
 
 
 func is_modal_open() -> bool:
@@ -363,10 +372,21 @@ func _build_ui() -> void:
 	scroll.add_child(_modal_body)
 
 
+func _format_speed_badge() -> String:
+	if sim.paused:
+		return "PAUSED"
+	if sim.mars_clock_linked:
+		var r := sim.world_time_scale_min_per_sec
+		if absf(r - roundf(r)) < 0.05:
+			return "MarsClock · %dm/s" % int(round(r))
+		return "MarsClock · %.1fm/s" % r
+	return "%dx" % int(sim.time_scale)
+
+
 func refresh_status() -> void:
 	if sim == null:
 		return
-	var speed_txt := "PAUSED" if sim.paused else ("%dx" % int(sim.time_scale))
+	var speed_txt := _format_speed_badge()
 	_clock_lbl.text = "%s   [%s]" % [sim.format_clock(), speed_txt]
 	_power_lbl.text = "Lab Power: %.1f W  ·  Total: %.2f kWh  ·  Yield: %.0f g" % [
 		sim.current_power_w, sim.total_energy_kwh, sim.total_harvest_fresh_g
@@ -969,31 +989,63 @@ func _build_rack_modal() -> void:
 	update_fn.call()
 
 
+func _do_bunk_skip(hours: float) -> void:
+	if _bunk_skip_cb.is_valid():
+		_bunk_skip_cb.call(hours)
+	else:
+		sim.bunk_skip(hours)
+
+
+func _do_set_clock_paused(is_paused: bool) -> void:
+	if _clock_pause_cb.is_valid():
+		_clock_pause_cb.call(is_paused)
+	else:
+		sim.paused = is_paused
+
+
+func _do_set_clock_rate_min_per_sec(min_per_sec: float) -> void:
+	if _clock_rate_cb.is_valid():
+		_clock_rate_cb.call(min_per_sec)
+	else:
+		sim.paused = false
+		sim.time_scale = min_per_sec * 60.0
+
+
 func _build_lab_control_modal() -> void:
 	_modal_title.text = "Lab Operations · Time & Ledgers"
 
-	_add_section("Simulation Clock & Speed")
+	_add_section("World Clock Sync (MarsClock · 24h 37m Sol)")
 	var clock_info := _add_info("", Color(0.75, 0.94, 1.0))
+	if sim.mars_clock_linked:
+		_add_info("Hydroponics plants, transpiration, EC/pH, pumps, and LED photoperiods advance automatically with Martian world time.", Color(0.70, 0.84, 0.88))
 	var refresh_holder: Array[Callable] = [Callable()]
 	var do_refresh := func():
 		refresh_status()
 		if refresh_holder[0].is_valid():
 			refresh_holder[0].call()
 
-	_add_btn_row([
-		["Pause", func(): sim.paused = true; do_refresh.call()],
-		["1x", func(): sim.paused = false; sim.time_scale = 1.0; do_refresh.call()],
-		["60x", func(): sim.paused = false; sim.time_scale = 60.0; do_refresh.call()],
-		["600x", func(): sim.paused = false; sim.time_scale = 600.0; do_refresh.call()],
-		["3600x", func(): sim.paused = false; sim.time_scale = 3600.0; do_refresh.call()],
-	])
+	if sim.mars_clock_linked:
+		_add_btn_row([
+			["Pause", func(): _do_set_clock_paused(true); do_refresh.call()],
+			["Live (5m/s)", func(): _do_set_clock_rate_min_per_sec(5.0); do_refresh.call()],
+			["Fast (30m/s)", func(): _do_set_clock_rate_min_per_sec(30.0); do_refresh.call()],
+			["Turbo (120m/s)", func(): _do_set_clock_rate_min_per_sec(120.0); do_refresh.call()],
+		])
+	else:
+		_add_btn_row([
+			["Pause", func(): _do_set_clock_paused(true); do_refresh.call()],
+			["1x", func(): sim.paused = false; sim.time_scale = 1.0; do_refresh.call()],
+			["60x", func(): sim.paused = false; sim.time_scale = 60.0; do_refresh.call()],
+			["600x", func(): sim.paused = false; sim.time_scale = 600.0; do_refresh.call()],
+			["3600x", func(): sim.paused = false; sim.time_scale = 3600.0; do_refresh.call()],
+		])
 
-	_add_section("Bunk Skip (Auto-Interrupts on Dry Tank / Pump Fault / Harvest)")
+	_add_section("Bunk Skip (Syncs MarsClock · Auto-Interrupts on Alerts)")
 	_add_btn_row([
-		["+6 Hours", func(): sim.bunk_skip(6.0); do_refresh.call()],
-		["+24 Hours", func(): sim.bunk_skip(24.0); do_refresh.call()],
-		["+3 Days", func(): sim.bunk_skip(72.0); do_refresh.call()],
-		["+7 Days", func(): sim.bunk_skip(168.0); do_refresh.call()],
+		["+6 Hours", func(): _do_bunk_skip(6.0); do_refresh.call()],
+		["+24 Hours", func(): _do_bunk_skip(24.0); do_refresh.call()],
+		["+3 Days", func(): _do_bunk_skip(72.0); do_refresh.call()],
+		["+7 Days", func(): _do_bunk_skip(168.0); do_refresh.call()],
 	])
 
 	_modal_body.add_child(HSeparator.new())
@@ -1016,7 +1068,7 @@ func _build_lab_control_modal() -> void:
 		res_btns[rid] = _add_btn_row([["", jump_cb]])[0]
 
 	var update_fn := func():
-		clock_info.text = "%s  |  Status: %s" % [sim.format_clock(), ("PAUSED" if sim.paused else "%dx" % int(sim.time_scale))]
+		clock_info.text = "%s  |  Status: %s" % [sim.format_clock(), _format_speed_badge()]
 		ledger_lbl.text = "Instant Power Draw: %.1f W\nCumulative Energy: %.2f kWh\nUtility Water Drawn: %.2f L\nCrop Transpiration: %.2f L\nDumped / Flushed: %.2f L\nHarvested Lettuce: %.1f g fresh (%.2f g dry · %d heads)" % [
 			sim.current_power_w, sim.total_energy_kwh,
 			sim.total_water_drawn_l, sim.total_transpired_l, sim.total_water_dumped_l,
