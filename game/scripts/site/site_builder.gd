@@ -893,17 +893,62 @@ func _add_pen_cup(parent: Node3D, base_pos: Vector3) -> void:
 	for p in pens:
 		_prop_cyl(0.0042, 0.0042, 0.135, _pbr_mat("ceramic", p[2]), base_pos + p[0], parent, p[1], false, 8)
 
-func _label(text: String, pos: Vector3, parent: Node3D = self, size_px: int = 48) -> Label3D:
-	var l := Label3D.new()
-	l.text = text
-	l.font_size = size_px
-	l.modulate = LABEL_COLOR
-	l.billboard = BaseMaterial3D.BILLBOARD_ENABLED
-	l.position = pos
-	l.outline_modulate = Color(0, 0, 0, 0.85)
-	l.outline_size = 8
-	parent.add_child(l)
-	return l
+func _add_wall_plaque(
+	parent: Node3D,
+	pos: Vector3,
+	facing_yaw: float,
+	code: String,
+	title: String,
+	accent: Color = Color(0.62, 0.42, 0.30)
+) -> void:
+	## Realistic flush-mounted matte anodized aluminum/slate room plaque beside a discrete room door.
+	## Local +Z faces outward from the wall into the corridor.
+	var root := Node3D.new()
+	root.name = "Plaque_" + title.replace(" ", "_")
+	root.position = pos
+	root.rotation.y = facing_yaw
+	parent.add_child(root)
+
+	var pw := 0.25
+	var ph := 0.088
+	var pt := 0.008
+	var plate_m := _pbr_mat("powdercoat", Color(0.16, 0.18, 0.21))
+	var trim_m := _pbr_mat("brushed_steel", Color(0.58, 0.61, 0.65))
+	var acc_m := _pbr_mat("powdercoat", accent)
+
+	# Outer machined aluminum bevel backing + inset matte anodized slate face
+	_prop_pbr_box(Vector3(pw + 0.010, ph + 0.010, 0.004), trim_m, Vector3(0.0, 0.0, 0.002), root, false, false)
+	_prop_pbr_box(Vector3(pw, ph, pt), plate_m, Vector3(0.0, 0.0, pt * 0.5 + 0.002), root, false, false)
+	# Subtle left-edge zone accent inlay + 4 flush corner fasteners
+	_prop_pbr_box(Vector3(0.006, ph - 0.016, 0.002), acc_m, Vector3(-pw * 0.5 + 0.012, 0.0, pt + 0.0025), root, false, false)
+	for sx: float in [-1.0, 1.0]:
+		for sy: float in [-1.0, 1.0]:
+			_prop_cyl(0.0026, 0.0026, 0.002, trim_m, Vector3(sx * (pw * 0.5 - 0.011), sy * (ph * 0.5 - 0.011), pt + 0.0025), root, Vector3(PI * 0.5, 0.0, 0.0), false, 8)
+
+	# Subtle crisp laser-etched room code (small upper line) + room title (main line), strictly flat on plate
+	var code_lbl := Label3D.new()
+	code_lbl.text = code
+	code_lbl.font_size = 16
+	code_lbl.pixel_size = 0.00070
+	code_lbl.modulate = Color(0.66, 0.70, 0.74)
+	code_lbl.outline_size = 0
+	code_lbl.shaded = true
+	code_lbl.double_sided = false
+	code_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	code_lbl.position = Vector3(0.006, 0.019, pt + 0.0032)
+	root.add_child(code_lbl)
+
+	var title_lbl := Label3D.new()
+	title_lbl.text = title
+	title_lbl.font_size = 24
+	title_lbl.pixel_size = 0.00080
+	title_lbl.modulate = Color(0.88, 0.90, 0.92)
+	title_lbl.outline_size = 0
+	title_lbl.shaded = true
+	title_lbl.double_sided = false
+	title_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	title_lbl.position = Vector3(0.006, -0.012, pt + 0.0032)
+	root.add_child(title_lbl)
 
 func _build_ground() -> void:
 	# Cut all 3 aligned hab footprints (H1=-30, H2=0, H3=+30) cleanly along the exterior printed
@@ -1090,7 +1135,6 @@ func _build_hab_shell(hab_root: Node3D, hab_name: String, living_size: Vector3) 
 	hab_root.add_child(_print_csg)
 	_printed_shell(root, H2_X0, H2_X1, H2_Z0, H2_Z1, wall_y0, wall_h, PRINT, 3.6, true)
 	_box(Vector3(living_size.x + 2.5, 0.22, living_size.z + 2.5), CONCRETE_DARK, Vector3(0, -2.8, 0), root)
-	_label(hab_name, Vector3(0, 5.1, 0), root, 48)
 
 func _printed_shell(
 	parent: Node3D,
@@ -1212,7 +1256,6 @@ func _airlock_node(parent: Node3D, half_depth: float) -> void:
 		_prop_box(Vector3(1.10, 2.40, 0.22), STEEL, Vector3(px, 1.24, pz), parent, 0.48, true, true, -ang)
 	_prop_box(Vector3(2.1, 0.18, 2.1), STEEL, Vector3(0, 2.52, z + 1.55), parent, 0.48, false, true)
 	_door_marker(parent, Vector3(0, 1.15, z + 0.08), 1.36, 2.10, "HATCH")
-	_label("AIRLOCK", Vector3(0, 3.25, z + 1.4), parent, 32)
 
 func _door_marker(
 	parent: Node3D,
@@ -1226,7 +1269,6 @@ func _door_marker(
 	var col := DOOR if kind == "SLIDE" else STEEL
 	var leaf_size := Vector3(width, height, 0.08) if face_axis == "z" else Vector3(0.08, height, width)
 	_box(leaf_size, col, pos, parent)
-	_label(kind, pos + Vector3(0, height * 0.52, 0.2), parent, 26)
 
 func _add_prefab_door(
 	parent: Node3D,
@@ -1406,12 +1448,11 @@ func _add_prefab_door(
 	_prop_pbr_box(Vector3(0.008, leaf_h, leaf_t + stile_proud * 2.0), steel_m, Vector3(strike_dir * (leaf_w * 0.5 + 0.002), 0.0, 0.0), leaf, false, false)
 
 	if is_hatch:
-		# Reinforced hatch pressure rib + subtle header label
+		# Reinforced hatch pressure rib
 		_prop_pbr_box(Vector3(leaf_w - 0.10, 0.055, leaf_t + stile_proud * 2.0 + 0.008), accent_m, Vector3(0.0, -0.04, 0.0), leaf, false, false)
-		_label("HATCH", Vector3(0.0, clear_h + head_outer_h + 0.12, WALL_T * 0.5 + 0.05), door_root, 22)
 	door.call("setup", leaf, Vector3(slide_sign, 0.0, 0.0), clear_w + 0.015)
 
-func _draw_tunnel_rect(parent: Node3D, wall_x: float, inward_sign: float, base_y: float, width: float, height: float, title: String) -> void:
+func _draw_tunnel_rect(parent: Node3D, wall_x: float, inward_sign: float, base_y: float, width: float, height: float, _title: String) -> void:
 	## Flat non-colliding rectangle drawn on the basement end wall to mark future tunnel opening
 	var x_face := wall_x + inward_sign * 0.015
 	var x_frame := wall_x + inward_sign * 0.025
@@ -1425,7 +1466,6 @@ func _draw_tunnel_rect(parent: Node3D, wall_x: float, inward_sign: float, base_y
 	# Left & right vertical bars
 	_box(Vector3(0.02, height, border), frame_col, Vector3(x_frame, cy, -width * 0.5 + border * 0.5), parent, 1.0, false)
 	_box(Vector3(0.02, height, border), frame_col, Vector3(x_frame, cy, width * 0.5 - border * 0.5), parent, 1.0, false)
-	_label(title, Vector3(wall_x + inward_sign * 0.12, cy, 0.0), parent, 26)
 
 func _wall_x(parent: Node3D, x: float, z0: float, z1: float, y0: float, h: float) -> void:
 	## Interior partition — unions into print CSG (corners filleted separately)
@@ -1570,7 +1610,17 @@ func _build_h2_living(hab_root: Node3D) -> Node3D:
 	_add_berth(root, 4.6, 11.0, BERTH_DIV_Z, 0.3, false, B2_DOOR_Z, "BERTH 4", y0, h)
 	_add_hygiene_pod(root, -2.15, 0.0, -5.1, 0.3, false, HYG_DOOR_Z, "HYGIENE W", y0, h)
 	_add_hygiene_pod(root, 0.0, 2.15, -5.1, 0.3, true, HYG_DOOR_Z, "HYGIENE E", y0, h)
-	_label("shared\nwet wall", Vector3(0, y0 + h - 0.15, -2.4), root, 22)
+	# Physical anodized door plaques on corridor walls beside discrete enclosed living rooms
+	var up_plaque_y := y0 + FLOOR_T * 0.5 + 1.54
+	var wall_off := WALL_T * 0.5 + 0.005
+	var berth_acc := Color(0.62, 0.42, 0.30)
+	var hyg_acc := Color(0.32, 0.54, 0.62)
+	_add_wall_plaque(root, Vector3(-4.6 + wall_off, up_plaque_y, B1_DOOR_Z + 0.72), PI * 0.5, "CREW Q-01", "BERTH 1", berth_acc)
+	_add_wall_plaque(root, Vector3(-4.6 + wall_off, up_plaque_y, B2_DOOR_Z - 0.72), PI * 0.5, "CREW Q-02", "BERTH 2", berth_acc)
+	_add_wall_plaque(root, Vector3(4.6 - wall_off, up_plaque_y, B1_DOOR_Z + 0.72), -PI * 0.5, "CREW Q-03", "BERTH 3", berth_acc)
+	_add_wall_plaque(root, Vector3(4.6 - wall_off, up_plaque_y, B2_DOOR_Z - 0.72), -PI * 0.5, "CREW Q-04", "BERTH 4", berth_acc)
+	_add_wall_plaque(root, Vector3(-2.15 - wall_off, up_plaque_y, HYG_DOOR_Z - 0.72), -PI * 0.5, "HAB H-01", "HYGIENE", hyg_acc)
+	_add_wall_plaque(root, Vector3(2.15 + wall_off, up_plaque_y, HYG_DOOR_Z - 0.72), PI * 0.5, "HAB H-02", "HYGIENE", hyg_acc)
 	_floor(root, -4.6, -2.15, -5.1, 0.3, y0, Color(0.53, 0.49, 0.45), 3)
 	_floor(root, 2.15, 4.6, -5.1, 0.3, y0, Color(0.53, 0.49, 0.45), 3)
 
@@ -1634,7 +1684,6 @@ func _build_h2_living(hab_root: Node3D) -> Node3D:
 	_build_teleops_props(root, ftop)
 	_build_kitchen_props(root, ftop)
 	_build_dining_props(root, ftop)
-	_label("STAIR ↓", Vector3((sd.start_x + sd.end_x) * 0.5, y0 + 0.55, STAIR_Z), root, 22)
 
 	# Airlock entryway dark floor pad (trimmed to match beefy prefab cassette)
 	_floor(root, -2.25, 2.25, 4.8, H2_Z1, y0, Color(0.32, 0.33, 0.35), 3)
@@ -1719,7 +1768,6 @@ func _build_lounge_props(root: Node3D, ftop: float) -> void:
 	_emissive_box(Vector3(1.58, 0.84, 0.012), Color(0.12, 0.22, 0.28), Color(0.14, 0.32, 0.42), 0.65, Vector3(tv_x, ftop + 1.48, tv_z + 0.025), root)
 	for brx: float in [tv_x - 0.50, tv_x + 0.50]:
 		_prop_cyl(0.020, 0.020, 0.34, frame_m, Vector3(brx, ftop + 1.24, 2.41), root, Vector3.ZERO, false, 10)
-	_label("LOUNGE / REC", Vector3(-7.3, ftop + 2.25, 3.6), root, 28)
 
 func _build_teleops_props(root: Node3D, ftop: float) -> void:
 	## Teleops corner: fabric-wrapped acoustic privacy screen, walnut/steel rover console, triple monitors, contoured HOTAS sticks, swivel chair
@@ -1786,7 +1834,6 @@ func _build_teleops_props(root: Node3D, ftop: float) -> void:
 
 	# Operator swivel task chair (at dx, z = 1.22 facing north toward monitors)
 	_build_task_chair(root, Vector3(dx, ftop, 1.22), 0.0)
-	_label("TELEOPS", Vector3(-8.8, ftop + 1.85, 1.85), root, 26)
 
 func _build_task_chair(root: Node3D, base_pos: Vector3, yaw: float) -> void:
 	## Sculpted aerospace swivel task chair: cylindrical casters, chrome piston, contoured mesh pads & rounded leather armrests
@@ -1894,7 +1941,6 @@ func _build_kitchen_props(root: Node3D, ftop: float) -> void:
 	_add_bar_handle(root, Vector3(fx - 0.385, ftop + 0.62, fz), 0.46, "z", Vector3(-1.0, 0.0, 0.0), steel_m, 0.010)
 	_prop_pbr_box(Vector3(0.04, 0.28, 0.18), kick_m, Vector3(fx - 0.37, ftop + 1.26, fz + 0.14), root, false, false)
 	_emissive_box(Vector3(0.01, 0.025, 0.12), Color(0.25, 0.72, 0.90), Color(0.22, 0.72, 0.95), 1.1, Vector3(fx - 0.39, ftop + 1.37, fz + 0.14), root)
-	_label("GALLEY / KITCHEN", Vector3(9.8, ftop + 2.15, 3.4), root, 26)
 
 func _build_dining_props(root: Node3D, ftop: float) -> void:
 	## 4-to-6 seat crew dining table (walnut slab + powdercoat trestle) & contoured chairs on tubular steel legs
@@ -1945,7 +1991,6 @@ func _build_dining_props(root: Node3D, ftop: float) -> void:
 				_prop_cyl(0.013, 0.016, 0.44, leg_m, lp, root, Vector3.ZERO, false, 8)
 			var up_p := Vector3(cp.x, cp.y + 0.64, cp.z) + right * sx - fwd * 0.19
 			_prop_cyl(0.013, 0.014, 0.40, leg_m, up_p, root, Vector3.ZERO, false, 8)
-	_label("DINING", Vector3(tx, ftop + 1.45, tz), root, 26)
 
 func _build_airlock_hatch(
 	parent: Node3D,
@@ -2350,8 +2395,7 @@ func _build_airlock_interior(root: Node3D, ftop: float) -> void:
 	_prop_pbr_box(Vector3(0.52, 1.55, 0.32), frame_m, Vector3(1.72, ftop + 0.78, 5.32), st_root, true, true)
 	_prop_pbr_box(Vector3(0.46, 1.44, 0.02), door_m, Vector3(1.72, ftop + 0.78, 5.15), st_root, false, false)
 	_add_bar_handle(st_root, Vector3(1.54, ftop + 0.92, 5.14), 0.22, "y", Vector3(0.0, 0.0, -1.0), bolt_m, 0.008)
-	_label("AIRLOCK", Vector3(0.0, ftop + open_h + 0.30, 5.38), st_root, 22)
-	_label("EVA AIRLOCK", Vector3(0.0, ftop + open_h + 0.48, ext_fl_z + 0.14), st_root, 24)
+	_add_wall_plaque(st_root, Vector3(-1.24, ftop + 1.54, wall_in_z - 0.005), PI, "EVA-01", "AIRLOCK", Color(0.76, 0.56, 0.24))
 
 func _add_hygiene_pod(
 	parent: Node3D,
@@ -2383,10 +2427,6 @@ func _add_hygiene_pod(
 
 	_add_hygiene_stall_divider(parent, wet_wall_x, corr_wall_x, to_corr, SHOWER_Z, 1.0, floor_top, true)
 	_add_hygiene_stall_divider(parent, wet_wall_x, corr_wall_x, to_corr, TOILET_Z, -1.0, floor_top, false)
-
-	_label(title, Vector3(mid_x, y0 + h - 0.22, door_z), parent, 24)
-	_label("SHOWER", Vector3(mid_x, y0 + h - 0.28, (z0 + SHOWER_Z) * 0.5), parent, 20)
-	_label("TOILET", Vector3(mid_x, y0 + h - 0.28, (TOILET_Z + (z1 - t2)) * 0.5), parent, 20)
 
 	# Center vanity along shared wet wall (x≈0): powdercoat cabinet, ceramic counter, sculpted oval basin, tubular gooseneck faucet
 	var chrome_m := _pbr_mat("brushed_steel", Color(0.76, 0.79, 0.82))
@@ -2845,7 +2885,6 @@ func _add_berth(
 	var door_x := x1 if door_on_plus_x else x0
 	_add_prefab_door(parent, Vector2(door_x, door_z), y0 + FLOOR_T * 0.5, 1.0, 2.10, "SLIDE", "x", -1.0)
 	_fillet_room_corners(x0, x1, z0, z1, y0, h + ROOF_WALL_EXTRA_H, part_x0, part_x1, part_z0, true)
-	_label(title, Vector3((x0 + x1) * 0.5, y0 + h - 0.2, (z0 + z1) * 0.5), parent, 28)
 
 	# Clear interior coordinate frame (equalized 6.25 m E-W x 2.475 m N-S in all 4 berths):
 	#   d  = distance inward from far outer wall (SHELL_W in B1/B2, SHELL_E in B3/B4)
@@ -3180,12 +3219,22 @@ func _build_h2_basement(hab_root: Node3D, has_west_tunnel: bool, has_east_tunnel
 	_csg_t_into_x(LAB_Z, wx1, y0, h, true) # T:SHELL_E|LAB_N (/PLAYER_LAB + /SPINE)
 
 	# Player lab closest to stair (east) — sealed cleanroom concrete/resin floors
-	_lab_bay(root, -11.0, LAB_DIVS[0], -5.1, LAB_Z, y0, h, Color(0.41, 0.44, 0.47), "CREW LAB A\n(TBD · S2)")
-	_lab_bay(root, LAB_DIVS[0], LAB_DIVS[1], -5.1, LAB_Z, y0, h, Color(0.43, 0.42, 0.46), "CREW LAB B\n(TBD · S2)")
-	_lab_bay(root, LAB_DIVS[1], LAB_DIVS[2], -5.1, LAB_Z, y0, h, Color(0.46, 0.42, 0.40), "CREW LAB C\n(TBD · S2)")
-	_lab_bay(root, LAB_DIVS[2], 11.0, -5.1, LAB_Z, y0, h, Color(0.38, 0.45, 0.41), "PLAYER LAB\n(agronomy)")
+	_lab_bay(root, -11.0, LAB_DIVS[0], -5.1, LAB_Z, y0, h, Color(0.41, 0.44, 0.47), "CREW LAB A")
+	_lab_bay(root, LAB_DIVS[0], LAB_DIVS[1], -5.1, LAB_Z, y0, h, Color(0.43, 0.42, 0.46), "CREW LAB B")
+	_lab_bay(root, LAB_DIVS[1], LAB_DIVS[2], -5.1, LAB_Z, y0, h, Color(0.46, 0.42, 0.40), "CREW LAB C")
+	_lab_bay(root, LAB_DIVS[2], 11.0, -5.1, LAB_Z, y0, h, Color(0.38, 0.45, 0.41), "AGRONOMY LAB")
 
-	_label("STAIR ↑", Vector3(sd.end_x + 0.4, y0 + 0.55, STAIR_Z), root, 24)
+	# Physical anodized door plaques on basement spine walls beside discrete enclosed rooms
+	var b_plaque_y := basement_top + 1.54
+	var b_wall_off := WALL_T * 0.5 + 0.005
+	var lab_specs := [
+		[lab_doors[0], "LAB B-01", "LAB A", Color(0.38, 0.50, 0.64)],
+		[lab_doors[1], "LAB B-02", "LAB B", Color(0.38, 0.50, 0.64)],
+		[lab_doors[2], "LAB B-03", "LAB C", Color(0.38, 0.50, 0.64)],
+		[lab_doors[3], "LAB B-04", "AGRONOMY LAB", Color(0.28, 0.58, 0.42)],
+	]
+	for ls: Array in lab_specs:
+		_add_wall_plaque(root, Vector3(float(ls[0]) - 0.76, b_plaque_y, LAB_Z + b_wall_off), 0.0, String(ls[1]), String(ls[2]), ls[3])
 
 	# North-west rooms merge directly with SHELL_N (wz1) and share a continuous south wall (NORTH_Z)
 	# NW corner: Storm Haven (−11.0..−6.7); East of it: Medical Room (−6.7..−2.4)
@@ -3206,6 +3255,8 @@ func _build_h2_basement(hab_root: Node3D, has_west_tunnel: bool, has_east_tunnel
 	_add_prefab_door(root, Vector2(med_door_x, NORTH_Z), basement_top, LAB_DOOR_HALF * 2.0, BASEMENT_DOOR_H, "SLIDE", "z", 1.0)
 
 	_wall_z(root, NORTH_Z, med_door_x + med_jamb, MED_EAST_X, y0, h)
+	_add_wall_plaque(root, Vector3(storm_door_x + 0.76, b_plaque_y, NORTH_Z - b_wall_off), PI, "SHL S-01", "STORM HAVEN", Color(0.76, 0.56, 0.24))
+	_add_wall_plaque(root, Vector3(med_door_x - 0.76, b_plaque_y, NORTH_Z - b_wall_off), PI, "MED M-01", "MEDICAL", Color(0.70, 0.30, 0.28))
 
 	# North-room vertical partitions (embed into NORTH_Z and SHELL_N)
 	_wall_x(root, NORTH_DIV_X, NORTH_Z, wz1, y0, h)
@@ -3221,12 +3272,10 @@ func _build_h2_basement(hab_root: Node3D, has_west_tunnel: bool, has_east_tunnel
 	# Storm Haven (NW corner)
 	_floor(root, H2_X0, NORTH_DIV_X, NORTH_Z, H2_Z1, y0, Color(0.31, 0.33, 0.36), 2)
 	_fillet_room_corners(H2_X0, NORTH_DIV_X, NORTH_Z, H2_Z1, y0, h, false, true, true, false)
-	_label("STORM HAVEN", Vector3((H2_X0 + NORTH_DIV_X) * 0.5, BASEMENT_CEIL_Y - 0.30, (NORTH_Z + H2_Z1) * 0.5), root, 28)
 
 	# Medical Room (east of Storm Haven)
 	_floor(root, NORTH_DIV_X, MED_EAST_X, NORTH_Z, H2_Z1, y0, Color(0.51, 0.55, 0.56), 2)
 	_fillet_room_corners(NORTH_DIV_X, MED_EAST_X, NORTH_Z, H2_Z1, y0, h, true, true, true, false)
-	_label("MEDICAL ROOM", Vector3((NORTH_DIV_X + MED_EAST_X) * 0.5, BASEMENT_CEIL_Y - 0.30, (NORTH_Z + H2_Z1) * 0.5), root, 28)
 
 	# Open storage — spans east of Medical Room and meets spine floor flush at NORTH_Z - t2 (no E-W gap)
 	_floor(root, MED_EAST_X, H2_X1, NORTH_Z - t2, H2_Z1, y0, SPINE_FLOOR_COL, 2)
@@ -3256,8 +3305,6 @@ func _build_h2_basement(hab_root: Node3D, has_west_tunnel: bool, has_east_tunnel
 		root.add_child(col_mi)
 		# Flared bearing capital pad directly under steel girder
 		_box(Vector3(0.56, 0.10, 0.56), Color(0.38, 0.36, 0.34), Vector3(col_x, BASEMENT_CEIL_Y - 0.14, 2.35), root, 1.0, false)
-	_label("SHARED STORAGE / LIGHT WORKSHOP\n(open to spine — no door)", Vector3(4.2, y0 + 1.5, 3.1), root, 28)
-	_label("BASEMENT", Vector3(0, y0 + h + 0.3, -5.7), root, 32)
 	return root
 
 func _lab_bay(
@@ -3269,20 +3316,18 @@ func _lab_bay(
 	y0: float,
 	h: float,
 	color: Color,
-	title: String
+	_title: String
 ) -> void:
 	_floor(parent, x0, x1, z0, z1, y0, color, 2)
 	var part_z0 := absf(z0 - H2_Z0) > 0.05
 	var part_x0 := absf(x0 - H2_X0) > 0.05
 	var part_x1 := absf(x1 - H2_X1) > 0.05
 	_fillet_room_corners(x0, x1, z0, z1, y0, h, part_x0, part_x1, part_z0, true)
-	_label(title, Vector3((x0 + x1) * 0.5, BASEMENT_CEIL_Y - 0.30, (z0 + z1) * 0.5), parent, 26)
 
 func _build_player_lab_fitout(parent: Node3D) -> void:
-	## Cleanroom architectural fitout around H2 Player Agronomy Lab perimeter/upper walls/ceiling.
-	## Strictly clears HydroLabManager stations: West Prep Bench (x=5.75..6.55, z=-3.85..-2.25),
-	## East Starter NFT Rack (x=9.75..10.75, z=-4.10..-2.10), door (x=7.83..8.89, z=-0.95),
-	## light switch (9.20, -1.33, -0.955), and the central free-form build floor.
+	## Clean, understated architectural cleanroom envelope for the H2 Player Agronomy Lab.
+	## Keeps walls, ceiling, and floor uncluttered and spacious for denser 3-channel NFT racks
+	## while strictly clearing the entry door (x=7.83..8.89) and light switch (9.20, -1.33, -0.955).
 	var lab_root := Node3D.new()
 	lab_root.name = "PlayerLabFitout"
 	parent.add_child(lab_root)
@@ -3293,262 +3338,44 @@ func _build_player_lab_fitout(parent: Node3D) -> void:
 	var x1 := 11.00
 	var z0 := -5.10
 	var z1 := -0.95
-	var wall_h := ceil_y - ftop # 2.53 m
+	var wall_h := (ceil_y - 0.04) - ftop
 	var wall_yc := ftop + wall_h * 0.5
 
-	var panel_lo_m := _pbr_mat("powdercoat", Color(0.76, 0.80, 0.78)) # cleanroom pale sage-white lower cladding
-	var panel_hi_m := _pbr_mat("powdercoat", Color(0.84, 0.86, 0.84)) # cleanroom matte off-white upper panel
-	var alum_m := _pbr_mat("brushed_steel", Color(0.64, 0.67, 0.70))
-	var dark_m := _pbr_mat("powdercoat", Color(0.22, 0.25, 0.28))
-	var cab_m := _pbr_mat("powdercoat", Color(0.80, 0.82, 0.81))
-	var pipe_h2o_m := _pbr_mat("powdercoat", Color(0.26, 0.48, 0.68))
-	var pipe_nut_m := _pbr_mat("powdercoat", Color(0.28, 0.54, 0.40))
-	var shelf_m := _pbr_mat("brushed_steel", Color(0.56, 0.59, 0.62))
-	var bottle_amber_m := _pbr_mat("ceramic", Color(0.46, 0.24, 0.10))
-	var bottle_hdpe_m := _pbr_mat("ceramic", Color(0.88, 0.89, 0.87))
-	var cap_blue_m := _pbr_mat("powdercoat", Color(0.20, 0.44, 0.72))
-	var cap_grn_m := _pbr_mat("powdercoat", Color(0.24, 0.58, 0.36))
-	var cap_red_m := _pbr_mat("powdercoat", Color(0.68, 0.26, 0.22))
-	var tote_m := _pbr_mat("powdercoat", Color(0.32, 0.40, 0.46))
-	var stripe_teal_m := _pbr_mat("powdercoat", Color(0.26, 0.56, 0.50))
-	var stripe_amb_m := _pbr_mat("powdercoat", Color(0.72, 0.56, 0.28))
+	var panel_m := StandardMaterial3D.new()
+	panel_m.albedo_color = Color(0.81, 0.84, 0.82)
+	panel_m.roughness = 0.88
+	panel_m.metallic = 0.0
+	var trim_m := _pbr_mat("brushed_steel", Color(0.62, 0.65, 0.68))
+	var base_m := _pbr_mat("powdercoat", Color(0.24, 0.27, 0.30))
+	var p_t := 0.016
 
-	# 1. Cleanroom composite wall backsplash / cladding panels + aluminum dado & baseboard cove
-	var dado_y := ftop + 1.12 # -1.56 m
-	var lo_h := dado_y - ftop
-	var hi_h := (ceil_y - 0.06) - dado_y
-	var p_t := 0.018
-
-	# South wall full cleanroom cladding (x = 5.92..10.80)
+	# South cleanroom wall cladding + understated matte baseboard & thin vertical panel seams
 	var s_len := (x1 - 0.20) - (x0 + 0.20)
 	var s_cx := (x0 + x1) * 0.5
-	_prop_pbr_box(Vector3(s_len, lo_h, p_t), panel_lo_m, Vector3(s_cx, ftop + lo_h * 0.5, z0 + p_t * 0.5), lab_root, false, false)
-	_prop_pbr_box(Vector3(s_len, hi_h, p_t), panel_hi_m, Vector3(s_cx, dado_y + hi_h * 0.5, z0 + p_t * 0.5), lab_root, false, false)
-	_prop_pbr_box(Vector3(s_len, 0.036, 0.026), alum_m, Vector3(s_cx, dado_y, z0 + 0.013), lab_root, false, false)
-	_prop_pbr_box(Vector3(s_len, 0.095, 0.024), dark_m, Vector3(s_cx, ftop + 0.048, z0 + 0.012), lab_root, false, false)
-	for sx: float in [6.05, 7.20, 9.52, 10.68]:
-		_prop_pbr_box(Vector3(0.020, wall_h - 0.08, 0.024), alum_m, Vector3(sx, wall_yc, z0 + 0.012), lab_root, false, false)
+	_prop_pbr_box(Vector3(s_len, wall_h, p_t), panel_m, Vector3(s_cx, wall_yc, z0 + p_t * 0.5), lab_root, false, false)
+	_prop_pbr_box(Vector3(s_len, 0.085, 0.022), base_m, Vector3(s_cx, ftop + 0.043, z0 + 0.011), lab_root, false, false)
+	for sx: float in [6.80, 8.36, 9.92]:
+		_prop_pbr_box(Vector3(0.016, wall_h, 0.020), trim_m, Vector3(sx, wall_yc, z0 + 0.010), lab_root, false, false)
 
-	# West & East wall backsplash panels (z = -4.90..-1.14)
+	# West & East cleanroom wall cladding (leaves full depth unobstructed for Prep Bench & 3-channel racks)
 	var ew_len := (z1 - 0.19) - (z0 + 0.20)
 	var ew_cz := (z0 + z1) * 0.5
 	for side_cfg: Array in [[x0 + p_t * 0.5, 1.0], [x1 - p_t * 0.5, -1.0]]:
 		var wx: float = float(side_cfg[0])
 		var in_s: float = float(side_cfg[1])
-		_prop_pbr_box(Vector3(p_t, lo_h, ew_len), panel_lo_m, Vector3(wx, ftop + lo_h * 0.5, ew_cz), lab_root, false, false)
-		_prop_pbr_box(Vector3(p_t, hi_h, ew_len), panel_hi_m, Vector3(wx, dado_y + hi_h * 0.5, ew_cz), lab_root, false, false)
-		_prop_pbr_box(Vector3(0.026, 0.036, ew_len), alum_m, Vector3(wx + in_s * 0.004, dado_y, ew_cz), lab_root, false, false)
-		_prop_pbr_box(Vector3(0.024, 0.095, ew_len), dark_m, Vector3(wx + in_s * 0.003, ftop + 0.048, ew_cz), lab_root, false, false)
-		for sz: float in [-4.50, -3.05, -1.60]:
-			_prop_pbr_box(Vector3(0.024, wall_h - 0.08, 0.020), alum_m, Vector3(wx + in_s * 0.003, wall_yc, sz), lab_root, false, false)
+		_prop_pbr_box(Vector3(p_t, wall_h, ew_len), panel_m, Vector3(wx, wall_yc, ew_cz), lab_root, false, false)
+		_prop_pbr_box(Vector3(0.022, 0.085, ew_len), base_m, Vector3(wx + in_s * 0.003, ftop + 0.043, ew_cz), lab_root, false, false)
+		for sz: float in [-3.95, -2.15]:
+			_prop_pbr_box(Vector3(0.020, wall_h, 0.016), trim_m, Vector3(wx + in_s * 0.002, wall_yc, sz), lab_root, false, false)
 
-	# North wall flanking door (leaves switch at x=9.20 completely clear)
+	# North cleanroom wall cladding flanking entry door (keeps light switch at x=9.20 completely clear)
 	for nw: Array in [[5.92, 7.68], [9.46, 10.80]]:
 		var nx0: float = float(nw[0])
 		var nx1: float = float(nw[1])
 		var ncx := (nx0 + nx1) * 0.5
 		var nl := nx1 - nx0
-		_prop_pbr_box(Vector3(nl, lo_h, p_t), panel_lo_m, Vector3(ncx, ftop + lo_h * 0.5, z1 - p_t * 0.5), lab_root, false, false)
-		_prop_pbr_box(Vector3(nl, hi_h, p_t), panel_hi_m, Vector3(ncx, dado_y + hi_h * 0.5, z1 - p_t * 0.5), lab_root, false, false)
-		_prop_pbr_box(Vector3(nl, 0.036, 0.026), alum_m, Vector3(ncx, dado_y, z1 - 0.013), lab_root, false, false)
-		_prop_pbr_box(Vector3(nl, 0.095, 0.024), dark_m, Vector3(ncx, ftop + 0.048, z1 - 0.012), lab_root, false, false)
-
-	# 2. Overhead brushed-aluminum utility conduit & water/nutrient pipe runs near ceiling
-	var py_hi := ceil_y - 0.065 # -0.215 m
-	var py_lo := ceil_y - 0.135 # -0.285 m
-	# South & North E-W ceiling pipes (conduit + H2O + nutrient line)
-	for pz_cfg: Array in [[z0 + 0.14, 1.0], [z1 - 0.14, -1.0]]:
-		var pz: float = float(pz_cfg[0])
-		_prop_cyl(0.016, 0.016, s_len, alum_m, Vector3(s_cx, py_hi, pz), lab_root, Vector3(0.0, 0.0, PI * 0.5), false, 10)
-		_prop_cyl(0.020, 0.020, s_len, pipe_h2o_m, Vector3(s_cx, py_lo, pz), lab_root, Vector3(0.0, 0.0, PI * 0.5), false, 10)
-		for cx: float in [6.30, 7.65, 9.05, 10.40]:
-			_prop_pbr_box(Vector3(0.032, 0.16, 0.055), dark_m, Vector3(cx, ceil_y - 0.08, pz), lab_root, false, false)
-	# West & East N-S ceiling utility runs
-	for px_cfg: Array in [[x0 + 0.14, pipe_nut_m], [x1 - 0.14, pipe_h2o_m]]:
-		var px: float = float(px_cfg[0])
-		var pm: Material = px_cfg[1]
-		_prop_cyl(0.016, 0.016, ew_len, alum_m, Vector3(px, py_hi, ew_cz), lab_root, Vector3(PI * 0.5, 0.0, 0.0), false, 10)
-		_prop_cyl(0.020, 0.020, ew_len, pm, Vector3(px, py_lo, ew_cz), lab_root, Vector3(PI * 0.5, 0.0, 0.0), false, 10)
-		for cz: float in [-4.50, -3.05, -1.60]:
-			_prop_pbr_box(Vector3(0.055, 0.16, 0.032), dark_m, Vector3(px, ceil_y - 0.08, cz), lab_root, false, false)
-	# Ceiling stainless HVAC cleanroom diffuser grille (NW corner, clear of flush light fixture)
-	_prop_pbr_box(Vector3(0.64, 0.028, 0.64), alum_m, Vector3(6.85, ceil_y - 0.014, -1.85), lab_root, false, false)
-	for li in range(5):
-		_prop_pbr_box(Vector3(0.52, 0.012, 0.026), dark_m, Vector3(6.85, ceil_y - 0.028, -2.07 + float(li) * 0.11), lab_root, false, false)
-
-	# 3. Wall-mounted Agronomy Protocol Whiteboard / Pinboard on South wall (center focal point)
-	var wb_w := 1.86
-	var wb_h := 0.96
-	var wb_pos := Vector3(s_cx, ftop + 1.48, z0 + 0.036)
-	var wb_mat := StandardMaterial3D.new()
-	wb_mat.albedo_texture = _make_lab_whiteboard_tex()
-	wb_mat.roughness = 0.56
-	wb_mat.metallic = 0.0
-	_prop_pbr_box(Vector3(wb_w, wb_h, 0.014), panel_hi_m, wb_pos, lab_root, false, false)
-	var wb_quad := QuadMesh.new()
-	wb_quad.size = Vector2(wb_w, wb_h)
-	var wb_surf := _prop_mesh(wb_quad, wb_mat, wb_pos + Vector3(0.0, 0.0, 0.008), lab_root, Vector3.ZERO, false)
-	wb_surf.name = "AgronomyWhiteboard"
-	# Brushed aluminum perimeter frame + bottom marker tray
-	var fw := 0.032
-	_prop_pbr_box(Vector3(wb_w + fw * 2.0, fw, 0.028), alum_m, wb_pos + Vector3(0.0, wb_h * 0.5 + fw * 0.5, 0.004), lab_root, false, false)
-	_prop_pbr_box(Vector3(wb_w + fw * 2.0, fw, 0.028), alum_m, wb_pos + Vector3(0.0, -wb_h * 0.5 - fw * 0.5, 0.004), lab_root, false, false)
-	_prop_pbr_box(Vector3(fw, wb_h, 0.028), alum_m, wb_pos + Vector3(-wb_w * 0.5 - fw * 0.5, 0.0, 0.004), lab_root, false, false)
-	_prop_pbr_box(Vector3(fw, wb_h, 0.028), alum_m, wb_pos + Vector3(wb_w * 0.5 + fw * 0.5, 0.0, 0.004), lab_root, false, false)
-	_prop_pbr_box(Vector3(wb_w * 0.55, 0.016, 0.068), alum_m, wb_pos + Vector3(0.0, -wb_h * 0.5 - fw - 0.002, 0.036), lab_root, false, false)
-	# Sculpted cylindrical dry-erase markers & eraser sitting on tray
-	var tray_y := wb_pos.y - wb_h * 0.5 - fw + 0.014
-	var tray_z := wb_pos.z + 0.044
-	_prop_cyl(0.008, 0.008, 0.13, cap_blue_m, Vector3(wb_pos.x - 0.24, tray_y, tray_z), lab_root, Vector3(0.0, 0.0, PI * 0.5), false, 10)
-	_prop_cyl(0.008, 0.008, 0.13, cap_grn_m, Vector3(wb_pos.x - 0.06, tray_y, tray_z), lab_root, Vector3(0.0, 0.0, PI * 0.5), false, 10)
-	_prop_cyl(0.008, 0.008, 0.13, cap_red_m, Vector3(wb_pos.x + 0.12, tray_y, tray_z), lab_root, Vector3(0.0, 0.0, PI * 0.5), false, 10)
-	_prop_pbr_box(Vector3(0.11, 0.028, 0.042), dark_m, Vector3(wb_pos.x + 0.34, tray_y + 0.006, tray_z), lab_root, false, false)
-	# Crisp readable 3D typography overlay on whiteboard header & protocol targets
-	var wb_hdr := Label3D.new()
-	wb_hdr.text = "H2-B4 AGRONOMY LAB  ·  PROTOCOL U-101"
-	wb_hdr.font_size = 24
-	wb_hdr.pixel_size = 0.0020
-	wb_hdr.modulate = Color(0.95, 0.97, 0.96)
-	wb_hdr.outline_size = 0
-	wb_hdr.position = wb_pos + Vector3(0.0, wb_h * 0.5 - 0.062, 0.012)
-	lab_root.add_child(wb_hdr)
-	var wb_body := Label3D.new()
-	wb_body.text = "1/2-HOAGLAND NFT TARGETS\npH: 5.5 - 6.1  |  EC: 1.0 - 1.4 dS/m\nPPFD: 220 - 380  |  DO >= 6 mg/L\nHARVEST GOAL: >= 80 g LETTUCE"
-	wb_body.font_size = 18
-	wb_body.pixel_size = 0.00155
-	wb_body.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
-	wb_body.modulate = Color(0.14, 0.18, 0.22)
-	wb_body.outline_size = 0
-	wb_body.position = wb_pos + Vector3(-wb_w * 0.22, 0.14, 0.012)
-	lab_root.add_child(wb_body)
-
-	# 4. Upper wall-mounted storage shelves & reagent cabinet (mounted high >= 1.65 m above floor, zero collisions)
-	# 4a. West upper reagent shelf above Prep Bench (x=5.87, y=-0.94, z=-3.05)
-	var ws_y := ftop + 1.74 # -0.94 m (well above Prep Bench props)
-	var ws_x := x0 + 0.14
-	_prop_pbr_box(Vector3(0.24, 0.022, 1.56), shelf_m, Vector3(ws_x, ws_y, -3.05), lab_root, false, true)
-	for bz: float in [-3.65, -3.05, -2.45]:
-		_prop_pbr_box(Vector3(0.21, 0.14, 0.022), dark_m, Vector3(x0 + 0.115, ws_y - 0.08, bz), lab_root, false, false)
-	# Sculpted cylindrical reagent canisters + sample boxes on West upper shelf
-	var can_specs := [
-		[-3.62, 0.048, 0.19, bottle_amber_m, cap_red_m],
-		[-3.48, 0.048, 0.19, bottle_amber_m, cap_blue_m],
-		[-3.33, 0.052, 0.21, bottle_hdpe_m, cap_grn_m],
-		[-3.18, 0.052, 0.21, bottle_hdpe_m, cap_blue_m],
-		[-2.96, 0.034, 0.24, bottle_hdpe_m, alum_m], # tall graduated canister
-		[-2.82, 0.044, 0.17, bottle_amber_m, cap_grn_m],
-	]
-	for cs: Array in can_specs:
-		var cz: float = float(cs[0])
-		var cr: float = float(cs[1])
-		var ch: float = float(cs[2])
-		var bm: Material = cs[3]
-		var cm: Material = cs[4]
-		_prop_cyl(cr, cr, ch, bm, Vector3(ws_x + 0.01, ws_y + 0.011 + ch * 0.5, cz), lab_root, Vector3.ZERO, false, 14)
-		_prop_cyl(cr * 0.56, cr * 0.92, 0.030, bm, Vector3(ws_x + 0.01, ws_y + 0.011 + ch + 0.015, cz), lab_root, Vector3.ZERO, false, 12)
-		_prop_cyl(cr * 0.58, cr * 0.58, 0.026, cm, Vector3(ws_x + 0.01, ws_y + 0.011 + ch + 0.040, cz), lab_root, Vector3.ZERO, false, 12)
-	# Two labeled polypropylene sample boxes on north end of West shelf
-	_prop_pbr_box(Vector3(0.18, 0.14, 0.24), tote_m, Vector3(ws_x + 0.01, ws_y + 0.081, -2.56), lab_root, false, false)
-	_prop_pbr_box(Vector3(0.19, 0.022, 0.25), alum_m, Vector3(ws_x + 0.01, ws_y + 0.158, -2.56), lab_root, false, false)
-
-	# 4b. Flanking South upper shelves on either side of the Whiteboard (y = -1.04 m)
-	var ss_y := ftop + 1.64 # -1.04 m
-	for sx_c: float in [6.58, 10.14]:
-		_prop_pbr_box(Vector3(1.12, 0.022, 0.24), shelf_m, Vector3(sx_c, ss_y, z0 + 0.14), lab_root, false, true)
-		for bx: float in [sx_c - 0.42, sx_c + 0.42]:
-			_prop_pbr_box(Vector3(0.022, 0.14, 0.21), dark_m, Vector3(bx, ss_y - 0.08, z0 + 0.115), lab_root, false, false)
-		# Sample boxes & cylindrical media drums on each south shelf
-		_prop_pbr_box(Vector3(0.32, 0.18, 0.19), tote_m, Vector3(sx_c - 0.26, ss_y + 0.101, z0 + 0.14), lab_root, false, false)
-		_prop_pbr_box(Vector3(0.33, 0.024, 0.20), alum_m, Vector3(sx_c - 0.26, ss_y + 0.198, z0 + 0.14), lab_root, false, false)
-		for ci in range(3):
-			var cx := sx_c + 0.08 + float(ci) * 0.15
-			var cm: Material = cap_grn_m if ci == 0 else (cap_blue_m if ci == 1 else cap_red_m)
-			var bm: Material = bottle_hdpe_m if ci != 2 else bottle_amber_m
-			_prop_cyl(0.052, 0.052, 0.20, bm, Vector3(cx, ss_y + 0.111, z0 + 0.15), lab_root, Vector3.ZERO, false, 14)
-			_prop_cyl(0.036, 0.036, 0.028, cm, Vector3(cx, ss_y + 0.224, z0 + 0.15), lab_root, Vector3.ZERO, false, 12)
-
-	# 4c. North-West upper wall reagent cabinet flanking entry door (opposite switch panel)
-	var cab_pos := Vector3(6.72, ftop + 1.80, z1 - 0.16)
-	_prop_pbr_box(Vector3(1.16, 0.56, 0.28), cab_m, cab_pos, lab_root, false, true)
-	for side: float in [-1.0, 1.0]:
-		var dpos := cab_pos + Vector3(side * 0.285, 0.0, -0.148)
-		_prop_pbr_box(Vector3(0.55, 0.51, 0.016), panel_hi_m, dpos, lab_root, false, false)
-		_add_bar_handle(lab_root, dpos + Vector3(-side * 0.22, -0.02, -0.008), 0.18, "y", Vector3(0.0, 0.0, -1.0), alum_m, 0.0065)
-	_prop_pbr_box(Vector3(1.16, 0.024, 0.010), stripe_teal_m, cab_pos + Vector3(0.0, 0.24, -0.156), lab_root, false, false)
-
-	# 5. Subtle flush floor cleanroom lab-zone markings (3 mm thin, non-colliding)
-	var fy := ftop + 0.0025
-	var sw := 0.038
-	# Entry cleanroom threshold strip inside door
-	_prop_pbr_box(Vector3(1.36, 0.003, sw), stripe_teal_m, Vector3(8.36, fy, z1 - 0.22), lab_root, false, false)
-	# West Prep Bench work-zone outline (x = 5.82..6.68, z = -4.05..-2.05)
-	_prop_pbr_box(Vector3(sw, 0.003, 2.02), stripe_teal_m, Vector3(6.68, fy, -3.05), lab_root, false, false)
-	_prop_pbr_box(Vector3(0.86, 0.003, sw), stripe_teal_m, Vector3(6.25, fy, -4.05), lab_root, false, false)
-	_prop_pbr_box(Vector3(0.86, 0.003, sw), stripe_teal_m, Vector3(6.25, fy, -2.05), lab_root, false, false)
-	# East Hydroponic Rack bay outline (x = 9.62..10.90, z = -4.25..-1.95)
-	_prop_pbr_box(Vector3(sw, 0.003, 2.32), stripe_amb_m, Vector3(9.62, fy, -3.10), lab_root, false, false)
-	_prop_pbr_box(Vector3(1.28, 0.003, sw), stripe_amb_m, Vector3(10.26, fy, -4.25), lab_root, false, false)
-	_prop_pbr_box(Vector3(1.28, 0.003, sw), stripe_amb_m, Vector3(10.26, fy, -1.95), lab_root, false, false)
-
-func _make_lab_whiteboard_tex() -> ImageTexture:
-	## Procedural crisp laboratory whiteboard graphic: dark slate header, faint grid,
-	## pH/EC/PPFD target band diagrams, lettuce growth curve, and pinned protocol cards.
-	var w := 768
-	var h := 400
-	var img := Image.create(w, h, false, Image.FORMAT_RGBA8)
-	img.fill(Color(0.93, 0.94, 0.92))
-
-	# Subtle engineering grid
-	var grid_col := Color(0.84, 0.87, 0.86)
-	for x in range(0, w, 32):
-		for y in range(52, h):
-			img.set_pixel(x, y, grid_col)
-	for y in range(52, h, 32):
-		for x in range(0, w):
-			img.set_pixel(x, y, grid_col)
-
-	# Slate header bar + sage-teal accent rule
-	img.fill_rect(Rect2i(0, 0, w, 50), Color(0.14, 0.21, 0.24))
-	img.fill_rect(Rect2i(0, 50, w, 5), Color(0.24, 0.58, 0.48))
-
-	# Left section: horizontal target-band bar diagrams (pH, EC, PPFD)
-	img.fill_rect(Rect2i(36, 252, 340, 26), Color(0.84, 0.86, 0.85))
-	img.fill_rect(Rect2i(136, 252, 118, 26), Color(0.28, 0.68, 0.44)) # pH 5.5-6.1 optimal green band
-	img.fill_rect(Rect2i(36, 294, 340, 26), Color(0.84, 0.86, 0.85))
-	img.fill_rect(Rect2i(118, 294, 134, 26), Color(0.24, 0.56, 0.78)) # EC 1.0-1.4 optimal blue band
-	img.fill_rect(Rect2i(36, 336, 340, 26), Color(0.84, 0.86, 0.85))
-	img.fill_rect(Rect2i(150, 336, 145, 26), Color(0.86, 0.64, 0.22)) # PPFD 220-380 amber band
-
-	# Right section: 28-day butterhead lettuce sigmoid growth chart
-	var gx0 := 430
-	var gy0 := 228
-	var gw := 290
-	var gh := 136
-	img.fill_rect(Rect2i(gx0, gy0, gw, gh), Color(0.96, 0.97, 0.95))
-	img.fill_rect(Rect2i(gx0, gy0 + gh - 3, gw, 3), Color(0.22, 0.26, 0.30))
-	img.fill_rect(Rect2i(gx0, gy0, 3, gh), Color(0.22, 0.26, 0.30))
-	# Plot smooth logistic growth curve
-	for i in range(gw - 16):
-		var t := float(i) / float(gw - 16)
-		var sig := 1.0 / (1.0 + exp(-8.5 * (t - 0.54)))
-		var px := gx0 + 8 + i
-		var py := gy0 + gh - 8 - int(sig * float(gh - 22))
-		img.fill_rect(Rect2i(px, py - 2, 3, 4), Color(0.18, 0.58, 0.34))
-
-	# Pinned pastel protocol sticky notes in top-right quadrant
-	img.fill_rect(Rect2i(438, 76, 92, 92), Color(0.96, 0.88, 0.54))
-	img.fill_rect(Rect2i(478, 80, 12, 12), Color(0.76, 0.26, 0.22)) # red pin
-	img.fill_rect(Rect2i(548, 76, 92, 92), Color(0.74, 0.89, 0.82))
-	img.fill_rect(Rect2i(588, 80, 12, 12), Color(0.22, 0.46, 0.72)) # blue pin
-	img.fill_rect(Rect2i(656, 76, 78, 92), Color(0.84, 0.86, 0.94))
-	img.fill_rect(Rect2i(689, 80, 12, 12), Color(0.24, 0.58, 0.36)) # green pin
-	# Sketchy dry-erase horizontal note lines on sticky cards
-	for sx_n: int in [448, 558, 664]:
-		for row in range(3):
-			img.fill_rect(Rect2i(sx_n, 106 + row * 18, 56, 4), Color(0.32, 0.35, 0.38))
-
-	img.generate_mipmaps()
-	return ImageTexture.create_from_image(img)
+		_prop_pbr_box(Vector3(nl, wall_h, p_t), panel_m, Vector3(ncx, wall_yc, z1 - p_t * 0.5), lab_root, false, false)
+		_prop_pbr_box(Vector3(nl, 0.085, 0.022), base_m, Vector3(ncx, ftop + 0.043, z1 - 0.011), lab_root, false, false)
 
 func _build_stair_stack(hab_root: Node3D) -> Node3D:
 	## Upgraded W–E ship's stair across H1/H2/H3:
@@ -3665,14 +3492,6 @@ func _build_stair_stack(hab_root: Node3D) -> Node3D:
 		_prop_cyl(0.018, 0.018, 0.90, post_m, Vector3(end_x + 0.16, basement_top + 0.45, sz), root, Vector3.ZERO, false, 10)
 		_prop_cyl(0.032, 0.032, 0.016, rail_m, Vector3(end_x + 0.16, basement_top + 0.008, sz), root, Vector3.ZERO, false, 10)
 
-		# Wall standoff brackets anchoring the south handrail neatly to the south common wall
-		if side < 0.0:
-			for frac: float in [0.18, 0.55, 0.88]:
-				var bx := lerpf(start_x, end_x, frac)
-				var by := lerpf(living_top, basement_top, frac) + 0.90
-				_prop_cyl(0.010, 0.010, 0.16, rail_m, Vector3(bx, by, sz - 0.08), root, Vector3(PI * 0.5, 0.0, 0.0), false, 8)
-				_prop_cyl(0.024, 0.024, 0.012, post_m, Vector3(bx, by, sz - 0.155), root, Vector3(PI * 0.5, 0.0, 0.0), false, 10)
-
 		# Clean vertical side-guide collider inset 8 cm from top/bottom landings (zero end snag)
 		var guide_len := maxf(0.4, run_len - 0.16)
 		var guide_h: float = float(sd.drop) + 0.65
@@ -3746,7 +3565,6 @@ func _build_stair_stack(hab_root: Node3D) -> Node3D:
 	var e_col := _box(Vector3(0.08, guard_h + 0.08, e_len), STEEL, Vector3(guard_x_e, living_top + (guard_h + 0.08) * 0.5, e_cz), root, 1.0, true)
 	e_col.mesh = null
 
-	_label("STAIR", Vector3(start_x - 0.2, living_top + 1.2, z), root, 22)
 	print(
 		"Stair W–E ship: steps=", steps,
 		" rise=", snappedf(rise, 0.001),
@@ -4490,7 +4308,6 @@ func _build_tunnel(x0: float, x1: float, tunnel_name: String, label_text: String
 		{"label": "WEST", "fx": fx_tw},
 		{"label": "EAST", "fx": fx_te},
 	])
-	_label(label_text, Vector3(t_mid, crown_y - 0.28, 0.0), root, 22)
 	_batch_static_boxes(root)
 
 func _batch_static_boxes(container: Node3D) -> void:
