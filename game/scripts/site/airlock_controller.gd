@@ -13,6 +13,7 @@ const HAB_KPA := 101.3
 const MARS_KPA := 0.6
 const DOOR_SECONDS := 0.72
 const CYCLE_SECONDS := 1.85
+const AUTO_CLOSE_SECONDS := 6.0
 
 var state: int = State.HAB_PRESSURE
 var pressure_kpa: float = HAB_KPA
@@ -38,6 +39,7 @@ var _hab_readout: Label3D = null
 var _mars_readout: Label3D = null
 var _pulse_time: float = 0.0
 var _pending_open_after_cycle: bool = false
+var _auto_close_timer: float = 0.0
 
 const COL_HAB_LIGHT := Color(0.95, 0.98, 1.0)
 const COL_CYCLE_LIGHT := Color(1.0, 0.58, 0.16)
@@ -76,6 +78,11 @@ func setup(
 	_refresh_visuals()
 	set_physics_process(false)
 
+func reset_inactivity_timer() -> void:
+	if (state == State.HAB_PRESSURE and _inner_target > 0.5) or (state == State.MARS_AMBIENT and _outer_target > 0.5):
+		_auto_close_timer = AUTO_CLOSE_SECONDS
+		set_physics_process(true)
+
 func trigger_action(action: String) -> void:
 	# Ignore new commands while actively venting/filling pressure
 	if state == State.DEPRESSURIZING or state == State.PRESSURIZING:
@@ -105,6 +112,13 @@ func trigger_action(action: String) -> void:
 			elif state == State.HAB_PRESSURE:
 				_inner_target = 0.0 if _inner_target > 0.5 else 1.0
 				_outer_target = 0.0
+		"keep_open":
+			reset_inactivity_timer()
+			return
+	if (state == State.HAB_PRESSURE and _inner_target > 0.5) or (state == State.MARS_AMBIENT and _outer_target > 0.5):
+		_auto_close_timer = AUTO_CLOSE_SECONDS
+	else:
+		_auto_close_timer = 0.0
 	set_physics_process(true)
 	_refresh_visuals()
 
@@ -136,6 +150,7 @@ func _start_depressurize(open_outer_after: bool) -> void:
 	state = State.DEPRESSURIZING
 	_inner_target = 0.0
 	_outer_target = 0.0
+	_auto_close_timer = 0.0
 	_pending_open_after_cycle = open_outer_after
 	_pulse_time = 0.0
 
@@ -143,6 +158,7 @@ func _start_pressurize(open_inner_after: bool) -> void:
 	state = State.PRESSURIZING
 	_inner_target = 0.0
 	_outer_target = 0.0
+	_auto_close_timer = 0.0
 	_pending_open_after_cycle = open_inner_after
 	_pulse_time = 0.0
 
@@ -175,6 +191,7 @@ func _physics_process(delta: float) -> void:
 				state = State.MARS_AMBIENT
 				if _pending_open_after_cycle:
 					_outer_target = 1.0
+					_auto_close_timer = AUTO_CLOSE_SECONDS
 					_pending_open_after_cycle = false
 	elif state == State.PRESSURIZING:
 		cycling = true
@@ -188,10 +205,22 @@ func _physics_process(delta: float) -> void:
 				state = State.HAB_PRESSURE
 				if _pending_open_after_cycle:
 					_inner_target = 1.0
+					_auto_close_timer = AUTO_CLOSE_SECONDS
 					_pending_open_after_cycle = false
+	else:
+		var hatch_open := (state == State.HAB_PRESSURE and _inner_target > 0.5) or (state == State.MARS_AMBIENT and _outer_target > 0.5)
+		if hatch_open:
+			if _auto_close_timer > 0.0:
+				_auto_close_timer = maxf(0.0, _auto_close_timer - delta)
+				if _auto_close_timer <= 0.0:
+					_inner_target = 0.0
+					_outer_target = 0.0
+					moved = true
+		else:
+			_auto_close_timer = 0.0
 
 	_refresh_visuals()
-	if not moved and not cycling:
+	if not moved and not cycling and _auto_close_timer <= 0.0:
 		set_physics_process(false)
 
 func _smooth(t: float) -> float:

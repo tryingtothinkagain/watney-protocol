@@ -1708,9 +1708,9 @@ func _build_lounge_props(root: Node3D, ftop: float) -> void:
 	var rug_body_m := _pbr_mat("woven_rug", Color(0.38, 0.34, 0.31))
 	var screen_bezel_m := _pbr_mat("powdercoat", Color(0.15, 0.16, 0.18))
 
-	# Woven area rug with braided border
-	_prop_pbr_box(Vector3(3.90, 0.014, 2.35), rug_edge_m, Vector3(-7.45, ftop + 0.007, 3.85), root, false, false)
-	_prop_pbr_box(Vector3(3.60, 0.017, 2.05), rug_body_m, Vector3(-7.45, ftop + 0.009, 3.85), root, false, false)
+	# Woven area rug with braided border (tucked with L-sectional into NW corner)
+	_prop_pbr_box(Vector3(3.90, 0.014, 2.35), rug_edge_m, Vector3(-8.78, ftop + 0.007, 4.19), root, false, false)
+	_prop_pbr_box(Vector3(3.60, 0.017, 2.05), rug_body_m, Vector3(-8.78, ftop + 0.009, 4.19), root, false, false)
 
 	# Shared sculpted sofa cushion meshes (watertight superellipsoids)
 	var seat_n_mesh := _mesh_superellipsoid(Vector3(0.89, 0.175, 0.76), 0.46, 0.38, false, 16, 10)
@@ -1721,40 +1721,40 @@ func _build_lounge_props(root: Node3D, ftop: float) -> void:
 	var arm_w_mesh := _mesh_superellipsoid(Vector3(0.86, 0.40, 0.16), 0.42, 0.36, false, 14, 8)
 	var throw_pil_mesh := _mesh_superellipsoid(Vector3(0.36, 0.30, 0.13), 0.72, 0.58, false, 14, 8)
 
-	# North-facing modular sofa section (z = 4.65, x = -8.75..-5.85, facing south toward coffee table)
-	var ns_x := -7.30
-	var ns_z := 4.65
+	# North modular sofa section pushed snugly into NW corner (6.5 cm clear of SHELL_N at z=5.50)
+	var ns_x := -8.63
+	var ns_z := 4.99
 	_prop_pbr_box(Vector3(2.85, 0.13, 0.84), frame_m, Vector3(ns_x, ftop + 0.18, ns_z), root, true, true)
-	for lx: float in [-8.60, -6.00]:
-		for lz: float in [4.30, 5.00]:
+	for lx: float in [ns_x - 1.30, ns_x + 1.30]:
+		for lz: float in [ns_z - 0.35, ns_z + 0.35]:
 			_prop_cyl(0.020, 0.028, 0.12, frame_m, Vector3(lx, ftop + 0.06, lz), root, Vector3.ZERO, false, 10)
 	for ci in range(3):
-		var cx := -8.22 + float(ci) * 0.92
+		var cx := (ns_x - 0.92) + float(ci) * 0.92
 		_prop_mesh(seat_n_mesh, cush_m, Vector3(cx, ftop + 0.33, ns_z - 0.03), root, Vector3.ZERO, false)
 		_prop_mesh(back_n_mesh, sofa_m, Vector3(cx, ftop + 0.58, ns_z + 0.29), root, Vector3(-0.14, 0.0, 0.0), false)
 	_prop_pbr_box(Vector3(2.85, 0.46, 0.09), frame_lt_m, Vector3(ns_x, ftop + 0.50, ns_z + 0.40), root, true, true)
-	_prop_mesh(arm_n_mesh, sofa_m, Vector3(-5.88, ftop + 0.42, ns_z), root, Vector3.ZERO, false, Vector3(0.16, 0.40, 0.84))
+	_prop_mesh(arm_n_mesh, sofa_m, Vector3(ns_x + 1.42, ftop + 0.42, ns_z), root, Vector3.ZERO, false, Vector3(0.16, 0.40, 0.84))
 
-	# West return chaise section (x = -9.15, z = 3.0..5.05, facing east)
-	var ws_x := -9.15
-	var ws_z := 4.00
+	# West return chaise section pushed snugly against SHELL_W (7.5 cm clear of x=-11.00, clearing NW r=0.15 cove)
+	var ws_x := -10.48
+	var ws_z := 4.34
 	_prop_pbr_box(Vector3(0.86, 0.13, 2.10), frame_m, Vector3(ws_x, ftop + 0.18, ws_z), root, true, true)
-	for lz: float in [3.05, 4.95]:
-		for lx: float in [-9.50, -8.80]:
+	for lz: float in [ws_z - 0.95, ws_z + 0.95]:
+		for lx: float in [ws_x - 0.35, ws_x + 0.35]:
 			_prop_cyl(0.020, 0.028, 0.12, frame_m, Vector3(lx, ftop + 0.06, lz), root, Vector3.ZERO, false, 10)
 	for ci in range(2):
-		var cz := 3.48 + float(ci) * 1.02
+		var cz := (ws_z - 0.52) + float(ci) * 1.02
 		_prop_mesh(seat_w_mesh, cush_m, Vector3(ws_x + 0.03, ftop + 0.33, cz), root, Vector3.ZERO, false)
 		_prop_mesh(back_w_mesh, sofa_m, Vector3(ws_x - 0.29, ftop + 0.58, cz), root, Vector3(0.0, 0.0, -0.14), false)
 	_prop_pbr_box(Vector3(0.09, 0.46, 2.10), frame_lt_m, Vector3(ws_x - 0.40, ftop + 0.50, ws_z), root, true, true)
-	_prop_mesh(arm_w_mesh, sofa_m, Vector3(ws_x, ftop + 0.42, 2.96), root, Vector3.ZERO, false, Vector3(0.86, 0.40, 0.16))
+	_prop_mesh(arm_w_mesh, sofa_m, Vector3(ws_x, ftop + 0.42, ws_z - 1.04), root, Vector3.ZERO, false, Vector3(0.86, 0.40, 0.16))
 	# Plump knit accent throw pillows
-	_prop_mesh(throw_pil_mesh, pillow_a_m, Vector3(-6.18, ftop + 0.51, 4.74), root, Vector3(-0.18, 0.28, 0.10), false)
-	_prop_mesh(throw_pil_mesh, pillow_b_m, Vector3(-9.24, ftop + 0.51, 3.25), root, Vector3(0.10, PI * 0.5 - 0.22, -0.18), false)
+	_prop_mesh(throw_pil_mesh, pillow_a_m, Vector3(ns_x + 1.12, ftop + 0.51, ns_z + 0.09), root, Vector3(-0.18, 0.28, 0.10), false)
+	_prop_mesh(throw_pil_mesh, pillow_b_m, Vector3(ws_x - 0.09, ftop + 0.51, ws_z - 0.75), root, Vector3(0.10, PI * 0.5 - 0.22, -0.18), false)
 
 	# Grained walnut & powdercoat steel coffee table (1.50 x 0.78 m, height 0.42 m)
-	var ct_x := -7.25
-	var ct_z := 3.45
+	var ct_x := -8.58
+	var ct_z := 3.79
 	_prop_pbr_box(Vector3(1.50, 0.044, 0.78), wood_m, Vector3(ct_x, ftop + 0.40, ct_z), root, true, true)
 	_prop_pbr_box(Vector3(1.34, 0.026, 0.62), frame_lt_m, Vector3(ct_x, ftop + 0.18, ct_z), root, false, false)
 	for lx: float in [ct_x - 0.68, ct_x + 0.68]:
@@ -1766,7 +1766,7 @@ func _build_lounge_props(root: Node3D, ftop: float) -> void:
 	_add_ceramic_mug(root, Vector3(ct_x + 0.35, ftop + 0.422, ct_z - 0.10), Color(0.84, 0.81, 0.75), 1.0, true)
 
 	# Crew media & habitat telemetry display mounted on the north face of the teleops partition
-	var tv_x := -7.35
+	var tv_x := -8.60
 	var tv_z := 2.46
 	_prop_pbr_box(Vector3(1.68, 0.94, 0.045), screen_bezel_m, Vector3(tv_x, ftop + 1.48, tv_z), root, false, true)
 	_emissive_box(Vector3(1.58, 0.84, 0.012), Color(0.12, 0.22, 0.28), Color(0.14, 0.32, 0.42), 0.65, Vector3(tv_x, ftop + 1.48, tv_z + 0.025), root)
@@ -4417,7 +4417,7 @@ func _build_interior_lights(hab_root: Node3D) -> void:
 
 	# --- UPSTAIRS COMMON (6 suspended linear pendants; single N-S center fixture) ---
 	var fx_teleops := _pendant_fixture(up_root, Vector3(-8.3, 2.74, 1.85), 1.45, 1.45, 9.5, warm_5500k)
-	var fx_lounge := _pendant_fixture(up_root, Vector3(-7.2, 2.74, 4.15), 1.55, 1.55, 9.5, warm_5500k)
+	var fx_lounge := _pendant_fixture(up_root, Vector3(-8.15, 2.74, 4.35), 1.55, 1.55, 9.5, warm_5500k)
 	var fx_w_common := _pendant_fixture(up_root, Vector3(-3.2, 2.92, 2.75), 1.45, 1.45, 9.5, warm_5500k)
 	var fx_center := _pendant_fixture(up_root, Vector3(0.0, 3.04, 3.00), 2.20, 1.85, 10.5, warm_5500k, true)
 	var fx_dining := _pendant_fixture(up_root, Vector3(4.8, 2.88, 3.30), 1.55, 1.55, 9.5, warm_5500k)
@@ -4482,11 +4482,12 @@ func _build_interior_lights(hab_root: Node3D) -> void:
 	var fx_sp2 := _ceiling_panel_fixture(down_root, Vector3(-2.7, b_fix_y, 0.0), Vector2(1.05, 0.30), 1.05, 7.2, warm_5500k)
 	var fx_sp3 := _ceiling_panel_fixture(down_root, Vector3(2.7, b_fix_y, 0.0), Vector2(1.05, 0.30), 1.05, 7.2, warm_5500k)
 	var fx_sp4 := _ceiling_panel_fixture(down_root, Vector3(8.2, b_fix_y, 0.0), Vector2(1.05, 0.30), 1.05, 7.2, warm_5500k)
+	# Panel faces South (yaw = PI), so local +X maps to world -X (West); order E2..W1 puts W1..E2 monotonically West->East
 	_add_switch_panel(down_root, Vector3(-2.90, -1.33, 0.645), PI, "SPINE LIGHTS", [
-		{"label": "SPINE W1", "fx": fx_sp1},
-		{"label": "SPINE W2", "fx": fx_sp2},
-		{"label": "SPINE E1", "fx": fx_sp3},
 		{"label": "SPINE E2", "fx": fx_sp4},
+		{"label": "SPINE E1", "fx": fx_sp3},
+		{"label": "SPINE W2", "fx": fx_sp2},
+		{"label": "SPINE W1", "fx": fx_sp1},
 	])
 
 	var fx_lab_a := _ceiling_panel_fixture(down_root, Vector3(-8.36, b_fix_y, -2.95), Vector2(1.40, 0.44), 1.40, 7.2, warm_5500k)
