@@ -36,11 +36,21 @@ const ION_CONDUCTIVITY_DS_PER_MM := {
 const EC_ACTIVITY_FACTOR := 0.90
 
 # Lettuce ('Waldmann's Green' butterhead) physiological constants (Wheeler 2020 / NASA BPC)
-const SITE_FOOTPRINT_M2 := 0.052083    # 1 / 19.2 plants/m2
+const SITE_FOOTPRINT_M2 := 0.05338     # Hexagonal packing cell: d_y=0.215m * s=0.2483m (~18.7 plants/m2)
 const SLA_M2_PER_KG_LEAF := 48.0       # Specific leaf area
 const BEER_K := 0.65                   # Canopy light extinction coefficient
 const BASE_RUE_KG_PER_MOL_PAR := 0.00064 # Dry structural biomass per mol intercepted PAR
 const TURGOR_WATER_PER_DRY := 18.5     # ~94.9% fresh moisture for crisp butterhead lettuce
+
+# Optimal 2D hexagonal (triangular) circle packing for 3 parallel NFT channels per rack shelf:
+# Adjacent channels spaced by d_y = 0.215 m across shelf depth; along-channel hole pitch s = (2 / sqrt(3)) * d_y
+# with the center channel staggered by s / 2 so every plant has equal 6-neighbor distance (~0.2483 m).
+const HEX_CHANNELS_PER_TIER := 3
+const HEX_LANE_SPACING_M := 0.215
+const HEX_SITE_PITCH_M := 0.24826061575 # 2.0 / sqrt(3.0) * 0.215
+const HEX_LANE_NAMES: Array[String] = ["Rear", "Center", "Front"]
+const LINEAR_LED_SAMPLES := 13
+const LINEAR_LED_BEAM_M := 1.6          # Horticultural downward Lambertian + linear reflector lobe exponent
 const TARGET_TISSUE_MOL_PER_KG_DRY := {
 	"N": 3.10,    # ~4.3% dry mass N
 	"P": 0.22,    # ~0.68% P
@@ -125,7 +135,7 @@ func add_rack(rack_type: String, pos: Vector3, yaw: float) -> String:
 	var id := _gen_id("rack")
 	var tiers := 2 if rack_type == "rack_2tier" else 1
 	var width_m := 1.50 if rack_type == "rack_2tier" else 1.30
-	var depth_m := 0.65 if rack_type == "rack_2tier" else 0.60
+	var depth_m := 0.76 # Fits 3 parallel NFT channels (d_y=0.215m) + rear plumbing corridor
 	var height_m := 2.08 if rack_type == "rack_2tier" else 1.56
 	var tier_heights: Array[float] = []
 	if tiers == 2:
@@ -184,40 +194,138 @@ func add_reservoir(size_type: String, rack_id: String, pos: Vector3, yaw: float 
 		"peristaltic_active_w": 0.0,
 		"last_ph_before_dose": 6.8,
 		"ph_drift_observed": false,
+		# Point-in-time manual handheld probe snapshot (stays frozen until player hand-measures again)
+		"has_manual_reading": false,
+		"last_measured_ec": -1.0,
+		"last_measured_ph": -1.0,
+		"last_measured_temp": -1.0,
+		"last_measured_do": -1.0,
+		"last_measured_ions_mm": {},
+		"last_measured_clock": "",
+		"last_measured_sim_h": -1.0,
 	}
 	_recompute_solution_state(reservoirs[id])
 	return id
 
 
-func add_channel(rack_id: String, tier_idx: int, reservoir_id: String, site_count: int = 6) -> String:
+func get_lane_z_offset(lane_idx: int) -> float:
+	var clamped := clampi(lane_idx, 0, HEX_CHANNELS_PER_TIER - 1)
+	return (float(clamped) - 1.0) * HEX_LANE_SPACING_M
+
+
+func compute_hex_site_offsets(len_x: float, lane_idx: int, forced_count: int = -1) -> Array[float]:
+	var offsets: Array[float] = []
+	var usable_half := maxf(0.18, len_x * 0.5 - 0.095)
+	var is_center := (lane_idx % 2) == 1
+	var pitch := HEX_SITE_PITCH_M
+	if forced_count > 0:
+		if forced_count == 1:
+			offsets.append(0.0)
+			return offsets
+		var fit_pitch := minf(pitch, (usable_half * 2.0) / float(forced_count - 1))
+		var half_span := float(forced_count - 1) * 0.5 * fit_pitch
+		for i in range(forced_count):
+			offsets.append(-half_span + float(i) * fit_pitch)
+		return offsets
+	if is_center:
+		# Staggered by exact s/2 relative to outer lanes -> +/-0.5s, +/-1.5s, ...
+		var k := 0
+		while (float(k) + 0.5) * pitch <= usable_half + 0.002:
+			k += 1
+		var pairs := maxi(1, k)
+		for i in range(pairs * 2):
+			var pos_x := (float(i) - (float(pairs) - 0.5)) * pitch
+			offsets.append(pos_x)
+	else:
+		# Outer lanes (Rear & Front) -> 0, +/-s, +/-2s, ...
+		var k := 0
+		while float(k + 1) * pitch <= usable_half + 0.002:
+			k += 1
+		var half_n := maxi(1, k)
+		for i in range(-half_n, half_n + 1):
+			offsets.append(float(i) * pitch)
+	return offsets
+
+
+func _find_next_free_lane(rack_id: String, tier_idx: int) -> int:
+	for li in range(HEX_CHANNELS_PER_TIER):
+		var used := false
+		for cid: String in channels:
+			var ch: Dictionary = channels[cid]
+			if ch["rack_id"] == rack_id and int(ch["tier_idx"]) == tier_idx and int(ch.get("lane_idx", 0)) == li:
+				used = true
+				break
+		if not used:
+			return li
+	return 1
+
+
+func add_channel(rack_id: String, tier_idx: int, reservoir_id: String, site_count: int = -1, lane_idx: int = -1) -> String:
 	var id := _gen_id("ch")
+	var chosen_lane := lane_idx if lane_idx >= 0 else _find_next_free_lane(rack_id, tier_idx)
+	chosen_lane = clampi(chosen_lane, 0, HEX_CHANNELS_PER_TIER - 1)
+	var rack_w := float(racks[rack_id]["width_m"]) if racks.has(rack_id) else 1.50
+	var len_x := rack_w - 0.14
+	var x_offsets := compute_hex_site_offsets(len_x, chosen_lane, site_count)
+	var final_count := x_offsets.size()
 	var site_plant_ids: Array[String] = []
-	for _i in range(site_count):
+	for _i in range(final_count):
 		site_plant_ids.append("")
+	var lane_name := HEX_LANE_NAMES[chosen_lane]
 	channels[id] = {
 		"id": id,
-		"label": "NFT Channel T%d #%d" % [tier_idx + 1, channels.size() + 1],
+		"label": "NFT T%d %s #%d" % [tier_idx + 1, lane_name, channels.size() + 1],
 		"rack_id": rack_id,
 		"tier_idx": tier_idx,
+		"lane_idx": chosen_lane,
+		"lane_name": lane_name,
+		"lane_z_m": get_lane_z_offset(chosen_lane),
+		"site_pitch_m": HEX_SITE_PITCH_M,
+		"site_x_offsets": x_offsets,
 		"reservoir_id": reservoir_id,
-		"site_count": site_count,
+		"site_count": final_count,
 		"site_plants": site_plant_ids,
 		"root_wetness": 0.0, # 0..1 (recirculating thin film)
-		"holdup_l": 0.85,
+		"holdup_l": 0.65,
 	}
 	return id
 
 
-func add_light(rack_id: String, tier_idx: int, rated_watts: float = 140.0) -> String:
+func add_tier_channels(rack_id: String, tier_idx: int, reservoir_id: String) -> Array[String]:
+	var ids: Array[String] = []
+	for li in range(HEX_CHANNELS_PER_TIER):
+		var exists := false
+		for cid: String in channels:
+			var ch: Dictionary = channels[cid]
+			if ch["rack_id"] == rack_id and int(ch["tier_idx"]) == tier_idx and int(ch.get("lane_idx", 0)) == li:
+				exists = true
+				break
+		if not exists:
+			ids.append(add_channel(rack_id, tier_idx, reservoir_id, -1, li))
+	return ids
+
+
+func add_light(rack_id: String, tier_idx: int, rated_watts: float = 220.0, bar_count: int = 2) -> String:
 	var id := _gen_id("led")
+	var rack_w := float(racks[rack_id]["width_m"]) if racks.has(rack_id) else 1.50
+	var bar_len := maxf(0.60, rack_w - 0.16)
+	var bc := clampi(bar_count, 1, 2)
+	var bar_zs: Array[float] = []
+	if bc == 2:
+		bar_zs = [-0.165, 0.165]
+	else:
+		bar_zs = [0.0]
 	lights[id] = {
 		"id": id,
-		"label": "LED Bar T%d #%d" % [tier_idx + 1, lights.size() + 1],
+		"label": "Linear LED Rig T%d #%d" % [tier_idx + 1, lights.size() + 1],
 		"rack_id": rack_id,
 		"tier_idx": tier_idx,
 		"rated_watts": rated_watts,
-		"efficacy_umol_per_j": 2.65, # modern Samsung LM301H-class horticulture bar
-		"dimmer_pct": 65.0,          # ~91 W -> ~300 umol/m2/s at 0.34 m height
+		"bar_count": bc,
+		"bar_length_m": bar_len,
+		"bar_z_offsets": bar_zs,
+		"efficacy_umol_per_j": 2.65, # Samsung LM301H-class horticultural linear LEDs
+		"dimmer_pct": 70.0,          # ~154 W on 220 W twin-bar rig -> ~310 umol/m2/s across all 3 hex lanes
 		"height_above_tray_m": 0.34, # 0.18 .. 0.65 m
 		"photoperiod_h": 16.0,       # 16h on / 8h off
 		"phase_offset_h": 0.0,
@@ -474,6 +582,7 @@ func seed_site(ch_id: String, site_idx: int) -> String:
 		"damage": 0.0,      # 0..1 permanent necrosis
 		"last_ppfd": 0.0,
 		"limiting_factor": "germinating",
+		"planted_clock": format_clock(),
 	}
 	ch["site_plants"][site_idx] = pid
 	_evaluate_protocols()
@@ -525,16 +634,117 @@ func record_handheld_reading(res_id: String) -> Dictionary:
 	var vol := maxf(float(r["water_l"]), 1e-6)
 	for e in ELEMENTS:
 		ion_mm[e] = (float(r["ions_mol"][e]) / vol) * 1000.0 if float(r["water_l"]) > 0.01 else 0.0
+	var ts_clock := format_clock()
+	r["has_manual_reading"] = true
+	r["last_measured_ec"] = float(r["ec_ds_m"])
+	r["last_measured_ph"] = float(r["ph"])
+	r["last_measured_temp"] = float(r["temp_c"])
+	r["last_measured_do"] = float(r["do_mg_l"])
+	r["last_measured_ions_mm"] = ion_mm.duplicate()
+	r["last_measured_clock"] = ts_clock
+	r["last_measured_sim_h"] = sim_hours
 	_evaluate_protocols()
 	return {
 		"water_l": float(r["water_l"]),
 		"capacity_l": float(r["capacity_l"]),
-		"ec_ds_m": float(r["ec_ds_m"]),
-		"ph": float(r["ph"]),
-		"temp_c": float(r["temp_c"]),
-		"do_mg_l": float(r["do_mg_l"]),
+		"ec_ds_m": float(r["last_measured_ec"]),
+		"ph": float(r["last_measured_ph"]),
+		"temp_c": float(r["last_measured_temp"]),
+		"do_mg_l": float(r["last_measured_do"]),
 		"ions_mm": ion_mm,
+		"clock": ts_clock,
+		"sim_h": sim_hours,
 	}
+
+
+func describe_water_level_visual(r: Dictionary) -> String:
+	var cap := maxf(float(r.get("capacity_l", 10.0)), 1.0)
+	var frac := clampf(float(r.get("water_l", 0.0)) / cap, 0.0, 1.0)
+	if frac <= 0.015:
+		return "Empty"
+	if frac < 0.18:
+		return "Very low (<1/4)"
+	if frac < 0.38:
+		return "~1/4 full"
+	if frac < 0.62:
+		return "~1/2 full"
+	if frac < 0.85:
+		return "~3/4 full"
+	if frac < 0.96:
+		return "Nearly full"
+	return "Full"
+
+
+func describe_root_film_visual(ch: Dictionary) -> String:
+	var wet := float(ch.get("root_wetness", 0.0))
+	if wet >= 0.60:
+		return "Active flowing film"
+	if wet >= 0.20:
+		return "Damp / draining"
+	return "Dry gully (no flow)"
+
+
+func describe_plant_stage_visual(p: Dictionary) -> String:
+	if not bool(p.get("alive", true)):
+		return "Dead / desiccated"
+	match String(p.get("stage", "germinating")):
+		"germinating":
+			return "Sprouted seedling plug"
+		"rosette":
+			return "Young leaf rosette"
+		"heading":
+			return "Expanding butterhead"
+		"harvestable":
+			return "Full harvestable head"
+		"bolting":
+			return "Bolting / overgrown"
+	return "Growing"
+
+
+func describe_plant_foliage_visual(p: Dictionary) -> String:
+	if not bool(p.get("alive", true)):
+		return "Brown, brittle, collapsed foliage"
+	var cues: PackedStringArray = []
+	var wilt := float(p.get("wilt", 0.0))
+	var chlor := float(p.get("chlorosis", 0.0))
+	var tipburn := float(p.get("tipburn", 0.0))
+	var damage := float(p.get("damage", 0.0))
+	if wilt >= 0.45:
+		cues.append("heavily wilted / drooping")
+	elif wilt >= 0.16:
+		cues.append("slightly wilted / soft turgor")
+	if chlor >= 0.45:
+		cues.append("pronounced yellowing (pale leaves)")
+	elif chlor >= 0.18:
+		cues.append("slightly pale green")
+	if tipburn >= 0.30:
+		cues.append("brown necrotic leaf tips")
+	elif tipburn >= 0.12:
+		cues.append("faint tip browning")
+	if damage >= 0.30:
+		cues.append("visible necrotic patches")
+	if cues.is_empty():
+		return "Crisp, upright emerald-green leaves"
+	return ", ".join(cues).capitalize()
+
+
+func describe_plant_short(p: Dictionary) -> String:
+	if not bool(p.get("alive", true)):
+		return "Dead"
+	if float(p.get("wilt", 0.0)) >= 0.35:
+		return "Wilted"
+	match String(p.get("stage", "germinating")):
+		"germinating":
+			return "Plug"
+		"rosette":
+			return "Rosette"
+		"heading":
+			return "Heading"
+		"harvestable":
+			return "Mature"
+		"bolting":
+			return "Bolting"
+	return "Plant"
 
 
 # ==============================================================================
@@ -572,6 +782,51 @@ func get_light_for_channel(ch: Dictionary) -> Dictionary:
 	return {}
 
 
+func compute_point_ppfd(led: Dictionary, local_x: float, local_z: float, ignore_photoperiod: bool = true) -> float:
+	## True 3D line-segment linear LED source physics:
+	## Integrates downward Lambertian/reflector irradiance over N evenly spaced sub-emitters
+	## along every physical bar segment A -> B, normalized to the fixture's real PPF (umol/s).
+	if led.is_empty():
+		return 18.0
+	if not ignore_photoperiod and not is_light_on_now(led):
+		return 0.0
+	if not bool(led["enabled"]) or float(led["dimmer_pct"]) <= 0.1:
+		return 18.0 if ignore_photoperiod else 0.0
+
+	var watts := float(led["rated_watts"]) * (float(led["dimmer_pct"]) / 100.0)
+	if watts <= 0.01:
+		return 0.0
+	var total_ppf := watts * float(led["efficacy_umol_per_j"]) # real total fixture umol/s
+	var h := clampf(float(led["height_above_tray_m"]), 0.18, 0.65)
+	var bar_len := float(led.get("bar_length_m", 1.34))
+	var bar_zs: Array = led.get("bar_z_offsets", [0.0])
+	if bar_zs.is_empty():
+		bar_zs = [0.0]
+
+	var n_sub := LINEAR_LED_SAMPLES
+	var phi_elem := total_ppf / float(bar_zs.size() * n_sub)
+	var m := LINEAR_LED_BEAM_M
+	# Exact normalized angular intensity constant for downward lobe I(theta) = ((m + 1) / (2 * PI)) * cos^m(theta)
+	var lobe_norm := (m + 1.0) / TAU
+	var exp_r := m + 3.0
+	var h_pow := pow(h, m + 1.0)
+	var x_a := -bar_len * 0.5
+	var x_b := bar_len * 0.5
+
+	var ppfd_sum := 0.0
+	for bz_v in bar_zs:
+		var bz := float(bz_v)
+		var dz := local_z - bz
+		var dz2_h2 := dz * dz + h * h
+		for k in range(n_sub):
+			var t := (float(k) + 0.5) / float(n_sub)
+			var ex := lerpf(x_a, x_b, t)
+			var dx := local_x - ex
+			var r := sqrt(dx * dx + dz2_h2)
+			ppfd_sum += phi_elem * lobe_norm * h_pow / pow(r, exp_r)
+	return maxf(0.0, ppfd_sum)
+
+
 func compute_site_ppfd(ch: Dictionary, site_idx: int, ignore_photoperiod: bool = false) -> float:
 	var led := get_light_for_channel(ch)
 	if led.is_empty():
@@ -581,31 +836,23 @@ func compute_site_ppfd(ch: Dictionary, site_idx: int, ignore_photoperiod: bool =
 	if not bool(led["enabled"]) or float(led["dimmer_pct"]) <= 0.1:
 		return 18.0
 
-	var watts := float(led["rated_watts"]) * (float(led["dimmer_pct"]) / 100.0)
-	var ppf_umol_s := watts * float(led["efficacy_umol_per_j"]) # total photon flux from bar
-	var h := clampf(float(led["height_above_tray_m"]), 0.18, 0.65)
-	# Illuminated canopy strip expands with mounting height (1.30 m bar with linear reflector optics)
-	var strip_area_m2 := (1.30 + h * 0.45) * (0.24 + h * 0.72)
-	var optical_capture := clampf(0.90 - (h - 0.18) * 0.22, 0.64, 0.92)
-	var mean_ppfd := (ppf_umol_s * optical_capture) / maxf(strip_area_m2, 0.25)
-
-	# Edge falloff along 6-site bar (sharper when mounted very close, smoother when higher)
-	var n := maxi(int(ch["site_count"]), 1)
-	var norm_x := 0.0 if n <= 1 else (float(site_idx) / float(n - 1)) * 2.0 - 1.0 # -1..+1
-	var edge_drop := lerpf(0.22, 0.07, (h - 0.18) / (0.65 - 0.18))
-	var profile := 1.0 - edge_drop * norm_x * norm_x + edge_drop * 0.33
-	return maxf(0.0, mean_ppfd * profile)
+	var x_offsets: Array = ch.get("site_x_offsets", [])
+	var sx := 0.0
+	if not x_offsets.is_empty():
+		sx = float(x_offsets[clampi(site_idx, 0, x_offsets.size() - 1)])
+	else:
+		var n := maxi(int(ch["site_count"]), 1)
+		var span := 1.14
+		var frac := 0.5 if n <= 1 else float(site_idx) / float(n - 1)
+		sx = lerpf(-span * 0.5, span * 0.5, frac)
+	var sz := float(ch.get("lane_z_m", 0.0))
+	return compute_point_ppfd(led, sx, sz, true)
 
 
 func compute_channel_center_ppfd(led: Dictionary) -> float:
-	var watts := float(led["rated_watts"]) * (float(led["dimmer_pct"]) / 100.0)
-	if not bool(led["enabled"]) or watts <= 0.01:
+	if led.is_empty() or not bool(led["enabled"]) or float(led["dimmer_pct"]) <= 0.1:
 		return 0.0
-	var ppf := watts * float(led["efficacy_umol_per_j"])
-	var h := clampf(float(led["height_above_tray_m"]), 0.18, 0.65)
-	var strip_area_m2 := (1.30 + h * 0.45) * (0.24 + h * 0.72)
-	var optical_capture := clampf(0.90 - (h - 0.18) * 0.22, 0.64, 0.92)
-	return (ppf * optical_capture) / maxf(strip_area_m2, 0.25)
+	return compute_point_ppfd(led, 0.0, 0.0, true)
 
 
 func _recompute_solution_state(r: Dictionary) -> void:

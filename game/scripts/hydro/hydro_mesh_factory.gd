@@ -232,20 +232,6 @@ func add_curved_hose(parent: Node3D, pts: Array[Vector3], radius: float, mat: Ma
 			parent.add_child(j)
 
 
-func add_3d_label(parent: Node3D, text: String, pos: Vector3, pixel_size: float = 0.0028, rot_deg: Vector3 = Vector3.ZERO, color: Color = Color(0.95, 0.96, 0.92)) -> Label3D:
-	var lb := Label3D.new()
-	lb.text = text
-	lb.pixel_size = pixel_size
-	lb.font_size = 32
-	lb.modulate = color
-	lb.outline_size = 6
-	lb.outline_modulate = Color(0.06, 0.08, 0.10)
-	lb.position = pos
-	lb.rotation_degrees = rot_deg
-	parent.add_child(lb)
-	return lb
-
-
 func _ensure_leaf_mesh() -> ArrayMesh:
 	if _leaf_mesh != null:
 		return _leaf_mesh
@@ -329,12 +315,6 @@ func build_utility_water_station(parent: Node3D, prompt_cb: Callable, interact_c
 	add_cyl(root, 0.007, 0.007, 0.008, Vector3(0.22, 1.48, -0.116), dark_steel, Vector3(90, 0, 0), 10)
 	add_cyl(root, 0.046, 0.046, 0.004, Vector3(0.22, 1.48, -0.118), glass_mat(Color(0.88, 0.96, 1.0), 0.24), Vector3(90, 0, 0), 18)
 
-	# Digital inline flow totalizer display mounted on manifold plate
-	add_extrusion(root, Vector3(0.24, 0.11, 0.036), Vector3(0.0, 1.48, -0.052), dark_steel)
-	add_extrusion(root, Vector3(0.20, 0.078, 0.006), Vector3(0.0, 1.48, -0.072), emissive_mat(Color(0.08, 0.26, 0.34), 0.75))
-	var tot_lbl := add_3d_label(root, "0.0 L DRAWN\nCARBOY 0.0/10L", Vector3(0.0, 1.48, -0.078), 0.0014, Vector3(0, 180, 0), Color(0.55, 0.98, 0.88))
-	tot_lbl.name = "TotalizerLabel"
-
 	# Quarter-turn red ball valve + gooseneck dispensing spout
 	add_cyl(root, 0.026, 0.026, 0.08, Vector3(0.0, 1.24, -0.11), brass, Vector3(90, 0, 0), 14)
 	add_capsule(root, 0.013, 0.14, Vector3(0.075, 1.24, -0.135), red_valve, Vector3(0, 0, 90))
@@ -361,8 +341,6 @@ func build_utility_water_station(parent: Node3D, prompt_cb: Callable, interact_c
 	add_cyl(root, 0.104, 0.104, 0.18, Vector3(0.0, 0.70, -0.31), water_mat, Vector3.ZERO, 18)
 	for gy in [0.66, 0.74, 0.82, 0.90]:
 		add_cyl(root, 0.118, 0.118, 0.005, Vector3(0.0, gy, -0.31), dark_steel, Vector3.ZERO, 20)
-
-	add_3d_label(root, "POTABLE / LAB WATER OUTLET\nRECLAIMED LOOP · 23°C", Vector3(0.0, 1.66, -0.05), 0.0025, Vector3(0, 180, 0), Color(0.65, 0.88, 1.0))
 
 	# Interactive collider (solid + raycast)
 	var inter := HydroInteractableScript.new()
@@ -398,72 +376,21 @@ func build_prep_bench(parent: Node3D, prompt_cb: Callable, interact_cb: Callable
 		for sz in [-bench_d * 0.42, bench_d * 0.42]:
 			add_cyl(root, 0.020, 0.020, bench_h - 0.04, Vector3(sx, (bench_h - 0.04) * 0.5 + 0.02, sz), frame, Vector3.ZERO, 14)
 			add_cyl(root, 0.030, 0.032, 0.024, Vector3(sx, 0.012, sz), rubber, Vector3.ZERO, 14)
-	# Cross-rails + lower shelf + brushed stainless top with backsplash
+	# Cross-rails + lower shelf + clean brushed stainless top with backsplash
 	add_extrusion(root, Vector3(bench_w, 0.035, bench_d), Vector3(0.0, bench_h, 0.0), steel)
 	add_extrusion(root, Vector3(bench_w, 0.12, 0.024), Vector3(0.0, bench_h + 0.075, -bench_d * 0.5 + 0.012), steel)
 	add_extrusion(root, Vector3(bench_w - 0.08, 0.024, bench_d - 0.08), Vector3(0.0, 0.24, 0.0), frame)
-	add_3d_label(root, "AGRONOMY PREP BENCH  ·  100× ½-HOAGLAND · CALIBRATION & LOGS", Vector3(0.0, bench_h + 0.084, -bench_d * 0.5 + 0.030), 0.0017, Vector3.ZERO, Color(0.84, 0.95, 1.0))
 
 	var top_y := bench_h + 0.018
-	var shelf_y := 0.252
 	var dark_hdpe := pbr_mat("hdpe", Color(0.16, 0.18, 0.21))
-	var alu := pbr_mat("anodized_alu", Color(0.72, 0.76, 0.80))
 
-	# 1. Graduated 100 mL Borosilicate Measuring Cylinder + 50 mL Dosing Syringe (far left)
-	var cyl_pos := Vector3(-0.80, top_y, 0.14)
-	add_cyl(root, 0.034, 0.040, 0.014, cyl_pos + Vector3(0.0, 0.007, 0.0), pbr_mat("hdpe", Color(0.20, 0.46, 0.62)), Vector3.ZERO, 6)
-	add_cyl(root, 0.020, 0.020, 0.22, cyl_pos + Vector3(0.0, 0.124, 0.0), glass_mat(Color(0.86, 0.95, 1.0), 0.30), Vector3.ZERO, 16)
-	add_cyl(root, 0.017, 0.017, 0.11, cyl_pos + Vector3(0.0, 0.070, 0.0), glass_mat(Color(0.22, 0.72, 0.82), 0.56), Vector3.ZERO, 14)
-	for tick_i in range(4):
-		add_cyl(root, 0.021, 0.021, 0.003, cyl_pos + Vector3(0.0, 0.055 + float(tick_i) * 0.042, 0.0), pbr_mat("hdpe", Color(0.92, 0.94, 0.96)), Vector3.ZERO, 16)
-	# 50 mL laboratory dosing syringe resting beside cylinder
-	var syr_pos := Vector3(-0.79, top_y + 0.015, -0.10)
-	add_cyl(root, 0.014, 0.014, 0.12, syr_pos, glass_mat(Color(0.90, 0.96, 1.0), 0.36), Vector3(90, 12, 0), 12)
-	add_cyl(root, 0.005, 0.005, 0.075, syr_pos + Vector3(0.010, 0.0, -0.075), pbr_mat("hdpe", Color(0.22, 0.60, 0.74)), Vector3(90, 12, 0), 10)
-	add_cyl(root, 0.020, 0.020, 0.006, syr_pos + Vector3(0.016, 0.0, -0.112), pbr_mat("hdpe", Color(0.22, 0.60, 0.74)), Vector3(90, 12, 0), 12)
+	# 1. 3 Clean Sculpted 4 L HDPE Nutrient Jugs (Part A teal, Part B amber, pH Down red-orange)
+	_build_nutrient_jug(root, Vector3(-0.62, top_y, -0.08), Color(0.18, 0.56, 0.72), Color(0.12, 0.40, 0.56))
+	_build_nutrient_jug(root, Vector3(-0.34, top_y, -0.08), Color(0.82, 0.58, 0.18), Color(0.60, 0.38, 0.10))
+	_build_nutrient_jug(root, Vector3(-0.06, top_y, -0.08), Color(0.84, 0.26, 0.16), Color(0.65, 0.14, 0.10))
 
-	# 2. 3 Sculpted 4 L HDPE Nutrient Jugs (Part A teal, Part B amber, pH Down hazard red-orange)
-	_build_nutrient_jug(root, Vector3(-0.58, top_y, -0.12), Color(0.18, 0.56, 0.72), Color(0.12, 0.40, 0.56), "PART A\nCa/NO3/Fe")
-	_build_nutrient_jug(root, Vector3(-0.32, top_y, -0.12), Color(0.82, 0.58, 0.18), Color(0.60, 0.38, 0.10), "PART B\nP/K/Mg/S")
-	_build_nutrient_jug(root, Vector3(-0.06, top_y, -0.12), Color(0.84, 0.26, 0.16), Color(0.65, 0.14, 0.10), "pH DOWN\n0.4M HNO3")
-
-	# 3. Agronomist Clipboard, Checklist Sheet & Lab Marker Pen (front-left)
-	var clip_pos := Vector3(-0.44, top_y + 0.005, 0.17)
-	add_extrusion(root, Vector3(0.21, 0.006, 0.26), clip_pos, pbr_mat("anodized_alu", Color(0.30, 0.34, 0.39)), Vector3(0, 7, 0))
-	add_extrusion(root, Vector3(0.18, 0.004, 0.22), clip_pos + Vector3(0.0, 0.004, 0.010), pbr_mat("hdpe", Color(0.95, 0.93, 0.87)), Vector3(0, 7, 0))
-	add_extrusion(root, Vector3(0.08, 0.014, 0.026), clip_pos + Vector3(-0.012, 0.010, -0.108), steel, Vector3(0, 7, 0))
-	add_3d_label(root, "U-101 CHECKLIST\n[ ] EC 1.2 dS/m\n[ ] pH 5.80", clip_pos + Vector3(0.0, 0.009, 0.015), 0.0012, Vector3(-90, 7, 0), Color(0.14, 0.18, 0.24))
-	# Lab marker pen beside clipboard
-	add_cyl(root, 0.006, 0.006, 0.135, Vector3(-0.31, top_y + 0.007, 0.18), pbr_mat("hdpe", Color(0.16, 0.44, 0.68)), Vector3(90, -18, 0), 10)
-
-	# 4. Precision Digital Harvest Lab Scale (front-center-left)
-	var sc_pos := Vector3(-0.13, top_y, 0.16)
-	add_extrusion(root, Vector3(0.18, 0.032, 0.20), sc_pos + Vector3(0.0, 0.016, 0.0), dark_hdpe)
-	add_cyl(root, 0.068, 0.070, 0.010, sc_pos + Vector3(0.0, 0.038, -0.018), steel, Vector3.ZERO, 20)
-	add_extrusion(root, Vector3(0.095, 0.008, 0.030), sc_pos + Vector3(0.0, 0.030, 0.072), emissive_mat(Color(0.92, 0.64, 0.18), 0.7), Vector3(-24, 0, 0))
-	add_3d_label(root, "0.0 g", sc_pos + Vector3(0.0, 0.036, 0.078), 0.0012, Vector3(-55, 0, 0), Color(0.12, 0.08, 0.02))
-
-	# 5. Calibration Buffer & Reagent Bottles in Machined Caddy (rear-center)
-	var cad_pos := Vector3(0.22, top_y, -0.19)
-	add_extrusion(root, Vector3(0.23, 0.024, 0.082), cad_pos + Vector3(0.0, 0.012, 0.0), alu)
-	var buf_specs := [
-		[-0.075, Color(0.86, 0.26, 0.42), "pH 4.01"],
-		[0.0, Color(0.32, 0.76, 0.34), "pH 7.00"],
-		[0.075, Color(0.20, 0.68, 0.88), "EC 1413"],
-	]
-	for bs_item in buf_specs:
-		var bx: float = float(bs_item[0])
-		var bcol: Color = bs_item[1]
-		var blbl: String = String(bs_item[2])
-		var bp := cad_pos + Vector3(bx, 0.024, 0.0)
-		add_cyl(root, 0.026, 0.027, 0.095, bp + Vector3(0.0, 0.048, 0.0), pbr_mat("hdpe", Color(0.92, 0.90, 0.86)), Vector3.ZERO, 14)
-		add_cyl(root, 0.027, 0.027, 0.042, bp + Vector3(0.0, 0.048, 0.0), pbr_mat("hdpe", bcol), Vector3.ZERO, 14)
-		add_cyl(root, 0.013, 0.024, 0.022, bp + Vector3(0.0, 0.106, 0.0), pbr_mat("hdpe", Color(0.92, 0.90, 0.86)), Vector3.ZERO, 12)
-		add_cyl(root, 0.014, 0.014, 0.018, bp + Vector3(0.0, 0.124, 0.0), pbr_mat("hdpe", bcol), Vector3.ZERO, 12)
-		add_3d_label(root, blbl, bp + Vector3(0.0, 0.050, 0.030), 0.0010, Vector3.ZERO, Color.WHITE)
-
-	# 6. Rockwool Seed Plug Propagation Cassette (5x3 cell tray on right half)
-	var tray_pos := Vector3(0.28, top_y + 0.018, 0.11)
+	# 2. Clean 5x3 Rockwool Seedling Plug Propagation Tray
+	var tray_pos := Vector3(0.32, top_y + 0.018, 0.04)
 	add_extrusion(root, Vector3(0.32, 0.036, 0.22), tray_pos, dark_hdpe)
 	add_extrusion(root, Vector3(0.34, 0.008, 0.24), tray_pos + Vector3(0.0, 0.018, 0.0), pbr_mat("hdpe", Color(0.24, 0.27, 0.30)))
 	var plug_mat := pbr_mat("rubber", Color(0.46, 0.42, 0.34))
@@ -472,51 +399,21 @@ func build_prep_bench(parent: Node3D, prompt_cb: Callable, interact_cb: Callable
 		for iz in range(3):
 			var px := tray_pos.x - 0.11 + float(ix) * 0.055
 			var pz := tray_pos.z - 0.06 + float(iz) * 0.06
-			add_cyl(root, 0.022, 0.018, 0.012, Vector3(px, tray_pos.y + 0.020, pz), pbr_mat("rubber", Color(0.12, 0.13, 0.15)), Vector3.ZERO, 10)
 			add_cyl(root, 0.017, 0.014, 0.030, Vector3(px, tray_pos.y + 0.017, pz), plug_mat, Vector3.ZERO, 10)
-			add_cyl(root, 0.007, 0.002, 0.014, Vector3(px, tray_pos.y + 0.038, pz), sprout_mat, Vector3.ZERO, 8)
-	add_3d_label(root, "PLUG TRAY", tray_pos + Vector3(0.0, 0.0, 0.124), 0.0012, Vector3.ZERO, Color(0.78, 0.92, 0.76))
+			add_cyl(root, 0.007, 0.002, 0.013, Vector3(px, tray_pos.y + 0.037, pz), sprout_mat, Vector3.ZERO, 8)
 
-	# 7. Benchtop Digital EC/pH Meter Console + Articulated Probe Arm & Storage Vial (front-right)
-	var meter_pos := Vector3(0.64, top_y, 0.14)
-	add_extrusion(root, Vector3(0.18, 0.048, 0.15), meter_pos + Vector3(0.0, 0.024, 0.0), pbr_mat("hdpe", Color(0.18, 0.22, 0.27)))
-	add_extrusion(root, Vector3(0.16, 0.032, 0.10), meter_pos + Vector3(0.0, 0.052, -0.015), pbr_mat("anodized_alu", Color(0.24, 0.28, 0.33)), Vector3(-28, 0, 0))
-	add_extrusion(root, Vector3(0.13, 0.006, 0.072), meter_pos + Vector3(0.0, 0.066, -0.006), emissive_mat(Color(0.14, 0.44, 0.40), 0.85), Vector3(-28, 0, 0))
-	var bm_lbl := add_3d_label(root, "STANDBY\nCAL OK", meter_pos + Vector3(0.0, 0.074, 0.004), 0.0012, Vector3(-62, 0, 0), Color(0.70, 1.0, 0.90))
-	bm_lbl.name = "BenchMeterLabel"
-	for bi in range(3):
-		add_cyl(root, 0.009, 0.009, 0.008, meter_pos + Vector3(-0.045 + float(bi) * 0.045, 0.050, 0.052), pbr_mat("hdpe", Color(0.32, 0.68, 0.78) if bi == 0 else Color(0.55, 0.58, 0.62)), Vector3.ZERO, 10)
-	# Articulated stainless probe holder arm + combination electrode in KCl vial
-	var arm_base := meter_pos + Vector3(0.13, 0.0, 0.01)
-	add_cyl(root, 0.026, 0.030, 0.016, arm_base + Vector3(0.0, 0.008, 0.0), frame, Vector3.ZERO, 12)
-	add_cyl(root, 0.006, 0.006, 0.20, arm_base + Vector3(0.0, 0.108, 0.0), steel, Vector3.ZERO, 10)
-	add_cyl(root, 0.005, 0.005, 0.085, arm_base + Vector3(0.032, 0.175, 0.0), steel, Vector3(0, 0, 90), 10)
-	add_cyl(root, 0.007, 0.007, 0.13, arm_base + Vector3(0.065, 0.115, 0.0), pbr_mat("hdpe", Color(0.16, 0.20, 0.24)), Vector3.ZERO, 10)
-	add_cyl(root, 0.018, 0.018, 0.075, arm_base + Vector3(0.065, 0.038, 0.0), glass_mat(Color(0.84, 0.94, 1.0), 0.34), Vector3.ZERO, 12)
+	# 3. Handheld EC / pH / Temp Probe resting on bench (unpowered off-display; manual dip tool)
+	var probe_pos := Vector3(0.68, top_y + 0.016, 0.10)
+	add_capsule(root, 0.022, 0.145, probe_pos, pbr_mat("hdpe", Color(0.18, 0.22, 0.26)), Vector3(90, 18, 0))
+	add_extrusion(root, Vector3(0.030, 0.006, 0.044), probe_pos + Vector3(0.0, 0.020, -0.008), pbr_mat("hdpe", Color(0.12, 0.16, 0.18)), Vector3(0, 18, 0))
+	add_cyl(root, 0.006, 0.006, 0.095, probe_pos + Vector3(0.034, -0.004, 0.095), steel, Vector3(90, 18, 0), 10)
 
-	# 8. University Sponsor Protocol Tablet on angled stand (rear-right)
+	# 4. Simple Angled Sponsor Protocol Tablet on Stand
 	var tab_pos := Vector3(0.68, bench_h + 0.13, -0.15)
-	add_cyl(root, 0.055, 0.065, 0.018, Vector3(0.68, bench_h + 0.026, -0.15), frame)
-	add_cyl(root, 0.012, 0.012, 0.10, Vector3(0.68, bench_h + 0.075, -0.16), frame, Vector3(15, 0, 0))
-	add_extrusion(root, Vector3(0.28, 0.19, 0.014), tab_pos, pbr_mat("hdpe", Color(0.14, 0.16, 0.19)), Vector3(-24, -12, 0))
-	add_extrusion(root, Vector3(0.25, 0.16, 0.004), tab_pos + Vector3(0.002, 0.002, 0.008), emissive_mat(Color(0.16, 0.42, 0.56), 0.8), Vector3(-24, -12, 0))
-	add_3d_label(root, "SPONSOR PROTOCOLS\n[Click / F]", tab_pos + Vector3(0.0, 0.16, 0.0), 0.0020, Vector3(0, -12, 0), Color(0.68, 0.92, 1.0))
-
-	# 9. Lower Shelf Lab Supplies (spare 10 L carboy, sealed rockwool bin, stacked spare net cups)
-	var spare_cb := Vector3(-0.60, shelf_y, 0.0)
-	var hdpe_carboy := pbr_mat("hdpe", Color(0.92, 0.94, 0.96), 0.72)
-	add_cyl(root, 0.112, 0.115, 0.32, spare_cb + Vector3(0.0, 0.16, 0.0), hdpe_carboy, Vector3.ZERO, 18)
-	add_cyl(root, 0.032, 0.078, 0.055, spare_cb + Vector3(0.0, 0.345, 0.0), hdpe_carboy, Vector3.ZERO, 14)
-	add_cyl(root, 0.034, 0.034, 0.024, spare_cb + Vector3(0.0, 0.382, 0.0), pbr_mat("hdpe", Color(0.18, 0.46, 0.66)), Vector3.ZERO, 12)
-	# Sealed rockwool cube storage bin
-	var bin_pos := Vector3(-0.08, shelf_y, 0.0)
-	add_extrusion(root, Vector3(0.36, 0.24, 0.28), bin_pos + Vector3(0.0, 0.12, 0.0), pbr_mat("hdpe", Color(0.84, 0.86, 0.88), 0.80))
-	add_extrusion(root, Vector3(0.38, 0.026, 0.30), bin_pos + Vector3(0.0, 0.245, 0.0), pbr_mat("hdpe", Color(0.16, 0.44, 0.56)))
-	add_3d_label(root, "ROCKWOOL\nPLUG STOCK", bin_pos + Vector3(0.0, 0.13, 0.146), 0.0015, Vector3.ZERO, Color(0.95, 0.96, 0.98))
-	# Two nested stacks of spare NFT net cups
-	for stack_x in [0.38, 0.50]:
-		for ci in range(5):
-			add_cyl(root, 0.034, 0.026, 0.026, Vector3(stack_x, shelf_y + 0.015 + float(ci) * 0.020, 0.04), rubber, Vector3.ZERO, 12)
+	add_cyl(root, 0.052, 0.060, 0.016, Vector3(0.68, bench_h + 0.025, -0.15), frame)
+	add_cyl(root, 0.011, 0.011, 0.10, Vector3(0.68, bench_h + 0.075, -0.16), frame, Vector3(15, 0, 0))
+	add_extrusion(root, Vector3(0.26, 0.18, 0.014), tab_pos, pbr_mat("hdpe", Color(0.14, 0.16, 0.19)), Vector3(-24, -12, 0))
+	add_extrusion(root, Vector3(0.23, 0.15, 0.004), tab_pos + Vector3(0.002, 0.002, 0.008), emissive_mat(Color(0.14, 0.32, 0.42), 0.55), Vector3(-24, -12, 0))
 
 	# Interactive solid collider
 	var inter := HydroInteractableScript.new()
@@ -531,7 +428,7 @@ func build_prep_bench(parent: Node3D, prompt_cb: Callable, interact_cb: Callable
 	return root
 
 
-func _build_nutrient_jug(parent: Node3D, base_pos: Vector3, body_col: Color, cap_col: Color, label_text: String) -> void:
+func _build_nutrient_jug(parent: Node3D, base_pos: Vector3, body_col: Color, cap_col: Color) -> void:
 	var jug_mat := pbr_mat("hdpe", Color(0.92, 0.91, 0.88))
 	var band_mat := pbr_mat("hdpe", body_col)
 	var cap_mat := pbr_mat("hdpe", cap_col)
@@ -550,7 +447,6 @@ func _build_nutrient_jug(parent: Node3D, base_pos: Vector3, body_col: Color, cap
 		base_pos + Vector3(0.105, 0.13, 0.0),
 		base_pos + Vector3(0.082, 0.11, 0.0),
 	], 0.011, jug_mat)
-	add_3d_label(parent, label_text, base_pos + Vector3(0.0, 0.13, 0.096), 0.0016, Vector3.ZERO, Color.WHITE)
 
 
 # ==============================================================================
@@ -596,17 +492,6 @@ func build_rack_visual(parent: Node3D, rack: Dictionary, prompt_cb: Callable, in
 
 	# Slotted sump deck plate at y = 0.11
 	add_extrusion(root, Vector3(w - 0.08, 0.020, d - 0.08), Vector3(0.0, 0.11, 0.0), pbr_mat("brushed_steel", Color(0.42, 0.45, 0.48)))
-
-	# Top station nameplate placard (front-facing +Z)
-	add_extrusion(root, Vector3(0.56, 0.062, 0.014), Vector3(0.0, h - 0.038, d * 0.5 - 0.012), joint)
-	add_3d_label(root, String(rack["label"]).to_upper(), Vector3(0.0, h - 0.038, d * 0.5 - 0.002), 0.0017, Vector3.ZERO, Color(0.82, 0.96, 1.0))
-
-	# Side-mounted anodized power distribution bar (PDU) with breaker status LED on rear-right post
-	var pdu_pos := Vector3(w * 0.5 - 0.062, 0.46, -d * 0.5 + 0.052)
-	add_extrusion(root, Vector3(0.038, 0.34, 0.032), pdu_pos, joint)
-	add_cyl(root, 0.007, 0.007, 0.010, pdu_pos + Vector3(0.0, 0.135, 0.018), emissive_mat(Color(0.24, 0.95, 0.48), 1.3), Vector3(90, 0, 0), 10)
-	for oi in range(4):
-		add_cyl(root, 0.011, 0.011, 0.008, pdu_pos + Vector3(0.0, 0.075 - float(oi) * 0.068, 0.018), rubber, Vector3(90, 0, 0), 10)
 
 	# Solid player collider + rack-frame interactable (for build-mode targeting & rack overview)
 	var inter := HydroInteractableScript.new()
@@ -717,8 +602,6 @@ func build_reservoir_visual(parent: Node3D, res: Dictionary, prompt_cb: Callable
 	peri_root.position = Vector3(-0.34 if is_sump else -0.22, 0.24, 0.08)
 	root.add_child(peri_root)
 	add_extrusion(peri_root, Vector3(0.28, 0.11, 0.07), Vector3.ZERO, pbr_mat("anodized_alu", Color(0.26, 0.29, 0.34)))
-	add_extrusion(peri_root, Vector3(0.085, 0.024, 0.006), Vector3(-0.075, 0.040, 0.038), emissive_mat(Color(0.12, 0.38, 0.46), 0.75))
-	add_3d_label(peri_root, "PERISTALTIC A·B·pH", Vector3(0.0, 0.068, 0.036), 0.0012, Vector3.ZERO, Color(0.75, 0.94, 1.0))
 	var rotors: Array[Node3D] = []
 	var head_cols := [Color(0.18, 0.68, 0.85), Color(0.92, 0.68, 0.20), Color(0.92, 0.30, 0.20)]
 	for hi in range(3):
@@ -739,9 +622,6 @@ func build_reservoir_visual(parent: Node3D, res: Dictionary, prompt_cb: Callable
 	var peri_led_mat := emissive_mat(Color(0.22, 0.88, 0.55), 1.4)
 	add_cyl(peri_root, 0.008, 0.008, 0.010, Vector3(0.115, 0.042, 0.038), peri_led_mat, Vector3(90, 0, 0), 10)
 	peri_root.visible = bool(res["peristaltic_installed"])
-
-	# Status floating readout tag on front face
-	var status_lbl := add_3d_label(root, "EMPTY", Vector3(0.0, tank_h + 0.09, sg_z), 0.0020, Vector3.ZERO, Color(0.75, 0.94, 1.0))
 
 	# Interactive collider (raycast + solid if standalone)
 	var inter := HydroInteractableScript.new()
@@ -765,12 +645,11 @@ func build_reservoir_visual(parent: Node3D, res: Dictionary, prompt_cb: Callable
 		"peri_root": peri_root,
 		"peri_rotors": rotors,
 		"peri_led_mat": peri_led_mat,
-		"status_lbl": status_lbl,
 	}
 
 
 # ==============================================================================
-# 5. NFT GROW CHANNEL + 6 NET-CUP SITES + PROCEDURAL LIVING LETTUCE ROSETTES
+# 5. NFT GROW CHANNEL (110MM PROFILE · HEX-PACKED SITES · LIVING LETTUCE)
 # ==============================================================================
 
 func build_channel_visual(parent: Node3D, ch: Dictionary, rack_width: float, prompt_cb: Callable, interact_cb: Callable) -> Dictionary:
@@ -779,54 +658,55 @@ func build_channel_visual(parent: Node3D, ch: Dictionary, rack_width: float, pro
 	parent.add_child(root)
 
 	var len_x := rack_width - 0.14
-	var gully_w := 0.14
-	var gully_h := 0.072
+	var gully_w := 0.112 # Slim commercial 110mm food-grade NFT channel profile (3 side-by-side per shelf)
+	var gully_h := 0.064
 	var white_pvc := pbr_mat("hdpe", Color(0.92, 0.94, 0.95))
 	var cap_mat := pbr_mat("hdpe", Color(0.24, 0.28, 0.32))
 	var net_cup := pbr_mat("rubber", Color(0.14, 0.15, 0.17))
 	var plug_mat := pbr_mat("rubber", Color(0.45, 0.40, 0.32))
 	var hose_mat := pbr_mat("rubber", Color(0.12, 0.13, 0.15))
 
-	# Gently sloped NFT gully (1.5 deg gravity drainage toward -X drain end)
+	# Gently sloped NFT gully (1.4 deg gravity drainage toward -X drain end)
 	var slope_node := Node3D.new()
 	slope_node.rotation_degrees = Vector3(0.0, 0.0, 1.4)
 	root.add_child(slope_node)
 
 	# Rounded-edge food-grade NFT channel shell (twin cylindrical side rails + deck + base)
-	add_extrusion(slope_node, Vector3(len_x, gully_h, gully_w - 0.024), Vector3(0.0, 0.0, 0.0), white_pvc)
-	for sz in [-gully_w * 0.5 + 0.014, gully_w * 0.5 - 0.014]:
+	add_extrusion(slope_node, Vector3(len_x, gully_h, gully_w - 0.022), Vector3(0.0, 0.0, 0.0), white_pvc)
+	for sz in [-gully_w * 0.5 + 0.012, gully_w * 0.5 - 0.012]:
 		add_cyl(slope_node, gully_h * 0.5, gully_h * 0.5, len_x, Vector3(0.0, 0.0, sz), white_pvc, Vector3(0, 0, 90), 12)
 	# Molded end caps + feed/drain elbows
-	add_extrusion(slope_node, Vector3(0.028, gully_h + 0.012, gully_w + 0.012), Vector3(-len_x * 0.5, 0.0, 0.0), cap_mat)
-	add_extrusion(slope_node, Vector3(0.028, gully_h + 0.012, gully_w + 0.012), Vector3(len_x * 0.5, 0.0, 0.0), cap_mat)
-	# Gravity drain elbow at lower (-X) end & pressurized micro-feed valve + live flow jewel at upper (+X) end
+	add_extrusion(slope_node, Vector3(0.026, gully_h + 0.010, gully_w + 0.010), Vector3(-len_x * 0.5, 0.0, 0.0), cap_mat)
+	add_extrusion(slope_node, Vector3(0.026, gully_h + 0.010, gully_w + 0.010), Vector3(len_x * 0.5, 0.0, 0.0), cap_mat)
+	# Gravity drain elbow at lower (-X) end & pressurized micro-feed valve + flow jewel at upper (+X) end
 	var brass := pbr_mat("brushed_steel", Color(0.84, 0.68, 0.32))
-	add_cyl(slope_node, 0.015, 0.015, 0.10, Vector3(-len_x * 0.5 + 0.03, -0.06, 0.0), cap_mat, Vector3.ZERO, 10)
-	add_cyl(slope_node, 0.008, 0.008, 0.09, Vector3(len_x * 0.5 - 0.02, -0.05, 0.0), hose_mat, Vector3.ZERO, 8)
-	# Inlet needle valve & glowing NFT film flow indicator jewel on front (+Z) of feed end cap
-	add_cyl(slope_node, 0.012, 0.012, 0.026, Vector3(len_x * 0.5, 0.012, gully_w * 0.5 + 0.010), brass, Vector3(90, 0, 0), 10)
-	add_capsule(slope_node, 0.005, 0.032, Vector3(len_x * 0.5, 0.028, gully_w * 0.5 + 0.016), pbr_mat("hdpe", Color(0.16, 0.58, 0.84)), Vector3(0, 0, 90))
+	add_cyl(slope_node, 0.014, 0.014, 0.09, Vector3(-len_x * 0.5 + 0.03, -0.055, 0.0), cap_mat, Vector3.ZERO, 10)
+	add_cyl(slope_node, 0.007, 0.007, 0.085, Vector3(len_x * 0.5 - 0.02, -0.048, 0.0), hose_mat, Vector3.ZERO, 8)
+	add_cyl(slope_node, 0.010, 0.010, 0.022, Vector3(len_x * 0.5, 0.010, gully_w * 0.5 + 0.008), brass, Vector3(90, 0, 0), 10)
 	var flow_led_mat := emissive_mat(Color(0.68, 0.20, 0.16), 0.7)
-	add_cyl(slope_node, 0.009, 0.009, 0.010, Vector3(len_x * 0.5 - 0.045, 0.006, gully_w * 0.5 + 0.008), flow_led_mat, Vector3(90, 0, 0), 10)
-	# Crisp readable channel ID placard on front face
-	add_3d_label(slope_node, String(ch["label"]).to_upper(), Vector3(0.0, 0.0, gully_w * 0.5 + 0.010), 0.0014, Vector3.ZERO, Color(0.18, 0.24, 0.30))
+	add_cyl(slope_node, 0.008, 0.008, 0.010, Vector3(len_x * 0.5 - 0.040, 0.006, gully_w * 0.5 + 0.007), flow_led_mat, Vector3(90, 0, 0), 10)
 
-	# 6 Net-cup planting sites + individual procedural plant holders + click colliders
+	# Hex-packed net-cup planting sites + individual procedural plant holders + click colliders
 	var n: int = int(ch["site_count"])
+	var x_offsets: Array = ch.get("site_x_offsets", [])
 	var plant_nodes: Array[Node3D] = []
 	var leaf_mats: Array[StandardMaterial3D] = []
 	var span := len_x - 0.22
 	for i in range(n):
-		var frac := 0.5 if n <= 1 else float(i) / float(n - 1)
-		var sx := lerpf(-span * 0.5, span * 0.5, frac)
-		var site_pos := Vector3(sx, gully_h * 0.5 + 0.004, 0.0)
+		var sx := 0.0
+		if i < x_offsets.size():
+			sx = float(x_offsets[i])
+		else:
+			var frac := 0.5 if n <= 1 else float(i) / float(n - 1)
+			sx = lerpf(-span * 0.5, span * 0.5, frac)
+		var site_pos := Vector3(sx, gully_h * 0.5 + 0.003, 0.0)
 		# Black flanged net-cup collar + rockwool plug core
-		add_cyl(slope_node, 0.034, 0.028, 0.016, site_pos, net_cup, Vector3.ZERO, 14)
-		add_cyl(slope_node, 0.024, 0.022, 0.018, site_pos + Vector3(0.0, 0.002, 0.0), plug_mat, Vector3.ZERO, 12)
+		add_cyl(slope_node, 0.032, 0.026, 0.015, site_pos, net_cup, Vector3.ZERO, 14)
+		add_cyl(slope_node, 0.022, 0.020, 0.017, site_pos + Vector3(0.0, 0.002, 0.0), plug_mat, Vector3.ZERO, 12)
 
 		# Live procedural lettuce rosette root (scaled & colored dynamically by HydroLabManager)
 		var p_root := Node3D.new()
-		p_root.position = site_pos + Vector3(0.0, 0.010, 0.0)
+		p_root.position = site_pos + Vector3(0.0, 0.009, 0.0)
 		p_root.visible = false
 		slope_node.add_child(p_root)
 
@@ -840,10 +720,10 @@ func build_channel_visual(parent: Node3D, ch: Dictionary, rack_width: float, pro
 		inter.setup("site", String(ch["id"]), prompt_cb, interact_cb, i, false)
 		var cs := CollisionShape3D.new()
 		var cyl := CylinderShape3D.new()
-		cyl.radius = 0.095
-		cyl.height = 0.24
+		cyl.radius = 0.082
+		cyl.height = 0.22
 		cs.shape = cyl
-		cs.position = site_pos + Vector3(0.0, 0.10, 0.0)
+		cs.position = site_pos + Vector3(0.0, 0.09, 0.0)
 		inter.add_child(cs)
 		slope_node.add_child(inter)
 
@@ -890,8 +770,9 @@ func update_plant_visual(p_root: Node3D, lmat: StandardMaterial3D, plant: Dictio
 	var wilt := float(plant["wilt"])
 	var damage := float(plant["damage"])
 
-	# Nonlinear rosette radius scaling from tiny 0.9g cotyledon plug -> lush 180g butterhead head (~0.24m dia)
-	var s := clampf(0.16 + pow(maxf(fresh_g, 0.5) / 150.0, 0.36) * 0.98, 0.16, 1.30)
+	# Nonlinear rosette radius scaling from tiny 0.9g cotyledon plug -> lush ~0.22m butterhead head
+	# (fits cleanly within the 0.248m hex-packed nearest-neighbor spacing without interpenetrating!)
+	var s := clampf(0.15 + pow(maxf(fresh_g, 0.5) / 180.0, 0.36) * 0.72, 0.15, 0.90)
 	p_root.scale = Vector3(s, s * (1.0 - wilt * 0.35), s)
 
 	# Color phenotype: lush emerald -> chlorotic yellow -> necrotic/tipburn bronze-brown
@@ -919,57 +800,78 @@ func build_led_bar_visual(parent: Node3D, led: Dictionary, rack_width: float, ga
 	root.name = "LED_" + String(led["id"])
 	parent.add_child(root)
 
-	var bar_len := rack_width - 0.16
+	var bar_len := float(led.get("bar_length_m", rack_width - 0.16))
+	var bar_zs: Array = led.get("bar_z_offsets", [-0.165, 0.165])
+	if bar_zs.is_empty():
+		bar_zs = [0.0]
 	var alu := pbr_mat("anodized_alu", Color(0.68, 0.72, 0.76))
 	var cap := pbr_mat("hdpe", Color(0.18, 0.20, 0.23))
 	var wire_mat := pbr_mat("brushed_steel", Color(0.52, 0.55, 0.58))
 
-	# Moving bar assembly (moves up/down along Y as height_above_tray_m changes!)
+	# Moving twin/single linear bar rig (moves up/down along Y as height_above_tray_m changes!)
 	var bar_node := Node3D.new()
 	bar_node.name = "BarAssembly"
 	root.add_child(bar_node)
 
-	# Finned extruded aluminum heatsink spine + rounded end caps + top cylindrical LED driver & status jewel
-	add_extrusion(bar_node, Vector3(bar_len, 0.026, 0.12), Vector3(0.0, 0.015, 0.0), alu)
-	for fz in [-0.045, -0.022, 0.0, 0.022, 0.045]:
-		add_extrusion(bar_node, Vector3(bar_len - 0.02, 0.018, 0.006), Vector3(0.0, 0.036, fz), alu)
-	for sx in [-bar_len * 0.5, bar_len * 0.5]:
-		add_cyl(bar_node, 0.020, 0.020, 0.126, Vector3(sx, 0.018, 0.0), cap, Vector3(90, 0, 0), 12)
-	# Cylindrical anodized driver module atop center spine + glowing driver status LED
-	add_cyl(bar_node, 0.022, 0.022, 0.22, Vector3(0.0, 0.056, 0.0), pbr_mat("anodized_alu", Color(0.24, 0.28, 0.34)), Vector3(0, 0, 90), 14)
-	var driver_led_mat := emissive_mat(Color(0.26, 0.96, 0.52), 1.4)
-	add_cyl(bar_node, 0.007, 0.007, 0.010, Vector3(0.085, 0.056, 0.022), driver_led_mat, Vector3(90, 0, 0), 10)
-	# Ratchet rope-hanger pulley collars at suspension cable anchors
-	for sx in [-bar_len * 0.42, bar_len * 0.42]:
-		add_cyl(bar_node, 0.014, 0.014, 0.022, Vector3(sx, 0.044, 0.0), cap, Vector3(90, 0, 0), 12)
-
-	# Emissive full-spectrum horticultural diode strips (warm-white + subtle 660nm deep-red accent)
 	var diode_mat := emissive_mat(Color(1.0, 0.91, 0.84), 2.2)
-	add_extrusion(bar_node, Vector3(bar_len - 0.06, 0.008, 0.088), Vector3(0.0, -0.002, 0.0), diode_mat)
+	var bar_w := 0.088 if bar_zs.size() >= 2 else 0.12
+	for bz_v in bar_zs:
+		var bz := float(bz_v)
+		# Finned extruded aluminum heatsink spine + rounded end caps
+		add_extrusion(bar_node, Vector3(bar_len, 0.022, bar_w), Vector3(0.0, 0.015, bz), alu)
+		for fz in [-bar_w * 0.34, 0.0, bar_w * 0.34]:
+			add_extrusion(bar_node, Vector3(bar_len - 0.02, 0.015, 0.005), Vector3(0.0, 0.032, bz + fz), alu)
+		for sx in [-bar_len * 0.5, bar_len * 0.5]:
+			add_cyl(bar_node, 0.017, 0.017, bar_w + 0.006, Vector3(sx, 0.016, bz), cap, Vector3(90, 0, 0), 12)
+		# Full-spectrum horticultural diode strip along full bar length
+		add_extrusion(bar_node, Vector3(bar_len - 0.06, 0.007, bar_w * 0.74), Vector3(0.0, -0.001, bz), diode_mat)
 
-	# Soft downward canopy SpotLight3D (no heavy shadows to preserve 144Hz GPU headroom!)
-	var spot := SpotLight3D.new()
-	spot.light_color = Color(1.0, 0.90, 0.84)
-	spot.light_energy = 1.6
-	spot.spot_range = 1.6
-	spot.spot_angle = 62.0
-	spot.shadow_enabled = false
-	spot.position = Vector3(0.0, -0.02, 0.0)
-	spot.rotation_degrees = Vector3(-90.0, 0.0, 0.0)
-	bar_node.add_child(spot)
+	# Cross-tie bars linking dual linear bars into a rigid suspended fixture
+	var span_z := 0.36 if bar_zs.size() >= 2 else 0.14
+	if bar_zs.size() >= 2:
+		for sx in [-bar_len * 0.42, 0.0, bar_len * 0.42]:
+			add_cyl(bar_node, 0.008, 0.008, span_z, Vector3(sx, 0.032, 0.0), alu, Vector3(90, 0, 0), 8)
 
-	# Dynamic vertical braided steel suspension cables from gantry_y down to bar_node
+	# Cylindrical anodized driver module atop center cross-tie + glowing driver status LED
+	add_cyl(bar_node, 0.020, 0.020, 0.22, Vector3(0.0, 0.052, 0.0), pbr_mat("anodized_alu", Color(0.24, 0.28, 0.34)), Vector3(0, 0, 90), 14)
+	var driver_led_mat := emissive_mat(Color(0.26, 0.96, 0.52), 1.4)
+	add_cyl(bar_node, 0.007, 0.007, 0.010, Vector3(0.085, 0.052, 0.020), driver_led_mat, Vector3(90, 0, 0), 10)
+
+	# 3 evenly distributed wide-angle SpotLight3Ds along the bar length for smooth, even linear illumination
+	# (eliminates center hot-spotting; shadow_enabled=false & tight range preserve 144Hz FPS and prevent wall bleed)
+	var spots: Array[SpotLight3D] = []
+	for sx in [-bar_len * 0.32, 0.0, bar_len * 0.32]:
+		var spot := SpotLight3D.new()
+		spot.light_color = Color(1.0, 0.90, 0.84)
+		spot.light_energy = 0.78
+		spot.spot_range = 1.32
+		spot.spot_attenuation = 1.35
+		spot.spot_angle = 74.0
+		spot.shadow_enabled = false
+		spot.position = Vector3(sx, -0.02, 0.0)
+		spot.rotation_degrees = Vector3(-90.0, 0.0, 0.0)
+		bar_node.add_child(spot)
+		spots.append(spot)
+
+	# Dynamic vertical braided steel suspension cables from gantry_y down to rig corners
 	var cables: Array[MeshInstance3D] = []
+	var cable_zs: Array[float] = []
+	if bar_zs.size() >= 2:
+		cable_zs = [-0.165, 0.165]
+	else:
+		cable_zs = [0.0]
 	for sx in [-bar_len * 0.42, bar_len * 0.42]:
-		var cmi := add_cyl(root, 0.003, 0.003, 0.30, Vector3(sx, gantry_y - 0.15, 0.0), wire_mat, Vector3.ZERO, 6)
-		cables.append(cmi)
+		for cz in cable_zs:
+			add_cyl(bar_node, 0.012, 0.012, 0.018, Vector3(sx, 0.040, cz), cap, Vector3(90, 0, 0), 10)
+			var cmi := add_cyl(root, 0.003, 0.003, 0.30, Vector3(sx, gantry_y - 0.15, cz), wire_mat, Vector3.ZERO, 6)
+			cables.append(cmi)
 
-	# Interactive collider attached directly to bar_node so it moves with the bar!
+	# Interactive collider attached directly to bar_node so it moves with the rig
 	var inter := HydroInteractableScript.new()
 	inter.setup("light", String(led["id"]), prompt_cb, interact_cb, -1, false)
 	var cs := CollisionShape3D.new()
 	var bs := BoxShape3D.new()
-	bs.size = Vector3(bar_len + 0.04, 0.10, 0.18)
+	bs.size = Vector3(bar_len + 0.04, 0.10, span_z + 0.10)
 	cs.shape = bs
 	cs.position = Vector3(0.0, 0.02, 0.0)
 	inter.add_child(cs)
@@ -980,7 +882,7 @@ func build_led_bar_visual(parent: Node3D, led: Dictionary, rack_width: float, ga
 		"bar_node": bar_node,
 		"diode_mat": diode_mat,
 		"driver_led_mat": driver_led_mat,
-		"spot": spot,
+		"spots": spots,
 		"cables": cables,
 		"gantry_y": gantry_y,
 	}
