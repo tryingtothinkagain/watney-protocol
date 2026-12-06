@@ -7,12 +7,13 @@ extends RefCounted
 const ELEMENTS: Array[String] = ["N", "P", "K", "Ca", "Mg", "S", "Fe"]
 
 # 100x stock concentrations (mol of element per L of concentrate; divide by 1000 for mol/mL)
-# 10 mL/L Part A + 10 mL/L Part B => 7.5 mM N, 0.5 mM P, 3.0 mM K, 2.5 mM Ca, 1.0 mM Mg, 1.0 mM S, 60 uM Fe.
+# 10 mL/L Part A + 10 mL/L Part B => 7.5 mM N (92% NO3- / 8% NH4+), 0.5 mM P, 3.0 mM K, 2.5 mM Ca, 1.0 mM Mg, 1.0 mM S, 60 uM Fe.
 const STOCK_PART_A := {
-	"N": 0.500,   # Ca(NO3)2 -> 2 NO3- per Ca2+
+	"N": 0.500,   # Ca(NO3)2 + ~12% NH4NO3 -> supplies 8% NH4+ of total A+B nitrogen
 	"Ca": 0.250,
-	"Fe": 0.006,  # Fe-EDDHA chelate -> 60 uM at 10 mL/L
+	"Fe": 0.006,  # Fe-EDTA chelate -> 60 uM at 10 mL/L (locks out above pH 6.3)
 }
+const STOCK_PART_A_NH4_MOLAR := 0.060 # 0.060 M NH4+ in 100x Part A (~0.60 mM NH4+ at 10 mL/L)
 const STOCK_PART_B := {
 	"N": 0.250,   # KNO3
 	"P": 0.050,   # KH2PO4
@@ -20,12 +21,19 @@ const STOCK_PART_B := {
 	"Mg": 0.100,  # MgSO4
 	"S": 0.100,   # MgSO4
 }
-# 0.4 M HNO3 nitric acid (Wheeler 2020 BPC pH-down): 1 mol H+ and 1 mol NO3- per mol HNO3
+# 0.4 M HNO3 nitric acid (pH-Down): 1 mol H+ and 1 mol NO3- per mol HNO3
 const STOCK_PH_DOWN_MOLAR := 0.400
+# 0.4 M KOH potassium hydroxide (pH-Up): 1 mol OH- and 1 mol K+ per mol KOH
+const STOCK_PH_UP_MOLAR := 0.400
 
-# Limiting molar ionic conductivities at 23 C -> dS/m per mM (with Debye-Huckel activity ~0.90)
+# Reclaimed utility water baseline chemistry (per L of makeup water)
+const UTILITY_WATER_ALK_MEQ_L := 0.62     # ~0.62 meq/L bicarbonate alkalinity (pH ~6.78)
+const UTILITY_WATER_DIC_MOL_L := 0.00085  # 0.85 mM total dissolved inorganic carbon
+const UTILITY_WATER_BALLAST_MOL_L := 0.00055 # 0.55 mM NaCl-equivalent ballast salts (~0.062 dS/m)
+
+# Limiting molar ionic conductivities at 25 C -> dS/m per mM (with Debye-Huckel activity ~0.90)
 const ION_CONDUCTIVITY_DS_PER_MM := {
-	"N": 0.0714,   # NO3-
+	"N": 0.0714,   # NO3- (NH4+ ~0.0735 is virtually identical)
 	"P": 0.0360,   # H2PO4-
 	"K": 0.0735,   # K+
 	"Ca": 0.1190,  # Ca2+
@@ -33,14 +41,22 @@ const ION_CONDUCTIVITY_DS_PER_MM := {
 	"S": 0.1600,   # SO4 2-
 	"Fe": 0.0500,  # minor chelate contribution
 }
+const BALLAST_CONDUCTIVITY_DS_PER_MM := 0.1264 # Na+ (0.0501) + Cl- (0.0763)
 const EC_ACTIVITY_FACTOR := 0.90
 
 # Lettuce ('Waldmann's Green' butterhead) physiological constants (Wheeler 2020 / NASA BPC)
 const SITE_FOOTPRINT_M2 := 0.05338     # Hexagonal packing cell: d_y=0.215m * s=0.2483m (~18.7 plants/m2)
 const SLA_M2_PER_KG_LEAF := 48.0       # Specific leaf area
 const BEER_K := 0.65                   # Canopy light extinction coefficient
-const BASE_RUE_KG_PER_MOL_PAR := 0.00064 # Dry structural biomass per mol intercepted PAR
+const BASE_RUE_KG_PER_MOL_PAR := 0.00074 # Gross dry assimilate per mol intercepted PAR (hits ~150-190g at Day 28-30)
+const GROWTH_RESP_EFFICIENCY := 0.78   # ~22% growth respiration (photosynthesis -> structural dry mass)
 const TURGOR_WATER_PER_DRY := 18.5     # ~94.9% fresh moisture for crisp butterhead lettuce
+const LETTUCE_T_BASE_C := 4.0          # Thermal time base temperature (Cornell CEA / Wheeler)
+
+# Reference calibration standards physically staged on Prep Bench
+const CAL_STD_PH_NEUTRAL := 7.00
+const CAL_STD_PH_ACID := 4.01
+const CAL_STD_EC_DS_M := 1.413
 
 # Optimal 2D hexagonal (triangular) circle packing for 3 parallel NFT channels per rack shelf:
 # Adjacent channels spaced by d_y = 0.215 m across shelf depth; along-channel hole pitch s = (2 / sqrt(3)) * d_y
@@ -78,17 +94,32 @@ var world_time_scale_min_per_sec: float = 3.3
 var cabin_temp_c: float = 23.0
 var cabin_rh: float = 0.65
 var cabin_co2_ppm: float = 1000.0
+var canopy_airflow_m_s: float = 0.35 # Downward laminar canopy airflow (m/s; <0.18 risks Ca tipburn)
 
 # Player manual water carrier (graduated 10 L carboy)
 var carboy_capacity_l: float = 10.0
 var carboy_water_l: float = 0.0
 
-# Physical 4 L nutrient jugs on prep bench (remaining mL)
+# Physical 4 L nutrient & pH stock jugs on prep bench (remaining mL)
 var jugs: Dictionary = {
-	"part_a": {"name": "Part A (Ca/NO3/Fe)", "remaining_ml": 4000.0, "capacity_ml": 4000.0, "dosed_ml": 0.0},
+	"part_a": {"name": "Part A (Ca/NO3/NH4/Fe-EDTA)", "remaining_ml": 4000.0, "capacity_ml": 4000.0, "dosed_ml": 0.0},
 	"part_b": {"name": "Part B (P/K/Mg/S)", "remaining_ml": 4000.0, "capacity_ml": 4000.0, "dosed_ml": 0.0},
 	"ph_down": {"name": "pH Down (0.4M HNO3)", "remaining_ml": 4000.0, "capacity_ml": 4000.0, "dosed_ml": 0.0},
+	"ph_up": {"name": "pH Up (0.4M KOH)", "remaining_ml": 4000.0, "capacity_ml": 4000.0, "dosed_ml": 0.0},
 }
+
+# Handheld EC/pH/Temp probe calibration drift state (calibrated against Prep Bench buffer bottles)
+var handheld_probe: Dictionary = {
+	"ph_drift": 0.0,            # additive pH reading offset (true_ph + ph_drift)
+	"ec_drift_factor": 1.0,     # multiplicative EC scale drift (true_ec * ec_drift_factor)
+	"dips_since_cal": 0,
+	"hours_since_cal": 0.0,
+	"last_calibrated_clock": "Factory Cal (Sol 1)",
+	"last_buffer_check": {},    # frozen reading when dipped into pH 7.00 / 4.01 / EC 1.413 bench standards
+}
+
+# PPFD cache invalidation flag (rebuilt lazily only when racks/channels/lights change)
+var _ppfd_cache_dirty: bool = true
 
 # Ledgers (mass, water, power, harvest)
 var total_water_drawn_l: float = 0.0
@@ -210,10 +241,22 @@ func add_reservoir(size_type: String, rack_id: String, pos: Vector3, yaw: float 
 		"water_l": 0.0,
 		"temp_c": cabin_temp_c,
 		"ions_mol": ions,
-		"alkalinity_meq": 0.0,    # net base meq above pH 5.8 reference
+		"nh4_mol": 0.0,            # ammonium fraction of ions_mol["N"] (uptake acidifies solution)
+		"dic_mol": 0.0,            # dissolved inorganic carbon (H2CO3/HCO3-/CO3 2-)
+		"ballast_mol": 0.0,        # non-essential NaCl-equivalent ballast salts from reclaimed water
+		"alkalinity_meq": 0.0,     # physical carbonate + phosphate alkalinity (meq)
 		"ph": 6.8,
 		"ec_ds_m": 0.0,
-		"do_mg_l": 8.0,
+		"do_mg_l": 8.2,
+		"precipitate_g": 0.0,      # insoluble CaSO4 / Ca3(PO4)2 chalky floor & intake sediment (g)
+		"turbidity": 0.0,          # 0..1 visible milky-white cloudiness from A+B precipitation
+		"unmixed_a_ml": 0.0,       # recently dosed Part A concentrate still circulating/diluting
+		"unmixed_b_ml": 0.0,       # recently dosed Part B concentrate still circulating/diluting
+		"last_dose_a_h": -999.0,
+		"last_dose_b_h": -999.0,
+		"intake_fouling": 0.0,     # 0..0.65 flow loss from chalky precipitate & biofilm
+		"effective_flow_lpm": flow_lpm,
+		"pythium_load": 0.0,       # 0..1 warm/hypoxic root-rot pathogen pressure in shared sump
 		"pump_on": false,
 		"pump_watts": pump_w,
 		"pump_flow_lpm": flow_lpm,
@@ -229,8 +272,13 @@ func add_reservoir(size_type: String, rack_id: String, pos: Vector3, yaw: float 
 		"peristaltic_dosed_a_ml": 0.0,
 		"peristaltic_dosed_b_ml": 0.0,
 		"peristaltic_dosed_ph_ml": 0.0,
-		"peristaltic_head_active": [false, false, false], # [Part A, Part B, pH Down] pumped on latest step
-		"peristaltic_ec_ramping": false,
+		"peristaltic_dosed_ph_up_ml": 0.0,
+		"peristaltic_head_active": [false, false, false, false], # [Part A, Part B, pH Down, pH Up]
+		"dosing_rules": [],        # Explicit user-configured trigger -> action dosing rules
+		"inline_ph_drift": 0.0,    # inline controller probe pH offset (reads true_ph + inline_ph_drift)
+		"inline_ec_drift_factor": 1.0, # inline controller probe EC multiplier
+		"inline_hours_since_cal": 0.0,
+		"inline_last_cal_clock": "Factory Cal",
 		"last_ph_before_dose": 6.8,
 		"ph_drift_observed": false,
 		# Point-in-time manual handheld probe snapshot (stays frozen until player hand-measures again)
@@ -326,7 +374,11 @@ func add_channel(rack_id: String, tier_idx: int, reservoir_id: String, site_coun
 		"site_plants": site_plant_ids,
 		"root_wetness": 0.0, # 0..1 (recirculating thin film)
 		"holdup_l": 0.65,
+		"flow_lpm": 0.0,
+		"cached_light_id": "",
+		"cached_site_ppfd": PackedFloat32Array(),
 	}
+	invalidate_ppfd_cache()
 	return id
 
 
@@ -371,7 +423,12 @@ func add_light(rack_id: String, tier_idx: int, rated_watts: float = 220.0, bar_c
 		"enabled": true,
 		"operating_h": 0.0,
 	}
+	invalidate_ppfd_cache()
 	return id
+
+
+func invalidate_ppfd_cache() -> void:
+	_ppfd_cache_dirty = true
 
 
 func remove_rack(rack_id: String) -> void:
@@ -419,10 +476,12 @@ func remove_channel(ch_id: String) -> void:
 		if pid != "" and plants.has(pid):
 			plants.erase(pid)
 	channels.erase(ch_id)
+	invalidate_ppfd_cache()
 
 
 func remove_light(led_id: String) -> void:
 	lights.erase(led_id)
+	invalidate_ppfd_cache()
 	_recompute_instant_power()
 
 
@@ -462,8 +521,11 @@ func pour_carboy_into_reservoir(res_id: String, liters: float) -> float:
 		return 0.0
 	carboy_water_l -= amount
 	r["water_l"] = float(r["water_l"]) + amount
-	# Habitat reclaimed utility water carries slight carbonate alkalinity (~0.55 meq/L -> pH ~6.8)
-	r["alkalinity_meq"] = float(r["alkalinity_meq"]) + amount * 0.55
+	# Habitat reclaimed utility water carries bicarbonate alkalinity (~0.62 meq/L -> pH ~6.78),
+	# dissolved inorganic carbon (0.85 mM), and non-essential NaCl-equivalent ballast salts (0.55 mM).
+	r["alkalinity_meq"] = float(r["alkalinity_meq"]) + amount * UTILITY_WATER_ALK_MEQ_L
+	r["dic_mol"] = float(r.get("dic_mol", 0.0)) + amount * UTILITY_WATER_DIC_MOL_L
+	r["ballast_mol"] = float(r.get("ballast_mol", 0.0)) + amount * UTILITY_WATER_BALLAST_MOL_L
 	_recompute_solution_state(r)
 	_evaluate_protocols()
 	return amount
@@ -476,12 +538,62 @@ func dump_reservoir(res_id: String) -> void:
 	total_water_dumped_l += float(r["water_l"])
 	r["water_l"] = 0.0
 	r["alkalinity_meq"] = 0.0
+	r["nh4_mol"] = 0.0
+	r["dic_mol"] = 0.0
+	r["ballast_mol"] = 0.0
+	r["precipitate_g"] = 0.0
+	r["turbidity"] = 0.0
+	r["unmixed_a_ml"] = 0.0
+	r["unmixed_b_ml"] = 0.0
+	r["intake_fouling"] = 0.0
+	r["pythium_load"] = 0.0
+	r["effective_flow_lpm"] = float(r["pump_flow_lpm"])
 	for e in ELEMENTS:
 		r["ions_mol"][e] = 0.0
 	_recompute_solution_state(r)
 
 
-func dose_reservoir_from_jug(res_id: String, jug_key: String, ml: float, is_manual: bool = true) -> float:
+func _check_ab_precipitation(r: Dictionary) -> float:
+	## Physical CaSO4·2H2O / Ca3(PO4)2 precipitation when unmixed Part A and Part B concentrates
+	## collide (dosed back-to-back without circulation mixing, stagnant pump-off tank, or low water).
+	var ua := float(r.get("unmixed_a_ml", 0.0))
+	var ub := float(r.get("unmixed_b_ml", 0.0))
+	var vol := float(r["water_l"])
+	var overlap := minf(ua, ub)
+	if overlap <= 0.5:
+		return 0.0
+
+	var pump_running := bool(r["pump_on"]) and not bool(r["pump_fault"])
+	# Severe precipitation if low volume (< 2.5 L), stagnant pump-off tank, or high local concentrate overlap
+	var low_vol_boost := 1.0 if vol >= 2.5 else clampf(2.5 / maxf(vol, 0.2), 1.0, 3.0)
+	var stagnant_boost := 1.0 if pump_running else 1.45
+	var conc_frac := clampf((overlap / maxf(vol * 2.2, 0.6)) * low_vol_boost * stagnant_boost, 0.22, 1.0)
+	var ppt_yield := clampf(0.42 + 0.48 * conc_frac, 0.42, 0.90)
+
+	var ca_want := overlap * 0.001 * float(STOCK_PART_A["Ca"]) * ppt_yield
+	var ca_ppt := minf(float(r["ions_mol"]["Ca"]), ca_want)
+	if ca_ppt <= 1e-9:
+		return 0.0
+	# Gypsum (CaSO4·2H2O) + dicalcium phosphate (CaHPO4) / Ca3(PO4)2 precipitate lock out Ca, P, and S
+	var p_ppt := minf(float(r["ions_mol"]["P"]), ca_ppt * 0.22)
+	var s_ppt := minf(float(r["ions_mol"]["S"]), ca_ppt * 0.55)
+	r["ions_mol"]["Ca"] = maxf(0.0, float(r["ions_mol"]["Ca"]) - ca_ppt)
+	r["ions_mol"]["P"] = maxf(0.0, float(r["ions_mol"]["P"]) - p_ppt)
+	r["ions_mol"]["S"] = maxf(0.0, float(r["ions_mol"]["S"]) - s_ppt)
+
+	# Molar mass CaSO4·2H2O ≈ 172.17 g/mol
+	var ppt_g := ca_ppt * 172.17 + p_ppt * 136.06
+	r["precipitate_g"] = float(r.get("precipitate_g", 0.0)) + ppt_g
+	var turb_add := clampf((ppt_g / maxf(vol * 0.08, 0.4)) * 0.55, 0.16, 0.92)
+	r["turbidity"] = clampf(float(r.get("turbidity", 0.0)) + turb_add, 0.0, 1.0)
+	r["intake_fouling"] = clampf(float(r["precipitate_g"]) / 10.0, 0.0, 0.65)
+	r["effective_flow_lpm"] = float(r["pump_flow_lpm"]) * (1.0 - float(r["intake_fouling"]))
+	r["unmixed_a_ml"] = maxf(0.0, ua - overlap)
+	r["unmixed_b_ml"] = maxf(0.0, ub - overlap)
+	return ppt_g
+
+
+func dose_reservoir_from_jug(res_id: String, jug_key: String, ml: float, is_manual: bool = true, eval_protocols: bool = true) -> float:
 	if not reservoirs.has(res_id) or not jugs.has(jug_key):
 		return 0.0
 	var r: Dictionary = reservoirs[res_id]
@@ -498,13 +610,20 @@ func dose_reservoir_from_jug(res_id: String, jug_key: String, ml: float, is_manu
 	if jug_key == "part_a":
 		for e in STOCK_PART_A:
 			r["ions_mol"][e] = float(r["ions_mol"][e]) + float(STOCK_PART_A[e]) * vol_l
+		r["nh4_mol"] = minf(float(r["ions_mol"]["N"]), float(r.get("nh4_mol", 0.0)) + STOCK_PART_A_NH4_MOLAR * vol_l)
 		# Slight acidic salt hydrolysis
 		r["alkalinity_meq"] = float(r["alkalinity_meq"]) - actual_ml * 0.015
+		r["unmixed_a_ml"] = float(r.get("unmixed_a_ml", 0.0)) + actual_ml
+		r["last_dose_a_h"] = sim_hours
+		_check_ab_precipitation(r)
 	elif jug_key == "part_b":
 		for e in STOCK_PART_B:
 			r["ions_mol"][e] = float(r["ions_mol"][e]) + float(STOCK_PART_B[e]) * vol_l
 		# KH2PO4 mildly acidifies toward pH ~6.1
-		r["alkalinity_meq"] = float(r["alkalinity_meq"]) - actual_ml * 0.030
+		r["alkalinity_meq"] = float(r["alkalinity_meq"]) - actual_ml * 0.015
+		r["unmixed_b_ml"] = float(r.get("unmixed_b_ml", 0.0)) + actual_ml
+		r["last_dose_b_h"] = sim_hours
+		_check_ab_precipitation(r)
 	elif jug_key == "ph_down":
 		var mol_hno3 := STOCK_PH_DOWN_MOLAR * vol_l
 		# Real stoichiometry: 1 mol HNO3 = 1 mol H+ (1000 meq) + 1 mol NO3-
@@ -512,9 +631,17 @@ func dose_reservoir_from_jug(res_id: String, jug_key: String, ml: float, is_manu
 		r["ions_mol"]["N"] = float(r["ions_mol"]["N"]) + mol_hno3
 		if is_manual:
 			manual_ph_doses += 1
+	elif jug_key == "ph_up":
+		var mol_koh := STOCK_PH_UP_MOLAR * vol_l
+		# Real stoichiometry: 1 mol KOH = 1 mol OH- (+1000 meq) + 1 mol K+
+		r["alkalinity_meq"] = float(r["alkalinity_meq"]) + mol_koh * 1000.0
+		r["ions_mol"]["K"] = float(r["ions_mol"]["K"]) + mol_koh
+		if is_manual:
+			manual_ph_doses += 1
 
 	_recompute_solution_state(r)
-	_evaluate_protocols()
+	if eval_protocols:
+		_evaluate_protocols()
 	return actual_ml
 
 
@@ -552,9 +679,121 @@ func install_peristaltic(res_id: String, installed: bool) -> void:
 		return
 	var r: Dictionary = reservoirs[res_id]
 	r["peristaltic_installed"] = installed
-	if not installed:
+	if installed:
+		var rules: Array = r.get("dosing_rules", [])
+		if rules.is_empty():
+			reset_starter_dosing_rules(res_id)
+	else:
 		r["peristaltic_enabled"] = false
 		r["peristaltic_active_w"] = 0.0
+		r["peristaltic_head_active"] = [false, false, false, false]
+	_recompute_instant_power()
+
+
+func reset_starter_dosing_rules(res_id: String) -> void:
+	## Populate an explicit, editable starter rule template when mounting a peristaltic controller.
+	## Part B includes a 6-minute stagger delay after Part A so circulating water dilutes Part A first.
+	if not reservoirs.has(res_id):
+		return
+	var r: Dictionary = reservoirs[res_id]
+	r["dosing_rules"] = []
+	var tec := float(r.get("peristaltic_target_ec", 1.20))
+	var tph := float(r.get("peristaltic_target_ph", 5.80))
+	add_dosing_rule(res_id, "ec", "<", maxf(0.40, tec - 0.05), "part_a", 15.0, 20.0, 0.0, true)
+	add_dosing_rule(res_id, "ec", "<", maxf(0.40, tec - 0.05), "part_b", 15.0, 20.0, 6.0, true)
+	add_dosing_rule(res_id, "ph", ">", minf(7.50, tph + 0.20), "ph_down", 2.0, 15.0, 0.0, true)
+	add_dosing_rule(res_id, "ph", "<", maxf(4.20, tph - 0.30), "ph_up", 2.0, 15.0, 0.0, true)
+
+
+func add_dosing_rule(res_id: String, metric: String, op: String, threshold: float, channel: String, dose_ml: float, cooldown_min: float, delay_min: float = 0.0, enabled: bool = true) -> String:
+	if not reservoirs.has(res_id):
+		return ""
+	var m := metric.to_lower()
+	if m != "ec" and m != "ph":
+		m = "ec"
+	var cmp := "<" if op == "<" else ">"
+	var ch := channel.to_lower()
+	if not (ch in ["part_a", "part_b", "ph_down", "ph_up"]):
+		ch = "part_a"
+	var thr := clampf(threshold, 0.10, 4.00) if m == "ec" else clampf(threshold, 3.50, 8.50)
+	var rid := _gen_id("rule")
+	var rule := {
+		"id": rid,
+		"enabled": enabled,
+		"metric": m,
+		"op": cmp,
+		"threshold": thr,
+		"channel": ch,
+		"dose_ml": clampf(dose_ml, 0.5, 250.0),
+		"cooldown_min": clampf(cooldown_min, 0.0, 720.0),
+		"delay_min": clampf(delay_min, 0.0, 180.0),
+		"last_fired_h": -999.0,
+		"pending_since_h": -1.0,
+		"fired_count": 0,
+	}
+	var rules: Array = reservoirs[res_id]["dosing_rules"]
+	rules.append(rule)
+	return rid
+
+
+func update_dosing_rule(res_id: String, rule_id: String, patch: Dictionary) -> bool:
+	if not reservoirs.has(res_id):
+		return false
+	var rules: Array = reservoirs[res_id].get("dosing_rules", [])
+	for rule: Dictionary in rules:
+		if String(rule.get("id", "")) == rule_id:
+			if patch.has("enabled"):
+				rule["enabled"] = bool(patch["enabled"])
+			if patch.has("metric"):
+				var m := String(patch["metric"]).to_lower()
+				if m == "ec" or m == "ph":
+					rule["metric"] = m
+			if patch.has("op"):
+				rule["op"] = "<" if String(patch["op"]) == "<" else ">"
+			if patch.has("threshold"):
+				var is_ec := String(rule["metric"]) == "ec"
+				rule["threshold"] = clampf(float(patch["threshold"]), 0.10, 4.00) if is_ec else clampf(float(patch["threshold"]), 3.50, 8.50)
+			if patch.has("channel"):
+				var ch := String(patch["channel"]).to_lower()
+				if ch in ["part_a", "part_b", "ph_down", "ph_up"]:
+					rule["channel"] = ch
+			if patch.has("dose_ml"):
+				rule["dose_ml"] = clampf(float(patch["dose_ml"]), 0.5, 250.0)
+			if patch.has("cooldown_min"):
+				rule["cooldown_min"] = clampf(float(patch["cooldown_min"]), 0.0, 720.0)
+			if patch.has("delay_min"):
+				rule["delay_min"] = clampf(float(patch["delay_min"]), 0.0, 180.0)
+			return true
+	return false
+
+
+func remove_dosing_rule(res_id: String, rule_id: String) -> bool:
+	if not reservoirs.has(res_id):
+		return false
+	var rules: Array = reservoirs[res_id].get("dosing_rules", [])
+	for i in range(rules.size()):
+		if String((rules[i] as Dictionary).get("id", "")) == rule_id:
+			rules.remove_at(i)
+			return true
+	return false
+
+
+func clear_dosing_rules(res_id: String) -> void:
+	if not reservoirs.has(res_id):
+		return
+	reservoirs[res_id]["dosing_rules"] = []
+
+
+func set_peristaltic_enabled(res_id: String, enabled: bool) -> void:
+	if not reservoirs.has(res_id):
+		return
+	var r: Dictionary = reservoirs[res_id]
+	if not bool(r["peristaltic_installed"]):
+		return
+	r["peristaltic_enabled"] = enabled
+	if not enabled:
+		r["peristaltic_active_w"] = 0.0
+		r["peristaltic_head_active"] = [false, false, false, false]
 	_recompute_instant_power()
 
 
@@ -567,6 +806,8 @@ func configure_peristaltic(res_id: String, enabled: bool, target_ec: float, targ
 	r["peristaltic_enabled"] = enabled
 	r["peristaltic_target_ec"] = clampf(target_ec, 0.4, 2.4)
 	r["peristaltic_target_ph"] = clampf(target_ph, 4.8, 7.0)
+	if (r.get("dosing_rules", []) as Array).is_empty():
+		reset_starter_dosing_rules(res_id)
 	_recompute_instant_power()
 
 
@@ -574,6 +815,87 @@ func replace_peristaltic_tubes(res_id: String) -> void:
 	if not reservoirs.has(res_id):
 		return
 	reservoirs[res_id]["peristaltic_tube_wear"] = 0.0
+
+
+func get_handheld_measured_ec(true_ec: float) -> float:
+	var factor := float(handheld_probe.get("ec_drift_factor", 1.0))
+	return maxf(0.0, true_ec * factor)
+
+
+func get_handheld_measured_ph(true_ph: float) -> float:
+	var offset := float(handheld_probe.get("ph_drift", 0.0))
+	return clampf(true_ph + offset, 0.0, 14.0)
+
+
+func get_inline_measured_ec(r: Dictionary) -> float:
+	var factor := float(r.get("inline_ec_drift_factor", 1.0))
+	return maxf(0.0, float(r.get("ec_ds_m", 0.0)) * factor)
+
+
+func get_inline_measured_ph(r: Dictionary) -> float:
+	var offset := float(r.get("inline_ph_drift", 0.0))
+	return clampf(float(r.get("ph", 7.0)) + offset, 0.0, 14.0)
+
+
+func check_handheld_probe_in_buffers() -> Dictionary:
+	## Dip the handheld probe into the physical Prep Bench reference buffer bottles
+	## (pH 7.00, pH 4.01, EC 1.413 mS/cm) to observe calibration drift without magic numbers.
+	var snap := {
+		"ph_700_read": get_handheld_measured_ph(CAL_STD_PH_NEUTRAL),
+		"ph_401_read": get_handheld_measured_ph(CAL_STD_PH_ACID),
+		"ec_1413_read": get_handheld_measured_ec(CAL_STD_EC_DS_M),
+		"clock": format_clock(),
+	}
+	handheld_probe["last_buffer_check"] = snap
+	return snap
+
+
+func calibrate_handheld_probe() -> Dictionary:
+	## 2-point pH (7.00 / 4.01) + 1-point EC (1.413 mS/cm) calibration against Prep Bench standards.
+	handheld_probe["ph_drift"] = 0.0
+	handheld_probe["ec_drift_factor"] = 1.0
+	handheld_probe["dips_since_cal"] = 0
+	handheld_probe["hours_since_cal"] = 0.0
+	handheld_probe["last_calibrated_clock"] = format_clock()
+	return check_handheld_probe_in_buffers()
+
+
+func check_inline_probes_in_buffers(res_id: String) -> Dictionary:
+	if not reservoirs.has(res_id):
+		return {}
+	var r: Dictionary = reservoirs[res_id]
+	return {
+		"ph_700_read": clampf(CAL_STD_PH_NEUTRAL + float(r.get("inline_ph_drift", 0.0)), 0.0, 14.0),
+		"ph_401_read": clampf(CAL_STD_PH_ACID + float(r.get("inline_ph_drift", 0.0)), 0.0, 14.0),
+		"ec_1413_read": maxf(0.0, CAL_STD_EC_DS_M * float(r.get("inline_ec_drift_factor", 1.0))),
+		"clock": format_clock(),
+	}
+
+
+func calibrate_inline_probes(res_id: String) -> bool:
+	if not reservoirs.has(res_id):
+		return false
+	var r: Dictionary = reservoirs[res_id]
+	r["inline_ph_drift"] = 0.0
+	r["inline_ec_drift_factor"] = 1.0
+	r["inline_hours_since_cal"] = 0.0
+	r["inline_last_cal_clock"] = format_clock()
+	return true
+
+
+func set_cabin_climate(temp_c: float, rh: float, co2_ppm: float, airflow_m_s: float = -1.0) -> void:
+	cabin_temp_c = clampf(temp_c, 12.0, 36.0)
+	cabin_rh = clampf(rh, 0.20, 0.98)
+	cabin_co2_ppm = clampf(co2_ppm, 250.0, 2500.0)
+	if airflow_m_s >= 0.0:
+		canopy_airflow_m_s = clampf(airflow_m_s, 0.05, 1.20)
+
+
+func compute_vpd_kpa(temp_c: float = -999.0, rh: float = -1.0) -> float:
+	var tc := cabin_temp_c if temp_c < -100.0 else temp_c
+	var rhum := cabin_rh if rh < 0.0 else rh
+	var es := 0.6108 * exp((17.27 * tc) / (tc + 237.3))
+	return maxf(0.04, es * (1.0 - clampf(rhum, 0.10, 0.99)))
 
 
 func refill_jug(jug_key: String) -> float:
@@ -599,6 +921,7 @@ func set_light_params(led_id: String, enabled: bool, height_m: float, dimmer_pct
 	l["height_above_tray_m"] = clampf(height_m, 0.18, 0.65)
 	l["dimmer_pct"] = clampf(dimmer_pct, 0.0, 100.0)
 	l["photoperiod_h"] = clampf(photoperiod_h, 0.0, 24.0)
+	invalidate_ppfd_cache()
 	_recompute_instant_power()
 	_evaluate_protocols()
 
@@ -623,6 +946,8 @@ func seed_site(ch_id: String, site_idx: int) -> String:
 		"cultivar": "Waldmann's Green Lettuce",
 		"alive": true,
 		"age_h": 0.0,
+		"gdd_c_h": 0.0,        # thermal time degree-hours above 4 C base
+		"dli_24h": 0.0,        # rolling 24h Daily Light Integral (mol/m2/d)
 		"stage": "germinating",
 		"dry_kg": init_dry_kg,
 		"leaf_frac": 0.86,
@@ -630,11 +955,19 @@ func seed_site(ch_id: String, site_idx: int) -> String:
 		"stem_frac": 0.04,
 		"tissue_water_kg": init_dry_kg * TURGOR_WATER_PER_DRY,
 		"nutrients_mol": res_mol,
-		"chlorosis": 0.0,   # 0..1 (N or Fe deficiency)
-		"tipburn": 0.0,     # 0..1 (Ca shortage / excessive PPFD / EC burn)
-		"wilt": 0.0,        # 0..1 (dry root film / hypoxia)
-		"damage": 0.0,      # 0..1 permanent necrosis
+		"chlorosis": 0.0,           # 0..1 combined summary (max of old/new chlorosis)
+		"old_leaf_chlorosis": 0.0,  # 0..1 mobile N uniform outer-leaf yellowing
+		"mg_interveinal": 0.0,      # 0..1 mobile Mg older-leaf interveinal yellowing
+		"marginal_scorch": 0.0,     # 0..1 mobile K older-leaf brown margin scorch
+		"purple_tint": 0.0,         # 0..1 mobile P stunted dark/purplish outer leaves
+		"new_leaf_chlorosis": 0.0,  # 0..1 immobile Fe inner young-leaf yellowing (high pH lockout)
+		"tipburn": 0.0,             # 0..1 immobile Ca inner-heart necrotic brown leaf tips (low VPD/airflow/Ca)
+		"ec_claw": 0.0,             # 0..1 high-EC osmotic dark cupped/clawed foliage
+		"root_rot": 0.0,            # 0..1 Pythium root browning/slime (0=white, 0.3=tan, 0.6+=dark brown slimy)
+		"wilt": 0.0,                # 0..1 turgor loss (dry film, hypoxia, or Pythium root rot)
+		"damage": 0.0,              # 0..1 permanent necrosis
 		"last_ppfd": 0.0,
+		"last_transp_l_h": 0.0,
 		"limiting_factor": "germinating",
 		"planted_clock": format_clock(),
 	}
@@ -742,10 +1075,11 @@ func set_bath_light(on: bool) -> void:
 
 func record_bath_handheld_reading() -> Dictionary:
 	manual_readings_taken += 1
+	handheld_probe["dips_since_cal"] = int(handheld_probe.get("dips_since_cal", 0)) + 1
 	var ts_clock := format_clock()
 	germination_bath["has_manual_reading"] = true
-	germination_bath["last_measured_ec"] = float(germination_bath["ec_ds_m"])
-	germination_bath["last_measured_ph"] = float(germination_bath["ph"])
+	germination_bath["last_measured_ec"] = get_handheld_measured_ec(float(germination_bath["ec_ds_m"]))
+	germination_bath["last_measured_ph"] = get_handheld_measured_ph(float(germination_bath["ph"]))
 	germination_bath["last_measured_temp"] = float(germination_bath["temp_c"])
 	germination_bath["last_measured_clock"] = ts_clock
 	_evaluate_protocols()
@@ -914,14 +1248,21 @@ func record_handheld_reading(res_id: String) -> Dictionary:
 		return {}
 	manual_readings_taken += 1
 	var r: Dictionary = reservoirs[res_id]
+	handheld_probe["dips_since_cal"] = int(handheld_probe.get("dips_since_cal", 0)) + 1
+	# Dipping into cloudy/precipitated or high-EC tanks accelerates subtle probe junction fouling
+	var turb := float(r.get("turbidity", 0.0))
+	if turb > 0.20:
+		handheld_probe["ph_drift"] = clampf(float(handheld_probe["ph_drift"]) + 0.012 * turb, -1.2, 1.2)
+		handheld_probe["ec_drift_factor"] = clampf(float(handheld_probe["ec_drift_factor"]) - 0.008 * turb, 0.72, 1.25)
+
 	var ion_mm := {}
 	var vol := maxf(float(r["water_l"]), 1e-6)
 	for e in ELEMENTS:
 		ion_mm[e] = (float(r["ions_mol"][e]) / vol) * 1000.0 if float(r["water_l"]) > 0.01 else 0.0
 	var ts_clock := format_clock()
 	r["has_manual_reading"] = true
-	r["last_measured_ec"] = float(r["ec_ds_m"])
-	r["last_measured_ph"] = float(r["ph"])
+	r["last_measured_ec"] = get_handheld_measured_ec(float(r["ec_ds_m"]))
+	r["last_measured_ph"] = get_handheld_measured_ph(float(r["ph"]))
 	r["last_measured_temp"] = float(r["temp_c"])
 	r["last_measured_do"] = float(r["do_mg_l"])
 	r["last_measured_ions_mm"] = ion_mm.duplicate()
@@ -959,13 +1300,51 @@ func describe_water_level_visual(r: Dictionary) -> String:
 	return "Full"
 
 
+func describe_water_clarity_visual(r: Dictionary) -> String:
+	if float(r.get("water_l", 0.0)) <= 0.05:
+		return "Dry tank"
+	var turb := float(r.get("turbidity", 0.0))
+	if turb >= 0.45:
+		return "Milky-white cloudy (opaque suspended haze)"
+	if turb >= 0.15:
+		return "Noticeably cloudy / milky haze"
+	if turb >= 0.05:
+		return "Slightly hazy"
+	return "Crystal clear"
+
+
+func describe_tank_sediment_visual(r: Dictionary) -> String:
+	var ppt_g := float(r.get("precipitate_g", 0.0))
+	if ppt_g >= 2.5:
+		return "Heavy white chalky sediment coating tank floor & pump intake"
+	if ppt_g >= 0.45:
+		return "White chalky residue settling on tank floor & intake screen"
+	if ppt_g >= 0.08:
+		return "Faint white mineral dusting on tank bottom"
+	return "Clean tank floor & clear intake screen"
+
+
 func describe_root_film_visual(ch: Dictionary) -> String:
 	var wet := float(ch.get("root_wetness", 0.0))
+	var flow := float(ch.get("flow_lpm", 0.0))
 	if wet >= 0.60:
+		if flow > 0.01 and flow < 0.45:
+			return "Weak trickle (restricted flow)"
 		return "Active flowing film"
 	if wet >= 0.20:
 		return "Damp / draining"
 	return "Dry gully (no flow)"
+
+
+func describe_plant_roots_visual(p: Dictionary) -> String:
+	if not bool(p.get("alive", true)):
+		return "Collapsed, dark, withered roots"
+	var rot := float(p.get("root_rot", 0.0))
+	if rot >= 0.50:
+		return "Dark brown, slimy, decaying roots (foul odor)"
+	if rot >= 0.20:
+		return "Dull tan roots, slightly slick/mucilaginous"
+	return "Healthy pearly-white fibrous roots"
 
 
 func describe_plant_stage_visual(p: Dictionary) -> String:
@@ -981,7 +1360,7 @@ func describe_plant_stage_visual(p: Dictionary) -> String:
 		"harvestable":
 			return "Full harvestable head"
 		"bolting":
-			return "Bolting / overgrown"
+			return "Bolting / elongated bitter stalk"
 	return "Growing"
 
 
@@ -990,21 +1369,39 @@ func describe_plant_foliage_visual(p: Dictionary) -> String:
 		return "Brown, brittle, collapsed foliage"
 	var cues: PackedStringArray = []
 	var wilt := float(p.get("wilt", 0.0))
-	var chlor := float(p.get("chlorosis", 0.0))
+	var old_chlor := float(p.get("old_leaf_chlorosis", 0.0))
+	var mg_iv := float(p.get("mg_interveinal", 0.0))
+	var k_scorch := float(p.get("marginal_scorch", 0.0))
+	var p_purple := float(p.get("purple_tint", 0.0))
+	var new_chlor := float(p.get("new_leaf_chlorosis", 0.0))
 	var tipburn := float(p.get("tipburn", 0.0))
+	var ec_claw := float(p.get("ec_claw", 0.0))
 	var damage := float(p.get("damage", 0.0))
+
 	if wilt >= 0.45:
 		cues.append("heavily wilted / drooping")
 	elif wilt >= 0.16:
-		cues.append("slightly wilted / soft turgor")
-	if chlor >= 0.45:
-		cues.append("pronounced yellowing (pale leaves)")
-	elif chlor >= 0.18:
-		cues.append("slightly pale green")
-	if tipburn >= 0.30:
-		cues.append("brown necrotic leaf tips")
+		cues.append("mid-day soft wilt / drooping")
+	if old_chlor >= 0.35:
+		cues.append("older outer leaves uniformly yellowing")
+	elif old_chlor >= 0.16:
+		cues.append("older outer leaves paling")
+	if mg_iv >= 0.28:
+		cues.append("older leaves yellowing between dark veins")
+	if k_scorch >= 0.25:
+		cues.append("outer leaf margins scorched tan/brown")
+	if p_purple >= 0.25:
+		cues.append("stunted dark/purplish older leaves")
+	if new_chlor >= 0.30:
+		cues.append("young inner heart leaves pale yellow between veins")
+	elif new_chlor >= 0.15:
+		cues.append("young inner leaves slightly pale")
+	if tipburn >= 0.28:
+		cues.append("inner young heart leaf tips brown/black necrotic")
 	elif tipburn >= 0.12:
-		cues.append("faint tip browning")
+		cues.append("faint browning on inner heart leaf tips")
+	if ec_claw >= 0.30:
+		cues.append("dark glossy cupped/clawed leaves")
 	if damage >= 0.30:
 		cues.append("visible necrotic patches")
 	if cues.is_empty():
@@ -1111,32 +1508,131 @@ func compute_point_ppfd(led: Dictionary, local_x: float, local_z: float, ignore_
 	return maxf(0.0, ppfd_sum)
 
 
-func compute_site_ppfd(ch: Dictionary, site_idx: int, ignore_photoperiod: bool = false) -> float:
-	var led := get_light_for_channel(ch)
-	if led.is_empty():
-		return 18.0 # ambient basement ceiling work light (~18 umol/m2/s, insufficient for lettuce)
-	if not ignore_photoperiod and not is_light_on_now(led):
-		return 0.0
-	if not bool(led["enabled"]) or float(led["dimmer_pct"]) <= 0.1:
-		return 18.0
-
-	var x_offsets: Array = ch.get("site_x_offsets", [])
-	var sx := 0.0
-	if not x_offsets.is_empty():
-		sx = float(x_offsets[clampi(site_idx, 0, x_offsets.size() - 1)])
-	else:
+func _ensure_ppfd_cache() -> void:
+	if not _ppfd_cache_dirty:
+		return
+	_ppfd_cache_dirty = false
+	for ch_id: String in channels:
+		var ch: Dictionary = channels[ch_id]
+		var led := get_light_for_channel(ch)
 		var n := maxi(int(ch["site_count"]), 1)
-		var span := 1.14
-		var frac := 0.5 if n <= 1 else float(site_idx) / float(n - 1)
-		sx = lerpf(-span * 0.5, span * 0.5, frac)
-	var sz := float(ch.get("lane_z_m", 0.0))
-	return compute_point_ppfd(led, sx, sz, true)
+		var arr := PackedFloat32Array()
+		arr.resize(n)
+		if led.is_empty():
+			ch["cached_light_id"] = ""
+			for i in range(n):
+				arr[i] = 18.0
+		else:
+			ch["cached_light_id"] = String(led["id"])
+			var x_offsets: Array = ch.get("site_x_offsets", [])
+			var sz := float(ch.get("lane_z_m", 0.0))
+			var enabled_now := bool(led["enabled"]) and float(led["dimmer_pct"]) > 0.1
+			for i in range(n):
+				if not enabled_now:
+					arr[i] = 18.0
+				else:
+					var sx := 0.0
+					if not x_offsets.is_empty():
+						sx = float(x_offsets[clampi(i, 0, x_offsets.size() - 1)])
+					else:
+						var frac := 0.5 if n <= 1 else float(i) / float(n - 1)
+						sx = lerpf(-0.57, 0.57, frac)
+					arr[i] = compute_point_ppfd(led, sx, sz, true)
+		ch["cached_site_ppfd"] = arr
+
+
+func compute_site_ppfd(ch: Dictionary, site_idx: int, ignore_photoperiod: bool = false) -> float:
+	_ensure_ppfd_cache()
+	var lid := String(ch.get("cached_light_id", ""))
+	if lid != "" and lights.has(lid):
+		if not ignore_photoperiod and not is_light_on_now(lights[lid]):
+			return 0.0
+	var arr: PackedFloat32Array = ch.get("cached_site_ppfd", PackedFloat32Array())
+	if not arr.is_empty():
+		return arr[clampi(site_idx, 0, arr.size() - 1)]
+	return 18.0
 
 
 func compute_channel_center_ppfd(led: Dictionary) -> float:
 	if led.is_empty() or not bool(led["enabled"]) or float(led["dimmer_pct"]) <= 0.1:
 		return 0.0
 	return compute_point_ppfd(led, 0.0, 0.0, true)
+
+
+func _solve_carbonate_phosphate_ph(alk_eq_l: float, dic_m: float, p_m: float) -> float:
+	## 6-iteration bracketed Newton-Raphson solver for real open/closed carbonate + phosphate
+	## charge balance: Alk(pH) = DIC*(a1 + 2*a2) + P_T*b2 + Kw/H - H.
+	## Naturally exhibits strong buffering near pH 6.2..7.2 AND the real steep low-pH acid cliff (<5.3)!
+	var kw := 1.0e-14
+	var ka1 := 4.47e-7  # pKa1(H2CO3) = 6.35
+	var ka2 := 4.68e-11 # pKa2(HCO3-) = 10.33
+	var kp2 := 6.31e-8  # pKa2(H2PO4-) = 7.20
+	var dic := maxf(dic_m, 0.00012) # minimum dissolved cabin CO2 even in pure water
+	var pt := maxf(p_m, 0.0)
+
+	var lo := 3.2
+	var hi := 9.2
+	var ph := clampf(6.2 + alk_eq_l * 1200.0, 3.6, 8.6)
+	var ln10 := log(10.0)
+	for _it in range(7):
+		var h := pow(10.0, -ph)
+		var denom := h * h + h * ka1 + ka1 * ka2
+		var a1 := (h * ka1) / denom
+		var a2 := (ka1 * ka2) / denom
+		var b2 := kp2 / (h + kp2)
+		var f := dic * (a1 + 2.0 * a2) + pt * b2 + (kw / h) - h - alk_eq_l
+		if absf(f) < 1.0e-7:
+			break
+		if f < 0.0:
+			lo = ph
+		else:
+			hi = ph
+		# Analytic derivative dAlk/dpH = -ln(10) * h * dAlk/dh (strictly positive everywhere)
+		var da1_dh := ka1 * (ka1 * ka2 - h * h) / (denom * denom)
+		var da2_dh := -ka1 * ka2 * (2.0 * h + ka1) / (denom * denom)
+		var db2_dh := -kp2 / ((h + kp2) * (h + kp2))
+		var df_dh := dic * (da1_dh + 2.0 * da2_dh) + pt * db2_dh - (kw / (h * h)) - 1.0
+		var df_dph := -ln10 * h * df_dh
+		var next_ph := ph - f / maxf(df_dph, 1.0e-12)
+		if next_ph <= lo or next_ph >= hi or is_nan(next_ph):
+			ph = 0.5 * (lo + hi)
+		else:
+			ph = next_ph
+	return clampf(ph, 3.2, 9.2)
+
+
+func _compute_ph_avail_packed(ph: float) -> PackedFloat32Array:
+	## Hoisted per-reservoir pH availability array aligned to ELEMENTS = [N, P, K, Ca, Mg, S, Fe].
+	var arr := PackedFloat32Array()
+	arr.resize(7)
+	# N, K, S (indices 0, 2, 5)
+	var base_avail := 0.55 if (ph < 4.8 or ph > 7.4) else 1.0
+	arr[0] = base_avail
+	arr[2] = base_avail
+	arr[5] = base_avail
+	# P (index 1)
+	var p_av := 1.0
+	if ph > 6.6:
+		p_av = clampf(1.0 - (ph - 6.6) * 0.55, 0.18, 1.0)
+	elif ph < 5.0:
+		p_av = clampf(1.0 - (5.0 - ph) * 0.45, 0.25, 1.0)
+	arr[1] = p_av
+	# Ca, Mg (indices 3, 4)
+	var camg_av := 1.0
+	if ph < 5.4:
+		camg_av = clampf(1.0 - (5.4 - ph) * 0.55, 0.18, 1.0)
+	elif ph > 7.4:
+		camg_av = 0.65
+	arr[3] = camg_av
+	arr[4] = camg_av
+	# Fe-EDTA (index 6): chelates hydrolyze sharply above pH 6.3 -> severe lockout above pH 7.1
+	var fe_av := 1.0
+	if ph > 6.3:
+		fe_av = clampf(1.0 - (ph - 6.3) * 1.10, 0.01, 1.0)
+	elif ph < 4.5:
+		fe_av = 0.70
+	arr[6] = fe_av
+	return arr
 
 
 func _recompute_solution_state(r: Dictionary) -> void:
@@ -1146,22 +1642,20 @@ func _recompute_solution_state(r: Dictionary) -> void:
 		r["ph"] = 7.0
 		return
 
-	# Exact ionic EC from molar concentrations
+	# Exact ionic EC from conserved nutrient pools + accumulated NaCl-equivalent ballast salts
 	var ec_raw := 0.0
 	for e in ELEMENTS:
 		var c_mm := (float(r["ions_mol"][e]) / vol) * 1000.0
 		ec_raw += c_mm * float(ION_CONDUCTIVITY_DS_PER_MM[e])
-	# Tiny baseline tap mineral conductivity (~0.06 dS/m)
-	r["ec_ds_m"] = ec_raw * EC_ACTIVITY_FACTOR + 0.06
+	var ballast_mm := (float(r.get("ballast_mol", 0.0)) / vol) * 1000.0
+	ec_raw += ballast_mm * BALLAST_CONDUCTIVITY_DS_PER_MM
+	r["ec_ds_m"] = ec_raw * EC_ACTIVITY_FACTOR
 
-	# Buffered pH around reference 5.8 using phosphate + dissolved carbonate capacity
-	var alk_meq_l := float(r["alkalinity_meq"]) / vol
-	var p_mm := (float(r["ions_mol"]["P"]) / vol) * 1000.0
-	var buffer_capacity := 0.55 + p_mm * 0.45 # meq/L per pH unit near pH 5.8..6.8
-	# Smooth saturating Henderson-Hasselbalch-like curve so pH stays physically bounded
-	var raw_delta := alk_meq_l / maxf(buffer_capacity, 0.35)
-	var ph_val := 5.8 + 2.4 * tanh(raw_delta / 2.4)
-	r["ph"] = clampf(ph_val, 3.6, 8.6)
+	# Physical carbonate + phosphate equilibrium pH (with real low-pH acid titration cliff)
+	var alk_eq_l := (float(r["alkalinity_meq"]) / vol) * 0.001
+	var dic_m := float(r.get("dic_mol", vol * UTILITY_WATER_DIC_MOL_L)) / vol
+	var p_m := float(r["ions_mol"]["P"]) / vol
+	r["ph"] = _solve_carbonate_phosphate_ph(alk_eq_l, dic_m, p_m)
 
 
 func _recompute_instant_power() -> void:
@@ -1268,22 +1762,57 @@ func step_hour(dt_h: float) -> void:
 			world_minutes_in_sol -= world_sol_length_min
 			world_sol += 1
 
-	# 1. Accumulate power for lights, mini-DWC propagation bath, pumps, and peristaltic controllers
+	_ensure_ppfd_cache()
+
+	# Hoist cabin-wide climate modifiers once per step (zero redundant per-plant exp/pow work)
+	var vpd_kpa := compute_vpd_kpa(cabin_temp_c, cabin_rh)
+	var f_co2 := clampf((cabin_co2_ppm / (cabin_co2_ppm + 380.0)) / (1000.0 / 1380.0), 0.25, 1.20)
+	var f_temp := clampf(1.0 - pow((cabin_temp_c - 22.5) / 14.0, 2.0), 0.15, 1.0)
+
+	# Gradual deterministic handheld probe calibration drift over time (~+0.037 pH/week, -1.7% EC/week)
+	handheld_probe["hours_since_cal"] = float(handheld_probe.get("hours_since_cal", 0.0)) + dt_h
+	handheld_probe["ph_drift"] = clampf(float(handheld_probe.get("ph_drift", 0.0)) + 0.00022 * dt_h, -1.2, 1.2)
+	handheld_probe["ec_drift_factor"] = clampf(float(handheld_probe.get("ec_drift_factor", 1.0)) - 0.00010 * dt_h, 0.72, 1.25)
+
+	# 1. Accumulate power for lights and mini-DWC propagation bath
 	var step_w := 0.0
 	step_w += _step_germination_bath(dt_h)
+	var light_on_cache := {}
 	for led_id: String in lights:
 		var l: Dictionary = lights[led_id]
-		var lw := get_light_power_w(l)
+		var on_now := is_light_on_now(l)
+		light_on_cache[led_id] = on_now
+		var lw := float(l["rated_watts"]) * (float(l["dimmer_pct"]) / 100.0) if on_now else 0.0
 		step_w += lw
 		if lw > 0.0:
 			l["operating_h"] = float(l["operating_h"]) + dt_h
 
-	# 2. Update reservoirs, circulation pumps, DO, temperature, and peristaltic auto-dosers
+	# Pre-count connected channels and living root dry biomass per reservoir (1 linear pass)
+	var res_ch_count := {}
+	var res_root_kg := {}
+	for ch_id: String in channels:
+		var ch: Dictionary = channels[ch_id]
+		var rid := String(ch["reservoir_id"])
+		if rid == "" or not reservoirs.has(rid):
+			continue
+		res_ch_count[rid] = int(res_ch_count.get(rid, 0)) + 1
+		var rkg := float(res_root_kg.get(rid, 0.0))
+		for pid: String in ch["site_plants"]:
+			if pid != "" and plants.has(pid):
+				var pl: Dictionary = plants[pid]
+				if bool(pl["alive"]):
+					rkg += float(pl["dry_kg"]) * float(pl["root_frac"])
+		res_root_kg[rid] = rkg
+
+	# 2. Update reservoirs: pumps, mixing, turbidity, thermal mass, Benson-Krause DO/BOD, Pythium, inline drift, rule doser
+	var ph_avail_by_res := {}
+	var default_ph_avail := _compute_ph_avail_packed(7.0)
 	for res_id: String in reservoirs:
 		var r: Dictionary = reservoirs[res_id]
 		r["peristaltic_active_w"] = 0.0
-		r["peristaltic_head_active"] = [false, false, false]
-		var has_water := float(r["water_l"]) > 0.15
+		r["peristaltic_head_active"] = [false, false, false, false]
+		var vol := float(r["water_l"])
+		var has_water := vol > 0.15
 		var pump_running := bool(r["pump_on"]) and not bool(r["pump_fault"])
 
 		if pump_running:
@@ -1294,28 +1823,86 @@ func step_hour(dt_h: float) -> void:
 				if float(r["pump_dry_h"]) >= 2.0:
 					r["pump_fault"] = true
 					r["pump_on"] = false
+					pump_running = false
 					_push_alert("pump_dry_fault", "%s pump seized from running dry!" % r["label"], true, res_id)
 			else:
 				r["pump_dry_h"] = maxf(0.0, float(r["pump_dry_h"]) - dt_h * 0.5)
 
-		# Solution temperature: cabin ambient + gentle pump waste heat when recirculating
-		var target_t := cabin_temp_c + (0.6 if (pump_running and has_water) else 0.0)
-		r["temp_c"] = lerpf(float(r["temp_c"]), target_t, clampf(dt_h * 0.25, 0.0, 1.0))
+		# Effective pump hydraulics (degraded by chalky precipitate intake fouling)
+		var fouling := clampf(float(r.get("precipitate_g", 0.0)) / 10.0, 0.0, 0.65)
+		r["intake_fouling"] = fouling
+		var eff_flow := float(r["pump_flow_lpm"]) * (1.0 - fouling)
+		r["effective_flow_lpm"] = eff_flow
+		var n_ch := maxi(1, int(res_ch_count.get(res_id, 1)))
+		var flow_per_ch := (eff_flow / float(n_ch)) if (pump_running and has_water) else 0.0
 
-		# Dissolved oxygen: air saturation ~8.3 mg/L at 23 C when circulating; drops when stagnant
-		var sat_do := maxf(5.5, 11.0 - 0.12 * float(r["temp_c"]))
-		var target_do := sat_do * (0.98 if (pump_running and has_water) else 0.35)
-		var rate_do := 0.55 if (pump_running and has_water) else 0.12
-		r["do_mg_l"] = lerpf(float(r["do_mg_l"]), target_do, clampf(dt_h * rate_do, 0.0, 1.0))
+		# Concentrate mixing dilution (fast ~1.4 min tau when pump runs; near-stagnant when pump off)
+		var mix_tau := 0.024 if (pump_running and has_water and vol >= 1.5) else 6.0
+		var mix_decay := exp(-dt_h / mix_tau)
+		r["unmixed_a_ml"] = float(r.get("unmixed_a_ml", 0.0)) * mix_decay
+		r["unmixed_b_ml"] = float(r.get("unmixed_b_ml", 0.0)) * mix_decay
+		if float(r["unmixed_a_ml"]) < 0.05:
+			r["unmixed_a_ml"] = 0.0
+		if float(r["unmixed_b_ml"]) < 0.05:
+			r["unmixed_b_ml"] = 0.0
 
-		# Peristaltic 3-head auto-doser (Part A / Part B / pH Down)
+		# Suspended milky turbidity settles slowly onto floor, but circulating flow keeps fine haze visible
+		var ppt_g := float(r.get("precipitate_g", 0.0))
+		var turb_floor := clampf(ppt_g * 0.14, 0.0, 0.65) if (pump_running and has_water) else clampf(ppt_g * 0.05, 0.0, 0.25)
+		var cur_turb := float(r.get("turbidity", 0.0))
+		r["turbidity"] = lerpf(cur_turb, maxf(turb_floor, cur_turb * 0.0), clampf(dt_h * 0.08, 0.0, 1.0)) if cur_turb > turb_floor else lerpf(cur_turb, turb_floor, clampf(dt_h * 0.20, 0.0, 1.0))
+
+		# Volume-scaled solution thermal inertia (smaller tanks swing temperature faster)
+		var target_t := cabin_temp_c + (0.65 if (pump_running and has_water) else 0.0)
+		var thermal_rate := clampf(dt_h * (6.0 / maxf(vol, 3.0)), 0.0, 1.0)
+		r["temp_c"] = lerpf(float(r["temp_c"]), target_t, thermal_rate)
+
+		# Benson-Krause freshwater O2 saturation (mg/L) + Q10=2 root/microbial BOD + flow reaeration
+		var tc := float(r["temp_c"])
+		var sat_do := clampf(14.62 - 0.3898 * tc + 0.006969 * tc * tc - 0.00005897 * tc * tc * tc, 5.0, 12.5)
+		var root_kg := float(res_root_kg.get(res_id, 0.0))
+		var q10 := pow(2.0, (tc - 20.0) / 10.0)
+		var bod_rate := ((root_kg * 1000.0 * 2.4 + 0.06 * maxf(vol, 1.0)) * q10) / maxf(vol, 1.0)
+		var reaerate_k := (0.32 + 1.18 * clampf(flow_per_ch / 0.80, 0.0, 1.4)) if (pump_running and has_water) else 0.03
+		var do_now := float(r["do_mg_l"])
+		if has_water:
+			var eq_do := clampf(sat_do - (bod_rate / maxf(reaerate_k, 0.04)), 0.4, sat_do)
+			r["do_mg_l"] = clampf(lerpf(do_now, eq_do, clampf(dt_h * (reaerate_k + 0.10), 0.0, 1.0)), 0.3, sat_do)
+		else:
+			r["do_mg_l"] = 0.0
+
+		# Pythium root-rot pathogen dynamics: warm (>24.5 C) and/or low-DO (<5.0 mg/L) tanks colonize rapidly
+		var cur_pyth := float(r.get("pythium_load", 0.0))
+		var do_cur := float(r["do_mg_l"])
+		var pyth_drive := 0.0
+		if has_water:
+			if tc > 24.5:
+				pyth_drive += (tc - 24.5) * 0.0055
+			if do_cur < 5.2:
+				pyth_drive += (5.2 - do_cur) * 0.0045
+			if not pump_running and tc > 22.0:
+				pyth_drive += 0.0035
+			if pyth_drive > 0.0:
+				var growth_boost := 1.0 + cur_pyth * 2.5
+				r["pythium_load"] = clampf(cur_pyth + pyth_drive * growth_boost * dt_h, 0.0, 1.0)
+			elif tc <= 22.0 and do_cur >= 7.2 and pump_running:
+				r["pythium_load"] = maxf(0.0, cur_pyth - 0.0015 * dt_h)
+
+		# Inline peristaltic probe calibration drift (faster in warm/cloudy/high-EC tanks)
 		if bool(r["peristaltic_installed"]):
 			step_w += 3.5 # controller standby
+			if has_water:
+				var dirty_mult := 1.0 + float(r.get("turbidity", 0.0)) * 3.0 + (0.6 if tc > 25.0 else 0.0)
+				r["inline_hours_since_cal"] = float(r.get("inline_hours_since_cal", 0.0)) + dt_h
+				r["inline_ph_drift"] = clampf(float(r.get("inline_ph_drift", 0.0)) + 0.00028 * dirty_mult * dt_h, -1.2, 1.2)
+				r["inline_ec_drift_factor"] = clampf(float(r.get("inline_ec_drift_factor", 1.0)) - 0.00012 * dirty_mult * dt_h, 0.72, 1.25)
 			if bool(r["peristaltic_enabled"]) and has_water and float(r["peristaltic_tube_wear"]) < 100.0:
-				var dosed_any := _run_peristaltic_step(r, dt_h)
+				var dosed_any := _run_peristaltic_step(r, dt_h, pump_running)
 				if dosed_any:
 					r["peristaltic_active_w"] = 14.0
 					step_w += 14.0
+
+		ph_avail_by_res[res_id] = _compute_ph_avail_packed(float(r["ph"]))
 
 	# 3. Update NFT channel film wetness & step every living plant
 	for ch_id: String in channels:
@@ -1323,23 +1910,40 @@ func step_hour(dt_h: float) -> void:
 		var res_id := String(ch["reservoir_id"])
 		var has_flow := false
 		var r: Dictionary = {}
+		var ch_flow := 0.0
+		var ph_avail: PackedFloat32Array = default_ph_avail
 		if res_id != "" and reservoirs.has(res_id):
 			r = reservoirs[res_id]
-			has_flow = bool(r["pump_on"]) and not bool(r["pump_fault"]) and float(r["water_l"]) > 0.15
+			if bool(r["pump_on"]) and not bool(r["pump_fault"]) and float(r["water_l"]) > 0.15:
+				has_flow = true
+				var n_ch := maxi(1, int(res_ch_count.get(res_id, 1)))
+				ch_flow = float(r.get("effective_flow_lpm", r["pump_flow_lpm"])) / float(n_ch)
+			ph_avail = ph_avail_by_res.get(res_id, default_ph_avail)
+		ch["flow_lpm"] = ch_flow
 
 		var prev_wet := float(ch["root_wetness"])
 		if has_flow:
-			ch["root_wetness"] = minf(1.0, prev_wet + dt_h * 1.5)
+			# Optimal NFT film requires >= ~0.45 L/min/channel; starved flow limits equilibrium wetness
+			var target_wet := clampf(ch_flow / 0.50, 0.35, 1.0)
+			ch["root_wetness"] = lerpf(prev_wet, target_wet, clampf(dt_h * 1.5, 0.0, 1.0)) if prev_wet > target_wet else minf(target_wet, prev_wet + dt_h * 1.5)
 		else:
 			# NFT thin film has almost zero root buffer — drains & dries within ~3.5 hours!
 			ch["root_wetness"] = maxf(0.0, prev_wet - dt_h * 0.28)
 			if prev_wet >= 0.45 and float(ch["root_wetness"]) < 0.45 and _channel_has_living_plants(ch):
 				_push_alert("nft_dry_roots", "%s has no NFT flow — roots are drying rapidly!" % ch["label"], true, ch_id)
 
+		var cached_lid := String(ch.get("cached_light_id", ""))
+		var led_on_now := (cached_lid == "") or bool(light_on_cache.get(cached_lid, false))
+		var ch_photoperiod := float(lights[cached_lid]["photoperiod_h"]) if (cached_lid != "" and lights.has(cached_lid)) else 12.0
+		var cached_ppfds: PackedFloat32Array = ch.get("cached_site_ppfd", PackedFloat32Array())
+
 		for site_idx in range(int(ch["site_count"])):
 			var pid := String(ch["site_plants"][site_idx])
 			if pid != "" and plants.has(pid):
-				_step_plant(plants[pid], ch, r, dt_h)
+				var site_ppfd := 0.0
+				if led_on_now:
+					site_ppfd = cached_ppfds[site_idx] if site_idx < cached_ppfds.size() else 18.0
+				_step_plant(plants[pid], ch, r, dt_h, ph_avail, site_ppfd, vpd_kpa, f_co2, f_temp, ch_photoperiod)
 
 	# 4. Recompute reservoir chemistry & check critical alerts
 	for res_id: String in reservoirs:
@@ -1360,128 +1964,170 @@ func step_hour(dt_h: float) -> void:
 	_evaluate_protocols()
 
 
-func _run_peristaltic_step(r: Dictionary, dt_h: float) -> bool:
+func _run_peristaltic_step(r: Dictionary, dt_h: float, pump_running: bool) -> bool:
+	## Explicit rule-based action-trigger peristaltic dosing controller.
+	## Reads the reservoir's inline EC/pH probes (including calibration drift!) and fires each
+	## enabled user-configured IF <metric> <op> <threshold> THEN DOSE <channel> <mL> rule,
+	## respecting per-rule cooldowns, stagger/mixing delays, dry jugs, and tubing wear.
 	var dosed := false
-	var head_active: Array[bool] = [false, false, false]
+	var head_active: Array[bool] = [false, false, false, false]
 	r["peristaltic_head_active"] = head_active
 	var vol := float(r["water_l"])
 	if vol <= 0.15 or dt_h <= 0.0:
-		r["peristaltic_ec_ramping"] = false
 		return false
-	var target_ec := float(r["peristaltic_target_ec"])
-	var target_ph := float(r["peristaltic_target_ph"])
-	var max_ml := maxf(0.0, 35.0 * dt_h)
-	if max_ml <= 1e-6:
+	var wear := float(r["peristaltic_tube_wear"])
+	if wear >= 100.0:
 		return false
 
-	# Balanced Part A (Ca) and Part B (K/P/Mg/S) stock equivalents for target_ec.
-	# 1 mL/L Part A + 1 mL/L Part B adds ~0.1207 dS/m above the 0.06 dS/m tap baseline.
-	var target_stock_ml_per_l := maxf(0.0, (target_ec - 0.06) / 0.1207)
-	var target_each_ml := target_stock_ml_per_l * vol
-	var cur_a_ml := float(r["ions_mol"]["Ca"]) / (float(STOCK_PART_A["Ca"]) * 0.001)
-	var cur_b_ml := float(r["ions_mol"]["K"]) / (float(STOCK_PART_B["K"]) * 0.001)
+	var rules: Array = r.get("dosing_rules", [])
+	if rules.is_empty():
+		return false
 
-	var ec_now := float(r["ec_ds_m"])
-	# Hysteresis latch: start EC ramp below target_ec - 0.05 and finish cleanly up to target_ec - 0.01
-	var ramping := bool(r.get("peristaltic_ec_ramping", false))
-	if ec_now < target_ec - 0.05:
-		ramping = true
-	elif ec_now >= target_ec - 0.01:
-		ramping = false
-	r["peristaltic_ec_ramping"] = ramping
+	# Silicone tubing wear gradually degrades delivery efficiency (1.0 -> 0.65 before 100% rupture)
+	var wear_eff := lerpf(1.0, 0.65, clampf(wear / 100.0, 0.0, 1.0))
+	# Evaluate rules against the controller's inline probes (which drift if not calibrated!)
+	var measured_ec := get_inline_measured_ec(r)
+	var measured_ph := get_inline_measured_ph(r)
 
-	var ec_headroom := ec_now < target_ec + 0.18
-	var a_lagging := cur_a_ml < target_each_ml * 0.85
-	var b_lagging := cur_b_ml < target_each_ml * 0.85
+	for rule: Dictionary in rules:
+		if not bool(rule.get("enabled", true)):
+			rule["pending_since_h"] = -1.0
+			continue
+		var metric := String(rule.get("metric", "ec"))
+		var op := String(rule.get("op", "<"))
+		var thr := float(rule.get("threshold", 1.15))
+		var ch_key := String(rule.get("channel", "part_a"))
+		var dose_ml := float(rule.get("dose_ml", 10.0))
+		var cd_min := float(rule.get("cooldown_min", 15.0))
+		var delay_min := float(rule.get("delay_min", 0.0))
 
-	var need_a_ml := 0.0
-	var need_b_ml := 0.0
-	if ramping or (ec_headroom and (a_lagging or b_lagging)):
-		need_a_ml = maxf(0.0, target_each_ml - cur_a_ml)
-		need_b_ml = maxf(0.0, target_each_ml - cur_b_ml)
-		if ramping and need_a_ml < 0.02 and need_b_ml < 0.02:
-			var trim := maxf(0.0, (target_ec - ec_now) * 7.8 * vol)
-			need_a_ml = trim
-			need_b_ml = trim
-		need_a_ml = clampf(need_a_ml, 0.0, max_ml)
-		need_b_ml = clampf(need_b_ml, 0.0, max_ml)
+		# Cooldown lockout check (minutes since this rule last fired)
+		var since_fire_min := (sim_hours - float(rule.get("last_fired_h", -999.0))) * 60.0
+		if since_fire_min < cd_min - 0.01:
+			continue
 
-	# Empty-jug safety interlock: never silently pump Part A alone when Part B jug is empty
-	# (or Part B alone when Part A jug is empty) during paired A+B dosing!
-	var avail_a := float(jugs["part_a"]["remaining_ml"])
-	var avail_b := float(jugs["part_b"]["remaining_ml"])
-	if need_a_ml >= 0.005 and need_b_ml >= 0.005:
-		if avail_a <= 0.05 or avail_b <= 0.05:
-			need_a_ml = 0.0
-			need_b_ml = 0.0
-		else:
-			var paired_cap := minf(avail_a, avail_b)
-			if need_a_ml > paired_cap or need_b_ml > paired_cap:
-				var scale := paired_cap / maxf(need_a_ml, need_b_ml)
-				need_a_ml *= scale
-				need_b_ml *= scale
+		var val := measured_ec if metric == "ec" else measured_ph
+		var triggered := (val < thr) if op == "<" else (val > thr)
+		if not triggered:
+			rule["pending_since_h"] = -1.0
+			continue
 
-	if need_a_ml >= 0.005:
-		var a := dose_reservoir_from_jug(r["id"], "part_a", need_a_ml, false)
-		if a > 0.0:
+		# Stagger / mixing delay check:
+		# On fine live ticks (dt_h < delay), count real elapsed sim minutes in pending_since_h.
+		# On coarse bunk-skip ticks (dt_h >= delay), apply circulation mixing decay for delay_min
+		# before firing so properly staggered Part A + Part B rules mix cleanly at all time scales!
+		if delay_min > 0.01:
+			var delay_h := delay_min / 60.0
+			if dt_h + 1e-6 >= delay_h:
+				if pump_running and vol >= 1.5 and (ch_key == "part_a" or ch_key == "part_b"):
+					var mix_f := exp(-delay_h / 0.024)
+					r["unmixed_a_ml"] = float(r.get("unmixed_a_ml", 0.0)) * mix_f
+					r["unmixed_b_ml"] = float(r.get("unmixed_b_ml", 0.0)) * mix_f
+			else:
+				var p_since := float(rule.get("pending_since_h", -1.0))
+				if p_since < 0.0:
+					rule["pending_since_h"] = sim_hours
+					continue
+				if (sim_hours - p_since) * 60.0 < delay_min - 0.01:
+					continue
+
+		# Execute physical dose against real chemistry engine (no hidden black-box overrides!)
+		var head_idx := 0
+		var wear_rate := 0.004
+		match ch_key:
+			"part_a":
+				head_idx = 0
+				wear_rate = 0.004
+			"part_b":
+				head_idx = 1
+				wear_rate = 0.004
+			"ph_down":
+				head_idx = 2
+				wear_rate = 0.006
+			"ph_up":
+				head_idx = 3
+				wear_rate = 0.006
+
+		var actual := dose_reservoir_from_jug(r["id"], ch_key, dose_ml * wear_eff, false, false)
+		if actual > 0.0:
 			dosed = true
-			head_active[0] = true
-			r["peristaltic_dosed_a_ml"] = float(r.get("peristaltic_dosed_a_ml", 0.0)) + a
-			r["peristaltic_tube_wear"] = minf(100.0, float(r["peristaltic_tube_wear"]) + a * 0.004)
-	if need_b_ml >= 0.005:
-		var b := dose_reservoir_from_jug(r["id"], "part_b", need_b_ml, false)
-		if b > 0.0:
-			dosed = true
-			head_active[1] = true
-			r["peristaltic_dosed_b_ml"] = float(r.get("peristaltic_dosed_b_ml", 0.0)) + b
-			r["peristaltic_tube_wear"] = minf(100.0, float(r["peristaltic_tube_wear"]) + b * 0.004)
-
-	# pH-Down dosing (0.4 M HNO3):
-	# Gate acid dosing until Part A/B have buffered the tank (>= 85% of target EC) so fresh
-	# unbuffered tap water is never acid-overshot before nutrients arrive, and strictly clamp
-	# to [0.0, max_ml * 0.5] so short live dt_h slices never invert min > max.
-	var nutrients_buffered := float(r["ec_ds_m"]) >= maxf(0.35, target_ec * 0.85)
-	if nutrients_buffered and float(r["ph"]) > target_ph + 0.10:
-		var ph_err := float(r["ph"]) - target_ph
-		var acid_ml := clampf(ph_err * vol * 0.45, 0.0, max_ml * 0.5)
-		if acid_ml >= 0.005:
-			var c := dose_reservoir_from_jug(r["id"], "ph_down", acid_ml, false)
-			if c > 0.0:
-				dosed = true
-				head_active[2] = true
-				r["peristaltic_dosed_ph_ml"] = float(r.get("peristaltic_dosed_ph_ml", 0.0)) + c
-				r["peristaltic_tube_wear"] = minf(100.0, float(r["peristaltic_tube_wear"]) + c * 0.006)
+			head_active[head_idx] = true
+			rule["last_fired_h"] = sim_hours
+			rule["pending_since_h"] = -1.0
+			rule["fired_count"] = int(rule.get("fired_count", 0)) + 1
+			r["peristaltic_tube_wear"] = minf(100.0, float(r["peristaltic_tube_wear"]) + actual * wear_rate)
+			match ch_key:
+				"part_a":
+					r["peristaltic_dosed_a_ml"] = float(r.get("peristaltic_dosed_a_ml", 0.0)) + actual
+				"part_b":
+					r["peristaltic_dosed_b_ml"] = float(r.get("peristaltic_dosed_b_ml", 0.0)) + actual
+				"ph_down":
+					r["peristaltic_dosed_ph_ml"] = float(r.get("peristaltic_dosed_ph_ml", 0.0)) + actual
+				"ph_up":
+					r["peristaltic_dosed_ph_up_ml"] = float(r.get("peristaltic_dosed_ph_up_ml", 0.0)) + actual
+			# Re-sample inline probes after firing so subsequent rules on the same step see updated chemistry
+			# (except EC rules staggered at delay 0 still fire if EC remains below threshold -> emergent A+B collision!)
+			if ch_key == "ph_down" or ch_key == "ph_up":
+				measured_ph = get_inline_measured_ph(r)
 
 	r["peristaltic_head_active"] = head_active
 	return dosed
 
 
-func _step_plant(p: Dictionary, ch: Dictionary, r: Dictionary, dt_h: float) -> void:
+func _step_plant(p: Dictionary, ch: Dictionary, r: Dictionary, dt_h: float, ph_avail: PackedFloat32Array, ppfd: float, vpd_kpa: float, f_co2: float, f_temp: float, photoperiod_h: float) -> void:
 	if not bool(p["alive"]):
 		return
 
 	p["age_h"] = float(p["age_h"]) + dt_h
 	var age_days := float(p["age_h"]) / 24.0
-	var ppfd := compute_site_ppfd(ch, int(p["site_idx"]), false)
 	p["last_ppfd"] = ppfd
+
+	# Rolling 24h Daily Light Integral (mol/m2/d)
+	var inst_dli := ppfd * 0.0864
+	p["dli_24h"] = lerpf(float(p.get("dli_24h", 14.0)), inst_dli, clampf(dt_h / 24.0, 0.0, 1.0))
+
+	# Thermal time GDD above 4 C base (accelerated by heat >25 C or long-day photoperiod >18 h -> premature bolting!)
+	var bolt_mult := 1.0
+	if cabin_temp_c > 25.0:
+		bolt_mult += (cabin_temp_c - 25.0) * 0.28
+	if photoperiod_h > 18.0:
+		bolt_mult += (photoperiod_h - 18.0) * 0.14
+	p["gdd_c_h"] = float(p.get("gdd_c_h", 0.0)) + maxf(0.0, cabin_temp_c - LETTUCE_T_BASE_C) * dt_h * bolt_mult
 
 	var wet := float(ch["root_wetness"])
 	var has_solution := (not r.is_empty()) and float(r["water_l"]) > 0.15 and wet > 0.15
 	var ph := float(r.get("ph", 7.0)) if has_solution else 7.0
 	var ec := float(r.get("ec_ds_m", 0.0)) if has_solution else 0.0
 	var do_mg := float(r.get("do_mg_l", 0.0)) if has_solution else 0.0
+	var pyth_load := float(r.get("pythium_load", 0.0)) if has_solution else 0.0
 
-	# 1. Acute NFT root-dryness & hypoxia stress
+	# 1. Pythium root rot progression (spreads across channels sharing a warm/hypoxic sump!)
+	var root_rot := float(p.get("root_rot", 0.0))
+	if has_solution and pyth_load > 0.12:
+		var rot_rate := (pyth_load - 0.10) * 0.035
+		root_rot = clampf(root_rot + rot_rate * dt_h, 0.0, 1.0)
+	elif has_solution and pyth_load < 0.05 and do_mg >= 6.8 and float(r.get("temp_c", 23.0)) <= 22.5:
+		root_rot = maxf(0.0, root_rot - 0.004 * dt_h)
+	p["root_rot"] = root_rot
+	var f_root_health := clampf(1.0 - root_rot * 0.85, 0.10, 1.0)
+
+	# 2. Acute NFT root-dryness, hypoxia & Pythium mid-day wilt stress
 	var water_stress := 0.0
 	if wet < 0.55:
 		water_stress = clampf((0.55 - wet) / 0.55, 0.0, 1.0)
-	if has_solution and do_mg < 3.5:
-		water_stress = maxf(water_stress, clampf((3.5 - do_mg) / 3.5, 0.0, 1.0))
+	if has_solution and do_mg < 3.8:
+		water_stress = maxf(water_stress, clampf((3.8 - do_mg) / 3.8, 0.0, 1.0))
+	# Pythium rotted roots cannot supply mid-day transpirational demand EVEN IN WET CHANNELS!
+	if root_rot > 0.25:
+		var midday_demand := 0.35 + 0.65 * clampf(ppfd / 260.0, 0.0, 1.2) * clampf(vpd_kpa / 0.85, 0.4, 1.6)
+		water_stress = maxf(water_stress, clampf((root_rot - 0.22) * 1.15 * midday_demand, 0.0, 0.95))
 
 	if water_stress > 0.05:
 		p["wilt"] = minf(1.0, float(p["wilt"]) + dt_h * (0.18 + water_stress * 0.32))
 		if float(p["wilt"]) > 0.55:
-			p["damage"] = minf(1.0, float(p["damage"]) + dt_h * 0.08 * water_stress)
+			# Acute dry-film desiccation kills quickly (~18h); wet-channel Pythium wilt declines over ~2-3 sols
+			var dmg_rate := 0.060 if wet < 0.40 else 0.014
+			p["damage"] = minf(1.0, float(p["damage"]) + dt_h * dmg_rate * water_stress)
 	else:
 		p["wilt"] = maxf(0.0, float(p["wilt"]) - dt_h * 0.35)
 
@@ -1491,7 +2137,7 @@ func _step_plant(p: Dictionary, ch: Dictionary, r: Dictionary, dt_h: float) -> v
 		p["limiting_factor"] = "desiccation / root failure"
 		return
 
-	# 2. Leaf area & Beer-Lambert PAR interception
+	# 3. Leaf area & Beer-Lambert PAR interception
 	var dry_kg := float(p["dry_kg"])
 	var leaf_dry_kg := dry_kg * float(p["leaf_frac"]) * (1.0 - float(p["damage"]) * 0.65)
 	var leaf_area_m2 := maxf(leaf_dry_kg * SLA_M2_PER_KG_LEAF, 0.00025)
@@ -1500,118 +2146,113 @@ func _step_plant(p: Dictionary, ch: Dictionary, r: Dictionary, dt_h: float) -> v
 	var par_mol_m2 := ppfd * 1.0e-6 * 3600.0 * dt_h
 	var intercepted_mol := par_mol_m2 * SITE_FOOTPRINT_M2 * f_int
 
-	# 3. Environmental & physiological modifiers
-	# Light saturation / photoinhibition
+	# 4. Smooth Michaelis-Menten / saturating light response + photoinhibition + EC osmotic modifier
 	var f_light := 1.0
-	if ppfd > 380.0:
-		f_light = maxf(0.65, 1.0 - (ppfd - 380.0) / 700.0)
+	if ppfd > 0.0:
+		# Smooth mild saturation above 320 umol/m2/s, photoinhibition above 440
+		var sat_ratio := (ppfd / (ppfd + 190.0)) / (300.0 / 490.0)
+		f_light = clampf(sat_ratio, 0.25, 1.12)
+		if ppfd > 420.0:
+			f_light *= maxf(0.60, 1.0 - (ppfd - 420.0) / 650.0)
 
-	# Temperature (optimal 22..24 C for butterhead lettuce)
-	var f_temp := clampf(1.0 - pow((cabin_temp_c - 22.5) / 14.0, 2.0), 0.15, 1.0)
-
-	# EC osmotic modifier (optimal 0.8..1.65 dS/m)
 	var f_ec := 1.0
 	if ec > 1.85:
 		f_ec = clampf(1.0 - (ec - 1.85) * 0.45, 0.20, 1.0)
 	elif ec < 0.40:
 		f_ec = clampf(0.35 + ec / 0.40 * 0.65, 0.35, 1.0)
 
-	# pH availability curves per element (Fe & P lock out at high pH; Ca & Mg lock out at low pH)
-	var ph_avail := {}
-	for e in ELEMENTS:
-		var avail := 1.0
-		if e == "Fe":
-			if ph > 6.3:
-				avail = clampf(1.0 - (ph - 6.3) * 0.72, 0.08, 1.0)
-			elif ph < 4.5:
-				avail = 0.7
-		elif e == "P":
-			if ph > 6.6:
-				avail = clampf(1.0 - (ph - 6.6) * 0.55, 0.20, 1.0)
-			elif ph < 5.0:
-				avail = clampf(1.0 - (5.0 - ph) * 0.45, 0.25, 1.0)
-		elif e == "Ca" or e == "Mg":
-			if ph < 5.4:
-				avail = clampf(1.0 - (5.4 - ph) * 0.55, 0.18, 1.0)
-			elif ph > 7.4:
-				avail = 0.65
-		else:
-			if ph < 4.8 or ph > 7.4:
-				avail = 0.55
-		ph_avail[e] = avail
-
-	# 4. Active root nutrient uptake from reservoir (Michaelis-Menten, strictly conserved!)
+	# 5. Active root nutrient uptake (hoisted ph_avail, conserved pools, NH4+:NO3- pH balance!)
 	var vol_l := float(r.get("water_l", 0.0)) if has_solution else 0.0
 	var uptake_n_mol := 0.0
-	if has_solution and vol_l > 0.15 and float(p["wilt"]) < 0.75:
-		var root_scale := maxf(dry_kg, 0.00015) * (1.0 - float(p["wilt"]) * 0.6)
-		for e in ELEMENTS:
+	if has_solution and vol_l > 0.15 and float(p["wilt"]) < 0.80:
+		var root_scale := maxf(dry_kg, 0.00015) * (1.0 - float(p["wilt"]) * 0.55) * f_root_health
+		var r_ions: Dictionary = r["ions_mol"]
+		var p_nuts: Dictionary = p["nutrients_mol"]
+		for ei in range(7):
+			var e := ELEMENTS[ei]
 			var target_mol := dry_kg * float(TARGET_TISSUE_MOL_PER_KG_DRY[e])
-			var cur_mol := float(p["nutrients_mol"][e])
-			var max_store := target_mol * 1.25 # modest luxury uptake buffer
+			var cur_mol := float(p_nuts[e])
+			var max_store := target_mol * 1.25
 			if cur_mol < max_store:
-				var conc_mm := (float(r["ions_mol"][e]) / vol_l) * 1000.0
-				var km_mm := 0.015 if e == "Fe" else (0.12 if e == "P" else 0.60)
+				var avail_pool := float(r_ions[e])
+				if avail_pool <= 1e-12:
+					continue
+				var conc_mm := (avail_pool / vol_l) * 1000.0
+				var km_mm := 0.015 if ei == 6 else (0.12 if ei == 1 else 0.60)
 				var mm_frac := conc_mm / (conc_mm + km_mm)
-				var demand := (max_store - cur_mol) * 0.22 * dt_h
-				var cap := root_scale * float(TARGET_TISSUE_MOL_PER_KG_DRY[e]) * 0.35 * dt_h
-				var wanted := minf(demand, cap) * mm_frac * float(ph_avail[e])
-				var taken := minf(wanted, float(r["ions_mol"][e]))
+				var demand := (max_store - cur_mol) * 0.24 * dt_h
+				var cap := root_scale * float(TARGET_TISSUE_MOL_PER_KG_DRY[e]) * 0.38 * dt_h
+				var wanted := minf(demand, cap) * mm_frac * ph_avail[ei]
+				var taken := minf(wanted, avail_pool)
 				if taken > 0.0:
-					r["ions_mol"][e] = float(r["ions_mol"][e]) - taken
-					p["nutrients_mol"][e] = cur_mol + taken
-					if e == "N":
+					r_ions[e] = avail_pool - taken
+					p_nuts[e] = cur_mol + taken
+					if ei == 0:
 						uptake_n_mol = taken
-		# Nitrate-driven alkalinization (Wheeler 2020 / Trelease): roots extrude OH-/HCO3- when absorbing NO3-
+		# NH4+:NO3- root pH balance:
+		# Roots absorb NH4+ preferentially (~1.8x), extruding H+ (-0.95 meq/mmol NH4+);
+		# NO3- uptake extrudes OH-/HCO3- (+0.42 meq/mmol NO3-).
 		if uptake_n_mol > 0.0:
-			r["alkalinity_meq"] = float(r["alkalinity_meq"]) + uptake_n_mol * 1000.0 * 0.42
+			var nh4_pool := float(r.get("nh4_mol", 0.0))
+			var total_n_before := float(r["ions_mol"]["N"]) + uptake_n_mol
+			var nh4_share := clampf((nh4_pool / maxf(total_n_before, 1e-9)) * 1.8, 0.0, 1.0)
+			var taken_nh4 := minf(nh4_pool, uptake_n_mol * nh4_share)
+			var taken_no3 := maxf(0.0, uptake_n_mol - taken_nh4)
+			r["nh4_mol"] = maxf(0.0, nh4_pool - taken_nh4)
+			r["alkalinity_meq"] = float(r["alkalinity_meq"]) + (taken_no3 * 0.42 - taken_nh4 * 0.95) * 1000.0
 
-	# 5. Nutrient sufficiency (Liebig minimum of internal tissue reserves)
+	# 6. Nutrient sufficiency (Liebig minimum) & Mobile vs. Immobile visual diagnostics
 	var min_nut := 1.0
 	var lim_elem := "light"
-	for e in ELEMENTS:
+	var ratios: PackedFloat32Array = PackedFloat32Array()
+	ratios.resize(7)
+	var p_nuts2: Dictionary = p["nutrients_mol"]
+	for ei in range(7):
+		var e := ELEMENTS[ei]
 		var target := maxf(dry_kg * float(TARGET_TISSUE_MOL_PER_KG_DRY[e]), 1e-12)
-		var ratio := clampf(float(p["nutrients_mol"][e]) / target, 0.0, 1.0)
+		var ratio := clampf(float(p_nuts2[e]) / target, 0.0, 1.0)
+		ratios[ei] = ratio
 		var f_e := clampf((ratio - 0.25) / 0.65, 0.08, 1.0)
 		if f_e < min_nut:
 			min_nut = f_e
 			lim_elem = e
 
-	# Visual stress phenotypes: N/Fe chlorosis and Ca/high-PPFD/EC tipburn
-	var n_ratio := clampf(float(p["nutrients_mol"]["N"]) / maxf(dry_kg * float(TARGET_TISSUE_MOL_PER_KG_DRY["N"]), 1e-12), 0.0, 1.0)
-	var fe_ratio := clampf(float(p["nutrients_mol"]["Fe"]) / maxf(dry_kg * float(TARGET_TISSUE_MOL_PER_KG_DRY["Fe"]), 1e-12), 0.0, 1.0)
-	var ca_ratio := clampf(float(p["nutrients_mol"]["Ca"]) / maxf(dry_kg * float(TARGET_TISSUE_MOL_PER_KG_DRY["Ca"]), 1e-12), 0.0, 1.0)
+	var n_ratio := ratios[0]
+	var p_ratio := ratios[1]
+	var k_ratio := ratios[2]
+	var ca_ratio := ratios[3]
+	var mg_ratio := ratios[4]
+	var fe_ratio := ratios[6]
 
-	var chlor_target := clampf(1.0 - minf(n_ratio, fe_ratio) / 0.72, 0.0, 1.0)
-	p["chlorosis"] = lerpf(float(p["chlorosis"]), chlor_target, clampf(dt_h * 0.06, 0.0, 1.0))
+	# Mobile nutrient symptoms (appear on OLDER OUTER leaves first):
+	var symptom_lerp := clampf(dt_h * 0.07, 0.0, 1.0)
+	p["old_leaf_chlorosis"] = lerpf(float(p.get("old_leaf_chlorosis", 0.0)), clampf(1.0 - n_ratio / 0.72, 0.0, 1.0), symptom_lerp)
+	p["mg_interveinal"] = lerpf(float(p.get("mg_interveinal", 0.0)), clampf(1.0 - mg_ratio / 0.68, 0.0, 1.0), symptom_lerp)
+	p["marginal_scorch"] = lerpf(float(p.get("marginal_scorch", 0.0)), clampf(1.0 - k_ratio / 0.72, 0.0, 1.0), symptom_lerp)
+	p["purple_tint"] = lerpf(float(p.get("purple_tint", 0.0)), clampf(1.0 - p_ratio / 0.68, 0.0, 1.0), symptom_lerp)
+	# Immobile nutrient symptoms (appear on YOUNG INNER heart leaves first):
+	p["new_leaf_chlorosis"] = lerpf(float(p.get("new_leaf_chlorosis", 0.0)), clampf(1.0 - fe_ratio / 0.72, 0.0, 1.0), symptom_lerp)
+	p["chlorosis"] = maxf(float(p["old_leaf_chlorosis"]), float(p["new_leaf_chlorosis"]))
+	# High EC osmotic clawing
+	var ec_claw_t := clampf((ec - 1.95) / 1.0, 0.0, 1.0)
+	p["ec_claw"] = lerpf(float(p.get("ec_claw", 0.0)), ec_claw_t, symptom_lerp)
 
-	var tipburn_pressure := 0.0
-	if ca_ratio < 0.68:
-		tipburn_pressure += (0.68 - ca_ratio) * 0.8
-	if ppfd > 430.0:
-		tipburn_pressure += (ppfd - 430.0) / 350.0
-	if ec > 2.0:
-		tipburn_pressure += (ec - 2.0) * 0.45
-	if tipburn_pressure > 0.05:
-		p["tipburn"] = minf(1.0, float(p["tipburn"]) + dt_h * 0.015 * tipburn_pressure)
-	else:
-		p["tipburn"] = maxf(0.0, float(p["tipburn"]) - dt_h * 0.005)
-
-	# 6. Net dry biomass growth (photosynthesis - modest dark respiration)
+	# 7. Net dry biomass growth (strictly conserved photosynthesis - growth & maintenance respiration; NO free-mass boost!)
 	var f_wilt := clampf(1.0 - float(p["wilt"]) * 0.9, 0.0, 1.0)
-	var growth_kg := intercepted_mol * BASE_RUE_KG_PER_MOL_PAR * f_light * f_temp * f_ec * min_nut * f_wilt
-	# Early cotyledon establishment boost from seed endosperm during first 3 days
-	if age_days < 3.5 and wet > 0.5:
-		growth_kg += 0.000008 * dt_h * f_temp
-	var resp_kg := dry_kg * 0.0006 * dt_h
+	var growth_kg := intercepted_mol * BASE_RUE_KG_PER_MOL_PAR * GROWTH_RESP_EFFICIENCY * f_light * f_co2 * f_temp * f_ec * min_nut * f_wilt * f_root_health
+	var resp_q10 := pow(2.0, (cabin_temp_c - 22.0) / 10.0)
+	var resp_kg := dry_kg * 0.00055 * resp_q10 * dt_h
 	var net_dry := maxf(-dry_kg * 0.02, growth_kg - resp_kg)
 	p["dry_kg"] = maxf(0.000010, dry_kg + net_dry)
 
-	# 7. Transpiration (pulls pure water from reservoir -> concentrates remaining salts!)
+	# 8. VPD- & airflow-driven stomatal transpiration (pulls pure water -> concentrates nutrient & ballast salts!)
+	var vpd_factor := clampf(vpd_kpa / 0.88, 0.16, 1.85)
+	var airflow_factor := clampf(0.55 + canopy_airflow_m_s * 1.25, 0.45, 1.35)
+	var transp_rate_l_per_m2_h := (0.009 + 0.088 * (ppfd / 300.0)) * vpd_factor * airflow_factor * f_wilt * f_ec * f_root_health
+	var transp_l := transp_rate_l_per_m2_h * SITE_FOOTPRINT_M2 * f_int * dt_h
+	p["last_transp_l_h"] = transp_l / maxf(dt_h, 1e-6)
+
 	if has_solution and vol_l > 0.15:
-		# Wheeler 2020 lettuce: ~2.0 L/m2/day at ~300 umol/m2/s canopy cover
-		var transp_rate_l_per_m2_h := (0.012 + 0.095 * (ppfd / 300.0)) * f_wilt * f_ec
-		var transp_l := transp_rate_l_per_m2_h * SITE_FOOTPRINT_M2 * f_int * dt_h
 		var actual_transp := minf(transp_l, maxf(0.0, float(r["water_l"]) - 0.05))
 		r["water_l"] = float(r["water_l"]) - actual_transp
 		total_transpired_l += actual_transp
@@ -1628,39 +2269,39 @@ func _step_plant(p: Dictionary, ch: Dictionary, r: Dictionary, dt_h: float) -> v
 	else:
 		p["tissue_water_kg"] = maxf(0.0, float(p["tissue_water_kg"]) * (1.0 - 0.06 * dt_h))
 
-	# 8. Diagnose primary limiting factor for player inspection
-	if float(p["wilt"]) > 0.20:
-		p["limiting_factor"] = "dry roots / pump off"
-	elif not has_solution:
-		p["limiting_factor"] = "no water in loop"
-	elif ppfd < 35.0 and is_light_on_now(get_light_for_channel(ch)):
-		p["limiting_factor"] = "no grow light"
-	elif min_nut < 0.78:
-		if lim_elem == "Fe" and ph > 6.4:
-			p["limiting_factor"] = "Fe lockout (high pH %.2f)" % ph
-		elif lim_elem == "P" and ph > 6.6:
-			p["limiting_factor"] = "P lockout (high pH %.2f)" % ph
-		elif (lim_elem == "Ca" or lim_elem == "Mg") and ph < 5.3:
-			p["limiting_factor"] = "%s lockout (low pH %.2f)" % [lim_elem, ph]
-		else:
-			p["limiting_factor"] = "%s deficiency" % lim_elem
-	elif ec > 1.95:
-		p["limiting_factor"] = "high EC osmotic stress"
-	elif ppfd > 450.0:
-		p["limiting_factor"] = "excess PPFD (raise LED)"
+	# 9. Ca Xylem Mass-Flow Tipburn (inner young heart leaves starve of Ca under low VPD / high RH / stagnant airflow!)
+	var tipburn_pressure := 0.0
+	var active_expansion := dry_kg >= 0.00025 and growth_kg > 0.0
+	if active_expansion:
+		# Low VPD (< 0.52 kPa, e.g. high cabin RH >= 80%) or stagnant airflow (< 0.18 m/s) collapses xylem Ca flow
+		if vpd_kpa < 0.55:
+			tipburn_pressure += ((0.55 - vpd_kpa) / 0.35) * (1.25 if String(p["stage"]) == "heading" else 0.75)
+		if canopy_airflow_m_s < 0.20:
+			tipburn_pressure += ((0.20 - canopy_airflow_m_s) / 0.15) * 0.85
+		if float(p.get("dli_24h", 0.0)) > 20.5:
+			tipburn_pressure += (float(p["dli_24h"]) - 20.5) * 0.18
+	if ca_ratio < 0.68:
+		tipburn_pressure += (0.68 - ca_ratio) * 0.85
+	if ppfd > 430.0:
+		tipburn_pressure += (ppfd - 430.0) / 350.0
+	if ec > 2.0:
+		tipburn_pressure += (ec - 2.0) * 0.45
+	if tipburn_pressure > 0.05:
+		p["tipburn"] = minf(1.0, float(p["tipburn"]) + dt_h * 0.018 * tipburn_pressure)
 	else:
-		p["limiting_factor"] = "nominal growth"
+		p["tipburn"] = maxf(0.0, float(p["tipburn"]) - dt_h * 0.004)
 
-	# 9. Stage progression
+	# 10. Stage progression (realistic ~28-30 day lettuce cycle + GDD thermal/photoperiod bolting)
 	var prev_stage := String(p["stage"])
 	var fresh_g := (float(p["dry_kg"]) + float(p["tissue_water_kg"])) * 1000.0
-	if age_days >= 36.0:
+	var gdd := float(p.get("gdd_c_h", 0.0))
+	if gdd >= 19200.0 or age_days >= 42.0:
 		p["stage"] = "bolting"
-	elif fresh_g >= 85.0 or age_days >= 25.0:
+	elif fresh_g >= 110.0 or (fresh_g >= 80.0 and age_days >= 26.0):
 		p["stage"] = "harvestable"
-	elif fresh_g >= 25.0 or age_days >= 14.0:
+	elif fresh_g >= 20.0 or age_days >= 15.0:
 		p["stage"] = "heading"
-	elif fresh_g >= 2.0 or age_days >= 4.0:
+	elif fresh_g >= 2.2 or age_days >= 5.0:
 		p["stage"] = "rosette"
 	else:
 		p["stage"] = "germinating"

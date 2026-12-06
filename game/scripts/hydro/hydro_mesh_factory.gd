@@ -7,6 +7,10 @@ const HydroInteractableScript := preload("res://scripts/hydro/hydro_interactable
 var _tex_sets: Dictionary = {}
 var _mats: Dictionary = {}
 var _leaf_mesh: ArrayMesh = null
+var _outer_whorl_mesh: ArrayMesh = null
+var _inner_whorl_mesh: ArrayMesh = null
+var _inner_tips_mesh: ArrayMesh = null
+var _root_tuft_mesh: ArrayMesh = null
 
 
 func _make_tex_set(kind: String) -> Dictionary:
@@ -275,6 +279,97 @@ func _ensure_leaf_mesh() -> ArrayMesh:
 	return _leaf_mesh
 
 
+func _append_leaf_blade(st: SurfaceTool, xform: Transform3D, v_min: float = 0.0, v_max: float = 1.0) -> void:
+	var segs_l := 5
+	var segs_w := 4
+	var grid: Array = []
+	for il in range(segs_l + 1):
+		var v := lerpf(v_min, v_max, float(il) / float(segs_l))
+		var half_w := (0.012 + 0.056 * pow(sin(v * PI * 0.86), 0.75)) * (1.0 - 0.12 * v * v)
+		var z_pos := v * 0.145
+		var arch_y := sin(v * PI * 0.78) * 0.042 + v * 0.025
+		var row: Array = []
+		for iw in range(segs_w + 1):
+			var u := float(iw) / float(segs_w)
+			var s := (u - 0.5) * 2.0
+			var x_pos := s * half_w
+			var cup := (1.0 - s * s) * (-0.014 * sin(v * PI))
+			var ruffle := sin(s * 5.0 + v * 9.0) * 0.0055 * pow(v, 1.5)
+			var p := xform * Vector3(x_pos, arch_y + cup + ruffle, z_pos)
+			row.append([p, Vector2(u, v)])
+		grid.append(row)
+	for il in range(segs_l):
+		for iw in range(segs_w):
+			var p00 = grid[il][iw]
+			var p10 = grid[il + 1][iw]
+			var p11 = grid[il + 1][iw + 1]
+			var p01 = grid[il][iw + 1]
+			st.set_uv(p00[1]); st.add_vertex(p00[0])
+			st.set_uv(p10[1]); st.add_vertex(p10[0])
+			st.set_uv(p11[1]); st.add_vertex(p11[0])
+			st.set_uv(p00[1]); st.add_vertex(p00[0])
+			st.set_uv(p11[1]); st.add_vertex(p11[0])
+			st.set_uv(p01[1]); st.add_vertex(p01[0])
+
+
+func _ensure_rosette_meshes() -> void:
+	if _outer_whorl_mesh != null:
+		return
+	# 1. Outer & mid whorls (11 sculpted leaves baked into ONE ArrayMesh -> mobile N/Mg/K/P diagnostics)
+	var st_out := SurfaceTool.new()
+	st_out.begin(Mesh.PRIMITIVE_TRIANGLES)
+	for w in [
+		{"count": 6, "pitch": 22.0, "scale": 1.00, "y": 0.005, "phase": 0.0},
+		{"count": 5, "pitch": 44.0, "scale": 0.78, "y": 0.014, "phase": 0.55},
+	]:
+		var cnt: int = int(w["count"])
+		for i in range(cnt):
+			var yaw := (float(i) / float(cnt)) * TAU + float(w["phase"])
+			var b := Basis.from_euler(Vector3(-deg_to_rad(float(w["pitch"])), yaw, 0.0))
+			var sc := float(w["scale"])
+			var xf := Transform3D(b.scaled(Vector3(sc, sc, sc)), Vector3(0.0, float(w["y"]), 0.0))
+			_append_leaf_blade(st_out, xf, 0.0, 1.0)
+	st_out.generate_normals()
+	_outer_whorl_mesh = st_out.commit()
+
+	# 2. Inner heart whorl (4 upright cupped leaves, base 0..0.78 -> immobile Fe interveinal diagnostics)
+	var st_in := SurfaceTool.new()
+	st_in.begin(Mesh.PRIMITIVE_TRIANGLES)
+	# 3. Inner heart leaf tips (distal 0.72..1.00 of inner leaves -> immobile Ca necrotic tipburn!)
+	var st_tip := SurfaceTool.new()
+	st_tip.begin(Mesh.PRIMITIVE_TRIANGLES)
+	for i in range(4):
+		var yaw := (float(i) / 4.0) * TAU + 1.15
+		var b := Basis.from_euler(Vector3(-deg_to_rad(66.0), yaw, 0.0))
+		var sc := 0.54
+		var xf := Transform3D(b.scaled(Vector3(sc, sc, sc)), Vector3(0.0, 0.022, 0.0))
+		_append_leaf_blade(st_in, xf, 0.0, 0.78)
+		_append_leaf_blade(st_tip, xf, 0.74, 1.00)
+	st_in.generate_normals()
+	_inner_whorl_mesh = st_in.commit()
+	st_tip.generate_normals()
+	_inner_tips_mesh = st_tip.commit()
+
+	# 4. Fibrous root tuft visible around the lower collar/inspection gap (white -> tan -> slimy brown Pythium!)
+	var st_root := SurfaceTool.new()
+	st_root.begin(Mesh.PRIMITIVE_TRIANGLES)
+	for ri in range(8):
+		var ang := (float(ri) / 8.0) * TAU + 0.2
+		var rx := cos(ang) * 0.017
+		var rz := sin(ang) * 0.017
+		var r_end := Vector3(cos(ang) * 0.032, -0.022, sin(ang) * 0.032)
+		var r_top := Vector3(rx, 0.004, rz)
+		var side := Vector3(-sin(ang), 0.0, cos(ang)) * 0.0028
+		st_root.add_vertex(r_top - side)
+		st_root.add_vertex(r_top + side)
+		st_root.add_vertex(r_end + side * 0.35)
+		st_root.add_vertex(r_top - side)
+		st_root.add_vertex(r_end + side * 0.35)
+		st_root.add_vertex(r_end - side * 0.35)
+	st_root.generate_normals()
+	_root_tuft_mesh = st_root.commit()
+
+
 # ==============================================================================
 # 1. INDUSTRIAL STAINLESS STEEL LAB UTILITY SINK (SOUTH WALL OF H2 LAB)
 # ==============================================================================
@@ -476,21 +571,27 @@ func build_prep_bench(parent: Node3D, prompt_cb: Callable, interact_cb: Callable
 
 	var top_y := bench_h + 0.018
 
-	# 1. 3 Clean Sculpted 4 L HDPE Nutrient Jugs (Part A teal, Part B amber, pH Down red-orange)
-	_build_nutrient_jug(root, Vector3(-0.66, top_y, -0.09), Color(0.18, 0.56, 0.72), Color(0.12, 0.40, 0.56))
-	_build_nutrient_jug(root, Vector3(-0.40, top_y, -0.09), Color(0.82, 0.58, 0.18), Color(0.60, 0.38, 0.10))
-	_build_nutrient_jug(root, Vector3(-0.14, top_y, -0.09), Color(0.84, 0.26, 0.16), Color(0.65, 0.14, 0.10))
+	# 1. 4 Clean Sculpted 4 L HDPE Stock Jugs (Part A teal, Part B amber, pH Down red-orange, pH Up violet)
+	_build_nutrient_jug(root, Vector3(-0.74, top_y, -0.10), Color(0.18, 0.56, 0.72), Color(0.12, 0.40, 0.56))
+	_build_nutrient_jug(root, Vector3(-0.52, top_y, -0.10), Color(0.82, 0.58, 0.18), Color(0.60, 0.38, 0.10))
+	_build_nutrient_jug(root, Vector3(-0.30, top_y, -0.10), Color(0.84, 0.26, 0.16), Color(0.65, 0.14, 0.10))
+	_build_nutrient_jug(root, Vector3(-0.08, top_y, -0.10), Color(0.56, 0.28, 0.74), Color(0.40, 0.16, 0.56))
 
 	# 2. Functional Mini-DWC Germination & Propagation Bath (translucent tub, 5x3 floating tray, micro air-pump & air-stone, low-profile LED bar)
 	var bath_vis := _build_mini_dwc_bath(root, Vector3(0.28, top_y, 0.04), prompt_cb, interact_cb)
 
-	# 3. Handheld EC / pH / Temp Probe resting on bench (unpowered off-display; manual dip tool)
-	var probe_pos := Vector3(0.74, top_y + 0.016, 0.12)
+	# 3. Physical Calibration Buffer Standard Bottles (pH 7.00 green, pH 4.01 pink, EC 1.413 mS/cm cyan)
+	_build_cal_buffer_bottle(root, Vector3(0.58, top_y, 0.18), Color(0.18, 0.72, 0.36)) # pH 7.00 neutral buffer
+	_build_cal_buffer_bottle(root, Vector3(0.66, top_y, 0.18), Color(0.88, 0.26, 0.46)) # pH 4.01 acid buffer
+	_build_cal_buffer_bottle(root, Vector3(0.74, top_y, 0.18), Color(0.18, 0.70, 0.86)) # EC 1.413 mS/cm KCl standard
+
+	# 4. Handheld EC / pH / Temp Probe resting beside calibration bottles (unpowered off-display; manual dip tool)
+	var probe_pos := Vector3(0.78, top_y + 0.016, 0.04)
 	add_capsule(root, 0.022, 0.145, probe_pos, pbr_mat("hdpe", Color(0.18, 0.22, 0.26)), Vector3(90, 18, 0))
 	add_extrusion(root, Vector3(0.030, 0.006, 0.044), probe_pos + Vector3(0.0, 0.020, -0.008), pbr_mat("hdpe", Color(0.12, 0.16, 0.18)), Vector3(0, 18, 0))
 	add_cyl(root, 0.006, 0.006, 0.095, probe_pos + Vector3(0.034, -0.004, 0.095), steel, Vector3(90, 18, 0), 10)
 
-	# 4. Simple Angled Sponsor Protocol Tablet on Stand
+	# 5. Simple Angled Sponsor Protocol Tablet on Stand
 	var tab_pos := Vector3(0.72, bench_h + 0.13, -0.15)
 	add_cyl(root, 0.052, 0.060, 0.016, Vector3(0.72, bench_h + 0.025, -0.15), frame)
 	add_cyl(root, 0.011, 0.011, 0.10, Vector3(0.72, bench_h + 0.075, -0.16), frame, Vector3(15, 0, 0))
@@ -506,13 +607,20 @@ func build_prep_bench(parent: Node3D, prompt_cb: Callable, interact_cb: Callable
 	cs.shape = bs
 	cs.position = Vector3(0.0, bench_h * 0.5, 0.0)
 	inter.add_child(cs)
-	# Upper collider over the left nutrient-jug zone only (x in [-0.95, 0.02])
+	# Upper collider over the left 4-jug zone (x in [-0.95, 0.04])
 	var cs_jugs := CollisionShape3D.new()
 	var bs_jugs := BoxShape3D.new()
-	bs_jugs.size = Vector3(0.96, 0.34, bench_d)
+	bs_jugs.size = Vector3(0.99, 0.34, bench_d)
 	cs_jugs.shape = bs_jugs
-	cs_jugs.position = Vector3(-0.47, bench_h + 0.17, 0.0)
+	cs_jugs.position = Vector3(-0.455, bench_h + 0.17, 0.0)
 	inter.add_child(cs_jugs)
+	# Upper collider over the right calibration bottles + probe + tablet zone (x in [0.52, 0.94])
+	var cs_cal := CollisionShape3D.new()
+	var bs_cal := BoxShape3D.new()
+	bs_cal.size = Vector3(0.42, 0.30, bench_d)
+	cs_cal.shape = bs_cal
+	cs_cal.position = Vector3(0.73, bench_h + 0.15, 0.0)
+	inter.add_child(cs_cal)
 	root.add_child(inter)
 	return {"root": root, "bath_visuals": bath_vis}
 
@@ -674,6 +782,19 @@ func _build_nutrient_jug(parent: Node3D, base_pos: Vector3, body_col: Color, cap
 	], 0.011, jug_mat)
 
 
+func _build_cal_buffer_bottle(parent: Node3D, base_pos: Vector3, band_col: Color) -> void:
+	## Compact sculpted 250 mL laboratory calibration buffer bottle (pH 7.00 / pH 4.01 / EC 1.413 mS/cm)
+	var bottle_mat := glass_mat(Color(0.90, 0.94, 0.96), 0.52)
+	var liq_mat := glass_mat(band_col.lightened(0.22), 0.72)
+	var band_mat := pbr_mat("hdpe", band_col)
+	var cap_mat := pbr_mat("hdpe", band_col.darkened(0.18))
+	add_cyl(parent, 0.026, 0.027, 0.085, base_pos + Vector3(0.0, 0.043, 0.0), bottle_mat, Vector3.ZERO, 14)
+	add_cyl(parent, 0.023, 0.023, 0.058, base_pos + Vector3(0.0, 0.032, 0.0), liq_mat, Vector3.ZERO, 12)
+	add_cyl(parent, 0.0275, 0.0275, 0.032, base_pos + Vector3(0.0, 0.046, 0.0), band_mat, Vector3.ZERO, 14)
+	add_cyl(parent, 0.013, 0.025, 0.018, base_pos + Vector3(0.0, 0.094, 0.0), bottle_mat, Vector3.ZERO, 12)
+	add_cyl(parent, 0.015, 0.015, 0.018, base_pos + Vector3(0.0, 0.110, 0.0), cap_mat, Vector3.ZERO, 12)
+
+
 # ==============================================================================
 # 3. MODULAR EXTRUSION RACK (1-TIER BENCH OR 2-TIER VERTICAL NFT RACK)
 # ==============================================================================
@@ -782,7 +903,7 @@ func build_reservoir_visual(parent: Node3D, res: Dictionary, prompt_cb: Callable
 		var ty := (tank_h * 0.44 - sg_h * 0.5) + sg_h * (float(ti) / 4.0)
 		add_cyl(root, 0.016, 0.016, 0.003, Vector3(sg_x, ty, sg_z), steel, Vector3.ZERO, 12)
 
-	# Live scaling water column inside sight glass
+	# Live scaling water column inside sight glass (blends crystal aqua -> milky white on A+B precipitation!)
 	var water_col := MeshInstance3D.new()
 	var wcm := CylinderMesh.new()
 	wcm.top_radius = 0.010
@@ -794,6 +915,30 @@ func build_reservoir_visual(parent: Node3D, res: Dictionary, prompt_cb: Callable
 	water_col.material_override = water_mat
 	water_col.position = Vector3(sg_x, tank_h * 0.44, sg_z)
 	root.add_child(water_col)
+
+	# Visible white chalky CaSO4/Ca3(PO4)2 sediment layer at bottom of sight glass & tank floor window
+	var sediment_mat := pbr_mat("hdpe", Color(0.96, 0.96, 0.94))
+	sediment_mat.roughness = 0.85
+	var sediment_col := MeshInstance3D.new()
+	var scm := CylinderMesh.new()
+	scm.top_radius = 0.0108
+	scm.bottom_radius = 0.0108
+	scm.height = (sg_h - 0.02) * 0.35
+	scm.radial_segments = 10
+	sediment_col.mesh = scm
+	sediment_col.material_override = sediment_mat
+	sediment_col.position = Vector3(sg_x, tank_h * 0.44 - sg_h * 0.5 + 0.02, sg_z)
+	sediment_col.visible = false
+	root.add_child(sediment_col)
+
+	# Clear top inspection viewport on sump lid (shows liquid clarity & white chalky precipitate inside tank!)
+	var lid_window_mat := emissive_mat(Color(0.18, 0.68, 0.92), 0.22)
+	var lid_sediment_mesh: MeshInstance3D = null
+	if is_sump:
+		add_cyl(root, 0.078, 0.078, 0.008, Vector3(-0.12, tank_h + 0.032, 0.0), steel, Vector3.ZERO, 16)
+		add_cyl(root, 0.068, 0.068, 0.006, Vector3(-0.12, tank_h + 0.035, 0.0), lid_window_mat, Vector3.ZERO, 16)
+		lid_sediment_mesh = add_cyl(root, 0.056, 0.056, 0.004, Vector3(-0.12, tank_h + 0.037, 0.0), sediment_mat, Vector3.ZERO, 14)
+		lid_sediment_mesh.visible = false
 
 	# External Mag-Drive Circulation Pump mounted right next to tank (+X side)
 	var px := (0.44 if is_sump else 0.22)
@@ -821,31 +966,40 @@ func build_reservoir_visual(parent: Node3D, res: Dictionary, prompt_cb: Callable
 		Vector3((0.34 if is_sump else 0.12), 0.085, 0.0),
 	], 0.012, hose_mat)
 
-	# Optional 3-Head Peristaltic Auto-Dosing Pump Bank (mounted on a small rail beside/above sump; toggled visible when installed)
+	# Optional 4-Head Peristaltic Rule-Based Auto-Dosing Pump Bank (Part A / Part B / pH-Down / pH-Up)
+	# Mounted cleanly on the front wall left of the sight glass (zero tank wall clipping!)
 	var peri_root := Node3D.new()
 	peri_root.name = "PeristalticBank"
-	peri_root.position = Vector3(-0.34 if is_sump else -0.22, 0.24, 0.08)
+	peri_root.position = Vector3(-0.145 if is_sump else -0.02, 0.24, (tank_r + 0.040) if is_sump else (tank_r + 0.044))
 	root.add_child(peri_root)
-	add_extrusion(peri_root, Vector3(0.28, 0.11, 0.07), Vector3.ZERO, pbr_mat("anodized_alu", Color(0.26, 0.29, 0.34)))
+	add_extrusion(peri_root, Vector3(0.295, 0.105, 0.064), Vector3.ZERO, pbr_mat("anodized_alu", Color(0.26, 0.29, 0.34)))
+	# Rear standoff mounting brackets bolting the housing onto the tank front face
+	for bx in [-0.11, 0.11]:
+		add_extrusion(peri_root, Vector3(0.018, 0.075, 0.020), Vector3(bx, 0.0, -0.036), steel)
 	var rotors: Array[Node3D] = []
-	var head_cols := [Color(0.18, 0.68, 0.85), Color(0.92, 0.68, 0.20), Color(0.92, 0.30, 0.20)]
-	for hi in range(3):
-		var hx := -0.085 + float(hi) * 0.085
+	var head_cols := [
+		Color(0.18, 0.68, 0.85), # Head 0: Part A (teal)
+		Color(0.92, 0.68, 0.20), # Head 1: Part B (amber)
+		Color(0.92, 0.30, 0.20), # Head 2: pH Down (red)
+		Color(0.64, 0.34, 0.84), # Head 3: pH Up (violet)
+	]
+	for hi in range(4):
+		var hx := -0.102 + float(hi) * 0.068
 		# Translucent cylindrical polycarbonate pump housing
-		add_cyl(peri_root, 0.032, 0.032, 0.036, Vector3(hx, 0.0, 0.048), glass_mat(Color(0.86, 0.92, 0.96), 0.42), Vector3(90, 0, 0), 16)
+		add_cyl(peri_root, 0.027, 0.027, 0.034, Vector3(hx, 0.0, 0.044), glass_mat(Color(0.86, 0.92, 0.96), 0.42), Vector3(90, 0, 0), 14)
 		# Spinning 3-roller rotor hub inside
 		var rotor := Node3D.new()
-		rotor.position = Vector3(hx, 0.0, 0.048)
+		rotor.position = Vector3(hx, 0.0, 0.044)
 		peri_root.add_child(rotor)
-		add_cyl(rotor, 0.010, 0.010, 0.030, Vector3.ZERO, steel, Vector3(90, 0, 0), 10)
+		add_cyl(rotor, 0.0085, 0.0085, 0.028, Vector3.ZERO, steel, Vector3(90, 0, 0), 10)
 		for ri in range(3):
 			var ang := float(ri) * TAU / 3.0
-			add_cyl(rotor, 0.008, 0.008, 0.026, Vector3(cos(ang) * 0.018, sin(ang) * 0.018, 0.0), pbr_mat("hdpe", head_cols[hi]), Vector3(90, 0, 0), 8)
+			add_cyl(rotor, 0.0065, 0.0065, 0.024, Vector3(cos(ang) * 0.0145, sin(ang) * 0.0145, 0.0), pbr_mat("hdpe", head_cols[hi]), Vector3(90, 0, 0), 8)
 		rotors.append(rotor)
-		# Micro silicone dosing tube descending into sump lid
-		add_cyl(peri_root, 0.004, 0.004, 0.10, Vector3(hx, -0.065, 0.048), pbr_mat("rubber", head_cols[hi]), Vector3.ZERO, 8)
+		# Micro silicone dosing tube descending from pump head
+		add_cyl(peri_root, 0.0036, 0.0036, 0.095, Vector3(hx, -0.062, 0.044), pbr_mat("rubber", head_cols[hi]), Vector3.ZERO, 8)
 	var peri_led_mat := emissive_mat(Color(0.22, 0.88, 0.55), 1.4)
-	add_cyl(peri_root, 0.008, 0.008, 0.010, Vector3(0.115, 0.042, 0.038), peri_led_mat, Vector3(90, 0, 0), 10)
+	add_cyl(peri_root, 0.007, 0.007, 0.010, Vector3(0.130, 0.038, 0.035), peri_led_mat, Vector3(90, 0, 0), 10)
 	peri_root.visible = bool(res["peristaltic_installed"])
 
 	# Interactive collider (raycast + solid if standalone)
@@ -863,6 +1017,9 @@ func build_reservoir_visual(parent: Node3D, res: Dictionary, prompt_cb: Callable
 		"root": root,
 		"water_col": water_col,
 		"water_mat": water_mat,
+		"sediment_col": sediment_col,
+		"lid_window_mat": lid_window_mat,
+		"lid_sediment_mesh": lid_sediment_mesh,
 		"sg_base_y": tank_h * 0.44 - sg_h * 0.5 + 0.01,
 		"sg_max_h": sg_h - 0.02,
 		"pump_led_mat": pump_led_mat,
@@ -911,11 +1068,11 @@ func build_channel_visual(parent: Node3D, ch: Dictionary, rack_width: float, pro
 	var flow_led_mat := emissive_mat(Color(0.68, 0.20, 0.16), 0.7)
 	add_cyl(slope_node, 0.008, 0.008, 0.010, Vector3(len_x * 0.5 - 0.040, 0.006, gully_w * 0.5 + 0.007), flow_led_mat, Vector3(90, 0, 0), 10)
 
-	# Hex-packed net-cup planting sites + individual procedural plant holders + click colliders
+	# Hex-packed net-cup planting sites + baked 4-part procedural rosettes (outer/inner/tips/roots) + click colliders
 	var n: int = int(ch["site_count"])
 	var x_offsets: Array = ch.get("site_x_offsets", [])
 	var plant_nodes: Array[Node3D] = []
-	var leaf_mats: Array[StandardMaterial3D] = []
+	var plant_visuals: Array[Dictionary] = []
 	var span := len_x - 0.22
 	for i in range(n):
 		var sx := 0.0
@@ -929,16 +1086,15 @@ func build_channel_visual(parent: Node3D, ch: Dictionary, rack_width: float, pro
 		add_cyl(slope_node, 0.032, 0.026, 0.015, site_pos, net_cup, Vector3.ZERO, 14)
 		add_cyl(slope_node, 0.022, 0.020, 0.017, site_pos + Vector3(0.0, 0.002, 0.0), plug_mat, Vector3.ZERO, 12)
 
-		# Live procedural lettuce rosette root (scaled & colored dynamically by HydroLabManager)
+		# Live procedural lettuce rosette root (4 cached ArrayMeshes instead of 15 separate leaf nodes!)
 		var p_root := Node3D.new()
 		p_root.position = site_pos + Vector3(0.0, 0.009, 0.0)
 		p_root.visible = false
 		slope_node.add_child(p_root)
 
-		var lmat := pbr_mat("leaf", Color(0.28, 0.66, 0.22)).duplicate() as StandardMaterial3D
-		_populate_lettuce_rosette(p_root, lmat)
+		var pvis := _populate_lettuce_rosette(p_root)
 		plant_nodes.append(p_root)
-		leaf_mats.append(lmat)
+		plant_visuals.append(pvis)
 
 		# Individual site interactable (click any net cup to seed/inspect/harvest!)
 		var inter := HydroInteractableScript.new()
@@ -955,65 +1111,115 @@ func build_channel_visual(parent: Node3D, ch: Dictionary, rack_width: float, pro
 	return {
 		"root": root,
 		"plant_nodes": plant_nodes,
-		"leaf_mats": leaf_mats,
+		"plant_visuals": plant_visuals,
 		"flow_led_mat": flow_led_mat,
 	}
 
 
-func _populate_lettuce_rosette(p_root: Node3D, lmat: StandardMaterial3D) -> void:
-	var lm := _ensure_leaf_mesh()
-	# 3 nested whorls (outer 6 broad leaves, middle 5 cupped leaves, inner 4 heart leaves)
-	var whorls := [
-		{"count": 6, "pitch": 22.0, "scale": 1.00, "y": 0.005, "phase": 0.0},
-		{"count": 5, "pitch": 46.0, "scale": 0.76, "y": 0.015, "phase": 0.55},
-		{"count": 4, "pitch": 68.0, "scale": 0.52, "y": 0.024, "phase": 1.15},
-	]
-	for w in whorls:
-		var cnt: int = int(w["count"])
-		for i in range(cnt):
-			var mi := MeshInstance3D.new()
-			mi.mesh = lm
-			mi.material_override = lmat
-			var yaw := (float(i) / float(cnt)) * TAU + float(w["phase"])
-			mi.position = Vector3(0.0, float(w["y"]), 0.0)
-			mi.rotation = Vector3(-deg_to_rad(float(w["pitch"])), yaw, 0.0)
-			var sc: float = float(w["scale"])
-			mi.scale = Vector3(sc, sc, sc)
-			mi.set_meta("base_pitch", float(w["pitch"]))
-			p_root.add_child(mi)
+func _populate_lettuce_rosette(p_root: Node3D) -> Dictionary:
+	_ensure_rosette_meshes()
+	var outer_mat := pbr_mat("leaf", Color(0.24, 0.62, 0.19)).duplicate() as StandardMaterial3D
+	var inner_mat := pbr_mat("leaf", Color(0.32, 0.72, 0.23)).duplicate() as StandardMaterial3D
+	var tip_mat := pbr_mat("leaf", Color(0.32, 0.72, 0.23)).duplicate() as StandardMaterial3D
+	var root_mat := pbr_mat("hdpe", Color(0.95, 0.95, 0.90)).duplicate() as StandardMaterial3D
+	root_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+
+	var outer_mi := MeshInstance3D.new()
+	outer_mi.mesh = _outer_whorl_mesh
+	outer_mi.material_override = outer_mat
+	p_root.add_child(outer_mi)
+
+	var inner_mi := MeshInstance3D.new()
+	inner_mi.mesh = _inner_whorl_mesh
+	inner_mi.material_override = inner_mat
+	p_root.add_child(inner_mi)
+
+	var tip_mi := MeshInstance3D.new()
+	tip_mi.mesh = _inner_tips_mesh
+	tip_mi.material_override = tip_mat
+	p_root.add_child(tip_mi)
+
+	var root_mi := MeshInstance3D.new()
+	root_mi.mesh = _root_tuft_mesh
+	root_mi.material_override = root_mat
+	root_mi.position = Vector3(0.0, -0.008, 0.0)
+	p_root.add_child(root_mi)
+
+	return {
+		"outer_mat": outer_mat,
+		"inner_mat": inner_mat,
+		"tip_mat": tip_mat,
+		"root_mat": root_mat,
+		"outer_mi": outer_mi,
+		"inner_mi": inner_mi,
+		"tip_mi": tip_mi,
+		"root_mi": root_mi,
+	}
 
 
-func update_plant_visual(p_root: Node3D, lmat: StandardMaterial3D, plant: Dictionary) -> void:
+func update_plant_visual(p_root: Node3D, pvis: Dictionary, plant: Dictionary) -> void:
 	if plant.is_empty():
 		p_root.visible = false
 		return
 	p_root.visible = true
 	var fresh_g := (float(plant["dry_kg"]) + float(plant["tissue_water_kg"])) * 1000.0
 	var alive := bool(plant["alive"])
-	var chlor := float(plant["chlorosis"])
-	var tipburn := float(plant["tipburn"])
-	var wilt := float(plant["wilt"])
-	var damage := float(plant["damage"])
+	var old_chlor := float(plant.get("old_leaf_chlorosis", plant.get("chlorosis", 0.0)))
+	var mg_iv := float(plant.get("mg_interveinal", 0.0))
+	var k_scorch := float(plant.get("marginal_scorch", 0.0))
+	var p_purple := float(plant.get("purple_tint", 0.0))
+	var new_chlor := float(plant.get("new_leaf_chlorosis", 0.0))
+	var tipburn := float(plant.get("tipburn", 0.0))
+	var ec_claw := float(plant.get("ec_claw", 0.0))
+	var root_rot := float(plant.get("root_rot", 0.0))
+	var wilt := float(plant.get("wilt", 0.0))
+	var damage := float(plant.get("damage", 0.0))
 
-	# Nonlinear rosette radius scaling from tiny 0.9g cotyledon plug -> lush ~0.22m butterhead head
-	# (fits cleanly within the 0.248m hex-packed nearest-neighbor spacing without interpenetrating!)
+	# Nonlinear rosette scaling from tiny 0.9g plug -> lush ~0.22m butterhead head
 	var s := clampf(0.15 + pow(maxf(fresh_g, 0.5) / 180.0, 0.36) * 0.72, 0.15, 0.90)
-	p_root.scale = Vector3(s, s * (1.0 - wilt * 0.35), s)
+	var wilt_y := 1.0 - wilt * 0.44
+	var claw_s := 1.0 - ec_claw * 0.14
+	p_root.scale = Vector3(s * claw_s, s * wilt_y, s * claw_s)
 
-	# Color phenotype: lush emerald -> chlorotic yellow -> necrotic/tipburn bronze-brown
-	var col := Color(0.26, 0.64, 0.20)
-	col = col.lerp(Color(0.76, 0.74, 0.22), clampf(chlor * 0.95, 0.0, 1.0))
-	col = col.lerp(Color(0.56, 0.36, 0.18), clampf(tipburn * 0.65 + damage * 0.85, 0.0, 1.0))
+	# 1. OUTER WHORL (Mobile nutrients: N uniform yellow, Mg pale yellow, K tan/brown scorch, P dark purplish!)
+	var outer_col := Color(0.24, 0.62, 0.19)
+	outer_col = outer_col.lerp(Color(0.14, 0.38, 0.16), clampf(ec_claw * 0.75, 0.0, 1.0))
+	outer_col = outer_col.lerp(Color(0.32, 0.24, 0.40), clampf(p_purple * 0.80, 0.0, 1.0))
+	outer_col = outer_col.lerp(Color(0.78, 0.74, 0.22), clampf(maxf(old_chlor, mg_iv * 0.85) * 0.95, 0.0, 1.0))
+	outer_col = outer_col.lerp(Color(0.62, 0.40, 0.18), clampf(k_scorch * 0.85 + damage * 0.80, 0.0, 1.0))
+
+	# 2. INNER HEART (Immobile Fe: bright lemon-yellow inner heart while outer leaves stay green!)
+	var inner_col := Color(0.32, 0.72, 0.23)
+	inner_col = inner_col.lerp(Color(0.16, 0.42, 0.18), clampf(ec_claw * 0.65, 0.0, 1.0))
+	inner_col = inner_col.lerp(Color(0.92, 0.88, 0.24), clampf(new_chlor * 0.95, 0.0, 1.0))
+	inner_col = inner_col.lerp(Color(0.48, 0.34, 0.18), clampf(damage * 0.80, 0.0, 1.0))
+
+	# 3. INNER HEART TIPS (Immobile Ca xylem tipburn: distinct necrotic dark brown/black heart leaf tips!)
+	var tip_col := inner_col.lerp(Color(0.20, 0.11, 0.06), clampf(tipburn * 1.15, 0.0, 1.0))
+
+	# 4. ROOT TUFT (Healthy pearly white -> tan -> slimy dark brown Pythium root rot!)
+	var root_col := Color(0.95, 0.95, 0.90)
+	if root_rot < 0.45:
+		root_col = root_col.lerp(Color(0.64, 0.50, 0.32), clampf(root_rot / 0.45, 0.0, 1.0))
+	else:
+		root_col = Color(0.64, 0.50, 0.32).lerp(Color(0.24, 0.15, 0.09), clampf((root_rot - 0.45) / 0.55, 0.0, 1.0))
+
 	if not alive:
-		col = Color(0.36, 0.28, 0.16)
-	lmat.albedo_color = col
+		outer_col = Color(0.36, 0.28, 0.16)
+		inner_col = Color(0.34, 0.25, 0.14)
+		tip_col = Color(0.22, 0.15, 0.09)
+		root_col = Color(0.22, 0.15, 0.10)
 
-	# Droop leaves visibly when NFT pump stops and wilt climbs
-	for child in p_root.get_children():
-		if child is MeshInstance3D and child.has_meta("base_pitch"):
-			var bp: float = float(child.get_meta("base_pitch"))
-			var droop_pitch := bp - wilt * 38.0
-			child.rotation.x = -deg_to_rad(droop_pitch)
+	(pvis["outer_mat"] as StandardMaterial3D).albedo_color = outer_col
+	(pvis["inner_mat"] as StandardMaterial3D).albedo_color = inner_col
+	(pvis["tip_mat"] as StandardMaterial3D).albedo_color = tip_col
+	var rmat: StandardMaterial3D = pvis["root_mat"]
+	rmat.albedo_color = root_col
+	rmat.roughness = lerpf(0.75, 0.22, clampf(root_rot, 0.0, 1.0)) # slimy glossy sheen when rotted!
+
+	# Subtle outer splay on heavy wilt
+	var outer_mi: MeshInstance3D = pvis["outer_mi"]
+	outer_mi.scale = Vector3(1.0 + wilt * 0.18, 1.0 - wilt * 0.25, 1.0 + wilt * 0.18)
 
 
 # ==============================================================================
