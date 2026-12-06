@@ -15,6 +15,9 @@ func _init() -> void:
 	_test_hud_buttons_persist_stationary_cursor(failures)
 	_test_modal_navigation_history_and_back(failures)
 	_test_mars_clock_drives_hydro_sim_automatically(failures)
+	_test_no_magic_info_and_manual_snapshots(failures)
+	_test_linear_bar_ppfd_uniformity_and_falloff(failures)
+	_test_3_channel_hex_packing_layout(failures)
 
 	if failures.is_empty():
 		print("PASS: all HydroSim verification checks succeeded.")
@@ -415,3 +418,223 @@ func _test_mars_clock_drives_hydro_sim_automatically(failures: Array[String]) ->
 
 	root.remove_child(holder)
 	holder.free()
+
+
+func _collect_labels(node: Node, out: Array[Label]) -> void:
+	if node is Label:
+		out.append(node as Label)
+	for c in node.get_children():
+		_collect_labels(c, out)
+
+
+func _count_label3d(node: Node) -> int:
+	var n := 1 if node is Label3D else 0
+	for c in node.get_children():
+		n += _count_label3d(c)
+	return n
+
+
+func _modal_all_text(modal_body: Node) -> String:
+	var parts: PackedStringArray = []
+	var lbls: Array[Label] = []
+	_collect_labels(modal_body, lbls)
+	for l in lbls:
+		parts.append(l.text)
+	var btns: Array[Button] = []
+	_collect_buttons(modal_body, btns)
+	for b in btns:
+		parts.append(b.text)
+	return "\n".join(parts)
+
+
+func _test_no_magic_info_and_manual_snapshots(failures: Array[String]) -> void:
+	print("[Test 8] No-Magic rules: zero Label3D, zero top alerts, frozen manual EC/pH snapshots, no growing plant mass...")
+	var holder := Node3D.new()
+	root.add_child(holder)
+
+	var mgr = HydroLabManagerScript.new()
+	holder.add_child(mgr)
+	if mgr.sim == null:
+		mgr._ready()
+
+	# 1. Zero Label3D anywhere in the entire hydro scene tree
+	var label3d_count := _count_label3d(mgr)
+	_assert(label3d_count == 0, "Zero floating Label3D nodes anywhere in HydroLabManager (got %d)" % label3d_count, failures)
+
+	# 2. Zero top-of-screen alert banners or top-anchored magic telemetry boxes in HydroHud
+	var top_panels := 0
+	for c in mgr.hud.get_children():
+		if c is PanelContainer and c != mgr.hud._modal_bg:
+			var pc := c as PanelContainer
+			if pc.anchor_top < 0.2:
+				top_panels += 1
+	_assert(top_panels == 0, "Zero top-of-screen alert/telemetry panels in HydroHud (got %d)" % top_panels, failures)
+
+	# 3. Unmeasured reservoir hides live EC / pH / Temp until manually hand-measured
+	var res_id: String = mgr.sim.reservoirs.keys()[0]
+	var ch_id: String = mgr.sim.channels.keys()[0]
+	for _t in range(2):
+		mgr.sim.draw_utility_water(10.0)
+		mgr.sim.pour_carboy_into_reservoir(res_id, 10.0)
+	mgr.sim.dose_reservoir_from_jug(res_id, "part_a", 200.0)
+	mgr.sim.dose_reservoir_from_jug(res_id, "part_b", 200.0)
+	mgr.sim.dose_reservoir_from_jug(res_id, "ph_down", 5.0)
+	mgr.sim.set_pump_on(res_id, true)
+
+	var live_ec_str := "%.2f" % float(mgr.sim.reservoirs[res_id]["ec_ds_m"])
+	var live_ph_str := "%.2f" % float(mgr.sim.reservoirs[res_id]["ph"])
+
+	mgr.hud.open_station("reservoir", res_id)
+	var unmeasured_txt := _modal_all_text(mgr.hud._modal_body)
+	_assert(unmeasured_txt.find("Unmeasured") >= 0, "Unmeasured reservoir modal explicitly states Unmeasured", failures)
+	_assert(unmeasured_txt.find("EC: " + live_ec_str) < 0 and unmeasured_txt.find("pH: " + live_ph_str) < 0, "Unmeasured reservoir modal hides live EC/pH values", failures)
+
+	mgr.hud.open_station("lab_control")
+	var lab_unmeasured_txt := _modal_all_text(mgr.hud._modal_body)
+	_assert(lab_unmeasured_txt.find("Unmeasured") >= 0 and lab_unmeasured_txt.find("EC " + live_ec_str) < 0, "Lab Control shows Unmeasured instead of live reservoir EC", failures)
+
+	# 4. Hand-Measure captures frozen timestamped snapshot that does NOT drift when sim chemistry changes
+	mgr.hud.open_station("reservoir", res_id)
+	var btns: Array[Button] = []
+	_collect_buttons(mgr.hud._modal_body, btns)
+	var measure_btn := _find_btn(btns, "Hand-Measure (EC / pH / Temp)")
+	_assert(measure_btn != null, "Reservoir modal exposes 'Hand-Measure (EC / pH / Temp)' button", failures)
+	measure_btn.pressed.emit()
+
+	var snap1_ec := float(mgr.sim.reservoirs[res_id]["last_measured_ec"])
+	var snap1_ph := float(mgr.sim.reservoirs[res_id]["last_measured_ph"])
+	var snap1_clock := String(mgr.sim.reservoirs[res_id]["last_measured_clock"])
+	var snap1_txt := _modal_all_text(mgr.hud._modal_body)
+	_assert(bool(mgr.sim.reservoirs[res_id]["has_manual_reading"]), "Manual measurement flag set", failures)
+	_assert(snap1_txt.find("EC: %.2f" % snap1_ec) >= 0 and snap1_txt.find(snap1_clock) >= 0, "Reservoir modal displays captured snapshot + timestamp", failures)
+
+	# Mutate chemistry heavily and advance time without re-measuring
+	mgr.sim.dose_reservoir_from_jug(res_id, "part_a", 150.0)
+	mgr.sim.dose_reservoir_from_jug(res_id, "part_b", 150.0)
+	mgr.sim.dose_reservoir_from_jug(res_id, "ph_down", 6.0)
+	for _h in range(12):
+		mgr.sim.step_hour(1.0)
+	mgr.hud._process(0.25)
+
+	var live_ec_after := float(mgr.sim.reservoirs[res_id]["ec_ds_m"])
+	_assert(absf(live_ec_after - snap1_ec) > 0.35, "Internal sim EC drifted significantly (%.2f -> %.2f)" % [snap1_ec, live_ec_after], failures)
+	_assert(absf(float(mgr.sim.reservoirs[res_id]["last_measured_ec"]) - snap1_ec) < 0.001, "Stored last_measured_ec remained frozen during drift", failures)
+	_assert(absf(float(mgr.sim.reservoirs[res_id]["last_measured_ph"]) - snap1_ph) < 0.001, "Stored last_measured_ph remained frozen during drift", failures)
+	var frozen_txt := _modal_all_text(mgr.hud._modal_body)
+	_assert(frozen_txt.find("EC: %.2f" % snap1_ec) >= 0 and frozen_txt.find("EC: %.2f" % live_ec_after) < 0, "UI stays strictly frozen at old reading until re-measured", failures)
+
+	# Re-measure updates snapshot to current values & new timestamp
+	measure_btn.pressed.emit()
+	var snap2_ec := float(mgr.sim.reservoirs[res_id]["last_measured_ec"])
+	var snap2_clock := String(mgr.sim.reservoirs[res_id]["last_measured_clock"])
+	_assert(absf(snap2_ec - live_ec_after) < 0.01 and snap2_clock != snap1_clock, "Second Hand-Measure updated snapshot EC (%.2f) and timestamp ('%s')" % [snap2_ec, snap2_clock], failures)
+
+	# 5. Growing plant modal exposes ONLY observable traits (no grams/dry mass/stress %); harvest reveals weighed fresh mass
+	mgr.sim.seed_site(ch_id, 0)
+	for _h in range(360): # 15 days -> mid-size rosette
+		mgr.sim.step_hour(1.0)
+		if mgr.sim.reservoirs[res_id]["water_l"] < 12.0:
+			mgr.sim.draw_utility_water(10.0)
+			mgr.sim.pour_carboy_into_reservoir(res_id, 10.0)
+
+	mgr.hud.open_station("site", ch_id, 0)
+	var grow_txt := _modal_all_text(mgr.hud._modal_body)
+	_assert(grow_txt.find("Fresh Mass") < 0 and grow_txt.find("Dry Mass") < 0, "Growing plant modal hides Fresh Mass and Dry Mass", failures)
+	_assert(grow_txt.find("Chlorosis:") < 0 and grow_txt.find("PPFD") < 0 and grow_txt.find("DLI") < 0, "Growing plant modal hides hidden stress %, PPFD, and DLI", failures)
+	_assert(grow_txt.find("Visual Stage:") >= 0 and grow_txt.find("Foliage & Turgor:") >= 0, "Growing plant modal shows observable visual stage & foliage cues", failures)
+
+	btns.clear()
+	_collect_buttons(mgr.hud._modal_body, btns)
+	var harvest_btn := _find_btn(btns, "Harvest & Weigh")
+	_assert(harvest_btn != null, "Channel modal exposes Harvest & Weigh button", failures)
+	harvest_btn.pressed.emit()
+	var post_harvest_txt := _modal_all_text(mgr.hud._modal_body)
+	_assert(post_harvest_txt.find("Weighed Harvest") >= 0 and post_harvest_txt.find("g fresh") >= 0, "Harvesting reveals actual weighed fresh mass in grams", failures)
+
+	root.remove_child(holder)
+	holder.free()
+
+
+func _test_linear_bar_ppfd_uniformity_and_falloff(failures: Array[String]) -> void:
+	print("[Test 9] Linear 3D line-segment LED bar PPFD uniformity vs point source & height/lateral falloff...")
+	var sim = HydroSimScript.new()
+	var rk: String = sim.add_rack("rack_2tier", Vector3.ZERO, 0.0)
+	var led_id: String = sim.add_light(rk, 0, 220.0, 2)
+	sim.set_light_params(led_id, true, 0.35, 80.0, 16.0)
+	var led: Dictionary = sim.lights[led_id]
+	var bar_len := float(led["bar_length_m"])
+	var h := float(led["height_above_tray_m"])
+
+	var ppfd_q1: float = sim.compute_point_ppfd(led, -bar_len * 0.25, 0.0, true)
+	var ppfd_mid: float = sim.compute_point_ppfd(led, 0.0, 0.0, true)
+	var ppfd_q3: float = sim.compute_point_ppfd(led, bar_len * 0.25, 0.0, true)
+	var uniformity := ppfd_q1 / maxf(ppfd_mid, 1e-6)
+
+	# Compare against an equivalent single point source at x = 0 with the same cosine lobe m = LINEAR_LED_BEAM_M
+	var dx_q := bar_len * 0.25
+	var m := float(HydroSimScript.LINEAR_LED_BEAM_M)
+	var r_mid := h
+	var r_q := sqrt(dx_q * dx_q + h * h)
+	var point_source_ratio := pow(r_mid / r_q, m + 3.0)
+
+	_assert(absf(ppfd_q1 - ppfd_q3) < 0.05, "Linear bar PPFD symmetric at 1/4 & 3/4 (%.1f vs %.1f)" % [ppfd_q1, ppfd_q3], failures)
+	_assert(uniformity >= 0.85, "Linear bar 1/4-to-center PPFD uniformity >= 0.85 (got %.3f; point source would be %.3f)" % [uniformity, point_source_ratio], failures)
+	_assert(uniformity > point_source_ratio + 0.30, "Linear bar is dramatically more uniform along length than a point source", failures)
+
+	# Height falloff
+	sim.set_light_params(led_id, true, 0.22, 80.0, 16.0)
+	var ppfd_close: float = sim.compute_point_ppfd(led, 0.0, 0.0, true)
+	sim.set_light_params(led_id, true, 0.58, 80.0, 16.0)
+	var ppfd_far: float = sim.compute_point_ppfd(led, 0.0, 0.0, true)
+	_assert(ppfd_close > ppfd_far * 1.5, "Linear bar PPFD falls off properly with height (close=%.0f vs far=%.0f)" % [ppfd_close, ppfd_far], failures)
+
+	# Lateral coverage across all 3 hex lanes (z = -0.215, 0, +0.215) vs far outside rack (z = 0.55)
+	sim.set_light_params(led_id, true, 0.35, 80.0, 16.0)
+	var ppfd_lane_center: float = sim.compute_point_ppfd(led, 0.0, 0.0, true)
+	var ppfd_lane_outer: float = sim.compute_point_ppfd(led, 0.0, HydroSimScript.HEX_LANE_SPACING_M, true)
+	var ppfd_far_outside: float = sim.compute_point_ppfd(led, 0.0, 0.55, true)
+	_assert(ppfd_lane_outer / ppfd_lane_center >= 0.78, "Dual linear bars illuminate outer hex channels evenly (outer/center = %.3f)" % (ppfd_lane_outer / ppfd_lane_center), failures)
+	_assert(ppfd_far_outside < ppfd_lane_center * 0.40, "Linear bar PPFD falls off outside the shelf laterally (outside=%.0f vs center=%.0f)" % [ppfd_far_outside, ppfd_lane_center], failures)
+
+
+func _test_3_channel_hex_packing_layout(failures: Array[String]) -> void:
+	print("[Test 10] 3-channel-per-shelf optimal 2D hexagonal circle packing geometry...")
+	var sim = HydroSimScript.new()
+	var rk: String = sim.add_rack("rack_2tier", Vector3.ZERO, 0.0)
+	var res: String = sim.add_reservoir("sump_30l", rk, Vector3.ZERO)
+	var cids: Array[String] = sim.add_tier_channels(rk, 0, res)
+
+	_assert(cids.size() == 3, "Tier holds 3 parallel NFT channels side-by-side (got %d)" % cids.size(), failures)
+
+	var ch_rear: Dictionary = sim.channels[cids[0]]
+	var ch_center: Dictionary = sim.channels[cids[1]]
+	var ch_front: Dictionary = sim.channels[cids[2]]
+
+	var dy := float(HydroSimScript.HEX_LANE_SPACING_M)
+	var expected_pitch := (2.0 / sqrt(3.0)) * dy
+	_assert(absf(float(ch_rear["lane_z_m"]) + dy) < 0.001 and absf(float(ch_center["lane_z_m"])) < 0.001 and absf(float(ch_front["lane_z_m"]) - dy) < 0.001, "Rear/Center/Front lanes spaced by d_y = %.3f m" % dy, failures)
+	_assert(int(ch_rear["site_count"]) == 5 and int(ch_center["site_count"]) == 4 and int(ch_front["site_count"]) == 5, "Hex tier has 5 + 4 + 5 = 14 plant sites (got %d + %d + %d)" % [int(ch_rear["site_count"]), int(ch_center["site_count"]), int(ch_front["site_count"])], failures)
+
+	# Verify exact half-pitch offset (s / 2) between Center channel and Rear/Front channels
+	var x_rear0 := float(ch_rear["site_x_offsets"][0])
+	var x_rear1 := float(ch_rear["site_x_offsets"][1])
+	var x_ctr0 := float(ch_center["site_x_offsets"][0])
+	var actual_pitch := x_rear1 - x_rear0
+	var center_offset := x_ctr0 - x_rear0
+	_assert(absf(actual_pitch - expected_pitch) < 0.001, "Along-channel pitch s = 2/sqrt(3) * d_y (expected %.4f m, got %.4f m)" % [expected_pitch, actual_pitch], failures)
+	_assert(absf(center_offset - expected_pitch * 0.5) < 0.001, "Center channel offset by exact s/2 = %.4f m (got %.4f m)" % [expected_pitch * 0.5, center_offset], failures)
+
+	# Collect all 14 2D site coordinates (x, z) and check minimum pairwise spacing across ALL neighbors
+	var pts: Array[Vector2] = []
+	for cid in cids:
+		var ch: Dictionary = sim.channels[cid]
+		var z := float(ch["lane_z_m"])
+		for xo in ch["site_x_offsets"]:
+			pts.append(Vector2(float(xo), z))
+
+	var min_dist := 999.0
+	for i in range(pts.size()):
+		for j in range(i + 1, pts.size()):
+			min_dist = minf(min_dist, pts[i].distance_to(pts[j]))
+	_assert(absf(min_dist - expected_pitch) < 0.002, "Minimum 2D nearest-neighbor spacing across all 14 hex sites equals s = %.4f m (got %.4f m)" % [expected_pitch, min_dist], failures)
+
