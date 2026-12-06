@@ -5,6 +5,8 @@ const SlideDoorScript := preload("res://scripts/site/slide_door.gd")
 const LightSwitchScript := preload("res://scripts/site/light_switch.gd")
 const AirlockControllerScript := preload("res://scripts/site/airlock_controller.gd")
 const AirlockButtonScript := preload("res://scripts/site/airlock_button.gd")
+const PlanarMirrorScript := preload("res://scripts/site/planar_mirror.gd")
+const HabUtilitiesBuilder := preload("res://scripts/site/hab_utilities_builder.gd")
 const HydroLabManagerScript := preload("res://scripts/hydro/hydro_lab_manager.gd")
 const MarsClockScript := preload("res://scripts/world/mars_clock.gd")
 const LavacreteShader := preload("res://shaders/lavacrete.gdshader")
@@ -101,6 +103,8 @@ func _build_hab_instance(hab_name: String, offset_x: float, has_west_tunnel: boo
 	var basement_root := _build_h2_basement(hab_root, has_west_tunnel, has_east_tunnel)
 	if hab_root.name == "H2_PLAYER":
 		_build_player_lab_fitout(basement_root)
+	HabUtilitiesBuilder.build_under_stair_mep(self, basement_root, _stair_dims())
+	HabUtilitiesBuilder.build_bulk_storage(self, basement_root)
 	_trim_csg_to_roof()
 	_cut_csg_tunnel_portals(has_west_tunnel, has_east_tunnel)
 	if _print_csg != null:
@@ -2434,10 +2438,6 @@ func _add_hygiene_pod(
 	var van_top_m := _pbr_mat("ceramic", Color(0.72, 0.70, 0.67))
 	var porcelain_m := _pbr_mat("ceramic", Color(0.84, 0.85, 0.86))
 	var basin_in_m := _pbr_mat("ceramic", Color(0.24, 0.26, 0.29))
-	var mirror_m := StandardMaterial3D.new()
-	mirror_m.albedo_color = Color(0.84, 0.88, 0.92)
-	mirror_m.metallic = 0.94
-	mirror_m.roughness = 0.08
 	var towel_m := _pbr_mat("knit", Color(0.56, 0.62, 0.66))
 	var paper_m := _pbr_mat("paper_pages", Color(0.92, 0.91, 0.88))
 	var fix_x := wet_wall_x + to_corr * 0.25
@@ -2450,9 +2450,23 @@ func _add_hygiene_pod(
 	_prop_cyl(0.012, 0.013, 0.21, chrome_m, Vector3(wet_wall_x + to_corr * 0.07, floor_top + 0.985, door_z), parent, Vector3.ZERO, false, 12)
 	_prop_cyl(0.011, 0.011, 0.14, chrome_m, Vector3(wet_wall_x + to_corr * 0.135, floor_top + 1.085, door_z), parent, Vector3(0.0, 0.0, PI * 0.5), false, 12)
 	_prop_cyl(0.011, 0.013, 0.055, chrome_m, Vector3(wet_wall_x + to_corr * 0.20, floor_top + 1.055, door_z), parent, Vector3.ZERO, false, 12)
-	# Framed polished steel mirror + cylindrical towel bar & draped bath towel
-	_prop_pbr_box(Vector3(0.030, 0.78, 0.98), van_cab_m, Vector3(wet_wall_x + to_corr * 0.016, floor_top + 1.52, door_z), parent, false, false)
-	_prop_pbr_box(Vector3(0.016, 0.72, 0.92), mirror_m, Vector3(wet_wall_x + to_corr * 0.032, floor_top + 1.52, door_z), parent, false, false)
+	# Real-time planar reflection vanity mirror in beveled anodized aluminum frame + cylindrical towel bar & draped bath towel
+	var mir_w := 0.92
+	var mir_h := 0.72
+	var mir_yc := floor_top + 1.52
+	var frame_t := 0.032
+	# Solid dark backing plate behind glass + 4 proud beveled aluminum frame rails (zero z-fighting)
+	_prop_pbr_box(Vector3(0.020, mir_h + frame_t * 2.0, mir_w + frame_t * 2.0), van_cab_m, Vector3(wet_wall_x + to_corr * 0.014, mir_yc, door_z), parent, false, false)
+	_prop_pbr_box(Vector3(0.036, frame_t, mir_w + frame_t * 2.0), chrome_m, Vector3(wet_wall_x + to_corr * 0.024, mir_yc + (mir_h + frame_t) * 0.5, door_z), parent, false, false)
+	_prop_pbr_box(Vector3(0.036, frame_t, mir_w + frame_t * 2.0), chrome_m, Vector3(wet_wall_x + to_corr * 0.024, mir_yc - (mir_h + frame_t) * 0.5, door_z), parent, false, false)
+	_prop_pbr_box(Vector3(0.036, mir_h, frame_t), chrome_m, Vector3(wet_wall_x + to_corr * 0.024, mir_yc, door_z - (mir_w + frame_t) * 0.5), parent, false, false)
+	_prop_pbr_box(Vector3(0.036, mir_h, frame_t), chrome_m, Vector3(wet_wall_x + to_corr * 0.024, mir_yc, door_z + (mir_w + frame_t) * 0.5), parent, false, false)
+	var mirror_node: Node3D = PlanarMirrorScript.new()
+	mirror_node.name = "VanityMirror_" + ("E" if to_corr > 0.0 else "W")
+	mirror_node.position = Vector3(wet_wall_x + to_corr * 0.032, mir_yc, door_z)
+	mirror_node.rotation.y = (PI * 0.5) if to_corr > 0.0 else (-PI * 0.5)
+	mirror_node.call("setup", Vector2(mir_w, mir_h), 400, 5.5)
+	parent.add_child(mirror_node)
 	_add_bar_handle(parent, Vector3(wet_wall_x + to_corr * 0.012, floor_top + 0.96, door_z - 0.74), 0.44, "z", Vector3(to_corr, 0.0, 0.0), chrome_m, 0.010)
 	var towel_mesh := _mesh_superellipsoid(Vector3(0.048, 0.34, 0.28), 0.45, 0.38, false, 12, 8)
 	_prop_mesh(towel_mesh, towel_m, Vector3(wet_wall_x + to_corr * 0.065, floor_top + 0.80, door_z - 0.74), parent, Vector3.ZERO, false)
