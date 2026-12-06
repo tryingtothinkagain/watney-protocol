@@ -1,0 +1,7 @@
+Sky Panorama Attribution:
+- File: eso_milky_way_4k.jpg (4096x2048 Lanczos equirectangular downscale of 6000x3000 original)
+- Title: The Milky Way panorama
+- Credit: ESO / S. Brunier (European Southern Observatory)
+- Source: https://commons.wikimedia.org/wiki/File:ESO_-_Milky_Way.jpg
+- License: Creative Commons Attribution 4.0 International (CC BY 4.0)
+  https://creativecommons.org/licenses/by/4.0/
