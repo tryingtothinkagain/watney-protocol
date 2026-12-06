@@ -599,8 +599,8 @@ def build_shower_wrap_mesh(body_verts, body_joints, body_weights, bone_pos, allo
     uvs = []
     for ri, ry in enumerate(ring_ys):
         frac = ri / (n_rings - 1)
-        # Sleek form-fitting bust/waist/hips with natural 11 mm walking ease at bottom mid-thigh hem
-        extra = 0.0110 * (1.0 - frac) ** 1.8
+        # Sleek form-fitting bust/waist/hips with natural 20 mm walking ease at bottom mid-thigh hem
+        extra = 0.0200 * (1.0 - frac) ** 1.65
         # Crisp tucked upper elastic/terry roll right across top bust edge
         band_bump = 0.0042 * math.exp(-((frac - 0.96) / 0.040) ** 2)
         for si, th in enumerate(thetas):
@@ -689,15 +689,15 @@ def build_shower_wrap_mesh(body_verts, body_joints, body_weights, bone_pos, allo
         elif frac >= 0.44:
             t = (frac - 0.44) / 0.18
             pairs = [(b_s3, t), (b_s2, 1.0 - t)]
-        elif frac >= 0.30:
-            t = (frac - 0.30) / 0.14
+        elif frac >= 0.36:
+            t = (frac - 0.36) / 0.14
             pairs = [(b_s2, t), (b_s1, 0.5 * (1.0 - t)), (b_pelvis, 0.5 * (1.0 - t))]
         else:
-            # Hip & lower skirt drape: smoothly transitions to follow thigh swing so walking never pokes through hem!
-            t_hem = (0.30 - frac) / 0.30
-            th_w = 0.95 * (t_hem ** 0.65)
-            # Smooth left/right thigh blend across center seam (|vx| < 0.035)
-            lr = float(np.clip((vx + 0.035) / 0.070, 0.0, 1.0))  # 0 = left (-X), 1 = right (+X)
+            # Hip & lower skirt drape: smoothly transitions to follow thigh swing so full natural strides never poke through hem!
+            t_hem = (0.36 - frac) / 0.36
+            th_w = 0.96 * (t_hem ** 0.55)
+            # Smooth left/right thigh blend across center seam (|vx| < 0.030)
+            lr = float(np.clip((vx + 0.030) / 0.060, 0.0, 1.0))  # 0 = left (-X), 1 = right (+X)
             pairs = [
                 (b_pelvis, 1.0 - th_w),
                 (b_tl, th_w * (1.0 - lr)),
@@ -1958,106 +1958,116 @@ def build_all_animations(fk, foot_sole_offset_y, body_verts, bone_pos):
     sample_clip("idle", 4.0, 24, pose_idle, loop=True)
 
     # ------------------------------------------------------------------
-    # 2 & 3. WALK (1.05 s) & WALK_GROGGY (1.45 s)
-    #    Phase-locked human gait:
-    #      - Heel strike -> DEAD-FLAT planted stance foot on y=0.000 m -> forefoot toe-off -> knee swing!
+    # 2 & 3. WALK & WALK_GROGGY (Real CMU Optical Motion Capture BVH Retargeted)
+    #    Sources (CMU Graphics Lab Mocap DB, NSF EIA-0196217, unrestricted use):
+    #      - walk        : tools/mocap/cmu_104_19_walk.bvh (CasualWalk, 120 Hz)
+    #      - walk_groggy : tools/mocap/cmu_104_35_slow_walk.bvh (SlowWalk, 120 Hz)
     # ------------------------------------------------------------------
-    def make_walk_fn(stride_deg, knee_swing, knee_stance, arm_swing, elbow_base,
-                     slouch_deg, head_down_deg, eyes_closed_val, sway_x):
-        def foot_pitch_profile(u_leg):
-            """
-            Return (extra_foot_pitch_deg, ball_pitch_deg) for a leg whose cycle phase u_leg in [0, 1):
-              0.00..0.07 : heel strike rolling flat onto floor (+9 deg -> 0 deg)
-              0.07..0.42 : DEAD-FLAT stance foot flush on y = 0.000 m (0 deg!)
-              0.42..0.55 : heel rises, forefoot/toes stay planted (foot -16 deg, ball +16 deg)
-              0.55..0.92 : swing phase, toes lifted slightly clear of floor
-              0.92..1.00 : prepare for heel strike (+9 deg)
-            """
-            u_leg = u_leg % 1.0
-            if u_leg < 0.07:
-                a = smoothstep(u_leg / 0.07)
-                return 9.0 * (1.0 - a), 0.0
-            if u_leg < 0.42:
-                return 0.0, 0.0
-            if u_leg < 0.55:
-                a = smoothstep((u_leg - 0.42) / 0.13)
-                return -16.0 * a, 16.0 * a
-            if u_leg < 0.88:
-                a = smoothstep((u_leg - 0.55) / 0.33)
-                return -16.0 * (1.0 - a) + 3.0 * a, 16.0 * (1.0 - a)
-            a = smoothstep((u_leg - 0.88) / 0.12)
-            return 3.0 * (1.0 - a) + 9.0 * a, 0.0
+    import sys as _sys
+    if SCRIPT_DIR not in _sys.path:
+        _sys.path.insert(0, SCRIPT_DIR)
+    from mocap_retarget import retarget_cmu_walk_clip
 
-        def pose_walk(t, u):
-            ph = 2.0 * math.pi * u  # u=0: L heel strike, u=0.5: R heel strike
-            s = math.sin(ph)
-            c = math.cos(ph)
+    def add_retargeted_mocap_clip(name, bvh_rel, fa, fb, **kwargs):
+        bvh_path = os.path.join(SCRIPT_DIR, "mocap", bvh_rel)
+        clip = retarget_cmu_walk_clip(
+            bvh_path=bvh_path,
+            fa=fa,
+            fb=fb,
+            fk=fk,
+            foot_sole_offset_y=foot_sole_offset_y,
+            set_finger_curl_fn=set_finger_curl,
+            **kwargs,
+        )
+        times = clip["times"]
+        q_frames = clip["q_frames"]
+        p_deltas = clip["pelvis_deltas"]
+        eye_list = clip["eyes_closed"]
 
-            th_l = stride_deg * c
-            th_r = -stride_deg * c
+        bone_tracks = {b: [] for b in fk.bone_order}
+        pelvis_trans = []
+        min_sole_obs = 1e9
+        max_sole_obs = -1e9
+        min_head_clr = 1e9
 
-            kn_l = -knee_stance * max(0.0, math.cos(ph - 0.35)) - knee_swing * max(0.0, -math.sin(ph + 0.15)) - 3.0
-            kn_r = -knee_stance * max(0.0, -math.cos(ph - 0.35)) - knee_swing * max(0.0, math.sin(ph + 0.15)) - 3.0
+        for q_map, p_delta in zip(q_frames, p_deltas):
+            sy = fk.min_sole_y(q_map, p_delta)
+            min_sole_obs = min(min_sole_obs, sy)
+            max_sole_obs = max(max_sole_obs, sy)
+            hc = fk.min_head_clearance_m(q_map, p_delta)
+            min_head_clr = min(min_head_clr, hc)
 
-            pelvis_yaw = 6.0 * c
-            pelvis_roll = 2.8 * s
-            spine_yaw = -pelvis_yaw * 0.45
+            for b in fk.bone_order:
+                q = q_map.get(b, quat_identity())
+                if bone_tracks[b] and np.dot(bone_tracks[b][-1], q) < 0.0:
+                    q = -q
+                bone_tracks[b].append(q)
+            pelvis_trans.append(fk.bone_local_t["pelvis"] + p_delta)
 
-            ua_l = -arm_swing * c + 2.0
-            ua_r = arm_swing * c + 2.0
-            el_l = elbow_base + 11.0 * max(0.0, -c)
-            el_r = elbow_base + 11.0 * max(0.0, c)
+        active_rot = {}
+        for b, qs in bone_tracks.items():
+            arr = np.array(qs, dtype=np.float32)
+            max_dev = np.max(np.abs(arr - np.array([0, 0, 0, 1], dtype=np.float32)))
+            if max_dev > 1e-4 or b == "pelvis":
+                active_rot[b] = arr
 
-            fp_l, bp_l = foot_pitch_profile(u)
-            fp_r, bp_r = foot_pitch_profile(u + 0.5)
+        animations.append({
+            "name": name,
+            "times": times,
+            "rotations": active_rot,
+            "pelvis_translations": np.array(pelvis_trans, dtype=np.float32),
+            "eyes_closed": np.array(eye_list, dtype=np.float32),
+        })
+        m = clip["metrics"]
+        print(
+            f"  [Anim Audit] {name:18s} ({clip['duration']:.2f}s, {len(times):3d}f): "
+            f"sole_y=[{min_sole_obs*1000:+.1f},{max_sole_obs*1000:+.1f}]mm | "
+            f"min_head_clr={min_head_clr*1000:+.1f}mm | "
+            f"ref_spd={m['ref_speed_mps']:.3f}m/s stride={m['stride_calibrated_m']:.3f}m "
+            f"bob={m['pelvis_bob_mm']:.1f}mm knL={m['knee_l_deg']} elL={m['elbow_l_deg']} "
+            f"handX=({m['hand_l_x_m'][1]:+.3f},{m['hand_r_x_m'][0]:+.3f})"
+        )
+        if abs(min_sole_obs) > 0.004 or abs(max_sole_obs) > 0.004:
+            raise RuntimeError(f"Ground contact violation in '{name}': sole_y in [{min_sole_obs:.4f}, {max_sole_obs:.4f}] m")
+        if min_head_clr < -0.001:
+            raise RuntimeError(f"Face/head self-collision violation in '{name}': min_head_clr={min_head_clr*1000:.1f} mm")
+        return m
 
-            p = merge_euler_pose(base, {
-                "pelvis": (-slouch_deg * 0.2, pelvis_yaw, pelvis_roll),
-                "spine_01": (-slouch_deg * 0.3, spine_yaw * 0.6, -pelvis_roll * 0.5),
-                "spine_02": (-slouch_deg * 0.45, spine_yaw * 0.8, -pelvis_roll * 0.4),
-                "spine_03": (-slouch_deg * 0.35, spine_yaw * 0.6, 0.0),
-                "neck_01": (-head_down_deg * 0.4, -spine_yaw * 0.5, 0.0),
-                "head": (-head_down_deg * 0.6, -spine_yaw * 0.5, -pelvis_roll * 0.2),
-                "clavicle_l": (0.0, -1.5 * c, 4.5),
-                "clavicle_r": (0.0, -1.5 * c, -4.5),
-                "upperarm_l": (ua_l, 22.0, 40.5),
-                "upperarm_r": (ua_r, -22.0, -40.5),
-                "lowerarm_l": (el_l, 16.0, 4.0),
-                "lowerarm_r": (el_r, -16.0, -4.0),
-                "thigh_l": (th_l, 1.5, 3.8 - pelvis_roll * 0.4),
-                "thigh_r": (th_r, -1.5, -3.8 - pelvis_roll * 0.4),
-                "calf_l": (kn_l, 0.0, -2.5),
-                "calf_r": (kn_r, 0.0, 2.5),
-                "ball_l": (bp_l, 0.0, 0.0),
-                "ball_r": (bp_r, 0.0, 0.0),
-            })
-            qm = euler_dict_to_quats(p)
-            # Counter-compensate ankle pitch so stance foot lies DEAD FLAT on y=0.000 m!
-            fk.level_foot_to_floor(qm, "l", extra_pitch_deg=fp_l)
-            fk.level_foot_to_floor(qm, "r", extra_pitch_deg=fp_r)
-            p_delta = fk.ground_pelvis_y(qm, foot_sole_offset_y, (sway_x * s, 0.0))
-            return qm, p_delta, eyes_closed_val
-
-        return pose_walk
-
-    sample_clip(
-        "walk", 1.05, 30,
-        make_walk_fn(
-            stride_deg=24.0, knee_swing=46.0, knee_stance=9.0,
-            arm_swing=20.0, elbow_base=14.0, slouch_deg=2.2,
-            head_down_deg=1.0, eyes_closed_val=0.0, sway_x=0.015,
-        ),
-        loop=True,
+    add_retargeted_mocap_clip(
+        "walk",
+        "cmu_104_19_walk.bvh",
+        fa=17,
+        fb=162,
+        n_out=36,
+        overlap_frames=14,
+        arm_abduct_deg=5.5,
+        pelvis_roll_scale=0.60,
+        posture_offsets={
+            "spine_02": (3.0, 0.0, 0.0),
+            "spine_03": (2.5, 0.0, 0.0),
+            "head": (-1.0, 0.0, 0.0),
+        },
+        eyes_closed_val=0.0,
+        min_hand_x_clearance=0.212,
     )
 
-    sample_clip(
-        "walk_groggy", 1.45, 24,
-        make_walk_fn(
-            stride_deg=15.0, knee_swing=30.0, knee_stance=10.0,
-            arm_swing=8.0, elbow_base=11.0, slouch_deg=9.5,
-            head_down_deg=10.0, eyes_closed_val=0.34, sway_x=0.020,
-        ),
-        loop=True,
+    add_retargeted_mocap_clip(
+        "walk_groggy",
+        "cmu_104_35_slow_walk.bvh",
+        fa=17,
+        fb=207,
+        n_out=40,
+        overlap_frames=14,
+        arm_abduct_deg=5.5,
+        pelvis_roll_scale=0.55,
+        posture_offsets={
+            "spine_02": (-3.5, 0.0, 0.0),
+            "spine_03": (-3.0, 0.0, 0.0),
+            "neck_01": (-2.5, 0.0, 0.0),
+            "head": (-5.5, 0.0, 0.0),
+        },
+        eyes_closed_val=0.30,
+        min_hand_x_clearance=0.212,
     )
 
     # ------------------------------------------------------------------

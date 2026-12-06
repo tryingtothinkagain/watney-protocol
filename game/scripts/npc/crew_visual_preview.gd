@@ -90,6 +90,7 @@ func _ready() -> void:
 	var closeup_path := ""
 	var audit_dir := ""
 	var routine_dir := ""
+	var gait_dir := ""
 	var auto_play_routine := false
 	for arg in args:
 		if arg.begins_with("--capture-preview="):
@@ -100,11 +101,13 @@ func _ready() -> void:
 			audit_dir = arg.substr("--capture-audit=".length())
 		elif arg.begins_with("--capture-routine="):
 			routine_dir = arg.substr("--capture-routine=".length())
+		elif arg.begins_with("--capture-gait="):
+			gait_dir = arg.substr("--capture-gait=".length())
 		elif arg == "--play-routine":
 			auto_play_routine = true
 
-	if not preview_path.is_empty() or not closeup_path.is_empty() or not audit_dir.is_empty() or not routine_dir.is_empty():
-		call_deferred("_run_cli_captures", preview_path, closeup_path, audit_dir, routine_dir)
+	if not preview_path.is_empty() or not closeup_path.is_empty() or not audit_dir.is_empty() or not routine_dir.is_empty() or not gait_dir.is_empty():
+		call_deferred("_run_cli_captures", preview_path, closeup_path, audit_dir, routine_dir, gait_dir)
 	elif auto_play_routine:
 		call_deferred("_start_live_routine")
 
@@ -835,7 +838,7 @@ func _save_viewport(path: String) -> void:
 	print("Saved screenshot: %s (err=%d, %dx%d)" % [path, err, img.get_width(), img.get_height()])
 
 
-func _run_cli_captures(preview_path: String, closeup_path: String, audit_dir: String, routine_dir: String) -> void:
+func _run_cli_captures(preview_path: String, closeup_path: String, audit_dir: String, routine_dir: String, gait_dir: String = "") -> void:
 	if _hud != null:
 		_hud.visible = false
 
@@ -860,6 +863,8 @@ func _run_cli_captures(preview_path: String, closeup_path: String, audit_dir: St
 		await _capture_audit_shots(audit_dir)
 	if not routine_dir.is_empty():
 		await _capture_routine_shots(routine_dir)
+	if not gait_dir.is_empty():
+		await _capture_gait_shots(gait_dir)
 
 	get_tree().quit(0)
 
@@ -999,3 +1004,96 @@ func _capture_routine_shots(out_dir: String) -> void:
 		_update_camera()
 		await _wait_frames(12)
 		_save_viewport(out_dir.path_join(fname))
+
+
+func _capture_gait_shots(out_dir: String) -> void:
+	## Captures 8 evenly spaced frames of the full stride cycle from Side + 3/4 views
+	## plus barefoot/towel checks to verify natural human gait & 0 mm ground contact.
+	if _studio_root != null:
+		_studio_root.visible = true
+	if _diorama_root != null:
+		_diorama_root.visible = false
+	if _bed_prop != null:
+		_bed_prop.visible = false
+	for ch in _studio_root.get_children():
+		if ch.name != "StudioFloor" and ch != _bed_prop:
+			ch.visible = false
+
+	# Add crisp 0.25m floor stride grid lines at y = 0.0004 for ground-contact readability
+	var gait_grid := Node3D.new()
+	gait_grid.name = "GaitFloorGrid"
+	_studio_root.add_child(gait_grid)
+	for gi in range(-8, 9):
+		var col := Color(0.50, 0.56, 0.62) if gi % 4 == 0 else Color(0.34, 0.37, 0.40)
+		_make_box(gait_grid, "GZ_%d" % gi, Vector3(2.2, 0.001, 0.008), Vector3(0.0, 0.0005, float(gi) * 0.25), col, 0.85)
+	for gi in range(-4, 5):
+		_make_box(gait_grid, "GX_%d" % gi, Vector3(0.008, 0.001, 4.0), Vector3(float(gi) * 0.25, 0.0005, 0.0), Color(0.32, 0.35, 0.38), 0.85)
+
+	var ap := _rig.get("_anim_player") as AnimationPlayer
+	_rig.transform = Transform3D.IDENTITY
+
+	# 1) 8 frames of normal walk (duty_jumpsuit with shoes): Side profile (yaw=-90)
+	_rig.call("set_outfit", "duty_jumpsuit")
+	_rig.call("play_state", "walk", 0.0)
+	var walk_len: float = maxf(float(_rig.call("get_animation_length", "walk")), 0.01)
+	for i in range(8):
+		var u := float(i) / 8.0
+		if ap != null:
+			ap.seek(u * walk_len, true)
+			ap.pause()
+		_yaw_deg = -90.0
+		_pitch_deg = -2.0
+		_dist = 2.95
+		_target_pos = Vector3(0.0, 0.86, 0.0)
+		_update_camera()
+		await _wait_frames(8)
+		_save_viewport(out_dir.path_join("walk_side_%02d.png" % i))
+
+	# 2) 8 frames of normal walk (duty_jumpsuit): 3/4 view (yaw=-38)
+	for i in range(8):
+		var u := float(i) / 8.0
+		if ap != null:
+			ap.seek(u * walk_len, true)
+			ap.pause()
+		_yaw_deg = -38.0
+		_pitch_deg = -4.0
+		_dist = 2.90
+		_target_pos = Vector3(0.0, 0.86, 0.0)
+		_update_camera()
+		await _wait_frames(8)
+		_save_viewport(out_dir.path_join("walk_3q_%02d.png" % i))
+
+	# 3) 4 frames of walk_groggy (sleepwear barefoot): side + 3/4
+	_rig.call("set_outfit", "sleepwear")
+	_rig.call("play_state", "walk_groggy", 0.0)
+	var groggy_len: float = maxf(float(_rig.call("get_animation_length", "walk_groggy")), 0.01)
+	for i in range(4):
+		var u := float(i) / 4.0
+		if ap != null:
+			ap.seek(u * groggy_len, true)
+			ap.pause()
+		_yaw_deg = -75.0
+		_pitch_deg = -3.0
+		_dist = 2.85
+		_target_pos = Vector3(0.0, 0.86, 0.0)
+		_update_camera()
+		await _wait_frames(8)
+		_save_viewport(out_dir.path_join("groggy_side_%02d.png" % i))
+
+	# 4) 2 frames of shower_wrap walk (checking towel clearance & barefoot ground contact)
+	_rig.call("set_outfit", "shower_wrap")
+	_rig.call("play_state", "walk", 0.0)
+	for i in range(2):
+		var u := 0.0 if i == 0 else 0.375
+		if ap != null:
+			ap.seek(u * walk_len, true)
+			ap.pause()
+		_yaw_deg = -48.0
+		_pitch_deg = -4.0
+		_dist = 2.65
+		_target_pos = Vector3(0.0, 0.86, 0.0)
+		_update_camera()
+		await _wait_frames(8)
+		_save_viewport(out_dir.path_join("towel_walk_%02d.png" % i))
+
+	gait_grid.queue_free()

@@ -52,9 +52,11 @@ const OUTFIT_ALIASES := {
 	"none": "shower",
 }
 
-const WALK_REF_SPEED_MPS := 1.25
-const WALK_GROGGY_REF_SPEED_MPS := 0.68
+const WALK_REF_SPEED_MPS := 1.070
+const WALK_GROGGY_REF_SPEED_MPS := 0.722
 const EYE_HEIGHT_M := 1.568
+const WALK_IDLE_STOP_THRESHOLD_MPS := 0.08
+const WALK_IDLE_RESUME_THRESHOLD_MPS := 0.12
 
 @export_enum("sleepwear", "duty_jumpsuit", "shower_wrap", "shower")
 var initial_outfit: String = "sleepwear"
@@ -88,6 +90,7 @@ var _toothbrush_root: Node3D = null
 var _current_state: String = ""
 var _current_outfit: String = "sleepwear"
 var _move_speed_mps: float = WALK_REF_SPEED_MPS
+var _locomotion_paused_to_idle: bool = false
 var _eyes_closed_idx_body: int = -1
 var _eyes_closed_idx_lashes: int = -1
 
@@ -120,6 +123,7 @@ func play_state(state_name: String, blend_time: float = 0.25) -> void:
 		push_warning("CrewVisualRig: unsupported state '%s', falling back to 'idle'" % state_name)
 
 	_current_state = target
+	_locomotion_paused_to_idle = false
 
 	if _toothbrush_root != null:
 		_toothbrush_root.visible = (target == "brush_teeth")
@@ -131,6 +135,11 @@ func play_state(state_name: String, blend_time: float = 0.25) -> void:
 	if anim_key.is_empty():
 		push_warning("CrewVisualRig: animation '%s' missing in AnimationPlayer" % target)
 		return
+
+	if target == "walk" and _move_speed_mps < WALK_IDLE_STOP_THRESHOLD_MPS:
+		_move_speed_mps = WALK_REF_SPEED_MPS
+	elif target == "walk_groggy" and _move_speed_mps < WALK_IDLE_STOP_THRESHOLD_MPS:
+		_move_speed_mps = WALK_GROGGY_REF_SPEED_MPS
 
 	_update_playback_speed()
 	var effective_blend := maxf(0.0, blend_time)
@@ -406,13 +415,26 @@ func _update_playback_speed() -> void:
 	if _anim_player == null:
 		return
 	match _current_state:
-		"walk":
-			var ratio := _move_speed_mps / WALK_REF_SPEED_MPS
-			_anim_player.speed_scale = clampf(ratio, 0.55, 1.85)
-		"walk_groggy":
-			var ratio := _move_speed_mps / WALK_GROGGY_REF_SPEED_MPS
-			_anim_player.speed_scale = clampf(ratio, 0.50, 1.65)
+		"walk", "walk_groggy":
+			var ref_spd := WALK_REF_SPEED_MPS if _current_state == "walk" else WALK_GROGGY_REF_SPEED_MPS
+			if _move_speed_mps < WALK_IDLE_STOP_THRESHOLD_MPS:
+				if not _locomotion_paused_to_idle:
+					_locomotion_paused_to_idle = true
+					var idle_key := _resolve_animation_name("idle")
+					if not idle_key.is_empty():
+						_anim_player.play(idle_key, 0.24)
+				_anim_player.speed_scale = 1.0
+			else:
+				if _locomotion_paused_to_idle and _move_speed_mps >= WALK_IDLE_RESUME_THRESHOLD_MPS:
+					_locomotion_paused_to_idle = false
+					var walk_key := _resolve_animation_name(_current_state)
+					if not walk_key.is_empty():
+						_anim_player.play(walk_key, 0.22)
+				if not _locomotion_paused_to_idle:
+					var ratio := _move_speed_mps / ref_spd
+					_anim_player.speed_scale = clampf(ratio, 0.40, 1.75)
 		_:
+			_locomotion_paused_to_idle = false
 			_anim_player.speed_scale = 1.0
 
 

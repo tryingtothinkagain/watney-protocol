@@ -37,6 +37,7 @@ var _triggered_doors_this_step: Dictionary = {}
 var _mid_outfit_applied: bool = false
 var _mid_fx_applied: bool = false
 var _active_door_node: Node3D = null
+var _move_speed_current: float = 0.0
 
 # Registered fixture FX nodes (fx_id -> Node)
 var _fx_registry: Dictionary = {}
@@ -229,6 +230,7 @@ func _on_enter_step(step: Dictionary) -> void:
 			_wp_index = 0
 			_stall_anchor = _npc.global_position
 			_stall_timer = 0.0
+			_move_speed_current = 0.0
 			_apply_state(str(step.get("state", "walk")), 0.25)
 		"door_privacy":
 			_set_move_speed(0.0)
@@ -519,6 +521,7 @@ func _process_move(step: Dictionary, delta: float) -> void:
 			if blocking_door.has_method("request_open"):
 				blocking_door.call("request_open", false)
 		if _door_wait_timer < 2.5:
+			_move_speed_current = move_toward(_move_speed_current, 0.0, 4.5 * delta)
 			_apply_gravity_only(delta)
 			_set_move_speed(0.0)
 			return
@@ -552,9 +555,16 @@ func _process_move(step: Dictionary, delta: float) -> void:
 	elif _npc.velocity.y < 0.0:
 		_npc.velocity.y = 0.0
 
-	var desired_speed := minf(speed, maxf(dist / maxf(delta, 0.016), 0.25))
-	_npc.velocity.x = move_dir.x * desired_speed
-	_npc.velocity.z = move_dir.z * desired_speed
+	# Smooth walk-start acceleration and gentle approach deceleration on final waypoint
+	var target_speed := speed
+	if _wp_index == wps.size() - 1 and dist < 0.45:
+		target_speed = maxf(0.32, speed * (dist / 0.45))
+	var desired_speed := minf(target_speed, maxf(dist / maxf(delta, 0.016), 0.25))
+	var ramp_rate := 3.2 if desired_speed >= _move_speed_current else 4.5
+	_move_speed_current = move_toward(_move_speed_current, desired_speed, ramp_rate * delta)
+
+	_npc.velocity.x = move_dir.x * _move_speed_current
+	_npc.velocity.z = move_dir.z * _move_speed_current
 	_npc.move_and_slide()
 
 	var real_horiz := Vector2(_npc.velocity.x, _npc.velocity.z).length()
