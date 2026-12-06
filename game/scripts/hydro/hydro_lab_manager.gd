@@ -26,12 +26,13 @@ var _rack_nodes: Dictionary = {}   # rack_id -> Node3D
 var _res_visuals: Dictionary = {}  # res_id -> dict
 var _ch_visuals: Dictionary = {}   # ch_id -> dict
 var _led_visuals: Dictionary = {}  # led_id -> dict
-var _bath_visuals: Dictionary = {} # Prep-bench Mini-DWC germination bath visuals
+var _bath_visuals: Dictionary = {} # bath_id -> visuals dict (multiple placeable trays!)
+var _autoclave_visuals: Dictionary = {} # Benchtop steam autoclave visuals
 var _bubble_phase: float = 0.0
 
 # Free-form Build Mode state
 var build_mode: bool = false
-var build_tool: int = 1 # 1=2-Tier Rack, 2=1-Tier Bench, 3=10L Carboy, 4=Add Channel, 5=Add LED, 6=Add Peristaltic, 9=Remove
+var build_tool: int = 1 # 1=2-Tier Rack, 2=1-Tier Bench, 3=10L Carboy, 4=Add Channel, 5=Add LED, 6=Add Peristaltic, 7=Mini-DWC Tray, 9=Remove
 var build_yaw: float = 0.0
 var build_snap: bool = true
 var _ghost_node: Node3D = null
@@ -39,6 +40,10 @@ var _ghost_mat: StandardMaterial3D = null
 var _ghost_valid: bool = false
 var _ghost_world_pos: Vector3 = Vector3.ZERO
 var _ghost_target_id: String = ""
+var _ghost_bath_mount_kind: String = "floor"
+var _ghost_bath_parent_id: String = ""
+var _ghost_bath_tier_idx: int = -1
+var _ghost_bath_yaw: float = 0.0
 
 var _sync_accum: float = 0.0
 var _rotor_angle: float = 0.0
@@ -198,18 +203,23 @@ func _build_fixed_lab_stations() -> void:
 	sink.position = Vector3(7.35, FLOOR_Y, -5.084)
 	sink.rotation_degrees = Vector3.ZERO
 
-	# 2. Agronomist Prep Bench against the West wall of H2 Player Lab (3 nutrient jugs, Mini-DWC germination bath, handheld probe, protocol tablet)
+	# 2. Agronomist Prep Bench against the West wall of H2 Player Lab (4 stock jugs, calibration buffers, handheld probe, protocol tablet, open nursery tray slot)
 	var bench_info := factory.build_prep_bench(self, _get_prompt, _on_interact)
 	var bench: Node3D = bench_info["root"]
 	bench.position = Vector3(6.14, FLOOR_Y, -3.05)
 	bench.rotation_degrees = Vector3(0.0, 90.0, 0.0)
-	_bath_visuals = bench_info["bath_visuals"]
+
+	# 3. Sculpted Cylindrical Benchtop Steam Autoclave (121 C / 15 psi) in SW lab work triangle beside Prep Bench & Utility Sink
+	_autoclave_visuals = factory.build_lab_autoclave(self, _get_prompt, _on_interact)
+	var auto_root: Node3D = _autoclave_visuals["root"]
+	auto_root.position = Vector3(6.30, FLOOR_Y, -4.82)
+	auto_root.rotation_degrees = Vector3.ZERO
 
 
 func _seed_starter_agronomist_layout() -> void:
 	# Zero pre-placed starter growth shelves: player begins with a clean, open H2 Player Lab
-	# (Prep Bench + Mini-DWC Germination Bath, South-wall Stainless Basin Sink, Lab Control)
-	# and manually places every modular NFT rack/bench themselves via Build Mode [B].
+	# (Prep Bench + 1 placeable starter Mini-DWC Tray, SW Steam Autoclave, South-wall Utility Sink)
+	# and manually places modular NFT racks, sumps & extra germination trays via Build Mode [B].
 	pass
 
 
@@ -222,6 +232,7 @@ func rebuild_all_hardware_visuals() -> void:
 	_res_visuals.clear()
 	_ch_visuals.clear()
 	_led_visuals.clear()
+	_bath_visuals.clear()
 
 	# 1. Build Racks
 	for rack_id: String in sim.racks:
@@ -272,6 +283,26 @@ func rebuild_all_hardware_visuals() -> void:
 		var vroot: Node3D = vis["root"]
 		vroot.position = Vector3(0.0, tray_y, 0.0)
 		_led_visuals[led_id] = vis
+
+	# 5. Build All Placed Mini-DWC Germination Trays (Prep Bench, Open Rack Tiers, or Floor Stands)
+	for bath_id: String in sim.germination_baths:
+		var gb: Dictionary = sim.germination_baths[bath_id]
+		var mount_kind := String(gb.get("mount_kind", "floor"))
+		var parent_id := String(gb.get("parent_id", ""))
+		var parent_node: Node3D = _hardware_root
+		var local_pos: Vector3 = gb["pos"]
+		var local_yaw: float = float(gb.get("yaw", 0.0))
+		if mount_kind == "rack_tier" and _rack_nodes.has(parent_id) and sim.racks.has(parent_id):
+			parent_node = _rack_nodes[parent_id]
+			var rk: Dictionary = sim.racks[parent_id]
+			var ti := clampi(int(gb.get("tier_idx", 0)), 0, rk["tier_heights"].size() - 1)
+			local_pos = Vector3(float(gb["pos"].x), float(rk["tier_heights"][ti]) + 0.015, float(gb["pos"].z))
+			local_yaw = float(gb.get("yaw", 0.0))
+		var bvis := factory.build_germination_bath_visual(parent_node, gb, _get_prompt, _on_interact)
+		var broot: Node3D = bvis["root"]
+		broot.position = local_pos
+		broot.rotation.y = local_yaw
+		_bath_visuals[bath_id] = bvis
 
 	# 5. Auto-render tidy black silicone supply & gravity-return hoses from every channel to its assigned reservoir
 	_rebuild_auto_hoses()
@@ -541,40 +572,43 @@ func _sync_all_visuals(dt: float) -> void:
 			var pdata: Dictionary = sim.plants[pid] if (pid != "" and sim.plants.has(pid)) else {}
 			factory.update_plant_visual(pnodes[i], pvis_arr[i], pdata)
 
-	# 4. Sync Prep-Bench Mini-DWC Germination Bath (water level, air bubbles, LEDs, 15 plug stages)
-	if not _bath_visuals.is_empty():
-		_bubble_phase += dt * 3.2
-		var gb: Dictionary = sim.germination_bath
+	# 4. Sync All Placed Mini-DWC Germination Trays (independent water, air bubbles, LEDs, 15 plugs)
+	_bubble_phase += dt * 3.2
+	for bath_id: String in _bath_visuals:
+		if not sim.germination_baths.has(bath_id):
+			continue
+		var bvis: Dictionary = _bath_visuals[bath_id]
+		var gb: Dictionary = sim.germination_baths[bath_id]
 		var wfrac := clampf(float(gb.get("water_l", 0.0)) / maxf(float(gb.get("capacity_l", 4.0)), 1.0), 0.0, 1.0)
-		var wmesh: MeshInstance3D = _bath_visuals["water_mesh"]
+		var wmesh: MeshInstance3D = bvis["water_mesh"]
 		wmesh.visible = wfrac > 0.02
 		if wmesh.visible:
-			var wh := maxf(0.008, float(_bath_visuals["water_max_h"]) * wfrac)
+			var wh := maxf(0.008, float(bvis["water_max_h"]) * wfrac)
 			wmesh.scale = Vector3(1.0, wfrac, 1.0)
 			wmesh.position.y = 0.008 + wh * 0.5
 
 		var air_on := bool(gb.get("aerator_on", false))
 		var light_on := bool(gb.get("light_on", false))
-		var air_led: StandardMaterial3D = _bath_visuals["air_led_mat"]
+		var air_led: StandardMaterial3D = bvis["air_led_mat"]
 		var acol := Color(0.24, 0.95, 0.52) if air_on else Color(0.75, 0.22, 0.16)
 		air_led.albedo_color = acol
 		air_led.emission = acol
 		air_led.emission_energy_multiplier = 1.6 if air_on else 0.45
 
-		var lmat: StandardMaterial3D = _bath_visuals["light_mat"]
+		var lmat: StandardMaterial3D = bvis["light_mat"]
 		lmat.emission_energy_multiplier = 2.0 if light_on else 0.04
 		lmat.albedo_color = Color(1.0, 0.96, 0.90) if light_on else Color(0.32, 0.34, 0.36)
 
 		var bubbling := air_on and float(gb.get("water_l", 0.0)) >= 0.45
-		var bubbles: Array = _bath_visuals["bubbles"]
+		var bubbles: Array = bvis["bubbles"]
 		for bi in range(bubbles.size()):
 			var bm: MeshInstance3D = bubbles[bi]
 			bm.visible = bubbling
 			if bubbling:
 				var cyc := fposmod(_bubble_phase + float(bi) * 0.37, 1.0)
-				bm.position.y = 0.022 + cyc * maxf(0.015, float(_bath_visuals["water_max_h"]) * wfrac - 0.018)
+				bm.position.y = 0.022 + cyc * maxf(0.015, float(bvis["water_max_h"]) * wfrac - 0.018)
 
-		var slot_nodes: Array = _bath_visuals["slots"]
+		var slot_nodes: Array = bvis["slots"]
 		var slots: Array = gb.get("slots", [])
 		for si in range(mini(slot_nodes.size(), slots.size())):
 			var sn: Dictionary = slot_nodes[si]
@@ -588,6 +622,36 @@ func _sync_all_visuals(dt: float) -> void:
 				sp.scale = Vector3(sc, sc, sc)
 			(sn["roots"] as Node3D).visible = st == "rooted"
 
+	# 5. Sync Benchtop Steam Autoclave (live analog Bourdon pressure needle, cycle LED & locked handwheel)
+	if not _autoclave_visuals.is_empty():
+		var ac: Dictionary = sim.autoclave
+		var psi := clampf(float(ac.get("pressure_psi", 0.0)), 0.0, 18.0)
+		var needle: Node3D = _autoclave_visuals["needle"]
+		# Sweep clockwise from +120 deg (0 psi, left stop) to -110 deg (15+ psi, red zone)
+		needle.rotation_degrees.z = lerpf(120.0, -110.0, clampf(psi / 16.0, 0.0, 1.0))
+		var hw: Node3D = _autoclave_visuals["handwheel"]
+		hw.rotation_degrees.z = lerpf(hw.rotation_degrees.z, 45.0 if bool(ac.get("door_locked", false)) else 0.0, clampf(dt * 6.0, 0.0, 1.0))
+		var lmat_ac: StandardMaterial3D = _autoclave_visuals["led_mat"]
+		var ac_st := String(ac.get("state", "idle"))
+		var ac_col := Color(0.24, 0.62, 0.92)
+		var ac_en := 0.75
+		match ac_st:
+			"heating":
+				ac_col = Color(0.96, 0.66, 0.16)
+				ac_en = 1.8
+			"sterilizing":
+				ac_col = Color(0.96, 0.24, 0.14)
+				ac_en = 2.2
+			"venting":
+				ac_col = Color(0.94, 0.78, 0.20)
+				ac_en = 1.6
+			"complete":
+				ac_col = Color(0.24, 0.94, 0.48)
+				ac_en = 2.0
+		lmat_ac.albedo_color = ac_col
+		lmat_ac.emission = ac_col
+		lmat_ac.emission_energy_multiplier = ac_en
+
 
 # ==============================================================================
 # FIRST-PERSON PROMPTS & INTERACTIONS (OBSERVABLE PHYSICAL CUES ONLY)
@@ -598,11 +662,17 @@ func _get_prompt(kind: String, target_id: String, aux_index: int) -> String:
 		"water_tap":
 			return "[Click / F] Lab Stainless Utility Sink  (Carboy: %.1f / %.0f L)" % [sim.carboy_water_l, sim.carboy_capacity_l]
 		"germination_bath":
-			var c := sim.count_bath_stages()
-			var air_txt := "Bubbling" if bool(sim.germination_bath.get("aerator_on", false)) else "Aerator OFF"
-			return "[Click / F] Mini-DWC Germination Bath  (%s · %d Rooted · %d Sprouting)" % [air_txt, int(c["rooted"]), int(c["sprouting"])]
+			if sim.germination_baths.has(target_id):
+				var gb: Dictionary = sim.germination_baths[target_id]
+				var c := sim.count_bath_stages(target_id)
+				var air_txt := "Bubbling" if bool(gb.get("aerator_on", false)) else "Aerator OFF"
+				return "[Click / F] %s  (%s · %d Rooted · %d Sprouting)" % [String(gb["label"]), air_txt, int(c["rooted"]), int(c["sprouting"])]
+		"autoclave":
+			return "[Click / F] Benchtop Steam Autoclave  (%s · %.0f °C · %.1f psi)" % [
+				sim.describe_autoclave_state(), float(sim.autoclave.get("temp_c", 23.0)), float(sim.autoclave.get("pressure_psi", 0.0))
+			]
 		"prep_bench":
-			return "[Click / F] Agronomist Prep Bench  (4 Stock Jugs, Calibration Buffers & Protocols)"
+			return "[Click / F] Agronomist Prep Bench  (4 Stock Jugs, %d Sterile Plugs, Buffers & Protocols)" % sim.sterile_rockwool_plugs
 		"reservoir":
 			if sim.reservoirs.has(target_id):
 				var r: Dictionary = sim.reservoirs[target_id]
@@ -680,11 +750,12 @@ func _update_build_bar_text() -> void:
 		3: "3: Standalone 10L Carboy Loop",
 		4: "4: Mount NFT Channel (aim at Rack)",
 		5: "5: Hang LED Bar (aim at Rack)",
-		6: "6: Bolt 3-Head Peristaltic Doser (aim at Reservoir)",
+		6: "6: Bolt 4-Head Peristaltic Doser (aim at Reservoir)",
+		7: "7: Mini-DWC Germination Tray (Bench / Open Rack Tier / Floor Stand)",
 		9: "X: Remove Module (aim at Hardware)",
 	}
 	var snap_txt := "SNAP 0.1m" if build_snap else "FREE-FORM"
-	hud.set_build_bar(build_mode, "BUILD MODE [%s]  ·  Selected: %s\n[1] 2-Tier Rack  [2] 1-Tier Bench  [3] 10L Carboy  [4] +Channel  [5] +LED  [6] +Peristaltic  [X] Remove  |  [R] Rotate  [G] Snap  [Click] Place  [B] Exit" % [
+	hud.set_build_bar(build_mode, "BUILD MODE [%s]  ·  Selected: %s\n[1] 2-Tier Rack  [2] 1-Tier Bench  [3] 10L Carboy  [4] +Channel  [5] +LED  [6] +Peristaltic  [7] +Germination Tray  [X] Remove  |  [R] Rotate  [G] Snap  [Click] Place  [B] Exit" % [
 		snap_txt, names.get(build_tool, "")
 	])
 
@@ -717,11 +788,75 @@ func handle_build_key(keycode: int) -> bool:
 		KEY_4: build_tool = 4; _update_build_bar_text(); return true
 		KEY_5: build_tool = 5; _update_build_bar_text(); return true
 		KEY_6: build_tool = 6; _update_build_bar_text(); return true
+		KEY_7: build_tool = 7; _update_build_bar_text(); return true
 		KEY_X: build_tool = 9; _update_build_bar_text(); return true
 		KEY_R: build_yaw = wrapf(build_yaw + PI * 0.5, -PI, PI); return true
 		KEY_G: build_snap = not build_snap; _update_build_bar_text(); return true
 		KEY_ESCAPE: set_build_mode(false); return true
 	return false
+
+
+func _is_bench_tray_slot_free() -> bool:
+	for bid: String in sim.germination_baths:
+		if String(sim.germination_baths[bid].get("mount_kind", "")) == "bench":
+			return false
+	return true
+
+
+func _find_open_rack_tray_slot(rack_id: String) -> Dictionary:
+	if not sim.racks.has(rack_id):
+		return {}
+	var rk: Dictionary = sim.racks[rack_id]
+	var tiers := int(rk["tiers"])
+	var tier_heights: Array = rk["tier_heights"]
+	# Up to 3 germination trays side-by-side on any rack tier that has no NFT channels
+	var x_slots := [-0.44, 0.0, 0.44]
+	for ti in range(tiers):
+		var has_ch := false
+		for cid: String in sim.channels:
+			var ch: Dictionary = sim.channels[cid]
+			if ch["rack_id"] == rack_id and int(ch["tier_idx"]) == ti:
+				has_ch = true
+				break
+		if has_ch:
+			continue
+		for sx in x_slots:
+			var taken := false
+			for bid: String in sim.germination_baths:
+				var gb: Dictionary = sim.germination_baths[bid]
+				if String(gb.get("mount_kind", "")) == "rack_tier" and String(gb.get("parent_id", "")) == rack_id and int(gb.get("tier_idx", -1)) == ti:
+					if absf(float((gb["pos"] as Vector3).x) - sx) < 0.22:
+						taken = true
+						break
+			if not taken:
+				var local_p := Vector3(sx, float(tier_heights[ti]) + 0.015, 0.0)
+				return {"tier_idx": ti, "local_pos": local_p}
+	return {}
+
+
+func _floor_pos_clear_for_footprint(hit_p: Vector3, half_x: float, half_z: float) -> bool:
+	var in_lab := (hit_p.x - half_x >= LAB_X0 + 0.55) and (hit_p.x + half_x <= LAB_X1) and (hit_p.z - half_z >= LAB_Z0) and (hit_p.z + half_z <= LAB_Z1)
+	var blocks_door := absf(hit_p.x - 8.36) < (0.65 + half_x) and (hit_p.z + half_z > -1.75)
+	var blocks_sink := absf(hit_p.x - 7.35) < (0.42 + half_x) and (hit_p.z - half_z < -4.38)
+	var blocks_autoclave := absf(hit_p.x - 6.30) < (0.34 + half_x) and absf(hit_p.z - (-4.82)) < (0.32 + half_z)
+	if not in_lab or blocks_door or blocks_sink or blocks_autoclave:
+		return false
+	# Keep clear of existing floor-placed racks and floor-stand germination trays
+	for rid: String in sim.racks:
+		var rk: Dictionary = sim.racks[rid]
+		var rp: Vector3 = rk["pos"]
+		var rswap := absf(sin(float(rk["yaw"]))) > 0.5
+		var rhx := (float(rk["depth_m"]) if rswap else float(rk["width_m"])) * 0.5 + 0.05
+		var rhz := (float(rk["width_m"]) if rswap else float(rk["depth_m"])) * 0.5 + 0.05
+		if absf(hit_p.x - rp.x) < (half_x + rhx) and absf(hit_p.z - rp.z) < (half_z + rhz):
+			return false
+	for bid: String in sim.germination_baths:
+		var gb: Dictionary = sim.germination_baths[bid]
+		if String(gb.get("mount_kind", "")) == "floor":
+			var bp: Vector3 = gb["pos"]
+			if absf(hit_p.x - bp.x) < (half_x + 0.25) and absf(hit_p.z - bp.z) < (half_z + 0.21):
+				return false
+	return true
 
 
 func _update_build_ghost() -> void:
@@ -732,6 +867,88 @@ func _update_build_ghost() -> void:
 	var fwd := -cam.global_transform.basis.z
 	_ghost_valid = false
 	_ghost_target_id = ""
+
+	# Tool 7: Placeable Mini-DWC Germination Tray (Bench slot -> Open Rack Tier -> Lab Floor Stand)
+	if build_tool == 7:
+		var mi := _ghost_node.get_node("GhostMesh") as MeshInstance3D
+		var space := get_world_3d().direct_space_state
+		var q := PhysicsRayQueryParameters3D.create(origin, origin + fwd * 4.5, 2)
+		var hit := space.intersect_ray(q)
+		if not hit.is_empty():
+			var col: Object = hit.get("collider", null)
+			if col is HydroInteractableScript:
+				var hi := col as HydroInteractableScript
+				if hi.kind == "prep_bench":
+					var free := _is_bench_tray_slot_free()
+					_ghost_bath_mount_kind = "bench"
+					_ghost_bath_parent_id = "prep_bench"
+					_ghost_bath_tier_idx = -1
+					_ghost_world_pos = Vector3(6.18, FLOOR_Y + 0.898, -3.33)
+					_ghost_bath_yaw = PI * 0.5
+					var bsz := Vector3(0.40, 0.26, 0.30)
+					(mi.mesh as BoxMesh).size = bsz
+					mi.position = Vector3(0.0, bsz.y * 0.5, 0.0)
+					_ghost_node.position = _ghost_world_pos
+					_ghost_node.rotation.y = _ghost_bath_yaw
+					_ghost_node.visible = true
+					_ghost_valid = free
+					_set_ghost_color(_ghost_valid)
+					return
+				elif hi.kind == "rack" and _rack_nodes.has(hi.target_id):
+					var slot := _find_open_rack_tray_slot(hi.target_id)
+					var rnode: Node3D = _rack_nodes[hi.target_id]
+					var bsz := Vector3(0.40, 0.26, 0.30)
+					(mi.mesh as BoxMesh).size = bsz
+					mi.position = Vector3(0.0, bsz.y * 0.5, 0.0)
+					if not slot.is_empty():
+						var lp: Vector3 = slot["local_pos"]
+						_ghost_bath_mount_kind = "rack_tier"
+						_ghost_bath_parent_id = hi.target_id
+						_ghost_bath_tier_idx = int(slot["tier_idx"])
+						_ghost_world_pos = lp
+						_ghost_bath_yaw = 0.0
+						_ghost_node.position = rnode.to_global(lp)
+						_ghost_node.rotation.y = rnode.rotation.y
+						_ghost_node.visible = true
+						_ghost_valid = true
+					else:
+						_ghost_node.position = rnode.global_position + Vector3(0.0, 0.90, 0.0)
+						_ghost_node.rotation.y = rnode.rotation.y
+						_ghost_node.visible = true
+						_ghost_valid = false
+					_set_ghost_color(_ghost_valid)
+					return
+
+		# Otherwise place on Lab Floor on its compact ergonomic propagation stand
+		if fwd.y >= -0.04:
+			_ghost_node.visible = false
+			return
+		var t_f := (FLOOR_Y - origin.y) / fwd.y
+		if t_f < 0.6 or t_f > 6.5:
+			_ghost_node.visible = false
+			return
+		var hit_f := origin + fwd * t_f
+		if build_snap:
+			hit_f.x = snappedf(hit_f.x, 0.10)
+			hit_f.z = snappedf(hit_f.z, 0.10)
+		hit_f.y = FLOOR_Y
+		var fsz := Vector3(0.46, 0.98, 0.36)
+		(mi.mesh as BoxMesh).size = fsz
+		mi.position = Vector3(0.0, fsz.y * 0.5, 0.0)
+		_ghost_bath_mount_kind = "floor"
+		_ghost_bath_parent_id = ""
+		_ghost_bath_tier_idx = -1
+		_ghost_world_pos = hit_f
+		_ghost_bath_yaw = build_yaw
+		_ghost_node.position = hit_f
+		_ghost_node.rotation.y = build_yaw
+		_ghost_node.visible = true
+		var fswap := absf(sin(build_yaw)) > 0.5
+		var fhx := (fsz.z if fswap else fsz.x) * 0.5
+		var fhz := (fsz.x if fswap else fsz.z) * 0.5
+		_ghost_valid = _floor_pos_clear_for_footprint(hit_f, fhx, fhz)
+		_set_ghost_color(_ghost_valid)
+		return
 
 	# Floor-placed modules (1, 2, 3)
 	if build_tool in [1, 2, 3]:
@@ -761,14 +978,11 @@ func _update_build_ghost() -> void:
 		_ghost_node.rotation.y = build_yaw
 		_ghost_node.visible = true
 
-		# Validate inside Player Lab bounds + keep clear of prep bench, south-wall sink & door swing
+		# Validate inside Player Lab bounds + keep clear of prep bench, autoclave, south-wall sink & door swing
 		var rot_swap := absf(sin(build_yaw)) > 0.5
 		var half_x := (sz.z if rot_swap else sz.x) * 0.5
 		var half_z := (sz.x if rot_swap else sz.z) * 0.5
-		var in_lab := (hit_p.x - half_x >= LAB_X0 + 0.55) and (hit_p.x + half_x <= LAB_X1) and (hit_p.z - half_z >= LAB_Z0) and (hit_p.z + half_z <= LAB_Z1)
-		var blocks_door := absf(hit_p.x - 8.36) < (0.65 + half_x) and (hit_p.z + half_z > -1.75)
-		var blocks_sink := absf(hit_p.x - 7.35) < (0.38 + half_x) and (hit_p.z - half_z < -4.38)
-		_ghost_valid = in_lab and not blocks_door and not blocks_sink
+		_ghost_valid = _floor_pos_clear_for_footprint(hit_p, half_x, half_z)
 		_set_ghost_color(_ghost_valid)
 	else:
 		# Targeted attachment / removal (4=Channel, 5=LED, 6=Peristaltic, 9=Remove)
@@ -786,7 +1000,7 @@ func _update_build_ghost() -> void:
 				elif build_tool == 6 and hi.kind == "reservoir":
 					_ghost_target_id = hi.target_id
 					_ghost_valid = true
-				elif build_tool == 9 and hi.kind in ["rack", "reservoir", "site", "light"]:
+				elif build_tool == 9 and hi.kind in ["rack", "reservoir", "site", "light", "germination_bath"]:
 					_ghost_target_id = hi.kind + ":" + hi.target_id
 					_ghost_valid = true
 
@@ -841,6 +1055,10 @@ func try_build_action() -> bool:
 				sim.install_peristaltic(_ghost_target_id, true)
 				_sync_all_visuals(0.0)
 				return true
+		7:
+			sim.add_germination_bath(_ghost_world_pos, _ghost_bath_yaw, _ghost_bath_mount_kind, _ghost_bath_parent_id, _ghost_bath_tier_idx, 0.0)
+			rebuild_all_hardware_visuals()
+			return true
 		9:
 			var parts := _ghost_target_id.split(":")
 			if parts.size() == 2:
@@ -849,6 +1067,7 @@ func try_build_action() -> bool:
 					"reservoir": sim.remove_reservoir(parts[1])
 					"site": sim.remove_channel(parts[1])
 					"light": sim.remove_light(parts[1])
+					"germination_bath": sim.remove_germination_bath(parts[1])
 				rebuild_all_hardware_visuals()
 				return true
 	return false
