@@ -67,12 +67,12 @@ var paused: bool = false
 var time_scale: float = 1.0 # 1.0 = real-time, 60.0 = 1 min/s, 600.0 = 10 min/s, 3600.0 = 1 hr/s
 var _accum_hours: float = 0.0
 
-# Optional live link to Martian world clock (MarsClock: 24h 37m sol, 5 in-game min/s default)
+# Optional live link to Martian world clock (MarsClock: 24h 37m sol, 3.3 in-game min/s default = 66% speed)
 var mars_clock_linked: bool = false
 var world_sol: int = 1
 var world_minutes_in_sol: float = 540.0
 var world_sol_length_min: float = 1477.0
-var world_time_scale_min_per_sec: float = 5.0
+var world_time_scale_min_per_sec: float = 3.3
 
 # Ambient cabin conditions (pressurized H2 Player Lab)
 var cabin_temp_c: float = 23.0
@@ -108,6 +108,7 @@ var reservoirs: Dictionary = {}  # res_id -> dict
 var channels: Dictionary = {}    # ch_id -> dict
 var lights: Dictionary = {}      # light_id -> dict
 var plants: Dictionary = {}      # plant_id -> dict
+var germination_bath: Dictionary = {} # Prep-bench 15-site mini-DWC propagation bath
 
 var _next_id: int = 1
 var alerts: Array[Dictionary] = []
@@ -118,7 +119,40 @@ var protocols: Array[Dictionary] = []
 
 
 func _init() -> void:
+	_init_germination_bath()
 	_init_protocols()
+
+
+func _init_germination_bath() -> void:
+	var slots: Array[Dictionary] = []
+	for i in range(15):
+		slots.append({
+			"idx": i,
+			"state": "empty", # empty | dormant | sprouting | rooted
+			"cultivar": "Waldmann's Green Lettuce",
+			"age_h": 0.0,
+			"progress_h": 0.0,
+			"sown_clock": "",
+		})
+	germination_bath = {
+		"capacity_l": 4.0,
+		"water_l": 2.6,
+		"temp_c": cabin_temp_c,
+		"ec_ds_m": 0.35, # mild starter-bath mineral conductivity
+		"ph": 5.90,
+		"aerator_on": false,
+		"aerator_watts": 2.5,
+		"light_on": false,
+		"light_watts": 12.0,
+		"slot_count": 15,
+		"slots": slots,
+		# Frozen manual handheld probe snapshot (no magic live numbers)
+		"has_manual_reading": false,
+		"last_measured_ec": -1.0,
+		"last_measured_ph": -1.0,
+		"last_measured_temp": -1.0,
+		"last_measured_clock": "",
+	}
 
 
 func _gen_id(prefix: String) -> String:
@@ -192,6 +226,11 @@ func add_reservoir(size_type: String, rack_id: String, pos: Vector3, yaw: float 
 		"peristaltic_target_ph": 5.80,
 		"peristaltic_tube_wear": 0.0, # 0..100 %
 		"peristaltic_active_w": 0.0,
+		"peristaltic_dosed_a_ml": 0.0,
+		"peristaltic_dosed_b_ml": 0.0,
+		"peristaltic_dosed_ph_ml": 0.0,
+		"peristaltic_head_active": [false, false, false], # [Part A, Part B, pH Down] pumped on latest step
+		"peristaltic_ec_ramping": false,
 		"last_ph_before_dose": 6.8,
 		"ph_drift_observed": false,
 		# Point-in-time manual handheld probe snapshot (stays frozen until player hand-measures again)
@@ -537,6 +576,21 @@ func replace_peristaltic_tubes(res_id: String) -> void:
 	reservoirs[res_id]["peristaltic_tube_wear"] = 0.0
 
 
+func refill_jug(jug_key: String) -> float:
+	if not jugs.has(jug_key):
+		return 0.0
+	var j: Dictionary = jugs[jug_key]
+	var cap := float(j["capacity_ml"])
+	var added := maxf(0.0, cap - float(j["remaining_ml"]))
+	j["remaining_ml"] = cap
+	return added
+
+
+func refill_all_jugs() -> void:
+	for jk: String in jugs:
+		refill_jug(jk)
+
+
 func set_light_params(led_id: String, enabled: bool, height_m: float, dimmer_pct: float, photoperiod_h: float) -> void:
 	if not lights.has(led_id):
 		return
@@ -623,6 +677,236 @@ func harvest_site(ch_id: String, site_idx: int) -> Dictionary:
 	plants.erase(pid)
 	_evaluate_protocols()
 	return {"ok": true, "fresh_g": edible_fresh_g, "dry_g": dry_g, "alive": alive}
+
+
+# ==============================================================================
+# MINI-DWC GERMINATION & PROPAGATION BATH (PREP BENCH -> NFT TRANSPLANT)
+# ==============================================================================
+
+func sow_bath_slot(slot_idx: int) -> bool:
+	var slots: Array = germination_bath.get("slots", [])
+	if slot_idx < 0 or slot_idx >= slots.size():
+		return false
+	var s: Dictionary = slots[slot_idx]
+	if String(s["state"]) != "empty":
+		return false
+	s["state"] = "dormant"
+	s["cultivar"] = "Waldmann's Green Lettuce"
+	s["age_h"] = 0.0
+	s["progress_h"] = 0.0
+	s["sown_clock"] = format_clock()
+	return true
+
+
+func sow_all_empty_bath_slots() -> int:
+	var count := 0
+	var slots: Array = germination_bath.get("slots", [])
+	for i in range(slots.size()):
+		if sow_bath_slot(i):
+			count += 1
+	return count
+
+
+func clear_bath_slot(slot_idx: int) -> void:
+	var slots: Array = germination_bath.get("slots", [])
+	if slot_idx < 0 or slot_idx >= slots.size():
+		return
+	var s: Dictionary = slots[slot_idx]
+	s["state"] = "empty"
+	s["age_h"] = 0.0
+	s["progress_h"] = 0.0
+	s["sown_clock"] = ""
+
+
+func pour_carboy_into_bath(liters: float) -> float:
+	var cap := float(germination_bath["capacity_l"])
+	var cur := float(germination_bath["water_l"])
+	var room := maxf(0.0, cap - cur)
+	var amount := minf(minf(maxf(liters, 0.0), carboy_water_l), room)
+	if amount <= 1e-6:
+		return 0.0
+	carboy_water_l -= amount
+	germination_bath["water_l"] = cur + amount
+	return amount
+
+
+func set_bath_aerator(on: bool) -> void:
+	germination_bath["aerator_on"] = on
+	_recompute_instant_power()
+
+
+func set_bath_light(on: bool) -> void:
+	germination_bath["light_on"] = on
+	_recompute_instant_power()
+
+
+func record_bath_handheld_reading() -> Dictionary:
+	manual_readings_taken += 1
+	var ts_clock := format_clock()
+	germination_bath["has_manual_reading"] = true
+	germination_bath["last_measured_ec"] = float(germination_bath["ec_ds_m"])
+	germination_bath["last_measured_ph"] = float(germination_bath["ph"])
+	germination_bath["last_measured_temp"] = float(germination_bath["temp_c"])
+	germination_bath["last_measured_clock"] = ts_clock
+	_evaluate_protocols()
+	return {
+		"ec_ds_m": float(germination_bath["last_measured_ec"]),
+		"ph": float(germination_bath["last_measured_ph"]),
+		"temp_c": float(germination_bath["last_measured_temp"]),
+		"clock": ts_clock,
+	}
+
+
+func count_bath_stages() -> Dictionary:
+	var counts := {"empty": 0, "dormant": 0, "sprouting": 0, "rooted": 0}
+	for s: Dictionary in germination_bath.get("slots", []):
+		var st := String(s.get("state", "empty"))
+		counts[st] = int(counts.get(st, 0)) + 1
+	return counts
+
+
+func count_rooted_bath_plugs() -> int:
+	var n := 0
+	for s: Dictionary in germination_bath.get("slots", []):
+		if String(s.get("state", "empty")) == "rooted":
+			n += 1
+	return n
+
+
+func take_rooted_plug_from_bath() -> Dictionary:
+	var slots: Array = germination_bath.get("slots", [])
+	for i in range(slots.size()):
+		var s: Dictionary = slots[i]
+		if String(s.get("state", "empty")) == "rooted":
+			var cult := String(s.get("cultivar", "Waldmann's Green Lettuce"))
+			clear_bath_slot(i)
+			return {"ok": true, "slot_idx": i, "cultivar": cult}
+	return {"ok": false}
+
+
+func transplant_from_bath(ch_id: String, site_idx: int) -> Dictionary:
+	if not channels.has(ch_id):
+		return {"ok": false, "reason": "Channel not found."}
+	var ch: Dictionary = channels[ch_id]
+	if site_idx < 0 or site_idx >= int(ch["site_count"]):
+		return {"ok": false, "reason": "Invalid site index."}
+	if String(ch["site_plants"][site_idx]) != "":
+		return {"ok": false, "reason": "Site is already occupied."}
+	var plug := take_rooted_plug_from_bath()
+	if not bool(plug.get("ok", false)):
+		return {
+			"ok": false,
+			"reason": "No rooted plugs ready in the Prep Bench Mini-DWC Germination Bath. NFT's thin water film needs started roots first — sow seeds in the bath and wait until white root tips emerge.",
+		}
+	var pid := seed_site(ch_id, site_idx)
+	return {"ok": pid != "", "plant_id": pid, "bath_slot_idx": int(plug["slot_idx"])}
+
+
+func transplant_all_from_bath(ch_id: String) -> Dictionary:
+	if not channels.has(ch_id):
+		return {"ok": false, "transplanted": 0, "reason": "Channel not found."}
+	var ch: Dictionary = channels[ch_id]
+	var empty_sites := 0
+	var moved := 0
+	for i in range(int(ch["site_count"])):
+		if String(ch["site_plants"][i]) == "":
+			empty_sites += 1
+			var res := transplant_from_bath(ch_id, i)
+			if bool(res.get("ok", false)):
+				moved += 1
+			else:
+				break
+	if moved == 0 and empty_sites > 0:
+		return {
+			"ok": false,
+			"transplanted": 0,
+			"reason": "No rooted plugs ready in the Prep Bench Mini-DWC Germination Bath. Start seeds in the bath until white root tips emerge before loading NFT channels.",
+		}
+	return {"ok": moved > 0, "transplanted": moved, "reason": ""}
+
+
+func describe_bath_water_visual() -> String:
+	var wl := float(germination_bath.get("water_l", 0.0))
+	var cap := maxf(float(germination_bath.get("capacity_l", 4.0)), 1.0)
+	var frac := clampf(wl / cap, 0.0, 1.0)
+	if wl <= 0.15:
+		return "Dry tub (plugs dry)"
+	if wl < 0.80:
+		return "Low (below plug bases — refill)"
+	if frac < 0.72:
+		return "Good contact level"
+	return "Full (plug bases submerged)"
+
+
+func describe_bath_slot_visual(s: Dictionary) -> String:
+	match String(s.get("state", "empty")):
+		"empty":
+			return "Empty tray cell"
+		"dormant":
+			return "Dormant seed in moist rockwool plug"
+		"sprouting":
+			return "Sprouting (green cotyledons emerging)"
+		"rooted":
+			return "Rooted (white root tips below plug — ready for NFT)"
+	return "Empty"
+
+
+func describe_bath_slot_short(s: Dictionary) -> String:
+	match String(s.get("state", "empty")):
+		"dormant":
+			return "Dormant"
+		"sprouting":
+			return "Sprout"
+		"rooted":
+			return "Rooted"
+	return "Empty"
+
+
+func _step_germination_bath(dt_h: float) -> float:
+	var w := 0.0
+	var air_on := bool(germination_bath.get("aerator_on", false))
+	var light_on := bool(germination_bath.get("light_on", false))
+	if air_on:
+		w += float(germination_bath.get("aerator_watts", 2.5))
+	if light_on:
+		w += float(germination_bath.get("light_watts", 12.0))
+
+	var wl := float(germination_bath.get("water_l", 0.0))
+	# Gentle open-tub evaporation (~0.012 L/h when wet & lit, ~0.006 L/h unlit)
+	if wl > 0.0:
+		var evap := (0.012 if light_on else 0.006) * dt_h
+		wl = maxf(0.0, wl - evap)
+		germination_bath["water_l"] = wl
+
+	# Slight natural pH/temp stabilization in shallow bath
+	var target_t := cabin_temp_c + (0.4 if light_on else 0.0)
+	germination_bath["temp_c"] = lerpf(float(germination_bath.get("temp_c", cabin_temp_c)), target_t, clampf(dt_h * 0.25, 0.0, 1.0))
+
+	# Progress rate depends on physical bath conditions:
+	# - Moist contact (water_l >= 0.60 L) required for imbibition & rooting
+	# - Micro aerator supplies dissolved O2 (1.0x rate on vs 0.35x stagnant)
+	# - Propagation bar aids cotyledon & root vigor (1.0x on vs 0.55x dim ambient)
+	var has_contact := wl >= 0.60
+	var rate := 0.0
+	if has_contact:
+		rate = (1.0 if air_on else 0.35) * (1.0 if light_on else 0.55)
+
+	for s: Dictionary in germination_bath.get("slots", []):
+		var st := String(s.get("state", "empty"))
+		if st == "empty":
+			continue
+		s["age_h"] = float(s.get("age_h", 0.0)) + dt_h
+		if rate > 0.0:
+			var prog := float(s.get("progress_h", 0.0)) + dt_h * rate
+			s["progress_h"] = prog
+			# 0..24h Dormant -> 24..72h Sprouting (Cotyledons) -> >=72h Rooted (Ready for NFT)
+			if prog >= 72.0:
+				s["state"] = "rooted"
+			elif prog >= 24.0:
+				s["state"] = "sprouting"
+			else:
+				s["state"] = "dormant"
+	return w
 
 
 func record_handheld_reading(res_id: String) -> Dictionary:
@@ -890,6 +1174,10 @@ func _recompute_instant_power() -> void:
 			w += float(r["pump_watts"])
 		if bool(r["peristaltic_installed"]):
 			w += 3.5 + float(r["peristaltic_active_w"])
+	if bool(germination_bath.get("aerator_on", false)):
+		w += float(germination_bath.get("aerator_watts", 2.5))
+	if bool(germination_bath.get("light_on", false)):
+		w += float(germination_bath.get("light_watts", 12.0))
 	current_power_w = w
 
 
@@ -980,8 +1268,9 @@ func step_hour(dt_h: float) -> void:
 			world_minutes_in_sol -= world_sol_length_min
 			world_sol += 1
 
-	# 1. Accumulate power for lights, pumps, and peristaltic controllers
+	# 1. Accumulate power for lights, mini-DWC propagation bath, pumps, and peristaltic controllers
 	var step_w := 0.0
+	step_w += _step_germination_bath(dt_h)
 	for led_id: String in lights:
 		var l: Dictionary = lights[led_id]
 		var lw := get_light_power_w(l)
@@ -993,6 +1282,7 @@ func step_hour(dt_h: float) -> void:
 	for res_id: String in reservoirs:
 		var r: Dictionary = reservoirs[res_id]
 		r["peristaltic_active_w"] = 0.0
+		r["peristaltic_head_active"] = [false, false, false]
 		var has_water := float(r["water_l"]) > 0.15
 		var pump_running := bool(r["pump_on"]) and not bool(r["pump_fault"])
 
@@ -1072,31 +1362,97 @@ func step_hour(dt_h: float) -> void:
 
 func _run_peristaltic_step(r: Dictionary, dt_h: float) -> bool:
 	var dosed := false
+	var head_active: Array[bool] = [false, false, false]
+	r["peristaltic_head_active"] = head_active
 	var vol := float(r["water_l"])
+	if vol <= 0.15 or dt_h <= 0.0:
+		r["peristaltic_ec_ramping"] = false
+		return false
 	var target_ec := float(r["peristaltic_target_ec"])
 	var target_ph := float(r["peristaltic_target_ph"])
-	var max_ml := 35.0 * dt_h
+	var max_ml := maxf(0.0, 35.0 * dt_h)
+	if max_ml <= 1e-6:
+		return false
 
-	# EC replenishment: balanced 1:1 Part A + Part B
-	if float(r["ec_ds_m"]) < target_ec - 0.06:
-		var deficit := target_ec - float(r["ec_ds_m"])
-		# 10 mL/L each -> ~1.20 dS/m => ~8.3 mL/L per dS/m
-		var need_each_ml := clampf(deficit * 7.8 * vol, 1.0, max_ml)
-		var a := dose_reservoir_from_jug(r["id"], "part_a", need_each_ml, false)
-		var b := dose_reservoir_from_jug(r["id"], "part_b", need_each_ml, false)
-		if a > 0.0 or b > 0.0:
+	# Balanced Part A (Ca) and Part B (K/P/Mg/S) stock equivalents for target_ec.
+	# 1 mL/L Part A + 1 mL/L Part B adds ~0.1207 dS/m above the 0.06 dS/m tap baseline.
+	var target_stock_ml_per_l := maxf(0.0, (target_ec - 0.06) / 0.1207)
+	var target_each_ml := target_stock_ml_per_l * vol
+	var cur_a_ml := float(r["ions_mol"]["Ca"]) / (float(STOCK_PART_A["Ca"]) * 0.001)
+	var cur_b_ml := float(r["ions_mol"]["K"]) / (float(STOCK_PART_B["K"]) * 0.001)
+
+	var ec_now := float(r["ec_ds_m"])
+	# Hysteresis latch: start EC ramp below target_ec - 0.05 and finish cleanly up to target_ec - 0.01
+	var ramping := bool(r.get("peristaltic_ec_ramping", false))
+	if ec_now < target_ec - 0.05:
+		ramping = true
+	elif ec_now >= target_ec - 0.01:
+		ramping = false
+	r["peristaltic_ec_ramping"] = ramping
+
+	var ec_headroom := ec_now < target_ec + 0.18
+	var a_lagging := cur_a_ml < target_each_ml * 0.85
+	var b_lagging := cur_b_ml < target_each_ml * 0.85
+
+	var need_a_ml := 0.0
+	var need_b_ml := 0.0
+	if ramping or (ec_headroom and (a_lagging or b_lagging)):
+		need_a_ml = maxf(0.0, target_each_ml - cur_a_ml)
+		need_b_ml = maxf(0.0, target_each_ml - cur_b_ml)
+		if ramping and need_a_ml < 0.02 and need_b_ml < 0.02:
+			var trim := maxf(0.0, (target_ec - ec_now) * 7.8 * vol)
+			need_a_ml = trim
+			need_b_ml = trim
+		need_a_ml = clampf(need_a_ml, 0.0, max_ml)
+		need_b_ml = clampf(need_b_ml, 0.0, max_ml)
+
+	# Empty-jug safety interlock: never silently pump Part A alone when Part B jug is empty
+	# (or Part B alone when Part A jug is empty) during paired A+B dosing!
+	var avail_a := float(jugs["part_a"]["remaining_ml"])
+	var avail_b := float(jugs["part_b"]["remaining_ml"])
+	if need_a_ml >= 0.005 and need_b_ml >= 0.005:
+		if avail_a <= 0.05 or avail_b <= 0.05:
+			need_a_ml = 0.0
+			need_b_ml = 0.0
+		else:
+			var paired_cap := minf(avail_a, avail_b)
+			if need_a_ml > paired_cap or need_b_ml > paired_cap:
+				var scale := paired_cap / maxf(need_a_ml, need_b_ml)
+				need_a_ml *= scale
+				need_b_ml *= scale
+
+	if need_a_ml >= 0.005:
+		var a := dose_reservoir_from_jug(r["id"], "part_a", need_a_ml, false)
+		if a > 0.0:
 			dosed = true
-			r["peristaltic_tube_wear"] = minf(100.0, float(r["peristaltic_tube_wear"]) + (a + b) * 0.004)
+			head_active[0] = true
+			r["peristaltic_dosed_a_ml"] = float(r.get("peristaltic_dosed_a_ml", 0.0)) + a
+			r["peristaltic_tube_wear"] = minf(100.0, float(r["peristaltic_tube_wear"]) + a * 0.004)
+	if need_b_ml >= 0.005:
+		var b := dose_reservoir_from_jug(r["id"], "part_b", need_b_ml, false)
+		if b > 0.0:
+			dosed = true
+			head_active[1] = true
+			r["peristaltic_dosed_b_ml"] = float(r.get("peristaltic_dosed_b_ml", 0.0)) + b
+			r["peristaltic_tube_wear"] = minf(100.0, float(r["peristaltic_tube_wear"]) + b * 0.004)
 
-	# pH-Down dosing (0.4 M HNO3)
-	if float(r["ph"]) > target_ph + 0.12:
+	# pH-Down dosing (0.4 M HNO3):
+	# Gate acid dosing until Part A/B have buffered the tank (>= 85% of target EC) so fresh
+	# unbuffered tap water is never acid-overshot before nutrients arrive, and strictly clamp
+	# to [0.0, max_ml * 0.5] so short live dt_h slices never invert min > max.
+	var nutrients_buffered := float(r["ec_ds_m"]) >= maxf(0.35, target_ec * 0.85)
+	if nutrients_buffered and float(r["ph"]) > target_ph + 0.10:
 		var ph_err := float(r["ph"]) - target_ph
-		var acid_ml := clampf(ph_err * vol * 0.45, 0.5, max_ml * 0.5)
-		var c := dose_reservoir_from_jug(r["id"], "ph_down", acid_ml, false)
-		if c > 0.0:
-			dosed = true
-			r["peristaltic_tube_wear"] = minf(100.0, float(r["peristaltic_tube_wear"]) + c * 0.006)
+		var acid_ml := clampf(ph_err * vol * 0.45, 0.0, max_ml * 0.5)
+		if acid_ml >= 0.005:
+			var c := dose_reservoir_from_jug(r["id"], "ph_down", acid_ml, false)
+			if c > 0.0:
+				dosed = true
+				head_active[2] = true
+				r["peristaltic_dosed_ph_ml"] = float(r.get("peristaltic_dosed_ph_ml", 0.0)) + c
+				r["peristaltic_tube_wear"] = minf(100.0, float(r["peristaltic_tube_wear"]) + c * 0.006)
 
+	r["peristaltic_head_active"] = head_active
 	return dosed
 
 
@@ -1360,10 +1716,10 @@ func _init_protocols() -> void:
 			"title": "U-101 · Baseline ½-Hoagland NFT Commissioning",
 			"sponsor": "Earth Agronomy Consortium",
 			"steps": [
-				{"id": "draw_water", "text": "Draw water from Basement Utility Tap (>= 10 L)", "done": false},
-				{"id": "fill_sump", "text": "Fill a reservoir (>= 10 L) and mix Part A + B to EC 1.0–1.4 dS/m", "done": false},
+				{"id": "draw_water", "text": "Draw water from the Lab Utility Sink (>= 10 L)", "done": false},
+				{"id": "fill_sump", "text": "Place a rack, fill its reservoir (>= 10 L) and mix Part A + B", "done": false},
 				{"id": "set_ph", "text": "Titrate solution pH into 5.5–6.1 band and start circulation pump", "done": false},
-				{"id": "seed_channel", "text": "Seed at least 3 lettuce plugs under active LED (220–380 umol/m2/s)", "done": false},
+				{"id": "seed_channel", "text": "Root plugs in Prep Bench Mini-DWC Bath & transplant >= 3 into lit NFT", "done": false},
 				{"id": "harvest_baseline", "text": "Grow & harvest baseline lettuce head (>= 80 g total fresh yield)", "done": false},
 			],
 			"complete": false,
@@ -1404,7 +1760,7 @@ func _evaluate_protocols() -> void:
 		var wl := float(r["water_l"])
 		var ec := float(r["ec_ds_m"])
 		var ph := float(r["ph"])
-		if wl >= 9.5 and ec >= 0.95 and ec <= 1.45:
+		if wl >= 9.5 and ec >= 0.95 and ec <= 1.45 and float(r["ions_mol"]["Ca"]) > 0.001 and float(r["ions_mol"]["K"]) > 0.001:
 			has_mixed = true
 		if wl >= 9.5 and ph >= 5.5 and ph <= 6.15 and bool(r["pump_on"]):
 			has_ph_pump = true

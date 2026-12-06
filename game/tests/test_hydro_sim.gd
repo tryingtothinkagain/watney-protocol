@@ -18,6 +18,8 @@ func _init() -> void:
 	_test_no_magic_info_and_manual_snapshots(failures)
 	_test_linear_bar_ppfd_uniformity_and_falloff(failures)
 	_test_3_channel_hex_packing_layout(failures)
+	_test_mini_dwc_germination_bath_and_transplant(failures)
+	_test_peristaltic_solution_b_and_live_dt_regression(failures)
 
 	if failures.is_empty():
 		print("PASS: all HydroSim verification checks succeeded.")
@@ -228,7 +230,7 @@ func _test_hud_buttons_persist_stationary_cursor(failures: Array[String]) -> voi
 	hud.open_station("site", ch, 0)
 	btns.clear()
 	_collect_buttons(hud._modal_body, btns)
-	var btn_seed := _find_btn(btns, "Seed All Empty")
+	var btn_seed := _find_btn(btns, "Transplant Rooted Plugs")
 	var id_seed := btn_seed.get_instance_id()
 	btn_seed.pressed.emit()
 	hud._process(0.25)
@@ -341,27 +343,37 @@ func _test_modal_navigation_history_and_back(failures: Array[String]) -> void:
 
 
 func _test_mars_clock_drives_hydro_sim_automatically(failures: Array[String]) -> void:
-	print("[Test 7] MarsClock automatic continuous hydro progression & lockstep bunk-skip...")
+	print("[Test 7] 0 starter racks, 66% MarsClock (3.3 m/s) skybox/sun/hydro lockstep & bunk-skip...")
 	var holder := Node3D.new()
 	root.add_child(holder)
 
+	var sky_mat := ShaderMaterial.new()
 	var clock = MarsClockScript.new()
 	clock.name = "MarsClock"
 	holder.add_child(clock)
-	clock.setup(null, null, null, null, null, 1, MarsClockScript.DEFAULT_START_MINUTES)
+	clock.setup(null, null, null, sky_mat, null, 1, MarsClockScript.DEFAULT_START_MINUTES)
+
+	_assert(absf(clock.time_scale_min_per_sec - 3.3) < 0.001, "MarsClock default speed slowed to 66%% (3.3 in-game min/s, got %.2f)" % clock.time_scale_min_per_sec, failures)
+	var hour_angle_before: float = float(sky_mat.get_shader_parameter("hour_angle"))
 
 	var mgr = HydroLabManagerScript.new()
 	holder.add_child(mgr)
 	if mgr.sim == null:
 		mgr._ready()
 
+	_assert(mgr.sim.racks.is_empty() and mgr.sim.reservoirs.is_empty() and mgr.sim.channels.is_empty(), "Fresh lab starts with 0 pre-placed starter growth shelves", failures)
 	_assert(mgr.mars_clock == clock, "HydroLabManager auto-bound sibling MarsClock", failures)
 	_assert(mgr.sim.mars_clock_linked, "HydroSim flagged mars_clock_linked", failures)
 	_assert(mgr.sim.format_clock() == "Sol 1 · 09:00", "HydroSim clock matches MarsClock Sol 1 09:00 (got '%s')" % mgr.sim.format_clock(), failures)
 
-	# Commission the starter NFT rack loop
-	var res_id: String = mgr.sim.reservoirs.keys()[0]
-	var ch_id: String = mgr.sim.channels.keys()[0]
+	# Manually place a 2-tier NFT rack (100% manual player workflow)
+	var rk_id: String = mgr.sim.add_rack("rack_2tier", Vector3(10.30, mgr.FLOOR_Y, -3.10), -PI * 0.5)
+	var res_id: String = mgr.sim.add_reservoir("sump_30l", rk_id, Vector3.ZERO, 0.0)
+	var cids: Array[String] = mgr.sim.add_tier_channels(rk_id, 0, res_id)
+	mgr.sim.add_light(rk_id, 0, 220.0, 2)
+	mgr.rebuild_all_hardware_visuals()
+	var ch_id: String = cids[0]
+
 	for _trip in range(2):
 		mgr.sim.draw_utility_water(10.0)
 		mgr.sim.pour_carboy_into_reservoir(res_id, 10.0)
@@ -375,17 +387,19 @@ func _test_mars_clock_drives_hydro_sim_automatically(failures: Array[String]) ->
 	var dry_before: float = float(mgr.sim.plants[pid]["dry_kg"])
 	var water_before: float = float(mgr.sim.reservoirs[res_id]["water_l"])
 
-	# Advance ONLY MarsClock._process (60 real seconds at 5 min/s = 5.0 Martian hours) — zero manual hydro step calls!
+	# Advance ONLY MarsClock._process (60 real seconds at 3.3 min/s = 198 min = 3.30 Martian hours)
 	for _s in range(60):
 		clock._process(1.0)
 
+	var hour_angle_after: float = float(sky_mat.get_shader_parameter("hour_angle"))
 	var dry_after: float = float(mgr.sim.plants[pid]["dry_kg"])
 	var water_after: float = float(mgr.sim.reservoirs[res_id]["water_l"])
-	_assert(absf(mgr.sim.sim_hours - 5.0) < 0.05, "MarsClock auto-advanced HydroSim by ~5.0h (got %.3fh)" % mgr.sim.sim_hours, failures)
-	_assert(mgr.sim.format_clock() == "Sol 1 · 14:00", "HydroSim clock stayed synced to Sol 1 14:00 (got '%s')" % mgr.sim.format_clock(), failures)
+	_assert(absf(mgr.sim.sim_hours - 3.3) < 0.05, "MarsClock auto-advanced HydroSim by ~3.30h at 66%% speed (got %.3fh)" % mgr.sim.sim_hours, failures)
+	_assert(absf(clock.minutes_in_sol - 738.0) < 0.01 and mgr.sim.format_clock() == clock.get_formatted_time().replace("  ", " · "), "HydroSim clock stayed in exact lockstep with MarsClock (got '%s' vs '%s')" % [mgr.sim.format_clock(), clock.get_formatted_time()], failures)
+	_assert(absf((hour_angle_after - hour_angle_before) - (198.0 / 1477.0) * TAU) < 0.01, "Skybox shader hour_angle rotated in exact lockstep with MarsClock", failures)
 	_assert(dry_after > dry_before, "Plant dry mass grew automatically from MarsClock (%.6f -> %.6f kg)" % [dry_before, dry_after], failures)
 	_assert(mgr.sim.total_transpired_l > 0.0 and water_after < water_before, "Water uptake reduced reservoir automatically (%.4f -> %.4f L)" % [water_before, water_after], failures)
-	_assert(mgr.sim.total_energy_kwh > 0.3, "Power kWh ledger accumulated automatically (%.3f kWh)" % mgr.sim.total_energy_kwh, failures)
+	_assert(mgr.sim.total_energy_kwh > 0.2, "Power kWh ledger accumulated automatically (%.3f kWh)" % mgr.sim.total_energy_kwh, failures)
 
 	# Pausing MarsClock pauses automatic hydro progression
 	var h_before_pause: float = mgr.sim.sim_hours
@@ -402,13 +416,13 @@ func _test_mars_clock_drives_hydro_sim_automatically(failures: Array[String]) ->
 	_assert(absf((mgr.sim.sim_hours - h_before_skip) - 6.0) < 0.01, "bunk_skip_synced advanced HydroSim exactly +6.0h (got %.3fh)" % (mgr.sim.sim_hours - h_before_skip), failures)
 	_assert(absf((clock_min_after - clock_min_before) - 360.0) < 0.5, "bunk_skip_synced advanced MarsClock exactly +360 min (got %.1f min)" % (clock_min_after - clock_min_before), failures)
 
-	# Lab Control HUD button '+6 Hours' also keeps MarsClock + HydroSim in lockstep
+	# Lab Control HUD button 'Live (3.3m/s)' and '+6 Hours' keep MarsClock + HydroSim in lockstep
 	mgr.hud.open_station("lab_control")
 	var btns: Array[Button] = []
 	_collect_buttons(mgr.hud._modal_body, btns)
-	var live_btn := _find_btn(btns, "Live (5m/s)")
+	var live_btn := _find_btn(btns, "Live (3.3m/s)")
 	var btn_6h := _find_btn(btns, "+6 Hours")
-	_assert(live_btn != null and btn_6h != null, "Lab Control shows MarsClock Live (5m/s) and +6 Hours controls", failures)
+	_assert(live_btn != null and btn_6h != null, "Lab Control shows MarsClock Live (3.3m/s) and +6 Hours controls", failures)
 	var min_pre_hud: float = float(clock.sol - 1) * float(clock.sol_length_minutes) + float(clock.minutes_in_sol)
 	var h_pre_hud: float = mgr.sim.sim_hours
 	btn_6h.pressed.emit()
@@ -471,8 +485,12 @@ func _test_no_magic_info_and_manual_snapshots(failures: Array[String]) -> void:
 	_assert(top_panels == 0, "Zero top-of-screen alert/telemetry panels in HydroHud (got %d)" % top_panels, failures)
 
 	# 3. Unmeasured reservoir hides live EC / pH / Temp until manually hand-measured
-	var res_id: String = mgr.sim.reservoirs.keys()[0]
-	var ch_id: String = mgr.sim.channels.keys()[0]
+	var rk_id: String = mgr.sim.add_rack("rack_2tier", Vector3(10.30, mgr.FLOOR_Y, -3.10), -PI * 0.5)
+	var res_id: String = mgr.sim.add_reservoir("sump_30l", rk_id, Vector3.ZERO, 0.0)
+	var cids: Array[String] = mgr.sim.add_tier_channels(rk_id, 0, res_id)
+	mgr.sim.add_light(rk_id, 0, 220.0, 2)
+	mgr.rebuild_all_hardware_visuals()
+	var ch_id: String = cids[0]
 	for _t in range(2):
 		mgr.sim.draw_utility_water(10.0)
 		mgr.sim.pour_carboy_into_reservoir(res_id, 10.0)
@@ -637,4 +655,136 @@ func _test_3_channel_hex_packing_layout(failures: Array[String]) -> void:
 		for j in range(i + 1, pts.size()):
 			min_dist = minf(min_dist, pts[i].distance_to(pts[j]))
 	_assert(absf(min_dist - expected_pitch) < 0.002, "Minimum 2D nearest-neighbor spacing across all 14 hex sites equals s = %.4f m (got %.4f m)" % [expected_pitch, min_dist], failures)
+
+
+func _test_mini_dwc_germination_bath_and_transplant(failures: Array[String]) -> void:
+	print("[Test 11] Mini-DWC germination bath progression (Dormant -> Sprouting -> Rooted) & NFT transplant...")
+	var sim = HydroSimScript.new()
+	var rk: String = sim.add_rack("rack_2tier", Vector3.ZERO, 0.0)
+	var res: String = sim.add_reservoir("sump_30l", rk, Vector3.ZERO)
+	var ch: String = sim.add_channel(rk, 0, res)
+	sim.add_light(rk, 0, 220.0, 2)
+
+	# 1. Attempting to transplant into NFT with 0 rooted plugs fails cleanly with clear guidance
+	var early_res: Dictionary = sim.transplant_from_bath(ch, 0)
+	_assert(not bool(early_res["ok"]) and String(early_res["reason"]).find("Mini-DWC") >= 0, "NFT transplant cleanly requires rooted plugs from Mini-DWC bath first", failures)
+
+	# 2. Fill carboy at lab sink, top off bath, turn on aerator & propagation LED, sow 15 plugs
+	sim.draw_utility_water(4.0)
+	var poured: float = sim.pour_carboy_into_bath(1.4)
+	_assert(poured > 0.5, "Carboy water poured into Mini-DWC bath (%.2f L)" % poured, failures)
+	sim.set_bath_aerator(true)
+	sim.set_bath_light(true)
+	var sown: int = sim.sow_all_empty_bath_slots()
+	_assert(sown == 15, "Sowed all 15 rockwool plugs in Mini-DWC bath", failures)
+	_assert(int(sim.count_bath_stages()["dormant"]) == 15, "Newly sown plugs start in Dormant stage", failures)
+
+	# 3. Advance 30 hours -> Sprouting (cotyledons)
+	for _h in range(30):
+		sim.step_hour(1.0)
+	_assert(int(sim.count_bath_stages()["sprouting"]) == 15, "Plugs advance to Sprouting (cotyledons) after 30h", failures)
+
+	# 4. Advance another 48 hours (78h total) -> Rooted (ready for NFT)
+	for _h in range(48):
+		sim.step_hour(1.0)
+	_assert(sim.count_rooted_bath_plugs() == 15, "Plugs advance to Rooted (white root tips) after 78h", failures)
+
+	# 5. Transplant into NFT pulls rooted plugs from Mini-DWC bath cleanly
+	var tr1: Dictionary = sim.transplant_from_bath(ch, 0)
+	_assert(bool(tr1["ok"]) and sim.count_rooted_bath_plugs() == 14, "Single transplant consumed 1 rooted plug (14 left) and seeded NFT site #1", failures)
+	var tr_all: Dictionary = sim.transplant_all_from_bath(ch)
+	_assert(bool(tr_all["ok"]) and int(tr_all["transplanted"]) == 4 and sim.count_rooted_bath_plugs() == 10, "Batch transplant filled remaining 4 sites on Rear lane (10 rooted plugs left)", failures)
+
+	# 6. Bath HUD enforces No-Magic rules (unmeasured until manual dip)
+	var hud = HydroHudScript.new()
+	root.add_child(hud)
+	hud.setup(sim)
+	hud.open_station("germination_bath", "germination_bath")
+	var bath_txt := _modal_all_text(hud._modal_body)
+	_assert(bath_txt.find("Unmeasured") >= 0 and bath_txt.find("0.35") < 0, "Mini-DWC bath modal hides live EC until manually hand-measured", failures)
+	var btns: Array[Button] = []
+	_collect_buttons(hud._modal_body, btns)
+	var mbtn := _find_btn(btns, "Hand-Measure Bath")
+	_assert(mbtn != null, "Mini-DWC bath modal exposes manual Hand-Measure button", failures)
+	mbtn.pressed.emit()
+	var bath_measured := _modal_all_text(hud._modal_body)
+	_assert(bath_measured.find("EC 0.35") >= 0, "Manual bath Hand-Measure displays frozen timestamped reading", failures)
+	hud.queue_free()
+
+
+func _test_peristaltic_solution_b_and_live_dt_regression(failures: Array[String]) -> void:
+	print("[Test 12] Automated peristaltic doser: live dt_h=0.015h A+B ramp, no acid overshoot, Solution B catch-up, empty-jug interlock & rotor gating...")
+	# A. Fresh-water commissioning at live MarsClock dt_h = 0.015 h (checks clampf min<=max & no acid-first overshoot)
+	var sim = HydroSimScript.new()
+	var rk: String = sim.add_rack("rack_2tier", Vector3.ZERO, 0.0)
+	var res: String = sim.add_reservoir("sump_30l", rk, Vector3.ZERO)
+	for _t in range(3):
+		sim.draw_utility_water(10.0)
+		sim.pour_carboy_into_reservoir(res, 10.0)
+	sim.set_pump_on(res, true)
+	sim.install_peristaltic(res, true)
+	sim.configure_peristaltic(res, true, 1.20, 5.80)
+
+	# Step 800 live slices of dt_h = 0.015 h (12.0 Mars hours total)
+	for _i in range(800):
+		sim.step_hour(0.015)
+
+	var r: Dictionary = sim.reservoirs[res]
+	var a_dosed := float(r["peristaltic_dosed_a_ml"])
+	var b_dosed := float(r["peristaltic_dosed_b_ml"])
+	var ph_dosed := float(r["peristaltic_dosed_ph_ml"])
+	var ec_end := float(r["ec_ds_m"])
+	var ph_end := float(r["ph"])
+	_assert(ec_end >= 1.17 and ec_end <= 1.26, "Live dt_h=0.015h ramp reached target EC ~1.20 without 1.14 stall (got %.3f)" % ec_end, failures)
+	_assert(absf(a_dosed - b_dosed) < 5.0 and b_dosed > 240.0, "Live dt_h=0.015h dosed balanced Part A (%.1f mL) and Part B (%.1f mL)" % [a_dosed, b_dosed], failures)
+	_assert(ph_dosed < 16.0 and ph_end >= 5.65 and ph_end <= 5.95, "Nutrients buffered tank before acid trim (HNO3=%.1f mL, pH=%.2f; no 29.7mL overshoot)" % [ph_dosed, ph_end], failures)
+
+	# When settled at target EC & pH, no rotor head should be active!
+	sim.step_hour(0.015)
+	var idle_heads: Array = r["peristaltic_head_active"]
+	_assert(not bool(idle_heads[0]) and not bool(idle_heads[1]) and not bool(idle_heads[2]), "Settled auto-doser keeps all 3 pump rotors idle", failures)
+
+	# B. Solution B catch-up when Part A was manually dosed first (no EC lockout of Part B!)
+	var sim2 = HydroSimScript.new()
+	var rk2: String = sim2.add_rack("rack_2tier", Vector3.ZERO, 0.0)
+	var res2: String = sim2.add_reservoir("sump_30l", rk2, Vector3.ZERO)
+	for _t in range(3):
+		sim2.draw_utility_water(10.0)
+		sim2.pour_carboy_into_reservoir(res2, 10.0)
+	sim2.dose_reservoir_from_jug(res2, "part_a", 300.0) # Manual Part A only!
+	sim2.set_pump_on(res2, true)
+	sim2.install_peristaltic(res2, true)
+	sim2.configure_peristaltic(res2, true, 1.20, 5.80)
+	for _h in range(12):
+		sim2.step_hour(1.0)
+	var r2: Dictionary = sim2.reservoirs[res2]
+	var k_mm := (float(r2["ions_mol"]["K"]) / float(r2["water_l"])) * 1000.0
+	var p_mm := (float(r2["ions_mol"]["P"]) / float(r2["water_l"])) * 1000.0
+	_assert(float(r2["peristaltic_dosed_b_ml"]) > 240.0 and float(r2["peristaltic_dosed_a_ml"]) < 20.0, "Part B head independently caught up after manual Part A (A=%.1f mL, B=%.1f mL)" % [float(r2["peristaltic_dosed_a_ml"]), float(r2["peristaltic_dosed_b_ml"])], failures)
+	_assert(k_mm > 2.4 and p_mm > 0.4, "Part B nutrients K (%.2f mM) and P (%.2f mM) properly applied" % [k_mm, p_mm], failures)
+
+	# C. Empty-jug safety interlock: dry Part B jug stops Part A from pumping unopposed & keeps rotors idle
+	var sim3 = HydroSimScript.new()
+	var rk3: String = sim3.add_rack("rack_2tier", Vector3.ZERO, 0.0)
+	var res3: String = sim3.add_reservoir("sump_30l", rk3, Vector3.ZERO)
+	for _t in range(2):
+		sim3.draw_utility_water(10.0)
+		sim3.pour_carboy_into_reservoir(res3, 10.0)
+	sim3.jugs["part_b"]["remaining_ml"] = 0.0
+	sim3.set_pump_on(res3, true)
+	sim3.install_peristaltic(res3, true)
+	sim3.configure_peristaltic(res3, true, 1.20, 5.80)
+	sim3.step_hour(0.015)
+	var r3: Dictionary = sim3.reservoirs[res3]
+	var dry_heads: Array = r3["peristaltic_head_active"]
+	_assert(float(r3["peristaltic_dosed_a_ml"]) == 0.0 and float(r3["peristaltic_dosed_b_ml"]) == 0.0, "Dry Part B jug safely interlocks Part A (0 mL pumped)", failures)
+	_assert(not bool(dry_heads[0]) and not bool(dry_heads[1]) and not bool(dry_heads[2]), "Empty-jug interlock keeps all 3 rotors stopped", failures)
+
+	# Refilling Part B resumes balanced A+B pumping immediately (while Head C waits for nutrient buffering)
+	sim3.refill_jug("part_b")
+	sim3.step_hour(0.015)
+	var active_heads: Array = r3["peristaltic_head_active"]
+	_assert(float(r3["peristaltic_dosed_a_ml"]) > 0.4 and float(r3["peristaltic_dosed_b_ml"]) > 0.4, "Refilling Part B resumed balanced A+B dosing (A=%.2f, B=%.2f mL)" % [float(r3["peristaltic_dosed_a_ml"]), float(r3["peristaltic_dosed_b_ml"])], failures)
+	_assert(bool(active_heads[0]) and bool(active_heads[1]) and not bool(active_heads[2]), "Per-head rotor flags spin only actively pumping Heads A & B while Head C waits", failures)
+
 

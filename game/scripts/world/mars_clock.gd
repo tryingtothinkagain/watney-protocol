@@ -1,7 +1,7 @@
 class_name MarsClock
 extends Node
 ## Martian world clock & atmospheric day/night cycle controller.
-## Advances at 5 in-game minutes per real second across a 24h 37m Martian sol (1477 minutes).
+## Advances at 3.3 in-game minutes per real second (66% speed) across a 24h 37m Martian sol (1477 minutes).
 ## Hours/minutes run 00:00..24:36, then roll over cleanly to Sol + 1 at 00:00.
 
 signal time_changed(sol: int, minutes_in_sol: float)
@@ -9,7 +9,7 @@ signal sol_changed(new_sol: int)
 signal daytime_changed(is_daytime: bool)
 
 const DEFAULT_SOL_LENGTH_MINUTES: float = 1477.0 # 24h 37m = 88620 game seconds
-const DEFAULT_TIME_SCALE_MIN_PER_SEC: float = 5.0 # 5 in-game min/s = 300 game sec/s
+const DEFAULT_TIME_SCALE_MIN_PER_SEC: float = 3.3 # 66% of 5.0 -> 3.3 in-game min/s (~7.46 real min/sol)
 const DEFAULT_START_MINUTES: float = 540.0 # Sol 1, 09:00 crisp Martian morning
 const SKY_PANORAMA_PATH: String = "res://assets/sky/eso_milky_way_4k.jpg" # ESO / S. Brunier (CC BY 4.0)
 

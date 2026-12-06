@@ -26,6 +26,8 @@ var _rack_nodes: Dictionary = {}   # rack_id -> Node3D
 var _res_visuals: Dictionary = {}  # res_id -> dict
 var _ch_visuals: Dictionary = {}   # ch_id -> dict
 var _led_visuals: Dictionary = {}  # led_id -> dict
+var _bath_visuals: Dictionary = {} # Prep-bench Mini-DWC germination bath visuals
+var _bubble_phase: float = 0.0
 
 # Free-form Build Mode state
 var build_mode: bool = false
@@ -189,24 +191,26 @@ func is_modal_open() -> bool:
 
 
 func _build_fixed_lab_stations() -> void:
-	# 1. Basement Utility Water Outlet across the spinal hall on North wall of Shared Storage
-	var tap := factory.build_utility_water_station(self, _get_prompt, _on_interact)
-	tap.position = Vector3(8.36, FLOOR_Y, 5.44)
+	# 1. Industrial Stainless Steel Basin Sink on South wall of H2 Player Agronomy Lab
+	#    (x=7.35, z=-5.084 facing +Z into room — ergonomic triangle beside West Prep Bench,
+	#    leaving East & South-East floor completely open for manual NFT rack placement)
+	var sink := factory.build_lab_utility_sink(self, _get_prompt, _on_interact)
+	sink.position = Vector3(7.35, FLOOR_Y, -5.084)
+	sink.rotation_degrees = Vector3.ZERO
 
-	# 2. Agronomist Prep Bench against the West wall of H2 Player Lab (3 nutrient jugs, seed tray, handheld probe, protocol tablet)
-	var bench := factory.build_prep_bench(self, _get_prompt, _on_interact)
+	# 2. Agronomist Prep Bench against the West wall of H2 Player Lab (3 nutrient jugs, Mini-DWC germination bath, handheld probe, protocol tablet)
+	var bench_info := factory.build_prep_bench(self, _get_prompt, _on_interact)
+	var bench: Node3D = bench_info["root"]
 	bench.position = Vector3(6.14, FLOOR_Y, -3.05)
 	bench.rotation_degrees = Vector3(0.0, 90.0, 0.0)
+	_bath_visuals = bench_info["bath_visuals"]
 
 
 func _seed_starter_agronomist_layout() -> void:
-	# Starter 2-Tier Modular NFT Rack along the East wall, facing West toward the prep bench.
-	# Tier 1 mounts 3 hex-packed parallel NFT channels (14 lettuce sites) under a twin linear LED rig,
-	# leaving a >3.4 m clear walkway to the prep bench and ~14 m2 open floor for free-form expansion!
-	var rk := sim.add_rack("rack_2tier", Vector3(10.30, FLOOR_Y, -3.10), -PI * 0.5)
-	var res := sim.add_reservoir("sump_30l", rk, Vector3.ZERO, 0.0)
-	sim.add_tier_channels(rk, 0, res)
-	sim.add_light(rk, 0, 220.0, 2)
+	# Zero pre-placed starter growth shelves: player begins with a clean, open H2 Player Lab
+	# (Prep Bench + Mini-DWC Germination Bath, South-wall Stainless Basin Sink, Lab Control)
+	# and manually places every modular NFT rack/bench themselves via Build Mode [B].
+	pass
 
 
 func rebuild_all_hardware_visuals() -> void:
@@ -447,13 +451,18 @@ func _sync_all_visuals(dt: float) -> void:
 		var proot: Node3D = v["peri_root"]
 		proot.visible = bool(r["peristaltic_installed"])
 		if proot.visible:
-			var peri_on := bool(r["peristaltic_enabled"])
+			var peri_on := bool(r["peristaltic_enabled"]) and float(r["peristaltic_tube_wear"]) < 100.0
+			var head_active: Array = r.get("peristaltic_head_active", [false, false, false])
+			var any_active := false
+			var rotors: Array = v["peri_rotors"]
+			for hi in range(mini(rotors.size(), head_active.size())):
+				if peri_on and bool(head_active[hi]):
+					(rotors[hi] as Node3D).rotation.z = _rotor_angle
+					any_active = true
 			var plmat: StandardMaterial3D = v["peri_led_mat"]
-			plmat.albedo_color = Color(0.24, 0.95, 0.55) if peri_on else Color(0.88, 0.64, 0.18)
-			plmat.emission = plmat.albedo_color
-			if peri_on:
-				for rot: Node3D in v["peri_rotors"]:
-					rot.rotation.z = _rotor_angle
+			var p_led_col := Color(0.24, 0.95, 0.55) if any_active else (Color(0.20, 0.62, 0.85) if peri_on else Color(0.88, 0.64, 0.18))
+			plmat.albedo_color = p_led_col
+			plmat.emission = p_led_col
 
 	# 2. Sync LED Bars (real vertical height, dynamic suspension cables, dimmer glow, photoperiod on/off)
 	for led_id: String in _led_visuals:
@@ -510,6 +519,53 @@ func _sync_all_visuals(dt: float) -> void:
 			var pdata: Dictionary = sim.plants[pid] if (pid != "" and sim.plants.has(pid)) else {}
 			factory.update_plant_visual(pnodes[i], lmats[i], pdata)
 
+	# 4. Sync Prep-Bench Mini-DWC Germination Bath (water level, air bubbles, LEDs, 15 plug stages)
+	if not _bath_visuals.is_empty():
+		_bubble_phase += dt * 3.2
+		var gb: Dictionary = sim.germination_bath
+		var wfrac := clampf(float(gb.get("water_l", 0.0)) / maxf(float(gb.get("capacity_l", 4.0)), 1.0), 0.0, 1.0)
+		var wmesh: MeshInstance3D = _bath_visuals["water_mesh"]
+		wmesh.visible = wfrac > 0.02
+		if wmesh.visible:
+			var wh := maxf(0.008, float(_bath_visuals["water_max_h"]) * wfrac)
+			wmesh.scale = Vector3(1.0, wfrac, 1.0)
+			wmesh.position.y = 0.008 + wh * 0.5
+
+		var air_on := bool(gb.get("aerator_on", false))
+		var light_on := bool(gb.get("light_on", false))
+		var air_led: StandardMaterial3D = _bath_visuals["air_led_mat"]
+		var acol := Color(0.24, 0.95, 0.52) if air_on else Color(0.75, 0.22, 0.16)
+		air_led.albedo_color = acol
+		air_led.emission = acol
+		air_led.emission_energy_multiplier = 1.6 if air_on else 0.45
+
+		var lmat: StandardMaterial3D = _bath_visuals["light_mat"]
+		lmat.emission_energy_multiplier = 2.0 if light_on else 0.04
+		lmat.albedo_color = Color(1.0, 0.96, 0.90) if light_on else Color(0.32, 0.34, 0.36)
+
+		var bubbling := air_on and float(gb.get("water_l", 0.0)) >= 0.45
+		var bubbles: Array = _bath_visuals["bubbles"]
+		for bi in range(bubbles.size()):
+			var bm: MeshInstance3D = bubbles[bi]
+			bm.visible = bubbling
+			if bubbling:
+				var cyc := fposmod(_bubble_phase + float(bi) * 0.37, 1.0)
+				bm.position.y = 0.022 + cyc * maxf(0.015, float(_bath_visuals["water_max_h"]) * wfrac - 0.018)
+
+		var slot_nodes: Array = _bath_visuals["slots"]
+		var slots: Array = gb.get("slots", [])
+		for si in range(mini(slot_nodes.size(), slots.size())):
+			var sn: Dictionary = slot_nodes[si]
+			var sd: Dictionary = slots[si]
+			var st := String(sd.get("state", "empty"))
+			(sn["plug"] as Node3D).visible = st != "empty"
+			var sp: Node3D = sn["sprout"]
+			sp.visible = st in ["sprouting", "rooted"]
+			if sp.visible:
+				var sc := 1.25 if st == "rooted" else 0.78
+				sp.scale = Vector3(sc, sc, sc)
+			(sn["roots"] as Node3D).visible = st == "rooted"
+
 
 # ==============================================================================
 # FIRST-PERSON PROMPTS & INTERACTIONS (OBSERVABLE PHYSICAL CUES ONLY)
@@ -518,7 +574,11 @@ func _sync_all_visuals(dt: float) -> void:
 func _get_prompt(kind: String, target_id: String, aux_index: int) -> String:
 	match kind:
 		"water_tap":
-			return "[Click / F] Basement Water Tap  (Carboy: %.1f / %.0f L)" % [sim.carboy_water_l, sim.carboy_capacity_l]
+			return "[Click / F] Lab Stainless Utility Sink  (Carboy: %.1f / %.0f L)" % [sim.carboy_water_l, sim.carboy_capacity_l]
+		"germination_bath":
+			var c := sim.count_bath_stages()
+			var air_txt := "Bubbling" if bool(sim.germination_bath.get("aerator_on", false)) else "Aerator OFF"
+			return "[Click / F] Mini-DWC Germination Bath  (%s · %d Rooted · %d Sprouting)" % [air_txt, int(c["rooted"]), int(c["sprouting"])]
 		"prep_bench":
 			return "[Click / F] Agronomist Prep Bench  (Nutrient Jugs & Protocols)"
 		"reservoir":
@@ -678,13 +738,14 @@ func _update_build_ghost() -> void:
 		_ghost_node.rotation.y = build_yaw
 		_ghost_node.visible = true
 
-		# Validate inside Player Lab bounds + keep clear of prep bench & door swing
+		# Validate inside Player Lab bounds + keep clear of prep bench, south-wall sink & door swing
 		var rot_swap := absf(sin(build_yaw)) > 0.5
 		var half_x := (sz.z if rot_swap else sz.x) * 0.5
 		var half_z := (sz.x if rot_swap else sz.z) * 0.5
 		var in_lab := (hit_p.x - half_x >= LAB_X0 + 0.55) and (hit_p.x + half_x <= LAB_X1) and (hit_p.z - half_z >= LAB_Z0) and (hit_p.z + half_z <= LAB_Z1)
 		var blocks_door := absf(hit_p.x - 8.36) < (0.65 + half_x) and (hit_p.z + half_z > -1.75)
-		_ghost_valid = in_lab and not blocks_door
+		var blocks_sink := absf(hit_p.x - 7.35) < (0.38 + half_x) and (hit_p.z - half_z < -4.38)
+		_ghost_valid = in_lab and not blocks_door and not blocks_sink
 		_set_ghost_color(_ghost_valid)
 	else:
 		# Targeted attachment / removal (4=Channel, 5=LED, 6=Peristaltic, 9=Remove)

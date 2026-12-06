@@ -31,6 +31,8 @@ var _modal_kind: String = ""
 var _modal_target_id: String = ""
 var _modal_aux_idx: int = -1
 var _last_harvest_text: String = ""
+var _last_transplant_note: String = ""
+var _bath_selected_idx: int = 0
 var _modal_refresh_fn: Callable = Callable()
 var _nav_history: Array[Dictionary] = []
 
@@ -97,6 +99,7 @@ func _open_modal_state(kind: String, target_id: String, aux_idx: int, emit_open:
 	_modal_target_id = target_id
 	_modal_aux_idx = aux_idx
 	_last_harvest_text = ""
+	_last_transplant_note = ""
 	_modal_open = true
 	_modal_bg.visible = true
 	_update_back_button()
@@ -117,7 +120,7 @@ func _is_station_valid(kind: String, target_id: String) -> bool:
 			return sim.lights.has(target_id)
 		"rack":
 			return sim.racks.has(target_id)
-		"water_tap", "prep_bench", "lab_control":
+		"water_tap", "prep_bench", "germination_bath", "lab_control":
 			return true
 	return false
 
@@ -400,6 +403,8 @@ func _rebuild_modal_contents() -> void:
 			_build_light_modal()
 		"prep_bench":
 			_build_prep_bench_modal()
+		"germination_bath":
+			_build_germination_bath_modal()
 		"rack":
 			_build_rack_modal()
 		"lab_control":
@@ -407,8 +412,8 @@ func _rebuild_modal_contents() -> void:
 
 
 func _build_water_tap_modal() -> void:
-	_modal_title.text = "Basement Utility Water Outlet"
-	_add_info("Reclaimed habitat water loop (23.0 °C · pH ~6.8 · EC 0.06 dS/m).\nDraw measured volumes into your graduated 10 L carboy and carry it back to the Player Lab.")
+	_modal_title.text = "Lab Stainless Utility Sink"
+	_add_info("Reclaimed habitat water line (pressurized lab utility sink).\nFill or drain your graduated 10 L carboy right inside the Agronomy Lab.")
 	_add_section("Carried Graduated Carboy")
 	var fill_lbl := _add_info("", Color(0.58, 0.88, 1.0))
 
@@ -425,7 +430,7 @@ func _build_water_tap_modal() -> void:
 		["Fill Carboy (10 L)", func(): sim.draw_utility_water(10.0); refresh_status(); update_fn.call()],
 	])
 	_add_btn_row([
-		["Empty Carboy to Drain", func(): sim.empty_carboy(); refresh_status(); update_fn.call()],
+		["Empty Carboy Down Sink Drain", func(): sim.empty_carboy(); refresh_status(); update_fn.call()],
 	])
 
 
@@ -614,6 +619,14 @@ func _build_channel_site_modal() -> void:
 	var inspect_led_btn: Button = link_btns[1]
 
 	# Quick batch actions for this channel
+	var transplant_all_cb := func():
+		var tres := sim.transplant_all_from_bath(_modal_target_id)
+		if bool(tres.get("ok", false)):
+			var moved := int(tres.get("transplanted", 0))
+			_last_transplant_note = "Transplanted %d rooted plug%s from the Prep Bench Mini-DWC Bath." % [moved, ("s" if moved != 1 else "")]
+		else:
+			_last_transplant_note = String(tres.get("reason", "No rooted plugs ready in the Mini-DWC Germination Bath."))
+		do_refresh.call()
 	var harvest_all_cb := func():
 		var harvested_n := 0
 		var harvested_g := 0.0
@@ -630,7 +643,7 @@ func _build_channel_site_modal() -> void:
 			]
 		do_refresh.call()
 	_add_btn_row([
-		["Seed All Empty Sites", func(): sim.seed_all_empty(_modal_target_id); do_refresh.call()],
+		["Transplant Rooted Plugs", transplant_all_cb],
 		["Harvest All Mature", harvest_all_cb],
 	])
 
@@ -641,18 +654,27 @@ func _build_channel_site_modal() -> void:
 	site_hdr.add_theme_color_override("font_color", Color(0.58, 0.86, 0.96))
 	_modal_body.add_child(site_hdr)
 	var plant_lbl := _add_info("", Color(0.68, 0.96, 0.72))
+	var transplant_lbl := _add_info("", Color(0.98, 0.78, 0.45))
 	var harvest_lbl := _add_info("", Color(0.98, 0.88, 0.56))
 	var site_action_cb := func():
 		var idx := clampi(_modal_aux_idx, 0, int(ch["site_count"]) - 1)
 		var pid := String(ch["site_plants"][idx])
 		if pid == "" or not sim.plants.has(pid):
-			sim.seed_site(_modal_target_id, idx)
+			var tres := sim.transplant_from_bath(_modal_target_id, idx)
+			if bool(tres.get("ok", false)):
+				_last_transplant_note = "Transplanted rooted plug from Mini-DWC Bath into Site #%d." % (idx + 1)
+			else:
+				_last_transplant_note = String(tres.get("reason", "No rooted plugs ready in Mini-DWC Bath."))
 		else:
 			var hres := sim.harvest_site(_modal_target_id, idx)
 			if bool(hres.get("ok", false)):
 				_last_harvest_text = "Weighed Harvest (Site #%d): %.1f g fresh" % [idx + 1, float(hres.get("fresh_g", 0.0))]
 		do_refresh.call()
-	var site_action_btn := _add_btn_row([["Plant Lettuce Plug Here", site_action_cb]])[0]
+	var site_action_row := _add_btn_row([
+		["Transplant Rooted Plug Here", site_action_cb],
+		["Open Mini-DWC Bath", func(): navigate_to_station("germination_bath", "germination_bath")],
+	])
+	var site_action_btn: Button = site_action_row[0]
 
 	# Site selector strip for this channel
 	_modal_body.add_child(HSeparator.new())
@@ -704,10 +726,16 @@ func _build_channel_site_modal() -> void:
 			inspect_led_btn.text = "Adjust %s" % String(led["label"])
 
 		var pid := String(cur_ch["site_plants"][idx])
+		var rooted_avail := sim.count_rooted_bath_plugs()
 		if pid == "" or not sim.plants.has(pid):
-			plant_lbl.text = "Empty net cup — ready for a Waldmann's Green butterhead lettuce plug."
+			if rooted_avail > 0:
+				plant_lbl.text = "Empty net cup — %d rooted plug%s ready in the Prep Bench Mini-DWC Bath for transplant." % [
+					rooted_avail, ("s" if rooted_avail != 1 else "")
+				]
+			else:
+				plant_lbl.text = "Empty net cup — NFT's thin water film requires started roots first.\nSow seeds in the Prep Bench Mini-DWC Germination Bath and wait for white root tips."
 			plant_lbl.add_theme_color_override("font_color", Color(0.86, 0.90, 0.92))
-			site_action_btn.text = "Plant Lettuce Plug Here"
+			site_action_btn.text = "Transplant Rooted Plug (%d Ready)" % rooted_avail
 		else:
 			var p: Dictionary = sim.plants[pid]
 			plant_lbl.text = "Cultivar: %s\nVisual Stage: %s\nFoliage & Turgor: %s\nPlanted: %s" % [
@@ -719,6 +747,8 @@ func _build_channel_site_modal() -> void:
 			plant_lbl.add_theme_color_override("font_color", Color(0.68, 0.96, 0.72) if bool(p["alive"]) else Color(0.95, 0.42, 0.35))
 			site_action_btn.text = "Harvest & Weigh / Clear Site"
 
+		transplant_lbl.visible = _last_transplant_note != ""
+		transplant_lbl.text = _last_transplant_note
 		harvest_lbl.visible = _last_harvest_text != ""
 		harvest_lbl.text = _last_harvest_text
 
@@ -799,10 +829,17 @@ func _build_light_modal() -> void:
 
 func _build_prep_bench_modal() -> void:
 	_modal_title.text = "Agronomist Prep Bench & Sponsor Protocols"
+	_add_btn_row([
+		["Open Mini-DWC Germination Bath (15-Plug Nursery)", func(): navigate_to_station("germination_bath", "germination_bath")],
+	])
+	_modal_body.add_child(HSeparator.new())
 	_add_section("3-Jug Stock Inventory")
 	var jug_lbls: Dictionary = {}
 	for jkey in ["part_a", "part_b", "ph_down"]:
 		jug_lbls[jkey] = _add_info("")
+	_add_btn_row([
+		["Refill All Stock Jugs from Lab Reserve (4 L)", func(): sim.refill_all_jugs(); refresh_status(); _refresh_modal_in_place()],
+	])
 
 	_modal_body.add_child(HSeparator.new())
 	_add_section("Earth University Sponsor Protocols")
@@ -834,6 +871,131 @@ func _build_prep_bench_modal() -> void:
 				sl.text = ("  [✓] " if bool(st["done"]) else "  [ ] ") + String(st["text"])
 				sl.add_theme_color_override("font_color", Color(0.68, 0.88, 0.72) if bool(st["done"]) else Color(0.82, 0.84, 0.86))
 
+	_modal_refresh_fn = update_fn
+	update_fn.call()
+
+
+func _build_germination_bath_modal() -> void:
+	_modal_title.text = "Mini-DWC Germination & Propagation Bath"
+	_add_info("Start lettuce seeds in rockwool plugs over aerated starter water until white root tips emerge, then transplant rooted plugs into NFT channels.")
+
+	var refresh_holder: Array[Callable] = [Callable()]
+	var do_refresh := func():
+		refresh_status()
+		if refresh_holder[0].is_valid():
+			refresh_holder[0].call()
+
+	# 1. Bath Water & Physical Switches
+	_add_section("1 · Bath Water, Micro Air-Pump & Propagation Light")
+	var water_lbl := _add_info("", Color(0.58, 0.88, 1.0))
+	_add_btn_row([
+		["Pour +0.5 L from Carboy", func(): sim.pour_carboy_into_bath(0.5); do_refresh.call()],
+		["Pour +1.5 L from Carboy", func(): sim.pour_carboy_into_bath(1.5); do_refresh.call()],
+	])
+	var sw_btns := _add_btn_row([
+		["Micro Air-Pump: OFF", func(): sim.set_bath_aerator(not bool(sim.germination_bath.get("aerator_on", false))); do_refresh.call()],
+		["Propagation LED: OFF", func(): sim.set_bath_light(not bool(sim.germination_bath.get("light_on", false))); do_refresh.call()],
+	])
+	var air_btn: Button = sw_btns[0]
+	var light_btn: Button = sw_btns[1]
+
+	# 2. Optional Handheld Probe Snapshot (strict No-Magic frozen snapshot)
+	_modal_body.add_child(HSeparator.new())
+	_add_section("2 · Handheld Probe Check (Manual Snapshot)")
+	_add_btn_row([
+		["Hand-Measure Bath (EC / pH / Temp)", func(): sim.record_bath_handheld_reading(); do_refresh.call()],
+	])
+	var meter_lbl := _add_info("", Color(0.76, 0.82, 0.86))
+
+	# 3. 15-Plug Floating Propagation Tray (3 rows x 5 columns)
+	_modal_body.add_child(HSeparator.new())
+	_add_section("3 · 15-Cell Rockwool Propagation Tray (5×3)")
+	var summary_lbl := _add_info("", Color(0.72, 0.96, 0.76))
+	_add_btn_row([
+		["Sow All Empty Plugs (Lettuce)", func(): sim.sow_all_empty_bath_slots(); do_refresh.call()],
+		["Open Prep Bench & Protocols", func(): navigate_to_station("prep_bench", "prep_bench")],
+	])
+
+	var cell_btns: Array[Button] = []
+	for row_i in range(3):
+		var h := HBoxContainer.new()
+		h.add_theme_constant_override("separation", 4)
+		_modal_body.add_child(h)
+		for col_i in range(5):
+			var sidx := col_i * 3 + row_i
+			var b := Button.new()
+			b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			b.focus_mode = Control.FOCUS_NONE
+			var target_idx := sidx
+			b.pressed.connect(func(): _bath_selected_idx = target_idx; do_refresh.call())
+			h.add_child(b)
+			cell_btns.append(b)
+
+	var sel_lbl := _add_info("", Color(0.86, 0.90, 0.92))
+	var cell_act_btn: Button = _add_btn_row([["Sow Lettuce Seed in Cell", func():
+		var slots: Array = sim.germination_bath.get("slots", [])
+		var idx := clampi(_bath_selected_idx, 0, slots.size() - 1)
+		if String(slots[idx].get("state", "empty")) == "empty":
+			sim.sow_bath_slot(idx)
+		else:
+			sim.clear_bath_slot(idx)
+		do_refresh.call()
+	]])[0]
+
+	var update_fn := func():
+		var gb: Dictionary = sim.germination_bath
+		var air_on := bool(gb.get("aerator_on", false))
+		var light_on := bool(gb.get("light_on", false))
+		water_lbl.text = "Tub Level: %s  (4 L bath)  |  Carried Carboy: %.2f L\nAir-Stone: %s  ·  Propagation Bar: %s" % [
+			sim.describe_bath_water_visual(),
+			sim.carboy_water_l,
+			("Bubbling (2.5 W)" if (air_on and float(gb.get("water_l", 0.0)) >= 0.45) else ("ON — tub dry" if air_on else "OFF")),
+			("ON (12 W)" if light_on else "OFF"),
+		]
+		air_btn.text = "Micro Air-Pump: ON (Turn OFF)" if air_on else "Micro Air-Pump: OFF (Turn ON)"
+		light_btn.text = "Propagation LED: ON (Turn OFF)" if light_on else "Propagation LED: OFF (Turn ON)"
+
+		if bool(gb.get("has_manual_reading", false)):
+			meter_lbl.text = "Last Measured (%s): EC %.2f dS/m · pH %.2f · Temp %.1f °C (Frozen snapshot)" % [
+				String(gb["last_measured_clock"]),
+				float(gb["last_measured_ec"]),
+				float(gb["last_measured_ph"]),
+				float(gb["last_measured_temp"]),
+			]
+			meter_lbl.add_theme_color_override("font_color", Color(0.55, 0.96, 0.72))
+		else:
+			meter_lbl.text = "Unmeasured — dip handheld probe if you want to check bath EC, pH, or temperature."
+			meter_lbl.add_theme_color_override("font_color", Color(0.76, 0.82, 0.86))
+
+		var counts := sim.count_bath_stages()
+		summary_lbl.text = "Tray Status: %d Rooted (NFT-ready) · %d Sprouting · %d Dormant · %d Empty" % [
+			int(counts["rooted"]), int(counts["sprouting"]), int(counts["dormant"]), int(counts["empty"])
+		]
+
+		var slots: Array = gb.get("slots", [])
+		var idx := clampi(_bath_selected_idx, 0, slots.size() - 1)
+		for row_i in range(3):
+			for col_i in range(5):
+				var sidx := col_i * 3 + row_i
+				var btn_i := row_i * 5 + col_i
+				var s: Dictionary = slots[sidx]
+				var sel := "▸" if sidx == idx else ""
+				cell_btns[btn_i].text = "%s#%d\n%s" % [sel, sidx + 1, sim.describe_bath_slot_short(s)]
+
+		var cur_s: Dictionary = slots[idx]
+		var st := String(cur_s.get("state", "empty"))
+		if st == "empty":
+			sel_lbl.text = "Cell #%d: Empty tray cell — sow a lettuce seed plug here." % (idx + 1)
+			cell_act_btn.text = "Sow Lettuce Seed in Cell #%d" % (idx + 1)
+		else:
+			sel_lbl.text = "Cell #%d (%s)\nVisual Stage: %s\nSown: %s" % [
+				idx + 1, String(cur_s.get("cultivar", "Lettuce")),
+				sim.describe_bath_slot_visual(cur_s),
+				String(cur_s.get("sown_clock", "Logged")),
+			]
+			cell_act_btn.text = "Clear Plug from Cell #%d" % (idx + 1)
+
+	refresh_holder[0] = update_fn
 	_modal_refresh_fn = update_fn
 	update_fn.call()
 
@@ -960,9 +1122,9 @@ func _build_lab_control_modal() -> void:
 	if sim.mars_clock_linked:
 		_add_btn_row([
 			["Pause", func(): _do_set_clock_paused(true); do_refresh.call()],
-			["Live (5m/s)", func(): _do_set_clock_rate_min_per_sec(5.0); do_refresh.call()],
-			["Fast (30m/s)", func(): _do_set_clock_rate_min_per_sec(30.0); do_refresh.call()],
-			["Turbo (120m/s)", func(): _do_set_clock_rate_min_per_sec(120.0); do_refresh.call()],
+			["Live (3.3m/s)", func(): _do_set_clock_rate_min_per_sec(3.3); do_refresh.call()],
+			["Fast (20m/s)", func(): _do_set_clock_rate_min_per_sec(20.0); do_refresh.call()],
+			["Turbo (80m/s)", func(): _do_set_clock_rate_min_per_sec(80.0); do_refresh.call()],
 		])
 	else:
 		_add_btn_row([
@@ -982,11 +1144,14 @@ func _build_lab_control_modal() -> void:
 	])
 
 	_modal_body.add_child(HSeparator.new())
-	_add_section("Modular Construction")
+	_add_section("Modular Construction & Propagation")
 	var build_cb := func():
 		close_modal()
 		build_mode_requested.emit(true)
-	_add_btn_row([["Enter Free-Form Build Mode [B]", build_cb]])
+	_add_btn_row([
+		["Enter Free-Form Build Mode [B]", build_cb],
+		["Mini-DWC Germination Bath", func(): navigate_to_station("germination_bath", "germination_bath")],
+	])
 
 	_modal_body.add_child(HSeparator.new())
 	_add_section("Utility Meters & Weighed Harvest Log")
@@ -995,6 +1160,8 @@ func _build_lab_control_modal() -> void:
 	_modal_body.add_child(HSeparator.new())
 	_add_section("Reservoirs (Last Hand-Measured Readings)")
 	var res_btns: Dictionary = {}
+	if sim.reservoirs.is_empty():
+		_add_info("No growth shelves or reservoirs placed yet — enter Build Mode [B] to place your first modular NFT rack.", Color(0.76, 0.84, 0.88))
 	for rid: String in sim.reservoirs:
 		var target_rid := rid
 		var jump_cb := func(): navigate_to_station("reservoir", target_rid)
