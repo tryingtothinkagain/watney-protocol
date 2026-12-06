@@ -276,90 +276,183 @@ func _ensure_leaf_mesh() -> ArrayMesh:
 
 
 # ==============================================================================
-# 1. BASEMENT UTILITY WATER OUTLET STATION
+# 1. INDUSTRIAL STAINLESS STEEL LAB UTILITY SINK (SOUTH WALL OF H2 LAB)
 # ==============================================================================
 
-func build_utility_water_station(parent: Node3D, prompt_cb: Callable, interact_cb: Callable) -> Node3D:
+func build_lab_utility_sink(parent: Node3D, prompt_cb: Callable, interact_cb: Callable) -> Node3D:
+	## Freestanding commercial brushed-stainless single-basin utility sink (TRINITY-style):
+	## deep hollow basin with rounded cove corners & basket strainer, rolled bullnose rim,
+	## beveled rear backsplash, tall curved gooseneck mixer faucet, 4 sleeved tubular legs
+	## with adjustable bullet feet, and under-basin P-trap + supply lines to south wall (z = 0).
 	var root := Node3D.new()
-	root.name = "UtilityWaterStation"
+	root.name = "LabUtilitySink"
 	parent.add_child(root)
 
-	var steel := pbr_mat("brushed_steel", Color(0.76, 0.79, 0.82))
-	var dark_steel := pbr_mat("brushed_steel", Color(0.32, 0.35, 0.38))
-	var copper := pbr_mat("brushed_steel", Color(0.78, 0.45, 0.28))
-	var brass := pbr_mat("brushed_steel", Color(0.84, 0.68, 0.32))
-	var red_valve := pbr_mat("hdpe", Color(0.78, 0.16, 0.14))
-	var hdpe_carboy := pbr_mat("hdpe", Color(0.92, 0.94, 0.96), 0.72)
-	var water_mat := glass_mat(Color(0.26, 0.66, 0.92), 0.58)
-	var rubber := pbr_mat("rubber", Color(0.16, 0.17, 0.19))
+	var ss_body := pbr_mat("brushed_steel", Color(0.84, 0.87, 0.90))
+	ss_body.metallic = 0.42
+	ss_body.roughness = 0.30
+	var ss_inner := pbr_mat("brushed_steel", Color(0.75, 0.78, 0.82))
+	ss_inner.metallic = 0.40
+	ss_inner.roughness = 0.34
+	var ss_chrome := pbr_mat("brushed_steel", Color(0.92, 0.94, 0.96))
+	ss_chrome.metallic = 0.56
+	ss_chrome.roughness = 0.20
+	var ss_dark := pbr_mat("brushed_steel", Color(0.56, 0.60, 0.64))
+	ss_dark.metallic = 0.45
+	ss_dark.roughness = 0.36
+	var drain_dark := pbr_mat("rubber", Color(0.10, 0.11, 0.13))
+	var flex_mat := pbr_mat("brushed_steel", Color(0.70, 0.73, 0.76))
+	flex_mat.metallic = 0.38
+	flex_mat.roughness = 0.42
+	var red_dot := pbr_mat("hdpe", Color(0.84, 0.18, 0.16))
+	var blue_dot := pbr_mat("hdpe", Color(0.16, 0.46, 0.86))
 
-	# Wall-mounted brushed stainless manifold plate (z=0 is against north wall, faces -Z into room)
-	add_extrusion(root, Vector3(0.88, 1.24, 0.03), Vector3(0.0, 1.18, -0.02), steel)
-	# Corner mounting bolts
-	for sx in [-0.38, 0.38]:
-		for sy in [0.62, 1.74]:
-			add_cyl(root, 0.014, 0.014, 0.025, Vector3(sx, sy, -0.042), dark_steel, Vector3(90, 0, 0), 6)
+	# Basin footprint: width = 0.60 m (x in [-0.30, +0.30]), depth = 0.50 m (z in [0.03, 0.53])
+	# Basin bottom at y = 0.555, rim at y = 0.895 (deep 0.34 m industrial bowl)
+	var bw := 0.60
+	var b_y0 := 0.555
+	var b_y1 := 0.895
+	var b_h := b_y1 - b_y0
+	var b_yc := (b_y0 + b_y1) * 0.5
+	var z_back := 0.035
+	var z_front := 0.525
+	var z_mid := (z_back + z_front) * 0.5
+	var wt := 0.022
 
-	# Dual vertical insulated supply risers from ceiling
-	add_cyl(root, 0.022, 0.022, 1.40, Vector3(-0.22, 1.82, -0.075), copper)
-	add_cyl(root, 0.018, 0.018, 1.40, Vector3(0.22, 1.82, -0.075), steel)
-	# Cross-manifold pipe & inline particulate filter canister
-	add_cyl(root, 0.020, 0.020, 0.48, Vector3(0.0, 1.38, -0.08), copper, Vector3(0, 0, 90))
-	add_cyl(root, 0.055, 0.055, 0.24, Vector3(-0.22, 1.18, -0.095), pbr_mat("hdpe", Color(0.22, 0.42, 0.64)))
-	add_cyl(root, 0.060, 0.060, 0.035, Vector3(-0.22, 1.31, -0.095), dark_steel)
+	# Hollow deep stainless basin (4 perimeter walls + floor slab + rounded corner fillets)
+	add_extrusion(root, Vector3(bw - wt * 0.5, 0.024, (z_front - z_back) - wt * 0.5), Vector3(0.0, b_y0, z_mid), ss_inner)
+	add_extrusion(root, Vector3(bw, b_h, wt), Vector3(0.0, b_yc, z_front - wt * 0.5), ss_body) # front apron
+	add_extrusion(root, Vector3(bw, b_h, wt), Vector3(0.0, b_yc, z_back + wt * 0.5), ss_body)  # rear wall
+	add_extrusion(root, Vector3(wt, b_h, z_front - z_back), Vector3(-bw * 0.5 + wt * 0.5, b_yc, z_mid), ss_body) # left wall
+	add_extrusion(root, Vector3(wt, b_h, z_front - z_back), Vector3(bw * 0.5 - wt * 0.5, b_yc, z_mid), ss_body)  # right wall
+	# Inner sanitary rounded corner coves & vertical outer corner radii
+	for sx in [-1.0, 1.0]:
+		for sz_c in [z_back + wt + 0.010, z_front - wt - 0.010]:
+			add_cyl(root, 0.016, 0.016, b_h - 0.012, Vector3(sx * (bw * 0.5 - wt - 0.010), b_yc, sz_c), ss_inner, Vector3.ZERO, 12)
+		for sz_o in [z_back + 0.010, z_front - 0.010]:
+			add_cyl(root, 0.012, 0.012, b_h, Vector3(sx * (bw * 0.5 - 0.006), b_yc, sz_o), ss_body, Vector3.ZERO, 12)
+	# Soft rounded bottom apron bevel along front edge
+	add_cyl(root, 0.014, 0.014, bw - 0.012, Vector3(0.0, b_y0 - 0.004, z_front - 0.010), ss_body, Vector3(0, 0, 90), 14)
 
-	# Analog pressure gauge dial with bezel, face, and indicator needle
-	add_cyl(root, 0.052, 0.052, 0.032, Vector3(0.22, 1.48, -0.095), brass, Vector3(90, 0, 0), 20)
-	add_cyl(root, 0.044, 0.044, 0.006, Vector3(0.22, 1.48, -0.112), pbr_mat("hdpe", Color(0.95, 0.94, 0.90)), Vector3(90, 0, 0), 20)
-	add_extrusion(root, Vector3(0.004, 0.034, 0.003), Vector3(0.228, 1.490, -0.116), red_valve, Vector3(0, 0, -28))
-	add_cyl(root, 0.007, 0.007, 0.008, Vector3(0.22, 1.48, -0.116), dark_steel, Vector3(90, 0, 0), 10)
-	add_cyl(root, 0.046, 0.046, 0.004, Vector3(0.22, 1.48, -0.118), glass_mat(Color(0.88, 0.96, 1.0), 0.24), Vector3(90, 0, 0), 18)
+	# Stainless drain recess & perforated basket strainer centered in bowl bottom
+	var drain_z := z_mid + 0.02
+	add_cyl(root, 0.052, 0.044, 0.006, Vector3(0.0, b_y0 + 0.013, drain_z), ss_chrome, Vector3.ZERO, 20)
+	add_cyl(root, 0.036, 0.036, 0.009, Vector3(0.0, b_y0 + 0.013, drain_z), drain_dark, Vector3.ZERO, 18)
+	add_cyl(root, 0.014, 0.014, 0.011, Vector3(0.0, b_y0 + 0.014, drain_z), ss_chrome, Vector3.ZERO, 12)
+	for ang_deg in [0.0, 45.0, 90.0, 135.0]:
+		add_extrusion(root, Vector3(0.068, 0.003, 0.005), Vector3(0.0, b_y0 + 0.016, drain_z), ss_chrome, Vector3(0, ang_deg, 0))
 
-	# Quarter-turn red ball valve + gooseneck dispensing spout
-	add_cyl(root, 0.026, 0.026, 0.08, Vector3(0.0, 1.24, -0.11), brass, Vector3(90, 0, 0), 14)
-	add_capsule(root, 0.013, 0.14, Vector3(0.075, 1.24, -0.135), red_valve, Vector3(0, 0, 90))
-	add_curved_hose(root, [
-		Vector3(0.0, 1.24, -0.13),
-		Vector3(0.0, 1.24, -0.26),
-		Vector3(0.0, 1.16, -0.32),
-		Vector3(0.0, 1.04, -0.32),
-	], 0.014, steel)
+	# Rolled bullnose front & side rims + rear faucet deck ledge
+	add_extrusion(root, Vector3(bw + 0.04, 0.018, 0.095), Vector3(0.0, b_y1 - 0.004, z_back + 0.042), ss_body) # rear deck
+	add_extrusion(root, Vector3(bw + 0.04, 0.014, 0.042), Vector3(0.0, b_y1, z_front + 0.005), ss_body) # front flange
+	# Prominent rolled cylindrical bullnose edge across front (signature commercial sink look)
+	add_cyl(root, 0.021, 0.021, bw + 0.044, Vector3(0.0, b_y1 - 0.004, z_front + 0.022), ss_body, Vector3(0, 0, 90), 18)
+	for sx in [-1.0, 1.0]:
+		add_cyl(root, 0.017, 0.017, (z_front - z_back) + 0.022, Vector3(sx * (bw * 0.5 + 0.014), b_y1 - 0.002, z_mid + 0.006), ss_body, Vector3(90, 0, 0), 16)
+		var cap := MeshInstance3D.new()
+		var sm := SphereMesh.new()
+		sm.radius = 0.021
+		sm.height = 0.042
+		sm.radial_segments = 14
+		sm.rings = 8
+		cap.mesh = sm
+		cap.material_override = ss_body
+		cap.position = Vector3(sx * (bw * 0.5 + 0.021), b_y1 - 0.004, z_front + 0.022)
+		root.add_child(cap)
 
-	# Stainless drip basin stand with cylindrical legs + grated fill deck
-	for lx in [-0.34, 0.34]:
-		for lz in [-0.08, -0.48]:
-			add_cyl(root, 0.018, 0.018, 0.56, Vector3(lx, 0.28, lz), dark_steel)
-			add_cyl(root, 0.028, 0.030, 0.025, Vector3(lx, 0.012, lz), rubber)
-	add_extrusion(root, Vector3(0.76, 0.05, 0.48), Vector3(0.0, 0.57, -0.28), steel)
-	# Drain P-trap pipe under basin
-	add_cyl(root, 0.024, 0.024, 0.54, Vector3(0.0, 0.28, -0.26), dark_steel)
+	# Angled rear backsplash (y = 0.895..1.055) with 45-degree beveled top crease
+	var bs_h := 0.145
+	add_extrusion(root, Vector3(bw + 0.044, bs_h, 0.018), Vector3(0.0, b_y1 + bs_h * 0.5, z_back - 0.006), ss_body)
+	add_extrusion(root, Vector3(bw + 0.044, 0.024, 0.026), Vector3(0.0, b_y1 + bs_h + 0.006, z_back - 0.014), ss_body, Vector3(38.0, 0.0, 0.0))
 
-	# Resting 10 L graduated carboy on fill grate (visual anchor with graduation bands & cap)
-	add_cyl(root, 0.115, 0.118, 0.34, Vector3(0.0, 0.77, -0.31), hdpe_carboy, Vector3.ZERO, 20)
-	add_cyl(root, 0.034, 0.080, 0.06, Vector3(0.0, 0.97, -0.31), hdpe_carboy, Vector3.ZERO, 16)
-	add_cyl(root, 0.036, 0.036, 0.026, Vector3(0.0, 1.01, -0.31), pbr_mat("hdpe", Color(0.18, 0.48, 0.68)), Vector3.ZERO, 14)
-	add_cyl(root, 0.104, 0.104, 0.18, Vector3(0.0, 0.70, -0.31), water_mat, Vector3.ZERO, 18)
-	for gy in [0.66, 0.74, 0.82, 0.90]:
-		add_cyl(root, 0.118, 0.118, 0.005, Vector3(0.0, gy, -0.31), dark_steel, Vector3.ZERO, 20)
+	# Tall curved tubular stainless gooseneck faucet + cylindrical side single-lever mixer
+	var fx := 0.0
+	var fz := z_back + 0.048
+	add_cyl(root, 0.025, 0.027, 0.012, Vector3(fx, b_y1 + 0.010, fz), ss_chrome, Vector3.ZERO, 18) # base escutcheon
+	add_cyl(root, 0.017, 0.018, 0.115, Vector3(fx, b_y1 + 0.072, fz), ss_chrome, Vector3.ZERO, 18) # faucet column
+	# Cylindrical mixer barrel facing forward + slender vertical lever handle (matches TRINITY ref)
+	add_cyl(root, 0.016, 0.016, 0.036, Vector3(fx - 0.006, b_y1 + 0.068, fz + 0.024), ss_chrome, Vector3(90, 0, 0), 16)
+	add_cyl(root, 0.0045, 0.0055, 0.072, Vector3(fx - 0.006, b_y1 + 0.116, fz + 0.026), ss_chrome, Vector3(0, 0, 6), 12)
+	# Smooth 12-segment tubular gooseneck arch rising high and curving forward over bowl center
+	var goose_pts: Array[Vector3] = [
+		Vector3(fx, b_y1 + 0.118, fz),
+		Vector3(fx, b_y1 + 0.345, fz),
+	]
+	var arc_r := 0.088
+	var arc_cy := b_y1 + 0.345
+	var arc_cz := fz + arc_r
+	for si in range(1, 13):
+		var a := PI - (float(si) / 12.0) * PI # PI (rear) -> 0 (front spout)
+		goose_pts.append(Vector3(fx, arc_cy + sin(a) * arc_r, arc_cz + cos(a) * arc_r))
+	goose_pts.append(Vector3(fx, arc_cy - 0.042, arc_cz + arc_r))
+	add_curved_hose(root, goose_pts, 0.0105, ss_chrome)
+	# Cylindrical aerator tip ring
+	add_cyl(root, 0.0125, 0.0115, 0.018, Vector3(fx, arc_cy - 0.048, arc_cz + arc_r), ss_dark, Vector3.ZERO, 16)
 
-	# Interactive collider (solid + raycast)
+	# 4 Tubular stainless legs with sleeved upper mounting gusset collars + tapered adjustable bullet feet
+	for lx in [-0.242, 0.242]:
+		for lz in [0.095, 0.460]:
+			# Upper mounting plate & gusset socket collar right under basin floor
+			add_cyl(root, 0.032, 0.032, 0.010, Vector3(lx, b_y0 - 0.015, lz), ss_dark, Vector3.ZERO, 16)
+			add_cyl(root, 0.0235, 0.0235, 0.082, Vector3(lx, b_y0 - 0.056, lz), ss_body, Vector3.ZERO, 16)
+			# Main vertical stainless leg tube
+			add_cyl(root, 0.0185, 0.0185, b_y0 - 0.125, Vector3(lx, 0.036 + (b_y0 - 0.125) * 0.5, lz), ss_chrome, Vector3.ZERO, 16)
+			# Tapered adjustable bullet leveling foot seated cleanly at y = 0.0
+			add_cyl(root, 0.018, 0.013, 0.024, Vector3(lx, 0.024, lz), ss_dark, Vector3.ZERO, 14)
+			add_cyl(root, 0.012, 0.012, 0.012, Vector3(lx, 0.006, lz), ss_body, Vector3.ZERO, 14)
+
+	# Under-basin drain basket coupling, tailpiece, curved P-trap, and wall drain escutcheon
+	add_cyl(root, 0.042, 0.034, 0.048, Vector3(0.0, b_y0 - 0.032, drain_z), ss_chrome, Vector3.ZERO, 18)
+	add_cyl(root, 0.026, 0.026, 0.018, Vector3(0.0, b_y0 - 0.062, drain_z), ss_dark, Vector3.ZERO, 14)
+	var trap_pts: Array[Vector3] = [
+		Vector3(0.0, b_y0 - 0.065, drain_z),
+		Vector3(0.0, 0.34, drain_z),
+		Vector3(0.0, 0.305, drain_z - 0.035),
+		Vector3(0.0, 0.305, drain_z - 0.085),
+		Vector3(0.0, 0.345, drain_z - 0.115),
+		Vector3(0.0, 0.385, drain_z - 0.140),
+		Vector3(0.0, 0.385, 0.006),
+	]
+	add_curved_hose(root, trap_pts, 0.017, ss_dark)
+	add_cyl(root, 0.036, 0.036, 0.012, Vector3(0.0, 0.385, 0.006), ss_chrome, Vector3(90, 0, 0), 16) # wall drain escutcheon
+
+	# Hot (left) & Cold (right) wall angle-stop valves + braided stainless flex supply lines up to faucet
+	for scfg in [[-0.095, -0.028, red_dot], [0.095, 0.028, blue_dot]]:
+		var wx := float(scfg[0])
+		var tx := float(scfg[1])
+		var dot_m: Material = scfg[2]
+		add_cyl(root, 0.022, 0.022, 0.010, Vector3(wx, 0.45, 0.005), ss_chrome, Vector3(90, 0, 0), 14)
+		add_cyl(root, 0.011, 0.011, 0.052, Vector3(wx, 0.45, 0.030), ss_chrome, Vector3(90, 0, 0), 12)
+		add_cyl(root, 0.012, 0.012, 0.010, Vector3(wx, 0.45, 0.058), dot_m, Vector3(90, 0, 0), 12) # valve handle cap
+		add_curved_hose(root, [
+			Vector3(wx, 0.455, 0.022),
+			Vector3(wx * 0.82, 0.58, 0.022),
+			Vector3(tx * 1.15, 0.78, 0.024),
+			Vector3(tx, b_y1 - 0.022, 0.032),
+		], 0.0065, flex_mat)
+
+	# Interactive solid collider (raycast + physical collision)
 	var inter := HydroInteractableScript.new()
-	inter.setup("water_tap", "utility_tap", prompt_cb, interact_cb, -1, true)
+	inter.setup("water_tap", "lab_sink", prompt_cb, interact_cb, -1, true)
 	var cs := CollisionShape3D.new()
 	var bs := BoxShape3D.new()
-	bs.size = Vector3(0.86, 1.75, 0.56)
+	bs.size = Vector3(bw + 0.06, 1.32, z_front + 0.06)
 	cs.shape = bs
-	cs.position = Vector3(0.0, 0.88, -0.28)
+	cs.position = Vector3(0.0, 0.66, (z_front + 0.04) * 0.5)
 	inter.add_child(cs)
 	root.add_child(inter)
 	return root
 
 
+func build_utility_water_station(parent: Node3D, prompt_cb: Callable, interact_cb: Callable) -> Node3D:
+	return build_lab_utility_sink(parent, prompt_cb, interact_cb)
+
+
 # ==============================================================================
-# 2. AGRONOMIST PREP BENCH + 3 NUTRIENT JUGS + SEED TRAY + METER + TABLET
+# 2. AGRONOMIST PREP BENCH + 3 JUGS + MINI-DWC GERMINATION BATH + PROBE + TABLET
 # ==============================================================================
 
-func build_prep_bench(parent: Node3D, prompt_cb: Callable, interact_cb: Callable) -> Node3D:
+func build_prep_bench(parent: Node3D, prompt_cb: Callable, interact_cb: Callable) -> Dictionary:
 	var root := Node3D.new()
 	root.name = "AgronomistPrepBench"
 	parent.add_child(root)
@@ -382,50 +475,182 @@ func build_prep_bench(parent: Node3D, prompt_cb: Callable, interact_cb: Callable
 	add_extrusion(root, Vector3(bench_w - 0.08, 0.024, bench_d - 0.08), Vector3(0.0, 0.24, 0.0), frame)
 
 	var top_y := bench_h + 0.018
-	var dark_hdpe := pbr_mat("hdpe", Color(0.16, 0.18, 0.21))
 
 	# 1. 3 Clean Sculpted 4 L HDPE Nutrient Jugs (Part A teal, Part B amber, pH Down red-orange)
-	_build_nutrient_jug(root, Vector3(-0.62, top_y, -0.08), Color(0.18, 0.56, 0.72), Color(0.12, 0.40, 0.56))
-	_build_nutrient_jug(root, Vector3(-0.34, top_y, -0.08), Color(0.82, 0.58, 0.18), Color(0.60, 0.38, 0.10))
-	_build_nutrient_jug(root, Vector3(-0.06, top_y, -0.08), Color(0.84, 0.26, 0.16), Color(0.65, 0.14, 0.10))
+	_build_nutrient_jug(root, Vector3(-0.66, top_y, -0.09), Color(0.18, 0.56, 0.72), Color(0.12, 0.40, 0.56))
+	_build_nutrient_jug(root, Vector3(-0.40, top_y, -0.09), Color(0.82, 0.58, 0.18), Color(0.60, 0.38, 0.10))
+	_build_nutrient_jug(root, Vector3(-0.14, top_y, -0.09), Color(0.84, 0.26, 0.16), Color(0.65, 0.14, 0.10))
 
-	# 2. Clean 5x3 Rockwool Seedling Plug Propagation Tray
-	var tray_pos := Vector3(0.32, top_y + 0.018, 0.04)
-	add_extrusion(root, Vector3(0.32, 0.036, 0.22), tray_pos, dark_hdpe)
-	add_extrusion(root, Vector3(0.34, 0.008, 0.24), tray_pos + Vector3(0.0, 0.018, 0.0), pbr_mat("hdpe", Color(0.24, 0.27, 0.30)))
-	var plug_mat := pbr_mat("rubber", Color(0.46, 0.42, 0.34))
-	var sprout_mat := pbr_mat("leaf", Color(0.38, 0.74, 0.26))
-	for ix in range(5):
-		for iz in range(3):
-			var px := tray_pos.x - 0.11 + float(ix) * 0.055
-			var pz := tray_pos.z - 0.06 + float(iz) * 0.06
-			add_cyl(root, 0.017, 0.014, 0.030, Vector3(px, tray_pos.y + 0.017, pz), plug_mat, Vector3.ZERO, 10)
-			add_cyl(root, 0.007, 0.002, 0.013, Vector3(px, tray_pos.y + 0.037, pz), sprout_mat, Vector3.ZERO, 8)
+	# 2. Functional Mini-DWC Germination & Propagation Bath (translucent tub, 5x3 floating tray, micro air-pump & air-stone, low-profile LED bar)
+	var bath_vis := _build_mini_dwc_bath(root, Vector3(0.28, top_y, 0.04), prompt_cb, interact_cb)
 
 	# 3. Handheld EC / pH / Temp Probe resting on bench (unpowered off-display; manual dip tool)
-	var probe_pos := Vector3(0.68, top_y + 0.016, 0.10)
+	var probe_pos := Vector3(0.74, top_y + 0.016, 0.12)
 	add_capsule(root, 0.022, 0.145, probe_pos, pbr_mat("hdpe", Color(0.18, 0.22, 0.26)), Vector3(90, 18, 0))
 	add_extrusion(root, Vector3(0.030, 0.006, 0.044), probe_pos + Vector3(0.0, 0.020, -0.008), pbr_mat("hdpe", Color(0.12, 0.16, 0.18)), Vector3(0, 18, 0))
 	add_cyl(root, 0.006, 0.006, 0.095, probe_pos + Vector3(0.034, -0.004, 0.095), steel, Vector3(90, 18, 0), 10)
 
 	# 4. Simple Angled Sponsor Protocol Tablet on Stand
-	var tab_pos := Vector3(0.68, bench_h + 0.13, -0.15)
-	add_cyl(root, 0.052, 0.060, 0.016, Vector3(0.68, bench_h + 0.025, -0.15), frame)
-	add_cyl(root, 0.011, 0.011, 0.10, Vector3(0.68, bench_h + 0.075, -0.16), frame, Vector3(15, 0, 0))
+	var tab_pos := Vector3(0.72, bench_h + 0.13, -0.15)
+	add_cyl(root, 0.052, 0.060, 0.016, Vector3(0.72, bench_h + 0.025, -0.15), frame)
+	add_cyl(root, 0.011, 0.011, 0.10, Vector3(0.72, bench_h + 0.075, -0.16), frame, Vector3(15, 0, 0))
 	add_extrusion(root, Vector3(0.26, 0.18, 0.014), tab_pos, pbr_mat("hdpe", Color(0.14, 0.16, 0.19)), Vector3(-24, -12, 0))
 	add_extrusion(root, Vector3(0.23, 0.15, 0.004), tab_pos + Vector3(0.002, 0.002, 0.008), emissive_mat(Color(0.14, 0.32, 0.42), 0.55), Vector3(-24, -12, 0))
 
-	# Interactive solid collider
+	# Interactive solid collider for the main bench (kept cleanly below the Mini-DWC bath so bath targeting never overlaps)
 	var inter := HydroInteractableScript.new()
 	inter.setup("prep_bench", "prep_bench", prompt_cb, interact_cb, -1, true)
 	var cs := CollisionShape3D.new()
 	var bs := BoxShape3D.new()
-	bs.size = Vector3(bench_w, bench_h + 0.35, bench_d)
+	bs.size = Vector3(bench_w, bench_h, bench_d)
 	cs.shape = bs
-	cs.position = Vector3(0.0, (bench_h + 0.35) * 0.5, 0.0)
+	cs.position = Vector3(0.0, bench_h * 0.5, 0.0)
 	inter.add_child(cs)
+	# Upper collider over the left nutrient-jug zone only (x in [-0.95, 0.02])
+	var cs_jugs := CollisionShape3D.new()
+	var bs_jugs := BoxShape3D.new()
+	bs_jugs.size = Vector3(0.96, 0.34, bench_d)
+	cs_jugs.shape = bs_jugs
+	cs_jugs.position = Vector3(-0.47, bench_h + 0.17, 0.0)
+	inter.add_child(cs_jugs)
 	root.add_child(inter)
-	return root
+	return {"root": root, "bath_visuals": bath_vis}
+
+
+func _build_mini_dwc_bath(parent: Node3D, base_pos: Vector3, prompt_cb: Callable, interact_cb: Callable) -> Dictionary:
+	var bath := Node3D.new()
+	bath.name = "MiniDWCGerminationBath"
+	bath.position = base_pos
+	parent.add_child(bath)
+
+	var tub_w := 0.38
+	var tub_d := 0.25
+	var tub_h := 0.086
+	var wt := 0.010
+
+	var pp_tub := glass_mat(Color(0.78, 0.86, 0.90), 0.48) # translucent matte polypropylene tub
+	pp_tub.roughness = 0.28
+	var pp_rim := pbr_mat("hdpe", Color(0.82, 0.86, 0.88))
+	var tray_mat := pbr_mat("hdpe", Color(0.16, 0.19, 0.22))
+	var water_mat := glass_mat(Color(0.24, 0.70, 0.90), 0.56)
+	water_mat.emission_enabled = true
+	water_mat.emission = Color(0.12, 0.38, 0.52)
+	water_mat.emission_energy_multiplier = 0.22
+	var stone_mat := pbr_mat("hdpe", Color(0.24, 0.54, 0.86))
+	var pump_mat := pbr_mat("hdpe", Color(0.22, 0.25, 0.29))
+	var airline_mat := glass_mat(Color(0.88, 0.94, 0.98), 0.55)
+	var alu_mat := pbr_mat("anodized_alu", Color(0.68, 0.72, 0.76))
+	var steel := pbr_mat("brushed_steel", Color(0.78, 0.81, 0.84))
+	var plug_mat := pbr_mat("rubber", Color(0.46, 0.41, 0.32))
+	var sprout_mat := pbr_mat("leaf", Color(0.38, 0.78, 0.24))
+	var root_mat := pbr_mat("hdpe", Color(0.95, 0.95, 0.90))
+	var bubble_mat := glass_mat(Color(0.88, 0.97, 1.0), 0.65)
+
+	# 1. Translucent Polypropylene Bath Tub (hollow floor + 4 walls + rolled upper lip)
+	add_extrusion(bath, Vector3(tub_w, 0.008, tub_d), Vector3(0.0, 0.004, 0.0), pp_rim)
+	add_extrusion(bath, Vector3(tub_w, tub_h, wt), Vector3(0.0, tub_h * 0.5, tub_d * 0.5 - wt * 0.5), pp_tub)
+	add_extrusion(bath, Vector3(tub_w, tub_h, wt), Vector3(0.0, tub_h * 0.5, -tub_d * 0.5 + wt * 0.5), pp_tub)
+	add_extrusion(bath, Vector3(wt, tub_h, tub_d - wt * 2.0), Vector3(-tub_w * 0.5 + wt * 0.5, tub_h * 0.5, 0.0), pp_tub)
+	add_extrusion(bath, Vector3(wt, tub_h, tub_d - wt * 2.0), Vector3(tub_w * 0.5 - wt * 0.5, tub_h * 0.5, 0.0), pp_tub)
+	# Molded rim rails
+	add_cyl(bath, 0.007, 0.007, tub_w + 0.008, Vector3(0.0, tub_h, tub_d * 0.5), pp_rim, Vector3(0, 0, 90), 10)
+	add_cyl(bath, 0.007, 0.007, tub_w + 0.008, Vector3(0.0, tub_h, -tub_d * 0.5), pp_rim, Vector3(0, 0, 90), 10)
+	add_cyl(bath, 0.007, 0.007, tub_d + 0.008, Vector3(-tub_w * 0.5, tub_h, 0.0), pp_rim, Vector3(90, 0, 0), 10)
+	add_cyl(bath, 0.007, 0.007, tub_d + 0.008, Vector3(tub_w * 0.5, tub_h, 0.0), pp_rim, Vector3(90, 0, 0), 10)
+
+	# 2. Dynamic Water Volume Inside Tub (scales smoothly with germination_bath.water_l)
+	var water_mesh := add_extrusion(bath, Vector3(tub_w - wt * 2.4, 0.062, tub_d - wt * 2.4), Vector3(0.0, 0.039, 0.0), water_mat)
+
+	# 3. Submerged Cylindrical Air-Stone + Rising Translucent Air Bubbles
+	add_cyl(bath, 0.011, 0.011, 0.068, Vector3(-0.08, 0.020, -0.04), stone_mat, Vector3(0, 0, 90), 12)
+	var bubbles: Array[MeshInstance3D] = []
+	for bi in range(6):
+		var bm := MeshInstance3D.new()
+		var sm := SphereMesh.new()
+		sm.radius = 0.0042 + float(bi % 2) * 0.0014
+		sm.height = sm.radius * 2.0
+		sm.radial_segments = 8
+		sm.rings = 5
+		bm.mesh = sm
+		bm.material_override = bubble_mat
+		bm.position = Vector3(-0.105 + float(bi) * 0.011, 0.028 + float(bi % 3) * 0.012, -0.042 + (0.008 if bi % 2 == 0 else -0.008))
+		bath.add_child(bm)
+		bubbles.append(bm)
+
+	# 4. Perforated Floating / Suspended 5x3 Propagation Tray + 15 Dynamic Plug Visuals
+	var tray_y := tub_h - 0.014
+	add_extrusion(bath, Vector3(tub_w - 0.024, 0.012, tub_d - 0.024), Vector3(0.0, tray_y, 0.0), tray_mat)
+	var slot_nodes: Array[Dictionary] = []
+	for ix in range(5):
+		for iz in range(3):
+			var px := -0.132 + float(ix) * 0.066
+			var pz := -0.070 + float(iz) * 0.070
+			# Dark recessed cell collar
+			add_cyl(bath, 0.020, 0.018, 0.014, Vector3(px, tray_y + 0.002, pz), pbr_mat("rubber", Color(0.10, 0.11, 0.13)), Vector3.ZERO, 12)
+			# Dynamic rockwool plug cube (dormant / sprouting / rooted)
+			var plug := add_cyl(bath, 0.016, 0.014, 0.028, Vector3(px, tray_y + 0.011, pz), plug_mat, Vector3.ZERO, 10)
+			# Dynamic cotyledon sprout on top
+			var sprout := Node3D.new()
+			sprout.position = Vector3(px, tray_y + 0.026, pz)
+			bath.add_child(sprout)
+			add_cyl(sprout, 0.0022, 0.0025, 0.014, Vector3(0.0, 0.007, 0.0), sprout_mat, Vector3.ZERO, 6)
+			add_extrusion(sprout, Vector3(0.016, 0.003, 0.009), Vector3(-0.008, 0.015, 0.0), sprout_mat, Vector3(0, 12, 22))
+			add_extrusion(sprout, Vector3(0.016, 0.003, 0.009), Vector3(0.008, 0.015, 0.0), sprout_mat, Vector3(0, -12, -22))
+			# Delicate white root tips hanging beneath plug into DWC water when rooted
+			var roots := Node3D.new()
+			roots.position = Vector3(px, tray_y - 0.012, pz)
+			bath.add_child(roots)
+			for ri in range(3):
+				var rx := (float(ri) - 1.0) * 0.005
+				var rz := 0.004 if ri == 1 else -0.003
+				add_cyl(roots, 0.0014, 0.0007, 0.032, Vector3(rx, -0.016, rz), root_mat, Vector3(0, 0, (ri - 1) * 8), 6)
+			plug.visible = false
+			sprout.visible = false
+			roots.visible = false
+			slot_nodes.append({"plug": plug, "sprout": sprout, "roots": roots})
+
+	# 5. Compact Micro Air-Pump beside rear-left corner of tub + clear airline tubing over rim
+	var pump_pos := Vector3(-0.145, 0.028, -0.178)
+	add_capsule(bath, 0.026, 0.072, pump_pos, pump_mat, Vector3(0, 0, 90))
+	add_cyl(bath, 0.006, 0.006, 0.014, pump_pos + Vector3(0.0, 0.0, 0.030), steel, Vector3(90, 0, 0), 10)
+	var air_led_mat := emissive_mat(Color(0.24, 0.92, 0.52), 1.6)
+	add_cyl(bath, 0.005, 0.005, 0.008, pump_pos + Vector3(0.020, 0.024, 0.005), air_led_mat, Vector3.ZERO, 10)
+	add_curved_hose(bath, [
+		pump_pos + Vector3(0.0, 0.0, 0.035),
+		Vector3(-0.140, 0.068, -0.135),
+		Vector3(-0.125, tub_h + 0.012, -0.118),
+		Vector3(-0.115, 0.040, -0.075),
+		Vector3(-0.112, 0.020, -0.040),
+	], 0.0035, airline_mat)
+
+	# 6. Tidy Low-Profile Brushed Aluminum Propagation LED Bar (12W) on Slim Side Uprights
+	var bar_y := tub_h + 0.165
+	for sx in [-tub_w * 0.46, tub_w * 0.46]:
+		add_cyl(bath, 0.0045, 0.0045, bar_y - tub_h + 0.012, Vector3(sx, (tub_h + bar_y) * 0.5, 0.0), steel, Vector3.ZERO, 8)
+	add_extrusion(bath, Vector3(tub_w + 0.02, 0.016, 0.038), Vector3(0.0, bar_y, 0.0), alu_mat)
+	var light_mat := emissive_mat(Color(1.0, 0.96, 0.90), 1.8)
+	add_extrusion(bath, Vector3(tub_w - 0.02, 0.006, 0.024), Vector3(0.0, bar_y - 0.010, 0.0), light_mat)
+
+	# Dedicated raycast interactable directly over the Mini-DWC bath (higher priority when aiming at bath)
+	var inter := HydroInteractableScript.new()
+	inter.setup("germination_bath", "germination_bath", prompt_cb, interact_cb, -1, false)
+	var cs := CollisionShape3D.new()
+	var bs := BoxShape3D.new()
+	bs.size = Vector3(tub_w + 0.06, bar_y + 0.05, tub_d + 0.14)
+	cs.shape = bs
+	cs.position = Vector3(-0.02, (bar_y + 0.04) * 0.5, -0.02)
+	inter.add_child(cs)
+	bath.add_child(inter)
+
+	return {
+		"root": bath,
+		"water_mesh": water_mesh,
+		"water_max_h": 0.062,
+		"slots": slot_nodes,
+		"bubbles": bubbles,
+		"air_led_mat": air_led_mat,
+		"light_mat": light_mat,
+	}
 
 
 func _build_nutrient_jug(parent: Node3D, base_pos: Vector3, body_col: Color, cap_col: Color) -> void:
