@@ -33,6 +33,8 @@ var _modal_aux_idx: int = -1
 var _last_harvest_text: String = ""
 var _last_transplant_note: String = ""
 var _bath_selected_idx: int = 0
+var _rule_edit_id: String = ""
+var _inline_cal_note: String = ""
 var _modal_refresh_fn: Callable = Callable()
 var _nav_history: Array[Dictionary] = []
 
@@ -261,7 +263,7 @@ func _build_ui() -> void:
 	_modal_bg.anchor_right = 1.0
 	_modal_bg.anchor_top = 0.0
 	_modal_bg.anchor_bottom = 1.0
-	_modal_bg.offset_left = -460
+	_modal_bg.offset_left = -560
 	_modal_bg.offset_right = -18
 	_modal_bg.offset_top = 18
 	_modal_bg.offset_bottom = -18
@@ -306,12 +308,18 @@ func _build_ui() -> void:
 
 	var scroll := ScrollContainer.new()
 	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
 	m_root.add_child(scroll)
+
+	var body_pad := MarginContainer.new()
+	body_pad.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	body_pad.add_theme_constant_override("margin_right", 8)
+	scroll.add_child(body_pad)
 
 	_modal_body = VBoxContainer.new()
 	_modal_body.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_modal_body.add_theme_constant_override("separation", 8)
-	scroll.add_child(_modal_body)
+	body_pad.add_child(_modal_body)
 
 
 func _format_speed_badge() -> String:
@@ -456,18 +464,18 @@ func _build_reservoir_modal() -> void:
 		["Pour All Carboy", func(): sim.pour_carboy_into_reservoir(_modal_target_id, sim.carboy_water_l); do_refresh.call()],
 	])
 	_add_btn_row([
-		["Dump / Flush Tank", func(): sim.dump_reservoir(_modal_target_id); do_refresh.call()],
+		["Dump / Flush & Scrub Tank", func(): sim.dump_reservoir(_modal_target_id); do_refresh.call()],
 	])
 
-	# 2. 3-Jug Manual Dosing
+	# 2. 4-Jug Manual Dosing (Part A / Part B / pH-Down / pH-Up)
 	_modal_body.add_child(HSeparator.new())
-	_add_section("2 · 3-Jug Manual Nutrient Dosing (100× ½-Hoagland)")
-	_add_info("Target modified ½-Hoagland: 10 mL/L Part A + 10 mL/L Part B (~1.2 dS/m), then titrate pH to 5.6–6.0 with 0.4M HNO₃.")
+	_add_section("2 · 4-Jug Manual Nutrient & pH Dosing (100× ½-Hoagland)")
+	_add_info("Mix Part A into circulating water and let it dilute before adding Part B — dosing undiluted A + B together causes milky CaSO₄ precipitation!")
 	var jug_lbls: Dictionary = {}
-	for jkey in ["part_a", "part_b", "ph_down"]:
+	for jkey in ["part_a", "part_b", "ph_down", "ph_up"]:
 		jug_lbls[jkey] = _add_info("", Color(0.92, 0.88, 0.72))
 		var jk: String = jkey
-		if jk == "ph_down":
+		if jk == "ph_down" or jk == "ph_up":
 			_add_btn_row([
 				["+1 mL", func(): sim.dose_reservoir_from_jug(_modal_target_id, jk, 1.0); do_refresh.call()],
 				["+3 mL", func(): sim.dose_reservoir_from_jug(_modal_target_id, jk, 3.0); do_refresh.call()],
@@ -511,37 +519,217 @@ func _build_reservoir_modal() -> void:
 	pump_btn = p_btns[0]
 	fault_btn = p_btns[1]
 
-	# 5. Optional 3-Head Peristaltic Dosing Bank
+	# 5. Optional 4-Head Rule-Based Peristaltic Auto-Dosing Controller
 	_modal_body.add_child(HSeparator.new())
-	_add_section("5 · 3-Head Peristaltic Auto-Dosing Bank (A / B / HNO₃)")
+	_add_section("5 · 4-Head Peristaltic Dosing Controller (Rule Triggers)")
 	var peri_installed := bool(r["peristaltic_installed"])
 	var peri_lbl: Label = null
 	var peri_toggle_btn: Button = null
+	var inline_cal_lbl: Label = null
+	var rule_row_lbls: Dictionary = {}
+	var rule_toggle_btns: Dictionary = {}
+	var ch_names := {"part_a": "Part A", "part_b": "Part B", "ph_down": "pH-Down", "ph_up": "pH-Up"}
+
 	if not peri_installed:
-		_add_info("Not mounted. Bolt on a 3-head peristaltic pump bank to automatically hold target EC & pH directly from the bench jugs.")
+		_add_info("Not mounted. Bolt on a 4-head peristaltic pump controller (Part A / Part B / pH-Down / pH-Up) and program explicit IF <metric> <op> <threshold> → DOSE rules.")
 		var mount_peri_cb := func():
 			sim.install_peristaltic(_modal_target_id, true)
+			_rule_edit_id = ""
+			_inline_cal_note = ""
 			_rebuild_modal_contents()
-		_add_btn_row([["Mount 3-Head Peristaltic Bank (+3.5W standby)", mount_peri_cb]])
+		_add_btn_row([["Mount 4-Head Peristaltic Controller (+3.5W standby)", mount_peri_cb]])
 	else:
 		peri_lbl = _add_info("", Color(0.68, 0.92, 0.78))
 		var peri_toggle_cb := func():
-			sim.configure_peristaltic(_modal_target_id, not bool(r["peristaltic_enabled"]), float(r["peristaltic_target_ec"]), float(r["peristaltic_target_ph"]))
+			sim.set_peristaltic_enabled(_modal_target_id, not bool(r["peristaltic_enabled"]))
 			do_refresh.call()
 		var peri_btns := _add_btn_row([
-			["Enable Auto-Dose", peri_toggle_cb],
+			["Enable Controller", peri_toggle_cb],
 			["Replace Silicone Tubes", func(): sim.replace_peristaltic_tubes(_modal_target_id); do_refresh.call()],
-			["Unmount", func(): sim.install_peristaltic(_modal_target_id, false); _rebuild_modal_contents()],
+			["Unmount", func(): sim.install_peristaltic(_modal_target_id, false); _rule_edit_id = ""; _rebuild_modal_contents()],
 		])
 		peri_toggle_btn = peri_btns[0]
-		var ec_cb := func(v: float):
-			sim.configure_peristaltic(_modal_target_id, bool(r["peristaltic_enabled"]), v, float(r["peristaltic_target_ph"]))
+
+		# Inline controller probe calibration against bench buffer standards
+		var check_inline_cb := func():
+			var chk := sim.check_inline_probes_in_buffers(_modal_target_id)
+			if not chk.is_empty():
+				_inline_cal_note = "Inline Buffer Dip (%s): pH 7.00 -> %.2f · pH 4.01 -> %.2f · EC 1.413 -> %.3f dS/m" % [
+					String(chk["clock"]), float(chk["ph_700_read"]), float(chk["ph_401_read"]), float(chk["ec_1413_read"])
+				]
 			do_refresh.call()
-		var ph_cb := func(v: float):
-			sim.configure_peristaltic(_modal_target_id, bool(r["peristaltic_enabled"]), float(r["peristaltic_target_ec"]), v)
+		var cal_inline_cb := func():
+			sim.calibrate_inline_probes(_modal_target_id)
+			_inline_cal_note = "Inline pH & EC probes 2-point calibrated at %s." % sim.format_clock()
 			do_refresh.call()
-		_add_slider("Target EC (dS/m)", 0.5, 2.2, 0.05, float(r["peristaltic_target_ec"]), ec_cb)
-		_add_slider("Target pH", 5.0, 6.8, 0.05, float(r["peristaltic_target_ph"]), ph_cb)
+		_add_btn_row([
+			["Dip Inline Probes in Buffers", check_inline_cb],
+			["Calibrate Inline Probes", cal_inline_cb],
+		])
+		inline_cal_lbl = _add_info("", Color(0.76, 0.88, 0.96))
+
+		# Configured Trigger -> Action Rules
+		_add_info("Configured Trigger → Action Rules (stagger Part B >= 5 min after Part A to avoid A+B precipitation):", Color(0.84, 0.88, 0.92))
+		var rules: Array = r.get("dosing_rules", [])
+		if rules.is_empty():
+			_add_info("No rules configured yet — add a trigger rule below.", Color(0.78, 0.76, 0.68))
+		for rule: Dictionary in rules:
+			var rid_k := String(rule.get("id", ""))
+			var rbox := HBoxContainer.new()
+			rbox.add_theme_constant_override("separation", 4)
+			_modal_body.add_child(rbox)
+
+			var tbtn := Button.new()
+			tbtn.custom_minimum_size = Vector2(44, 0)
+			tbtn.focus_mode = Control.FOCUS_NONE
+			var toggle_rule_id := rid_k
+			tbtn.pressed.connect(func():
+				for rr_i: Dictionary in sim.reservoirs[_modal_target_id]["dosing_rules"]:
+					if String(rr_i["id"]) == toggle_rule_id:
+						sim.update_dosing_rule(_modal_target_id, toggle_rule_id, {"enabled": not bool(rr_i["enabled"])})
+						break
+				do_refresh.call()
+			)
+			rbox.add_child(tbtn)
+			rule_toggle_btns[rid_k] = tbtn
+
+			var rlbl := Label.new()
+			rlbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			rlbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+			rlbl.add_theme_font_size_override("font_size", 12)
+			rbox.add_child(rlbl)
+			rule_row_lbls[rid_k] = rlbl
+
+			var ebtn := Button.new()
+			ebtn.text = "Edit"
+			ebtn.focus_mode = Control.FOCUS_NONE
+			var edit_rule_id := rid_k
+			ebtn.pressed.connect(func():
+				_rule_edit_id = edit_rule_id
+				_rebuild_modal_contents()
+			)
+			rbox.add_child(ebtn)
+
+			var dbtn := Button.new()
+			dbtn.text = "×"
+			dbtn.focus_mode = Control.FOCUS_NONE
+			var del_rule_id := rid_k
+			dbtn.pressed.connect(func():
+				sim.remove_dosing_rule(_modal_target_id, del_rule_id)
+				if _rule_edit_id == del_rule_id:
+					_rule_edit_id = ""
+				_rebuild_modal_contents()
+			)
+			rbox.add_child(dbtn)
+
+		# Rule Editor / Creator Form
+		var editing_rule: Dictionary = {}
+		if _rule_edit_id != "":
+			for rule: Dictionary in rules:
+				if String(rule.get("id", "")) == _rule_edit_id:
+					editing_rule = rule
+					break
+			if editing_rule.is_empty():
+				_rule_edit_id = ""
+
+		var form_title := ("Edit Rule (%s)" % _rule_edit_id) if not editing_rule.is_empty() else "Add New Trigger Rule"
+		_add_info(form_title, Color(0.62, 0.88, 1.0))
+
+		var row1 := HBoxContainer.new()
+		row1.add_theme_constant_override("separation", 6)
+		_modal_body.add_child(row1)
+
+		var metric_opt := OptionButton.new()
+		metric_opt.add_item("EC (dS/m)", 0)
+		metric_opt.add_item("pH", 1)
+		metric_opt.selected = 1 if String(editing_rule.get("metric", "ec")) == "ph" else 0
+		metric_opt.focus_mode = Control.FOCUS_NONE
+		row1.add_child(metric_opt)
+
+		var op_opt := OptionButton.new()
+		op_opt.add_item("<", 0)
+		op_opt.add_item(">", 1)
+		op_opt.selected = 1 if String(editing_rule.get("op", "<")) == ">" else 0
+		op_opt.focus_mode = Control.FOCUS_NONE
+		row1.add_child(op_opt)
+
+		var thr_spin := SpinBox.new()
+		thr_spin.min_value = 0.10
+		thr_spin.max_value = 8.50
+		thr_spin.step = 0.05
+		thr_spin.value = float(editing_rule.get("threshold", 1.15))
+		thr_spin.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		row1.add_child(thr_spin)
+
+		var ch_opt := OptionButton.new()
+		var ch_keys := ["part_a", "part_b", "ph_down", "ph_up"]
+		for ci in range(ch_keys.size()):
+			ch_opt.add_item(String(ch_names[ch_keys[ci]]), ci)
+		var cur_ch_idx := ch_keys.find(String(editing_rule.get("channel", "part_a")))
+		ch_opt.selected = maxi(0, cur_ch_idx)
+		ch_opt.focus_mode = Control.FOCUS_NONE
+		row1.add_child(ch_opt)
+
+		var row2 := HBoxContainer.new()
+		row2.add_theme_constant_override("separation", 6)
+		_modal_body.add_child(row2)
+
+		var dose_spin := SpinBox.new()
+		dose_spin.prefix = "Dose "
+		dose_spin.suffix = " mL"
+		dose_spin.min_value = 0.5
+		dose_spin.max_value = 200.0
+		dose_spin.step = 0.5
+		dose_spin.value = float(editing_rule.get("dose_ml", 15.0))
+		dose_spin.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		row2.add_child(dose_spin)
+
+		var cd_spin := SpinBox.new()
+		cd_spin.prefix = "CD "
+		cd_spin.suffix = " m"
+		cd_spin.min_value = 0.0
+		cd_spin.max_value = 240.0
+		cd_spin.step = 5.0
+		cd_spin.value = float(editing_rule.get("cooldown_min", 20.0))
+		cd_spin.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		row2.add_child(cd_spin)
+
+		var delay_spin := SpinBox.new()
+		delay_spin.prefix = "Delay "
+		delay_spin.suffix = " m"
+		delay_spin.min_value = 0.0
+		delay_spin.max_value = 60.0
+		delay_spin.step = 1.0
+		delay_spin.value = float(editing_rule.get("delay_min", 0.0))
+		delay_spin.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		row2.add_child(delay_spin)
+
+		var save_rule_cb := func():
+			var m_str := "ph" if metric_opt.selected == 1 else "ec"
+			var op_str := ">" if op_opt.selected == 1 else "<"
+			var ch_str: String = String(ch_keys[clampi(ch_opt.selected, 0, ch_keys.size() - 1)])
+			if _rule_edit_id != "":
+				sim.update_dosing_rule(_modal_target_id, _rule_edit_id, {
+					"metric": m_str,
+					"op": op_str,
+					"threshold": thr_spin.value,
+					"channel": ch_str,
+					"dose_ml": dose_spin.value,
+					"cooldown_min": cd_spin.value,
+					"delay_min": delay_spin.value,
+				})
+				_rule_edit_id = ""
+			else:
+				sim.add_dosing_rule(_modal_target_id, m_str, op_str, thr_spin.value, ch_str, dose_spin.value, cd_spin.value, delay_spin.value, true)
+			_rebuild_modal_contents()
+
+		var form_btns := [
+			[("Save Rule" if _rule_edit_id != "" else "+ Add Rule"), save_rule_cb],
+			["Reset Starter Rules", func(): sim.reset_starter_dosing_rules(_modal_target_id); _rule_edit_id = ""; _rebuild_modal_contents()],
+		]
+		if _rule_edit_id != "":
+			form_btns.append(["Cancel Edit", func(): _rule_edit_id = ""; _rebuild_modal_contents()])
+		_add_btn_row(form_btns)
 
 	var update_fn := func():
 		if not sim.reservoirs.has(_modal_target_id):
@@ -551,14 +739,16 @@ func _build_reservoir_modal() -> void:
 		if bool(cur["peristaltic_installed"]) != peri_installed:
 			_rebuild_modal_contents()
 			return
-		water_lbl.text = "Sight Glass Level: %s  (%.0f L tank)  |  Carried Carboy: %.2f L" % [
-			sim.describe_water_level_visual(cur), float(cur["capacity_l"]), sim.carboy_water_l
+		water_lbl.text = "Sight Glass Level: %s  (%.0f L tank)  |  Carried Carboy: %.2f L\nWater Clarity: %s\nTank Floor & Intake: %s" % [
+			sim.describe_water_level_visual(cur), float(cur["capacity_l"]), sim.carboy_water_l,
+			sim.describe_water_clarity_visual(cur),
+			sim.describe_tank_sediment_visual(cur),
 		]
 		for jk: String in jug_lbls:
 			var j: Dictionary = sim.jugs[jk]
 			(jug_lbls[jk] as Label).text = "%s — %.0f mL left" % [j["name"], float(j["remaining_ml"])]
 		if bool(cur.get("has_manual_reading", false)):
-			meter_lbl.text = "Last Measured (%s):\nEC: %.2f dS/m  ·  pH: %.2f  ·  Temp: %.1f °C\n(Frozen reading — dip probe again to update)" % [
+			meter_lbl.text = "Last Measured (%s):\nEC: %.2f dS/m  ·  pH: %.2f  ·  Temp: %.1f °C\n(Frozen handheld probe reading — dip probe again to update)" % [
 				String(cur["last_measured_clock"]),
 				float(cur["last_measured_ec"]),
 				float(cur["last_measured_ph"]),
@@ -569,17 +759,42 @@ func _build_reservoir_modal() -> void:
 			meter_lbl.text = "Unmeasured — no handheld probe reading recorded yet.\nClick Hand-Measure (EC / pH / Temp) to dip your probe."
 			meter_lbl.add_theme_color_override("font_color", Color(0.76, 0.82, 0.86))
 		var faulted := bool(cur["pump_fault"])
+		var fouling := float(cur.get("intake_fouling", 0.0))
+		var flow_note := "  ·  Flow restricted (chalky intake buildup)" if fouling >= 0.12 else ""
 		var p_state := "FAULTED (Dry-Run Seized)" if faulted else ("RUNNING" if bool(cur["pump_on"]) else "OFF")
-		pump_lbl.text = "Status: %s   |   Runtime: %.0f h" % [p_state, float(cur["pump_wear_h"])]
-		pump_lbl.add_theme_color_override("font_color", Color(0.95, 0.42, 0.35) if faulted else Color(0.55, 0.96, 0.65))
+		pump_lbl.text = "Status: %s   |   Runtime: %.0f h%s" % [p_state, float(cur["pump_wear_h"]), flow_note]
+		pump_lbl.add_theme_color_override("font_color", Color(0.95, 0.42, 0.35) if faulted else (Color(0.96, 0.78, 0.36) if fouling >= 0.12 else Color(0.55, 0.96, 0.65)))
 		pump_btn.text = "Repair / Swap Impeller" if faulted else ("Turn Pump OFF" if bool(cur["pump_on"]) else "Turn Pump ON")
 		fault_btn.visible = not faulted
 		if peri_installed and peri_lbl != null:
-			peri_lbl.text = "Installed · Tubing Wear: %.1f%% · Target EC %.2f dS/m · Target pH %.2f" % [
-				float(cur["peristaltic_tube_wear"]), float(cur["peristaltic_target_ec"]), float(cur["peristaltic_target_ph"])
+			var cur_rules: Array = cur.get("dosing_rules", [])
+			var active_n := 0
+			for rr_c: Dictionary in cur_rules:
+				if bool(rr_c.get("enabled", true)):
+					active_n += 1
+			peri_lbl.text = "Installed · %d/%d Rules Active · Tubing Wear: %.1f%% · Inline Cal: %s" % [
+				active_n, cur_rules.size(), float(cur["peristaltic_tube_wear"]), String(cur.get("inline_last_cal_clock", "Factory Cal"))
 			]
 			if peri_toggle_btn != null:
-				peri_toggle_btn.text = "Disable Auto-Dose" if bool(cur["peristaltic_enabled"]) else "Enable Auto-Dose"
+				peri_toggle_btn.text = "Disable Controller" if bool(cur["peristaltic_enabled"]) else "Enable Controller"
+			if inline_cal_lbl != null:
+				inline_cal_lbl.visible = _inline_cal_note != ""
+				inline_cal_lbl.text = _inline_cal_note
+			for rr_d: Dictionary in cur_rules:
+				var rid_k := String(rr_d.get("id", ""))
+				var en := bool(rr_d.get("enabled", true))
+				if rule_toggle_btns.has(rid_k):
+					(rule_toggle_btns[rid_k] as Button).text = "ON" if en else "OFF"
+				if rule_row_lbls.has(rid_k):
+					var m_disp := "EC" if String(rr_d["metric"]) == "ec" else "pH"
+					var ch_disp := String(ch_names.get(String(rr_d["channel"]), String(rr_d["channel"])))
+					var lbl_node: Label = rule_row_lbls[rid_k]
+					lbl_node.text = "IF %s %s %.2f → %s %.1f mL (CD %.0fm · Delay %.0fm · Fired %d×)" % [
+						m_disp, String(rr_d["op"]), float(rr_d["threshold"]),
+						ch_disp, float(rr_d["dose_ml"]), float(rr_d["cooldown_min"]), float(rr_d["delay_min"]),
+						int(rr_d.get("fired_count", 0))
+					]
+					lbl_node.add_theme_color_override("font_color", Color(0.82, 0.96, 0.86) if en else Color(0.55, 0.58, 0.62))
 
 	refresh_holder[0] = update_fn
 	_modal_refresh_fn = update_fn
@@ -738,10 +953,11 @@ func _build_channel_site_modal() -> void:
 			site_action_btn.text = "Transplant Rooted Plug (%d Ready)" % rooted_avail
 		else:
 			var p: Dictionary = sim.plants[pid]
-			plant_lbl.text = "Cultivar: %s\nVisual Stage: %s\nFoliage & Turgor: %s\nPlanted: %s" % [
+			plant_lbl.text = "Cultivar: %s\nVisual Stage: %s\nFoliage & Turgor: %s\nRoot Inspection: %s\nPlanted: %s" % [
 				p["cultivar"],
 				sim.describe_plant_stage_visual(p),
 				sim.describe_plant_foliage_visual(p),
+				sim.describe_plant_roots_visual(p),
 				String(p.get("planted_clock", "Logged")),
 			]
 			plant_lbl.add_theme_color_override("font_color", Color(0.68, 0.96, 0.72) if bool(p["alive"]) else Color(0.95, 0.42, 0.35))
@@ -833,12 +1049,21 @@ func _build_prep_bench_modal() -> void:
 		["Open Mini-DWC Germination Bath (15-Plug Nursery)", func(): navigate_to_station("germination_bath", "germination_bath")],
 	])
 	_modal_body.add_child(HSeparator.new())
-	_add_section("3-Jug Stock Inventory")
+	_add_section("4-Jug Stock Inventory")
 	var jug_lbls: Dictionary = {}
-	for jkey in ["part_a", "part_b", "ph_down"]:
+	for jkey in ["part_a", "part_b", "ph_down", "ph_up"]:
 		jug_lbls[jkey] = _add_info("")
 	_add_btn_row([
 		["Refill All Stock Jugs from Lab Reserve (4 L)", func(): sim.refill_all_jugs(); refresh_status(); _refresh_modal_in_place()],
+	])
+
+	_modal_body.add_child(HSeparator.new())
+	_add_section("Probe Calibration Standards (pH 7.00 / 4.01 · EC 1.413 mS/cm)")
+	_add_info("Dip your handheld probe into the bench reference buffer bottles to verify accuracy and catch sensor drift.")
+	var cal_lbl := _add_info("", Color(0.76, 0.88, 0.96))
+	_add_btn_row([
+		["Dip Handheld Probe in Standards", func(): sim.check_handheld_probe_in_buffers(); refresh_status(); _refresh_modal_in_place()],
+		["2-Point Calibrate Handheld Probe", func(): sim.calibrate_handheld_probe(); refresh_status(); _refresh_modal_in_place()],
 	])
 
 	_modal_body.add_child(HSeparator.new())
@@ -856,6 +1081,15 @@ func _build_prep_bench_modal() -> void:
 			var j: Dictionary = sim.jugs[jk]
 			(jug_lbls[jk] as Label).text = "• %s: %.0f / %.0f mL remaining (%.0f mL dosed)" % [
 				j["name"], float(j["remaining_ml"]), float(j["capacity_ml"]), float(j["dosed_ml"])
+			]
+		var snap: Dictionary = sim.handheld_probe.get("last_buffer_check", {})
+		var last_cal := String(sim.handheld_probe.get("last_calibrated_clock", "Factory Cal"))
+		if snap.is_empty():
+			cal_lbl.text = "Last Calibrated: %s\nNo buffer check logged yet — dip handheld probe in bench standards to check reading." % last_cal
+		else:
+			cal_lbl.text = "Last Calibrated: %s  |  Buffer Dip (%s):\npH 7.00 Buffer -> reads %.2f  ·  pH 4.01 Buffer -> reads %.2f\nEC 1.413 mS/cm Standard -> reads %.3f dS/m" % [
+				last_cal, String(snap["clock"]),
+				float(snap["ph_700_read"]), float(snap["ph_401_read"]), float(snap["ec_1413_read"])
 			]
 		for pi in range(sim.protocols.size()):
 			var p: Dictionary = sim.protocols[pi]
@@ -1154,6 +1388,26 @@ func _build_lab_control_modal() -> void:
 	])
 
 	_modal_body.add_child(HSeparator.new())
+	_add_section("H2 Lab HVAC & Canopy Airflow")
+	var climate_lbl := _add_info("", Color(0.76, 0.92, 0.96))
+	_add_slider("Cabin Temp (°C)", 16.0, 32.0, 0.5, sim.cabin_temp_c, func(v: float):
+		sim.set_cabin_climate(v, sim.cabin_rh, sim.cabin_co2_ppm, sim.canopy_airflow_m_s)
+		do_refresh.call()
+	)
+	_add_slider("Relative Humidity (%)", 30.0, 95.0, 1.0, sim.cabin_rh * 100.0, func(v: float):
+		sim.set_cabin_climate(sim.cabin_temp_c, v / 100.0, sim.cabin_co2_ppm, sim.canopy_airflow_m_s)
+		do_refresh.call()
+	)
+	_add_slider("Canopy Airflow Fan (m/s)", 0.05, 0.80, 0.05, sim.canopy_airflow_m_s, func(v: float):
+		sim.set_cabin_climate(sim.cabin_temp_c, sim.cabin_rh, sim.cabin_co2_ppm, v)
+		do_refresh.call()
+	)
+	_add_slider("Cabin CO₂ (ppm)", 400.0, 1600.0, 50.0, sim.cabin_co2_ppm, func(v: float):
+		sim.set_cabin_climate(sim.cabin_temp_c, sim.cabin_rh, v, sim.canopy_airflow_m_s)
+		do_refresh.call()
+	)
+
+	_modal_body.add_child(HSeparator.new())
 	_add_section("Utility Meters & Weighed Harvest Log")
 	var ledger_lbl := _add_info("")
 
@@ -1169,6 +1423,9 @@ func _build_lab_control_modal() -> void:
 
 	var update_fn := func():
 		clock_info.text = "%s  |  Status: %s" % [sim.format_clock(), _format_speed_badge()]
+		climate_lbl.text = "Temp: %.1f °C · RH: %.0f%% · VPD: %.2f kPa · Airflow: %.2f m/s · CO₂: %.0f ppm" % [
+			sim.cabin_temp_c, sim.cabin_rh * 100.0, sim.compute_vpd_kpa(), sim.canopy_airflow_m_s, sim.cabin_co2_ppm
+		]
 		ledger_lbl.text = "Breaker Draw: %.1f W  ·  Electrical Meter: %.2f kWh\nUtility Tap Drawn: %.2f L\nWeighed Harvest Total: %.1f g fresh (%d heads)" % [
 			sim.current_power_w, sim.total_energy_kwh,
 			sim.total_water_drawn_l,

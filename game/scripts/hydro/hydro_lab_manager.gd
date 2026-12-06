@@ -429,15 +429,37 @@ func _sync_all_visuals(dt: float) -> void:
 		var frac := clampf(float(r["water_l"]) / maxf(float(r["capacity_l"]), 1.0), 0.0, 1.0)
 		var wcol: MeshInstance3D = v["water_col"]
 		wcol.visible = frac > 0.01
+		var turb := clampf(float(r.get("turbidity", 0.0)), 0.0, 1.0)
+		var ppt_g := float(r.get("precipitate_g", 0.0))
+		var nut_t := clampf(float(r["ec_ds_m"]) / 1.4, 0.0, 1.0)
+		var base_col := Color(0.20, 0.66, 0.94).lerp(Color(0.24, 0.78, 0.62), nut_t)
+		# Milky-white cloudiness when A+B concentrate precipitates CaSO4/Ca3(PO4)2
+		var liq_col := base_col.lerp(Color(0.92, 0.94, 0.95), clampf(turb * 1.15, 0.0, 1.0))
 		if wcol.visible:
 			var h: float = maxf(0.015, float(v["sg_max_h"]) * frac)
 			wcol.scale = Vector3(1.0, frac, 1.0)
 			wcol.position.y = float(v["sg_base_y"]) + h * 0.5
 			var wmat: StandardMaterial3D = v["water_mat"]
-			# Water shifts subtly from crystal clear blue to rich green-teal when nutrients are mixed
-			var nut_t := clampf(float(r["ec_ds_m"]) / 1.4, 0.0, 1.0)
-			wmat.albedo_color = Color(0.20, 0.66, 0.94).lerp(Color(0.24, 0.78, 0.62), nut_t)
-			wmat.emission = wmat.albedo_color
+			wmat.albedo_color = liq_col
+			wmat.emission = liq_col
+			wmat.emission_energy_multiplier = lerpf(0.35, 0.55, turb)
+
+		# Visible chalky white sediment layer at bottom of sight glass & top inspection window
+		if v.has("sediment_col") and v["sediment_col"] != null:
+			var scol: MeshInstance3D = v["sediment_col"]
+			var sed_frac := clampf(ppt_g / 6.0, 0.0, 1.0)
+			scol.visible = ppt_g >= 0.08
+			if scol.visible:
+				var sh := maxf(0.012, float(v["sg_max_h"]) * 0.35 * maxf(0.18, sed_frac))
+				scol.scale = Vector3(1.0, maxf(0.18, sed_frac), 1.0)
+				scol.position.y = float(v["sg_base_y"]) + sh * 0.5
+		if v.has("lid_window_mat") and v["lid_window_mat"] != null:
+			var lwmat: StandardMaterial3D = v["lid_window_mat"]
+			lwmat.albedo_color = liq_col if frac > 0.01 else Color(0.14, 0.17, 0.20)
+			lwmat.emission = lwmat.albedo_color
+			lwmat.emission_energy_multiplier = lerpf(0.22, 0.50, turb) if frac > 0.01 else 0.02
+		if v.has("lid_sediment_mesh") and v["lid_sediment_mesh"] != null:
+			(v["lid_sediment_mesh"] as MeshInstance3D).visible = ppt_g >= 0.45
 
 		var pled_mat: StandardMaterial3D = v["pump_led_mat"]
 		var pcol := Color(0.95, 0.22, 0.16)
@@ -452,7 +474,7 @@ func _sync_all_visuals(dt: float) -> void:
 		proot.visible = bool(r["peristaltic_installed"])
 		if proot.visible:
 			var peri_on := bool(r["peristaltic_enabled"]) and float(r["peristaltic_tube_wear"]) < 100.0
-			var head_active: Array = r.get("peristaltic_head_active", [false, false, false])
+			var head_active: Array = r.get("peristaltic_head_active", [false, false, false, false])
 			var any_active := false
 			var rotors: Array = v["peri_rotors"]
 			for hi in range(mini(rotors.size(), head_active.size())):
@@ -513,11 +535,11 @@ func _sync_all_visuals(dt: float) -> void:
 			fmat.emission = fcol
 			fmat.emission_energy_multiplier = 1.6 if wet >= 0.50 else 0.7
 		var pnodes: Array = v["plant_nodes"]
-		var lmats: Array = v["leaf_mats"]
+		var pvis_arr: Array = v["plant_visuals"]
 		for i in range(mini(pnodes.size(), int(ch["site_count"]))):
 			var pid := String(ch["site_plants"][i])
 			var pdata: Dictionary = sim.plants[pid] if (pid != "" and sim.plants.has(pid)) else {}
-			factory.update_plant_visual(pnodes[i], lmats[i], pdata)
+			factory.update_plant_visual(pnodes[i], pvis_arr[i], pdata)
 
 	# 4. Sync Prep-Bench Mini-DWC Germination Bath (water level, air bubbles, LEDs, 15 plug stages)
 	if not _bath_visuals.is_empty():
@@ -580,13 +602,14 @@ func _get_prompt(kind: String, target_id: String, aux_index: int) -> String:
 			var air_txt := "Bubbling" if bool(sim.germination_bath.get("aerator_on", false)) else "Aerator OFF"
 			return "[Click / F] Mini-DWC Germination Bath  (%s · %d Rooted · %d Sprouting)" % [air_txt, int(c["rooted"]), int(c["sprouting"])]
 		"prep_bench":
-			return "[Click / F] Agronomist Prep Bench  (Nutrient Jugs & Protocols)"
+			return "[Click / F] Agronomist Prep Bench  (4 Stock Jugs, Calibration Buffers & Protocols)"
 		"reservoir":
 			if sim.reservoirs.has(target_id):
 				var r: Dictionary = sim.reservoirs[target_id]
 				var p_txt := "FAULT" if bool(r["pump_fault"]) else ("ON" if bool(r["pump_on"]) else "OFF")
-				return "[Click / F] %s  (Sight glass: %s · Pump %s)" % [
-					r["label"], sim.describe_water_level_visual(r), p_txt
+				var clar := " · Milky/Cloudy" if float(r.get("turbidity", 0.0)) >= 0.15 else ""
+				return "[Click / F] %s  (Sight glass: %s%s · Pump %s)" % [
+					r["label"], sim.describe_water_level_visual(r), clar, p_txt
 				]
 		"site":
 			if sim.channels.has(target_id):

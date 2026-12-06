@@ -19,7 +19,15 @@ func _init() -> void:
 	_test_linear_bar_ppfd_uniformity_and_falloff(failures)
 	_test_3_channel_hex_packing_layout(failures)
 	_test_mini_dwc_germination_bath_and_transplant(failures)
-	_test_peristaltic_solution_b_and_live_dt_regression(failures)
+	_test_rule_based_peristaltic_controller(failures)
+	_test_ab_concentrate_precipitation_and_recovery(failures)
+	_test_vpd_transpiration_and_ca_tipburn(failures)
+	_test_carbonate_ph_cliff_nh4_and_ph_up(failures)
+	_test_ballast_salt_accumulation_and_dump_reset(failures)
+	_test_root_zone_do_pythium_root_rot(failures)
+	_test_mobile_vs_immobile_leaf_diagnostics(failures)
+	_test_probe_drift_and_bench_calibration(failures)
+	_test_performance_tick_budget_and_ppfd_cache(failures)
 
 	if failures.is_empty():
 		print("PASS: all HydroSim verification checks succeeded.")
@@ -50,13 +58,16 @@ func _test_half_hoagland_ec_and_ph(failures: Array[String]) -> void:
 	var ph_tap: float = sim.reservoirs[res]["ph"]
 	_assert(ph_tap > 6.4 and ph_tap < 7.2, "Reclaimed utility water enters near pH 6.8 (got %.2f)" % ph_tap, failures)
 
-	# 10 mL/L Part A + 10 mL/L Part B => 100 mL each into 10 L
+	# Turn pump ON and mix Part A cleanly into circulating water before adding Part B (avoids CaSO4 precipitation!)
+	sim.set_pump_on(res, true)
 	sim.dose_reservoir_from_jug(res, "part_a", 100.0)
+	sim.step_hour(0.18) # ~10 min circulation mixing
 	sim.dose_reservoir_from_jug(res, "part_b", 100.0)
 	var ec: float = sim.reservoirs[res]["ec_ds_m"]
-	_assert(ec >= 1.15 and ec <= 1.35, "1/2-Hoagland EC lands near NASA BPC 1.2 dS/m (got %.2f)" % ec, failures)
+	_assert(ec >= 1.15 and ec <= 1.38, "1/2-Hoagland EC lands near NASA BPC 1.2 dS/m (got %.2f)" % ec, failures)
+	_assert(float(sim.reservoirs[res]["precipitate_g"]) < 0.01 and float(sim.reservoirs[res]["turbidity"]) < 0.02, "Circulated A-then-B mix stays crystal clear with zero precipitate", failures)
 
-	# Dose 0.4 M HNO3 pH-down to bring pH into 5.6..6.0
+	# Dose 0.4 M HNO3 pH-down to bring pH into 5.5..6.1
 	var n_before: float = sim.reservoirs[res]["ions_mol"]["N"]
 	sim.dose_reservoir_from_jug(res, "ph_down", 3.0)
 	var ph_after: float = sim.reservoirs[res]["ph"]
@@ -66,29 +77,37 @@ func _test_half_hoagland_ec_and_ph(failures: Array[String]) -> void:
 
 
 func _test_28_day_manual_and_peristaltic_growth(failures: Array[String]) -> void:
-	print("[Test 2] 28-day butterhead lettuce run with peristaltic auto-doser & strict nutrient conservation...")
+	print("[Test 2] 28-day butterhead lettuce run with staggered rule-based doser & realistic ~28d curve...")
 	var sim = HydroSimScript.new()
 	var rk: String = sim.add_rack("rack_2tier", Vector3.ZERO, 0.0)
 	var res: String = sim.add_reservoir("sump_30l", rk, Vector3.ZERO)
 	var ch: String = sim.add_channel(rk, 0, res, 6)
 	var _led: String = sim.add_light(rk, 0)
 
-	# Fill 30 L (3 trips with 10 L carboy)
+	# Fill 30 L (3 trips with 10 L carboy), circulate between Part A & Part B
 	for _t in range(3):
 		sim.draw_utility_water(10.0)
 		sim.pour_carboy_into_reservoir(res, 10.0)
-	sim.dose_reservoir_from_jug(res, "part_a", 300.0)
-	sim.dose_reservoir_from_jug(res, "part_b", 300.0)
-	sim.dose_reservoir_from_jug(res, "ph_down", 8.0)
 	sim.set_pump_on(res, true)
+	sim.dose_reservoir_from_jug(res, "part_a", 300.0)
+	sim.step_hour(0.20)
+	sim.dose_reservoir_from_jug(res, "part_b", 300.0)
+	sim.dose_reservoir_from_jug(res, "ph_down", 7.0)
 	sim.install_peristaltic(res, true)
-	sim.configure_peristaltic(res, true, 1.20, 5.80)
+	sim.set_peristaltic_enabled(res, true)
 	sim.seed_all_empty(ch)
 
-	# Run 28 days (672 hours)
-	for _h in range(672):
+	# Run 28 days (672 hours), topping off water & calibrating inline probes weekly like a real grower
+	var day12_stage := ""
+	var day12_fresh := 0.0
+	for h in range(672):
 		sim.step_hour(1.0)
-		# Top off water if below 15 L
+		if h == 287:
+			var p12: Dictionary = sim.plants[sim.channels[ch]["site_plants"][2]]
+			day12_stage = String(p12["stage"])
+			day12_fresh = (float(p12["dry_kg"]) + float(p12["tissue_water_kg"])) * 1000.0
+		if h > 0 and (h % 168) == 0:
+			sim.calibrate_inline_probes(res)
 		if sim.reservoirs[res]["water_l"] < 15.0:
 			sim.draw_utility_water(10.0)
 			sim.pour_carboy_into_reservoir(res, 10.0)
@@ -97,15 +116,16 @@ func _test_28_day_manual_and_peristaltic_growth(failures: Array[String]) -> void
 	var p: Dictionary = sim.plants[pid]
 	var fresh_g: float = (p["dry_kg"] + p["tissue_water_kg"]) * 1000.0
 	var dry_g: float = p["dry_kg"] * 1000.0
-	print("  28-day center head: fresh=%.1fg dry=%.2fg stage=%s EC=%.2f pH=%.2f transp=%.2fL kWh=%.2f" % [
-		fresh_g, dry_g, p["stage"], sim.reservoirs[res]["ec_ds_m"], sim.reservoirs[res]["ph"],
+	print("  Day 12: fresh=%.1fg stage=%s | Day 28: fresh=%.1fg dry=%.2fg stage=%s EC=%.2f pH=%.2f transp=%.2fL kWh=%.2f" % [
+		day12_fresh, day12_stage, fresh_g, dry_g, p["stage"], sim.reservoirs[res]["ec_ds_m"], sim.reservoirs[res]["ph"],
 		sim.total_transpired_l, sim.total_energy_kwh
 	])
+	_assert(day12_stage != "harvestable" and day12_fresh < 60.0, "No unphysical Day-12 harvest (Day 12=%.1fg stage=%s)" % [day12_fresh, day12_stage], failures)
 	_assert(bool(p["alive"]), "Plant survived 28-day run", failures)
-	_assert(fresh_g >= 80.0 and fresh_g <= 320.0, "28-day butterhead fresh mass in realistic 80–320 g range (got %.1f g)" % fresh_g, failures)
-	_assert(p["stage"] == "harvestable", "Plant reached harvestable stage (got %s)" % p["stage"], failures)
-	_assert(sim.reservoirs[res]["ph"] >= 5.4 and sim.reservoirs[res]["ph"] <= 6.2, "Peristaltic held pH in band (got %.2f)" % sim.reservoirs[res]["ph"], failures)
-	_assert(sim.total_transpired_l > 2.0, "Transpiration realistically pulled water from sump (%.2f L)" % sim.total_transpired_l, failures)
+	_assert(fresh_g >= 100.0 and fresh_g <= 280.0, "28-day butterhead fresh mass in realistic 100–280 g range (got %.1f g)" % fresh_g, failures)
+	_assert(p["stage"] == "harvestable", "Plant reached harvestable stage around Day 28 (got %s)" % p["stage"], failures)
+	_assert(sim.reservoirs[res]["ph"] >= 5.45 and sim.reservoirs[res]["ph"] <= 6.25, "Rule-based peristaltic held pH in band (got %.2f)" % sim.reservoirs[res]["ph"], failures)
+	_assert(sim.total_transpired_l > 2.5, "Transpiration realistically pulled water from sump (%.2f L)" % sim.total_transpired_l, failures)
 
 
 func _test_pump_failure_wilt_and_interrupt(failures: Array[String]) -> void:
@@ -541,11 +561,12 @@ func _test_no_magic_info_and_manual_snapshots(failures: Array[String]) -> void:
 	var frozen_txt := _modal_all_text(mgr.hud._modal_body)
 	_assert(frozen_txt.find("EC: %.2f" % snap1_ec) >= 0 and frozen_txt.find("EC: %.2f" % live_ec_after) < 0, "UI stays strictly frozen at old reading until re-measured", failures)
 
-	# Re-measure updates snapshot to current values & new timestamp
+	# Re-measure updates snapshot to current probe-measured values & new timestamp
 	measure_btn.pressed.emit()
 	var snap2_ec := float(mgr.sim.reservoirs[res_id]["last_measured_ec"])
 	var snap2_clock := String(mgr.sim.reservoirs[res_id]["last_measured_clock"])
-	_assert(absf(snap2_ec - live_ec_after) < 0.01 and snap2_clock != snap1_clock, "Second Hand-Measure updated snapshot EC (%.2f) and timestamp ('%s')" % [snap2_ec, snap2_clock], failures)
+	var expected_probe_ec: float = mgr.sim.get_handheld_measured_ec(live_ec_after)
+	_assert(absf(snap2_ec - expected_probe_ec) < 0.01 and snap2_clock != snap1_clock, "Second Hand-Measure updated snapshot EC (%.2f) and timestamp ('%s')" % [snap2_ec, snap2_clock], failures)
 
 	# 5. Growing plant modal exposes ONLY observable traits (no grams/dry mass/stress %); harvest reveals weighed fresh mass
 	mgr.sim.seed_site(ch_id, 0)
@@ -712,9 +733,9 @@ func _test_mini_dwc_germination_bath_and_transplant(failures: Array[String]) -> 
 	hud.queue_free()
 
 
-func _test_peristaltic_solution_b_and_live_dt_regression(failures: Array[String]) -> void:
-	print("[Test 12] Automated peristaltic doser: live dt_h=0.015h A+B ramp, no acid overshoot, Solution B catch-up, empty-jug interlock & rotor gating...")
-	# A. Fresh-water commissioning at live MarsClock dt_h = 0.015 h (checks clampf min<=max & no acid-first overshoot)
+func _test_rule_based_peristaltic_controller(failures: Array[String]) -> void:
+	print("[Test 12] Rule-based peristaltic controller: < / > triggers, cooldowns, staggered vs simultaneous A+B, pH-Up/Down, rotor gating & drifted probe...")
+	# A. Staggered Part A (delay 0) + Part B (delay 6 min) with cooldown 20 min -> clean ramp, ZERO precipitation!
 	var sim = HydroSimScript.new()
 	var rk: String = sim.add_rack("rack_2tier", Vector3.ZERO, 0.0)
 	var res: String = sim.add_reservoir("sump_30l", rk, Vector3.ZERO)
@@ -723,68 +744,481 @@ func _test_peristaltic_solution_b_and_live_dt_regression(failures: Array[String]
 		sim.pour_carboy_into_reservoir(res, 10.0)
 	sim.set_pump_on(res, true)
 	sim.install_peristaltic(res, true)
-	sim.configure_peristaltic(res, true, 1.20, 5.80)
+	sim.clear_dosing_rules(res)
+	sim.add_dosing_rule(res, "ec", "<", 1.15, "part_a", 25.0, 20.0, 0.0, true)
+	sim.add_dosing_rule(res, "ec", "<", 1.15, "part_b", 25.0, 20.0, 6.0, true)
+	sim.set_peristaltic_enabled(res, true)
 
-	# Step 800 live slices of dt_h = 0.015 h (12.0 Mars hours total)
-	for _i in range(800):
+	# First live slice (dt_h = 0.015 h ~0.9 min): ONLY Head 0 (Part A) fires; Head 1 (Part B) waits for 6 min delay!
+	sim.step_hour(0.015)
+	var r: Dictionary = sim.reservoirs[res]
+	var heads1: Array = r["peristaltic_head_active"]
+	_assert(bool(heads1[0]) and not bool(heads1[1]) and not bool(heads1[2]) and not bool(heads1[3]), "First live slice fires only Head A while staggered Head B waits", failures)
+	_assert(absf(float(r["peristaltic_dosed_a_ml"]) - 25.0) < 0.2 and float(r["peristaltic_dosed_b_ml"]) == 0.0, "Rule A dosed 25 mL while staggered Rule B waited", failures)
+
+	# Next live slice (1.8 min elapsed): Rule A is locked out by 20-min cooldown, Rule B still waiting for 6-min delay -> ALL rotors idle!
+	sim.step_hour(0.015)
+	var heads2: Array = r["peristaltic_head_active"]
+	_assert(not bool(heads2[0]) and not bool(heads2[1]), "Cooldown locks out Rule A while Rule B waits for stagger delay", failures)
+
+	# Advance to 7 min total (7 more slices of 0.015h): Rule B fires cleanly AFTER Part A has circulated!
+	var b_fired_clean := false
+	for _s in range(8):
 		sim.step_hour(0.015)
+		if bool(r["peristaltic_head_active"][1]):
+			b_fired_clean = true
+			break
+	_assert(b_fired_clean and absf(float(r["peristaltic_dosed_b_ml"]) - 25.0) < 0.2, "Staggered Rule B fired after 6-min mixing delay (B=%.1f mL)" % float(r["peristaltic_dosed_b_ml"]), failures)
+	_assert(float(r["precipitate_g"]) < 0.02 and float(r["turbidity"]) < 0.05, "Staggered Part A -> Part B rules avoided CaSO4 precipitation (ppt=%.3fg)" % float(r["precipitate_g"]), failures)
+
+	# B. Simultaneous Part A + Part B (delay 0 on both!) -> triggers emergent A+B concentrate precipitation!
+	var sim_col = HydroSimScript.new()
+	var rk_c: String = sim_col.add_rack("rack_2tier", Vector3.ZERO, 0.0)
+	var res_c: String = sim_col.add_reservoir("sump_30l", rk_c, Vector3.ZERO)
+	for _t in range(2):
+		sim_col.draw_utility_water(10.0)
+		sim_col.pour_carboy_into_reservoir(res_c, 10.0)
+	sim_col.set_pump_on(res_c, true)
+	sim_col.install_peristaltic(res_c, true)
+	sim_col.clear_dosing_rules(res_c)
+	sim_col.add_dosing_rule(res_c, "ec", "<", 1.15, "part_a", 60.0, 20.0, 0.0, true)
+	sim_col.add_dosing_rule(res_c, "ec", "<", 1.15, "part_b", 60.0, 20.0, 0.0, true)
+	sim_col.set_peristaltic_enabled(res_c, true)
+	sim_col.step_hour(0.015)
+	var rc: Dictionary = sim_col.reservoirs[res_c]
+	_assert(float(rc["precipitate_g"]) > 0.5 and float(rc["turbidity"]) > 0.15, "Simultaneous 0-delay A+B rules triggered milky CaSO4 precipitation (ppt=%.2fg, turb=%.2f)" % [float(rc["precipitate_g"]), float(rc["turbidity"])], failures)
+
+	# C. pH-Down ('>') and pH-Up ('<') rules + dry-jug rotor gating + drifted inline probe mis-triggering!
+	var sim_ph = HydroSimScript.new()
+	var rk_p: String = sim_ph.add_rack("rack_1tier", Vector3.ZERO, 0.0)
+	var res_p: String = sim_ph.add_reservoir("carboy_10l", rk_p, Vector3.ZERO)
+	sim_ph.draw_utility_water(10.0)
+	sim_ph.pour_carboy_into_reservoir(res_p, 10.0)
+	sim_ph.set_pump_on(res_p, true)
+	sim_ph.install_peristaltic(res_p, true)
+	sim_ph.clear_dosing_rules(res_p)
+	sim_ph.add_dosing_rule(res_p, "ph", ">", 6.00, "ph_down", 4.0, 10.0, 0.0, true)
+	sim_ph.add_dosing_rule(res_p, "ph", "<", 5.50, "ph_up", 4.0, 10.0, 0.0, true)
+	sim_ph.set_peristaltic_enabled(res_p, true)
+	# Tap water starts at pH ~6.78 -> pH-Down rule fires Head 2!
+	sim_ph.step_hour(0.015)
+	var rp: Dictionary = sim_ph.reservoirs[res_p]
+	_assert(bool(rp["peristaltic_head_active"][2]) and float(rp["peristaltic_dosed_ph_ml"]) > 3.5, "pH > 6.00 rule fired pH-Down (Head 2) cleanly", failures)
+	# Push pH acidic (< 5.0) and advance past cooldown -> pH < 5.50 rule fires pH-Up (Head 3)!
+	sim_ph.dose_reservoir_from_jug(res_p, "ph_down", 15.0)
+	var ph_low := float(rp["ph"])
+	sim_ph.step_hour(0.25)
+	_assert(bool(rp["peristaltic_head_active"][3]) and float(rp["peristaltic_dosed_ph_up_ml"]) > 3.5 and float(rp["ph"]) > ph_low, "pH < 5.50 rule fired pH-Up (Head 3) and raised pH (%.2f -> %.2f)" % [ph_low, float(rp["ph"])], failures)
+
+	# Dry jug keeps that head rotor stopped
+	sim_ph.jugs["ph_up"]["remaining_ml"] = 0.0
+	sim_ph.dose_reservoir_from_jug(res_p, "ph_down", 15.0)
+	sim_ph.step_hour(0.25)
+	_assert(not bool(rp["peristaltic_head_active"][3]), "Dry pH-Up jug keeps Head 3 rotor stopped", failures)
+
+	# Uncalibrated inline pH probe drift (+0.85 pH): tank is ACTUALLY pH ~5.85 (safe!), but drifted inline probe reads ~6.70 -> misfires pH-Down!
+	sim_ph.set_peristaltic_enabled(res_p, false)
+	sim_ph.refill_all_jugs()
+	sim_ph.dump_reservoir(res_p)
+	sim_ph.draw_utility_water(10.0)
+	sim_ph.pour_carboy_into_reservoir(res_p, 10.0)
+	sim_ph.set_pump_on(res_p, true)
+	sim_ph.dose_reservoir_from_jug(res_p, "part_a", 100.0)
+	sim_ph.step_hour(0.20)
+	sim_ph.dose_reservoir_from_jug(res_p, "part_b", 100.0)
+	sim_ph.dose_reservoir_from_jug(res_p, "ph_down", 1.0) # true pH ~5.85
+	sim_ph.set_peristaltic_enabled(res_p, true)
+	var ph_before_drift := float(rp["ph"])
+	var dosed_before_drift := float(rp["peristaltic_dosed_ph_ml"])
+	rp["inline_ph_drift"] = 0.85
+	sim_ph.step_hour(0.25)
+	_assert(float(rp["peristaltic_dosed_ph_ml"]) > dosed_before_drift + 2.0 and float(rp["ph"]) < ph_before_drift - 0.15, "Drifted inline probe (+0.85 pH) falsely fired pH-Down on a healthy tank (%.2f -> %.2f)" % [ph_before_drift, float(rp["ph"])], failures)
+	# Calibrating inline probes stops the false trigger!
+	sim_ph.calibrate_inline_probes(res_p)
+	var dosed_after_cal := float(rp["peristaltic_dosed_ph_ml"])
+	sim_ph.step_hour(0.25)
+	_assert(absf(float(rp["peristaltic_dosed_ph_ml"]) - dosed_after_cal) < 0.01, "Calibrating inline probes stopped false pH-Down misfires", failures)
+
+
+func _test_ab_concentrate_precipitation_and_recovery(failures: Array[String]) -> void:
+	print("[Test 13] A+B concentrate precipitation (CaSO4/Ca3(PO4)2) turbidity, chalky sediment, EC drop, fouling & flush recovery...")
+	# Compare proper circulated mix vs. back-to-back undiluted mix of identical 200 mL A + 200 mL B in 20 L
+	var sim = HydroSimScript.new()
+	var rk: String = sim.add_rack("rack_2tier", Vector3.ZERO, 0.0)
+	var r_good: String = sim.add_reservoir("sump_30l", rk, Vector3.ZERO)
+	var r_bad: String = sim.add_reservoir("sump_30l", rk, Vector3(2.0, 0.0, 0.0))
+	for rid in [r_good, r_bad]:
+		for _t in range(2):
+			sim.draw_utility_water(10.0)
+			sim.pour_carboy_into_reservoir(rid, 10.0)
+
+	# Good tank: pump ON, dose Part A, circulate 10 min, then dose Part B
+	sim.set_pump_on(r_good, true)
+	sim.dose_reservoir_from_jug(r_good, "part_a", 200.0)
+	sim.step_hour(0.18)
+	sim.dose_reservoir_from_jug(r_good, "part_b", 200.0)
+	var good_ec := float(sim.record_handheld_reading(r_good)["ec_ds_m"])
+
+	# Bad tank: pump OFF, dump Part A + Part B back-to-back with zero mixing!
+	sim.dose_reservoir_from_jug(r_bad, "part_a", 200.0)
+	sim.dose_reservoir_from_jug(r_bad, "part_b", 200.0)
+	var bad_ec := float(sim.record_handheld_reading(r_bad)["ec_ds_m"])
+	var rb: Dictionary = sim.reservoirs[r_bad]
+	var clarity_txt: String = sim.describe_water_clarity_visual(rb)
+	var sed_txt: String = sim.describe_tank_sediment_visual(rb)
+
+	_assert(float(rb["turbidity"]) > 0.35 and clarity_txt.to_lower().find("cloudy") != -1, "Back-to-back A+B produces visible milky-white turbidity ('%s')" % clarity_txt, failures)
+	_assert(float(rb["precipitate_g"]) > 3.0 and sed_txt.to_lower().find("white") != -1, "Precipitation deposits visible white chalky sediment (%.2fg: '%s')" % [float(rb["precipitate_g"]), sed_txt], failures)
+	_assert(bad_ec < good_ec - 0.25, "Handheld probe reads unexpectedly low EC from precipitated Ca/P/S (bad=%.2f vs good=%.2f dS/m)" % [bad_ec, good_ec], failures)
+	_assert(float(rb["intake_fouling"]) > 0.20 and float(rb["effective_flow_lpm"]) < float(rb["pump_flow_lpm"]) * 0.80, "Precipitate fouls pump intake and cuts effective flow (%.2f -> %.2f L/min)" % [float(rb["pump_flow_lpm"]), float(rb["effective_flow_lpm"])], failures)
+
+	# Recovery: Dump/Flush & Scrub tank, refill and mix properly!
+	sim.dump_reservoir(r_bad)
+	_assert(float(rb["precipitate_g"]) == 0.0 and float(rb["turbidity"]) == 0.0 and float(rb["intake_fouling"]) == 0.0, "Flush & scrub clears precipitate, turbidity, and intake fouling", failures)
+
+
+func _test_vpd_transpiration_and_ca_tipburn(failures: Array[String]) -> void:
+	print("[Test 14] VPD-driven transpiration, CO2 growth response & Ca xylem mass-flow tipburn...")
+	# Two identical heading lettuce setups with PLENTIFUL Ca in sump:
+	# Sim A: nominal VPD (65% RH, 0.35 m/s airflow) vs. Sim B: humid stagnant air (90% RH, 0.08 m/s airflow)
+	var sim_ok = HydroSimScript.new()
+	var sim_hi = HydroSimScript.new()
+	var pids: Array[String] = []
+	for s in [sim_ok, sim_hi]:
+		var rk: String = s.add_rack("rack_1tier", Vector3.ZERO, 0.0)
+		var res: String = s.add_reservoir("sump_30l", rk, Vector3.ZERO)
+		var ch: String = s.add_channel(rk, 0, res, 4)
+		s.add_light(rk, 0)
+		for _t in range(3):
+			s.draw_utility_water(10.0)
+			s.pour_carboy_into_reservoir(res, 10.0)
+		s.set_pump_on(res, true)
+		s.dose_reservoir_from_jug(res, "part_a", 300.0)
+		s.step_hour(0.20)
+		s.dose_reservoir_from_jug(res, "part_b", 300.0)
+		s.dose_reservoir_from_jug(res, "ph_down", 7.0)
+		var pid: String = s.seed_site(ch, 1)
+		# Place plant into active heading size with abundant internal Ca
+		s.plants[pid]["dry_kg"] = 0.0020
+		s.plants[pid]["stage"] = "heading"
+		for e in HydroSimScript.ELEMENTS:
+			s.plants[pid]["nutrients_mol"][e] = 0.0020 * float(HydroSimScript.TARGET_TISSUE_MOL_PER_KG_DRY[e])
+		pids.append(pid)
+
+	sim_ok.set_cabin_climate(23.0, 0.65, 1000.0, 0.35)
+	sim_hi.set_cabin_climate(23.0, 0.90, 1000.0, 0.08)
+
+	for _h in range(96):
+		sim_ok.step_hour(1.0)
+		sim_hi.step_hour(1.0)
+
+	var p_ok: Dictionary = sim_ok.plants[pids[0]]
+	var p_hi: Dictionary = sim_hi.plants[pids[1]]
+	_assert(sim_hi.total_transpired_l < sim_ok.total_transpired_l * 0.60, "High RH / low VPD sharply cuts transpiration (humid=%.3f L vs nominal=%.3f L)" % [sim_hi.total_transpired_l, sim_ok.total_transpired_l], failures)
+	_assert(float(p_hi["tipburn"]) > 0.30 and float(p_ok["tipburn"]) < 0.08, "Humid stagnant air triggers Ca xylem tipburn even with full sump Ca (humid=%.2f vs nominal=%.2f)" % [float(p_hi["tipburn"]), float(p_ok["tipburn"])], failures)
+	var cue_hi: String = sim_hi.describe_plant_foliage_visual(p_hi)
+	_assert(cue_hi.to_lower().find("inner") != -1 and cue_hi.to_lower().find("tip") != -1, "Tipburn is visually detectable on inner heart leaf tips ('%s')" % cue_hi, failures)
+
+	# CO2 response check: 400 ppm vs 1100 ppm under identical light
+	var sim_co2_lo = HydroSimScript.new()
+	var sim_co2_hi = HydroSimScript.new()
+	var c_pids: Array[String] = []
+	for s in [sim_co2_lo, sim_co2_hi]:
+		var rk: String = s.add_rack("rack_1tier", Vector3.ZERO, 0.0)
+		var res: String = s.add_reservoir("sump_30l", rk, Vector3.ZERO)
+		var ch: String = s.add_channel(rk, 0, res, 4)
+		s.add_light(rk, 0)
+		for _t in range(2):
+			s.draw_utility_water(10.0)
+			s.pour_carboy_into_reservoir(res, 10.0)
+		s.set_pump_on(res, true)
+		s.dose_reservoir_from_jug(res, "part_a", 200.0)
+		s.step_hour(0.20)
+		s.dose_reservoir_from_jug(res, "part_b", 200.0)
+		c_pids.append(s.seed_site(ch, 1))
+	sim_co2_lo.set_cabin_climate(23.0, 0.65, 400.0, 0.35)
+	sim_co2_hi.set_cabin_climate(23.0, 0.65, 1100.0, 0.35)
+	for _h in range(120):
+		sim_co2_lo.step_hour(1.0)
+		sim_co2_hi.step_hour(1.0)
+	_assert(float(sim_co2_hi.plants[c_pids[1]]["dry_kg"]) > float(sim_co2_lo.plants[c_pids[0]]["dry_kg"]) * 1.25, "Elevated cabin CO2 (1100 vs 400 ppm) realistically boosts photosynthesis biomass", failures)
+
+
+func _test_carbonate_ph_cliff_nh4_and_ph_up(failures: Array[String]) -> void:
+	print("[Test 15] Carbonate/phosphate pH buffering cliff, NH4+:NO3- pH balance, and pH-Up (0.4M KOH)...")
+	var sim = HydroSimScript.new()
+	var rk: String = sim.add_rack("rack_1tier", Vector3.ZERO, 0.0)
+	var res: String = sim.add_reservoir("carboy_10l", rk, Vector3.ZERO)
+	sim.draw_utility_water(10.0)
+	sim.pour_carboy_into_reservoir(res, 10.0)
+	sim.set_pump_on(res, true)
+	sim.dose_reservoir_from_jug(res, "part_a", 100.0)
+	sim.step_hour(0.20)
+	sim.dose_reservoir_from_jug(res, "part_b", 100.0)
+	var ph_init := float(sim.reservoirs[res]["ph"])
+
+	# Buffered region: first 3 mL of 0.4M HNO3 moves pH moderately (~0.3..0.5 units)
+	sim.dose_reservoir_from_jug(res, "ph_down", 3.0)
+	var ph_mid := float(sim.reservoirs[res]["ph"])
+	var drop_buffered := ph_init - ph_mid
+
+	# Exhaust carbonate buffer -> next 6 mL plunges steeply off the low-pH titration cliff (< 4.6)!
+	sim.dose_reservoir_from_jug(res, "ph_down", 6.0)
+	var ph_cliff := float(sim.reservoirs[res]["ph"])
+	var drop_cliff := ph_mid - ph_cliff
+	_assert(ph_cliff < 4.70 and drop_cliff > drop_buffered * 2.0, "Carbonate buffer exhibits steep low-pH acid cliff (buffered drop=%.2f vs cliff drop=%.2f -> pH %.2f)" % [drop_buffered, drop_cliff, ph_cliff], failures)
+
+	# Recover with pH-Up (0.4M KOH) -> restores pH into band AND adds K+!
+	var k_before := float(sim.reservoirs[res]["ions_mol"]["K"])
+	sim.dose_reservoir_from_jug(res, "ph_up", 6.0)
+	var ph_rec := float(sim.reservoirs[res]["ph"])
+	var k_after := float(sim.reservoirs[res]["ions_mol"]["K"])
+	_assert(ph_rec >= 5.50 and ph_rec <= 6.20 and k_after > k_before + 0.0022, "0.4M KOH pH-Up recovers pH off cliff (%.2f -> %.2f) and adds K+" % [ph_cliff, ph_rec], failures)
+
+	# Verify NH4+ uptake acidifies while pure NO3- uptake alkalinizes!
+	var sim_nh4 = HydroSimScript.new()
+	var sim_no3 = HydroSimScript.new()
+	var rids: Array[String] = []
+	for idx in range(2):
+		var s = sim_nh4 if idx == 0 else sim_no3
+		var rki: String = s.add_rack("rack_1tier", Vector3.ZERO, 0.0)
+		var ri: String = s.add_reservoir("carboy_10l", rki, Vector3.ZERO)
+		var chi: String = s.add_channel(rki, 0, ri, 4)
+		s.add_light(rki, 0)
+		s.draw_utility_water(10.0)
+		s.pour_carboy_into_reservoir(ri, 10.0)
+		s.set_pump_on(ri, true)
+		s.dose_reservoir_from_jug(ri, "part_a", 100.0)
+		s.step_hour(0.20)
+		s.dose_reservoir_from_jug(ri, "part_b", 100.0)
+		if idx == 0:
+			# High NH4+ share (50% of N) -> net H+ efflux acidifies solution!
+			s.reservoirs[ri]["nh4_mol"] = float(s.reservoirs[ri]["ions_mol"]["N"]) * 0.50
+		else:
+			# 0% NH4+ (100% NO3-) -> OH-/HCO3- efflux alkalinizes solution!
+			s.reservoirs[ri]["nh4_mol"] = 0.0
+		for si in range(4):
+			var pid: String = s.seed_site(chi, si)
+			s.plants[pid]["dry_kg"] = 0.0025
+		rids.append(ri)
+	var ph0_nh4 := float(sim_nh4.reservoirs[rids[0]]["ph"])
+	var ph0_no3 := float(sim_no3.reservoirs[rids[1]]["ph"])
+	for _h in range(24):
+		sim_nh4.step_hour(1.0)
+		sim_no3.step_hour(1.0)
+	_assert(float(sim_nh4.reservoirs[rids[0]]["ph"]) < ph0_nh4 and float(sim_no3.reservoirs[rids[1]]["ph"]) > ph0_no3, "NH4+ uptake acidifies (%.2f->%.2f) while NO3- uptake alkalinizes (%.2f->%.2f)" % [ph0_nh4, float(sim_nh4.reservoirs[rids[0]]["ph"]), ph0_no3, float(sim_no3.reservoirs[rids[1]]["ph"])], failures)
+
+
+func _test_ballast_salt_accumulation_and_dump_reset(failures: Array[String]) -> void:
+	print("[Test 16] Ballast salt (Na+/Cl-) accumulation masking EC & reservoir dump-and-reset...")
+	var sim = HydroSimScript.new()
+	var rk: String = sim.add_rack("rack_1tier", Vector3.ZERO, 0.0)
+	var res: String = sim.add_reservoir("carboy_10l", rk, Vector3.ZERO)
+	var ch: String = sim.add_channel(rk, 0, res, 4)
+	sim.add_light(rk, 0)
+	sim.draw_utility_water(10.0)
+	sim.pour_carboy_into_reservoir(res, 10.0)
+	sim.set_pump_on(res, true)
+	var r: Dictionary = sim.reservoirs[res]
+	var ballast_start := float(r["ballast_mol"])
+
+	# Simulate repeated top-offs over many cycles (accumulating rejected Na+/Cl- while essential K/P run dry!)
+	r["ballast_mol"] = 0.10 # 10 mM accumulated NaCl ballast -> ~1.14 dS/m bulk EC with ZERO nutrients!
+	sim._recompute_solution_state(r)
+	var probe_ec := float(sim.record_handheld_reading(res)["ec_ds_m"])
+	_assert(probe_ec >= 1.05 and float(r["ions_mol"]["K"]) < 1e-6, "Accumulated ballast salts hold handheld EC normal (%.2f dS/m) despite zero K/P" % probe_ec, failures)
+
+	# Growing plant in this ballast-masked tank develops visible mobile K/P/N deficiency cues despite normal EC!
+	var pid: String = sim.seed_site(ch, 1)
+	sim.plants[pid]["dry_kg"] = 0.0020
+	for _h in range(96):
+		sim.step_hour(1.0)
+	var p: Dictionary = sim.plants[pid]
+	var cue: String = sim.describe_plant_foliage_visual(p)
+	_assert(float(p["marginal_scorch"]) > 0.25 or float(p["old_leaf_chlorosis"]) > 0.25, "Ballast-masked tank causes visible mobile outer-leaf deficiency ('%s')" % cue, failures)
+
+	# Dump & refill resets ballast back to clean baseline!
+	sim.dump_reservoir(res)
+	sim.draw_utility_water(10.0)
+	sim.pour_carboy_into_reservoir(res, 10.0)
+	_assert(absf(float(r["ballast_mol"]) - ballast_start) < 1e-5, "Dump-and-reset flushes accumulated ballast salts cleanly", failures)
+
+
+func _test_root_zone_do_pythium_root_rot(failures: Array[String]) -> void:
+	print("[Test 17] Root-zone temp, Benson-Krause DO/BOD, flow-per-channel & Pythium root rot...")
+	var sim = HydroSimScript.new()
+	var rk: String = sim.add_rack("rack_2tier", Vector3.ZERO, 0.0)
+	var res: String = sim.add_reservoir("carboy_10l", rk, Vector3.ZERO) # small 1.4 L/min pump feeding 6 channels!
+	var ch1: String = sim.add_channel(rk, 0, res, 4, 0)
+	var ch2: String = sim.add_channel(rk, 0, res, 4, 1)
+	var _ch3: String = sim.add_channel(rk, 0, res, 4, 2)
+	var _ch4: String = sim.add_channel(rk, 1, res, 4, 0)
+	sim.add_light(rk, 0)
+	sim.draw_utility_water(10.0)
+	sim.pour_carboy_into_reservoir(res, 10.0)
+	sim.set_pump_on(res, true)
+	sim.dose_reservoir_from_jug(res, "part_a", 100.0)
+	sim.step_hour(0.20)
+	sim.dose_reservoir_from_jug(res, "part_b", 100.0)
+	var pid1: String = ""
+	var pid2: String = ""
+	for cid in [ch1, ch2, _ch3, _ch4]:
+		for si in range(4):
+			var pid: String = sim.seed_site(cid, si)
+			sim.plants[pid]["dry_kg"] = 0.0055
+			for e in HydroSimScript.ELEMENTS:
+				sim.plants[pid]["nutrients_mol"][e] = 0.0055 * float(HydroSimScript.TARGET_TISSUE_MOL_PER_KG_DRY[e])
+			if cid == ch1 and si == 1:
+				pid1 = pid
+			elif cid == ch2 and si == 1:
+				pid2 = pid
+
+	# Raise cabin/water temperature to warm 29.5 C with overloaded 1.4 L/min pump across 4 channels (0.35 L/min/ch)
+	sim.set_cabin_climate(29.5, 0.65, 1000.0, 0.35)
+	for _h in range(36):
+		sim.step_hour(1.0)
 
 	var r: Dictionary = sim.reservoirs[res]
-	var a_dosed := float(r["peristaltic_dosed_a_ml"])
-	var b_dosed := float(r["peristaltic_dosed_b_ml"])
-	var ph_dosed := float(r["peristaltic_dosed_ph_ml"])
-	var ec_end := float(r["ec_ds_m"])
-	var ph_end := float(r["ph"])
-	_assert(ec_end >= 1.17 and ec_end <= 1.26, "Live dt_h=0.015h ramp reached target EC ~1.20 without 1.14 stall (got %.3f)" % ec_end, failures)
-	_assert(absf(a_dosed - b_dosed) < 5.0 and b_dosed > 240.0, "Live dt_h=0.015h dosed balanced Part A (%.1f mL) and Part B (%.1f mL)" % [a_dosed, b_dosed], failures)
-	_assert(ph_dosed < 16.0 and ph_end >= 5.65 and ph_end <= 5.95, "Nutrients buffered tank before acid trim (HNO3=%.1f mL, pH=%.2f; no 29.7mL overshoot)" % [ph_dosed, ph_end], failures)
+	var snap: Dictionary = sim.record_handheld_reading(res)
+	var p1: Dictionary = sim.plants[pid1]
+	var p2: Dictionary = sim.plants[pid2]
+	var root_cue: String = sim.describe_plant_roots_visual(p1)
+	_assert(float(snap["temp_c"]) > 28.0, "Handheld thermometer reads elevated root-zone water temp (%.1f C)" % float(snap["temp_c"]), failures)
+	_assert(float(r["do_mg_l"]) < 7.2 and float(sim.channels[ch1]["flow_lpm"]) < 0.40, "Warm overloaded sump drops Benson-Krause DO (%.2f mg/L) and per-channel flow (%.2f L/min)" % [float(r["do_mg_l"]), float(sim.channels[ch1]["flow_lpm"])], failures)
+	_assert(float(r["pythium_load"]) > 0.45 and float(p1["root_rot"]) > 0.35 and float(p2["root_rot"]) > 0.35, "Pythium spreads across shared-sump channels (load=%.2f, rot=%.2f)" % [float(r["pythium_load"]), float(p1["root_rot"])], failures)
+	_assert(root_cue.to_lower().find("brown") != -1 or root_cue.to_lower().find("tan") != -1, "Pythium is visually detectable via slimy tan/brown root inspection ('%s')" % root_cue, failures)
+	_assert(float(sim.channels[ch1]["root_wetness"]) >= 0.60 and float(p1["wilt"]) > 0.20, "Pythium causes mid-day leaf wilt EVEN WITH wet NFT channel (wet=%.2f, wilt=%.2f)" % [float(sim.channels[ch1]["root_wetness"]), float(p1["wilt"])], failures)
 
-	# When settled at target EC & pH, no rotor head should be active!
-	sim.step_hour(0.015)
-	var idle_heads: Array = r["peristaltic_head_active"]
-	_assert(not bool(idle_heads[0]) and not bool(idle_heads[1]) and not bool(idle_heads[2]), "Settled auto-doser keeps all 3 pump rotors idle", failures)
 
-	# B. Solution B catch-up when Part A was manually dosed first (no EC lockout of Part B!)
-	var sim2 = HydroSimScript.new()
-	var rk2: String = sim2.add_rack("rack_2tier", Vector3.ZERO, 0.0)
-	var res2: String = sim2.add_reservoir("sump_30l", rk2, Vector3.ZERO)
-	for _t in range(3):
-		sim2.draw_utility_water(10.0)
-		sim2.pour_carboy_into_reservoir(res2, 10.0)
-	sim2.dose_reservoir_from_jug(res2, "part_a", 300.0) # Manual Part A only!
-	sim2.set_pump_on(res2, true)
-	sim2.install_peristaltic(res2, true)
-	sim2.configure_peristaltic(res2, true, 1.20, 5.80)
-	for _h in range(12):
-		sim2.step_hour(1.0)
-	var r2: Dictionary = sim2.reservoirs[res2]
-	var k_mm := (float(r2["ions_mol"]["K"]) / float(r2["water_l"])) * 1000.0
-	var p_mm := (float(r2["ions_mol"]["P"]) / float(r2["water_l"])) * 1000.0
-	_assert(float(r2["peristaltic_dosed_b_ml"]) > 240.0 and float(r2["peristaltic_dosed_a_ml"]) < 20.0, "Part B head independently caught up after manual Part A (A=%.1f mL, B=%.1f mL)" % [float(r2["peristaltic_dosed_a_ml"]), float(r2["peristaltic_dosed_b_ml"])], failures)
-	_assert(k_mm > 2.4 and p_mm > 0.4, "Part B nutrients K (%.2f mM) and P (%.2f mM) properly applied" % [k_mm, p_mm], failures)
+func _test_mobile_vs_immobile_leaf_diagnostics(failures: Array[String]) -> void:
+	print("[Test 18] Mobile (N/K/P/Mg outer leaves) vs Immobile (Fe/Ca inner heart) visual diagnostics...")
+	# 1. Mobile K deficiency -> outer leaf margin scorch (while inner heart stays clean!)
+	var sim_k = HydroSimScript.new()
+	var rk_k: String = sim_k.add_rack("rack_1tier", Vector3.ZERO, 0.0)
+	var res_k: String = sim_k.add_reservoir("carboy_10l", rk_k, Vector3.ZERO)
+	var ch_k: String = sim_k.add_channel(rk_k, 0, res_k, 2)
+	sim_k.add_light(rk_k, 0)
+	sim_k.draw_utility_water(10.0)
+	sim_k.pour_carboy_into_reservoir(res_k, 10.0)
+	sim_k.set_pump_on(res_k, true)
+	sim_k.dose_reservoir_from_jug(res_k, "part_a", 100.0)
+	sim_k.step_hour(0.20)
+	sim_k.dose_reservoir_from_jug(res_k, "part_b", 100.0)
+	sim_k.dose_reservoir_from_jug(res_k, "ph_down", 3.0)
+	sim_k.reservoirs[res_k]["ions_mol"]["K"] = 0.0 # strip K only!
+	var pk_id: String = sim_k.seed_site(ch_k, 0)
+	sim_k.plants[pk_id]["dry_kg"] = 0.0020
+	for e in HydroSimScript.ELEMENTS:
+		sim_k.plants[pk_id]["nutrients_mol"][e] = (0.0002 if e == "K" else 0.0020) * float(HydroSimScript.TARGET_TISSUE_MOL_PER_KG_DRY[e])
+	for _h in range(48):
+		sim_k.step_hour(1.0)
+	var pk: Dictionary = sim_k.plants[pk_id]
+	var cue_k: String = sim_k.describe_plant_foliage_visual(pk)
+	_assert(float(pk["marginal_scorch"]) > 0.35 and float(pk["new_leaf_chlorosis"]) < 0.15 and cue_k.to_lower().find("outer") != -1, "K shortage shows mobile outer-leaf marginal scorch ('%s')" % cue_k, failures)
 
-	# C. Empty-jug safety interlock: dry Part B jug stops Part A from pumping unopposed & keeps rotors idle
-	var sim3 = HydroSimScript.new()
-	var rk3: String = sim3.add_rack("rack_2tier", Vector3.ZERO, 0.0)
-	var res3: String = sim3.add_reservoir("sump_30l", rk3, Vector3.ZERO)
-	for _t in range(2):
-		sim3.draw_utility_water(10.0)
-		sim3.pour_carboy_into_reservoir(res3, 10.0)
-	sim3.jugs["part_b"]["remaining_ml"] = 0.0
-	sim3.set_pump_on(res3, true)
-	sim3.install_peristaltic(res3, true)
-	sim3.configure_peristaltic(res3, true, 1.20, 5.80)
-	sim3.step_hour(0.015)
-	var r3: Dictionary = sim3.reservoirs[res3]
-	var dry_heads: Array = r3["peristaltic_head_active"]
-	_assert(float(r3["peristaltic_dosed_a_ml"]) == 0.0 and float(r3["peristaltic_dosed_b_ml"]) == 0.0, "Dry Part B jug safely interlocks Part A (0 mL pumped)", failures)
-	_assert(not bool(dry_heads[0]) and not bool(dry_heads[1]) and not bool(dry_heads[2]), "Empty-jug interlock keeps all 3 rotors stopped", failures)
+	# 2. Immobile Fe lockout from high pH (> 6.9) -> bright yellow inner heart leaves while older N leaves stay green!
+	var sim_fe = HydroSimScript.new()
+	var rk_f: String = sim_fe.add_rack("rack_1tier", Vector3.ZERO, 0.0)
+	var res_f: String = sim_fe.add_reservoir("carboy_10l", rk_f, Vector3.ZERO)
+	var ch_f: String = sim_fe.add_channel(rk_f, 0, res_f, 2)
+	sim_fe.add_light(rk_f, 0)
+	sim_fe.draw_utility_water(10.0)
+	sim_fe.pour_carboy_into_reservoir(res_f, 10.0)
+	sim_fe.set_pump_on(res_f, true)
+	sim_fe.dose_reservoir_from_jug(res_f, "part_a", 100.0)
+	sim_fe.step_hour(0.20)
+	sim_fe.dose_reservoir_from_jug(res_f, "part_b", 100.0)
+	sim_fe.reservoirs[res_f]["nh4_mol"] = 0.0 # pure NO3- mature tank stays alkaline!
+	sim_fe.dose_reservoir_from_jug(res_f, "ph_up", 18.0) # push pH > 7.5 -> Fe-EDTA locks out!
+	var pf_id: String = sim_fe.seed_site(ch_f, 0)
+	sim_fe.plants[pf_id]["dry_kg"] = 0.0020
+	for e in HydroSimScript.ELEMENTS:
+		sim_fe.plants[pf_id]["nutrients_mol"][e] = (0.0002 if e == "Fe" else 0.0020) * float(HydroSimScript.TARGET_TISSUE_MOL_PER_KG_DRY[e])
+	for _h in range(72):
+		sim_fe.step_hour(1.0)
+	var pf: Dictionary = sim_fe.plants[pf_id]
+	var cue_fe: String = sim_fe.describe_plant_foliage_visual(pf)
+	_assert(float(pf["new_leaf_chlorosis"]) > 0.35 and float(pf["old_leaf_chlorosis"]) < 0.15 and cue_fe.to_lower().find("inner") != -1, "High-pH Fe lockout shows immobile young inner-heart chlorosis ('%s')" % cue_fe, failures)
 
-	# Refilling Part B resumes balanced A+B pumping immediately (while Head C waits for nutrient buffering)
-	sim3.refill_jug("part_b")
-	sim3.step_hour(0.015)
-	var active_heads: Array = r3["peristaltic_head_active"]
-	_assert(float(r3["peristaltic_dosed_a_ml"]) > 0.4 and float(r3["peristaltic_dosed_b_ml"]) > 0.4, "Refilling Part B resumed balanced A+B dosing (A=%.2f, B=%.2f mL)" % [float(r3["peristaltic_dosed_a_ml"]), float(r3["peristaltic_dosed_b_ml"])], failures)
-	_assert(bool(active_heads[0]) and bool(active_heads[1]) and not bool(active_heads[2]), "Per-head rotor flags spin only actively pumping Heads A & B while Head C waits", failures)
+
+func _test_probe_drift_and_bench_calibration(failures: Array[String]) -> void:
+	print("[Test 19] Handheld probe calibration drift & Prep Bench pH 7.00 / 4.01 / EC 1.413 standards...")
+	var sim = HydroSimScript.new()
+	var rk: String = sim.add_rack("rack_1tier", Vector3.ZERO, 0.0)
+	var res: String = sim.add_reservoir("carboy_10l", rk, Vector3.ZERO)
+	sim.draw_utility_water(10.0)
+	sim.pour_carboy_into_reservoir(res, 10.0)
+	sim.set_pump_on(res, true)
+	sim.dose_reservoir_from_jug(res, "part_a", 100.0)
+	sim.step_hour(0.20)
+	sim.dose_reservoir_from_jug(res, "part_b", 100.0)
+
+	# Advance 21 sols (504 hours) without calibrating handheld probe
+	for _h in range(504):
+		sim.step_hour(1.0)
+
+	var true_ph := float(sim.reservoirs[res]["ph"])
+	var true_ec := float(sim.reservoirs[res]["ec_ds_m"])
+	var drifted_snap := sim.record_handheld_reading(res)
+	_assert(absf(float(drifted_snap["ph"]) - true_ph) > 0.08, "Uncalibrated handheld probe drifts measurably over 21 sols (true=%.2f, read=%.2f)" % [true_ph, float(drifted_snap["ph"])], failures)
+	_assert(absf(float(drifted_snap["ec_ds_m"]) - true_ec) > 0.04, "Uncalibrated EC probe drifts over 21 sols (true=%.2f, read=%.2f)" % [true_ec, float(drifted_snap["ec_ds_m"])], failures)
+
+	# Detect drift physically by dipping probe into Prep Bench calibration buffer bottles!
+	var buf_before := sim.check_handheld_probe_in_buffers()
+	_assert(absf(float(buf_before["ph_700_read"]) - 7.00) > 0.08 and absf(float(buf_before["ec_1413_read"]) - 1.413) > 0.04, "Dipping probe in pH 7.00 / EC 1.413 bench buffers reveals offset (pH7->%.2f, EC1.413->%.3f)" % [float(buf_before["ph_700_read"]), float(buf_before["ec_1413_read"])], failures)
+
+	# 2-point recalibration restores exact reference & tank readings!
+	var buf_after := sim.calibrate_handheld_probe()
+	var cal_snap := sim.record_handheld_reading(res)
+	_assert(absf(float(buf_after["ph_700_read"]) - 7.00) < 0.005 and absf(float(buf_after["ph_401_read"]) - 4.01) < 0.005 and absf(float(buf_after["ec_1413_read"]) - 1.413) < 0.005, "2-point bench calibration zeroes pH 7.00 / 4.01 & EC 1.413 readings", failures)
+	_assert(absf(float(cal_snap["ph"]) - true_ph) < 0.01 and absf(float(cal_snap["ec_ds_m"]) - true_ec) < 0.01, "Calibrated handheld probe reads tank accurately again", failures)
+
+
+func _test_performance_tick_budget_and_ppfd_cache(failures: Array[String]) -> void:
+	print("[Test 20] Audit performance check: PPFD cache correctness + 240-plant / 10-reservoir tick budget...")
+	var sim = HydroSimScript.new()
+	var sample_ch := ""
+	var sample_led := ""
+	for r_i in range(5):
+		var rk: String = sim.add_rack("rack_2tier", Vector3(float(r_i) * 2.0, 0.0, 0.0), 0.0)
+		for ti in range(2):
+			var res: String = sim.add_reservoir("sump_30l", rk, Vector3(float(r_i) * 2.0, 0.0, float(ti) * 0.5))
+			for _t in range(3):
+				sim.draw_utility_water(10.0)
+				sim.pour_carboy_into_reservoir(res, 10.0)
+			sim.set_pump_on(res, true)
+			sim.dose_reservoir_from_jug(res, "part_a", 250.0)
+			sim.reservoirs[res]["unmixed_a_ml"] = 0.0
+			sim.dose_reservoir_from_jug(res, "part_b", 250.0)
+			sim.reservoirs[res]["unmixed_b_ml"] = 0.0
+			sim.install_peristaltic(res, true)
+			sim.set_peristaltic_enabled(res, true)
+			var led: String = sim.add_light(rk, ti)
+			var chs: Array[String] = sim.add_tier_channels(rk, ti, res)
+			for cid in chs:
+				sim.seed_all_empty(cid)
+			if sample_ch == "":
+				sample_ch = chs[0]
+				sample_led = led
+
+	# Verify PPFD cache matches direct 3D line-segment integration & invalidates on light edit
+	var ch_d: Dictionary = sim.channels[sample_ch]
+	var cached_v: float = sim.compute_site_ppfd(ch_d, 2, true)
+	var direct_v: float = sim.compute_point_ppfd(sim.lights[sample_led], float(ch_d["site_x_offsets"][2]), float(ch_d["lane_z_m"]), true)
+	_assert(absf(cached_v - direct_v) < 0.01, "Cached site PPFD matches direct 3D integration (%.2f vs %.2f)" % [cached_v, direct_v], failures)
+	sim.set_light_params(sample_led, true, 0.20, 95.0, 16.0)
+	var updated_v: float = sim.compute_site_ppfd(ch_d, 2, true)
+	_assert(updated_v > cached_v * 1.4, "PPFD cache cleanly invalidates on light height/dimmer change (%.1f -> %.1f)" % [cached_v, updated_v], failures)
+
+	# Benchmark 20 live ticks across 10 reservoirs, 30 channels, 10 linear LED rigs, 140 plants
+	var n_plants: int = sim.plants.size()
+	var n_res: int = sim.reservoirs.size()
+	sim.step_hour(0.015) # warm-up
+	var t0 := Time.get_ticks_usec()
+	for _k in range(20):
+		sim.step_hour(0.015)
+	var avg_ms := float(Time.get_ticks_usec() - t0) / 20000.0
+	print("  Perf benchmark (%d reservoirs, %d plants): %.3f ms/tick" % [n_res, n_plants, avg_ms])
+	_assert(n_plants >= 140 and avg_ms < 8.0, "High-density sim tick stays well within frame budget (%.3f ms/tick for %d plants)" % [avg_ms, n_plants], failures)
 
 
