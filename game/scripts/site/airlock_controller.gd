@@ -2,6 +2,8 @@ extends Node3D
 ## Functional pressurized EVA airlock controller with strict dual-hatch interlock,
 ## smooth motorized sliding pressure hatches, live kPa pressure cycle, and dynamic status lighting.
 
+signal openness_changed()
+
 enum State {
 	HAB_PRESSURE,
 	DEPRESSURIZING,
@@ -77,6 +79,15 @@ func setup(
 	_mars_readout = mars_readout
 	_refresh_visuals()
 	set_physics_process(false)
+
+func get_inner_openness() -> float:
+	return _inner_t
+
+func get_outer_openness() -> float:
+	return _outer_t
+
+func get_chamber_light() -> OmniLight3D:
+	return _chamber_light
 
 func reset_inactivity_timer() -> void:
 	if (state == State.HAB_PRESSURE and _inner_target > 0.5) or (state == State.MARS_AMBIENT and _outer_target > 0.5):
@@ -165,6 +176,8 @@ func _start_pressurize(open_inner_after: bool) -> void:
 func _physics_process(delta: float) -> void:
 	var moved := false
 	var step := delta / maxf(DOOR_SECONDS, 0.1)
+	var prev_inner_t := _inner_t
+	var prev_outer_t := _outer_t
 
 	if not is_equal_approx(_inner_t, _inner_target):
 		_inner_t = move_toward(_inner_t, _inner_target, step)
@@ -177,6 +190,9 @@ func _physics_process(delta: float) -> void:
 		if _outer_door != null:
 			_outer_door.position = _outer_closed_pos.lerp(_outer_open_pos, _smooth(_outer_t))
 		moved = true
+
+	if not is_equal_approx(_inner_t, prev_inner_t) or not is_equal_approx(_outer_t, prev_outer_t):
+		openness_changed.emit()
 
 	var cycling := false
 	if state == State.DEPRESSURIZING:

@@ -5,6 +5,7 @@ const SlideDoorScript := preload("res://scripts/site/slide_door.gd")
 const LightSwitchScript := preload("res://scripts/site/light_switch.gd")
 const AirlockControllerScript := preload("res://scripts/site/airlock_controller.gd")
 const AirlockButtonScript := preload("res://scripts/site/airlock_button.gd")
+const TunnelMotionLightScript := preload("res://scripts/site/tunnel_motion_light.gd")
 const PlanarMirrorScript := preload("res://scripts/site/planar_mirror.gd")
 const HabUtilitiesBuilder := preload("res://scripts/site/hab_utilities_builder.gd")
 const HydroLabManagerScript := preload("res://scripts/hydro/hydro_lab_manager.gd")
@@ -70,6 +71,8 @@ var _cove_keys: Dictionary = {}
 var _bullnose_keys: Dictionary = {}
 var _stair_bounces: Array[Dictionary] = []
 var _ambient_zones: Array[Dictionary] = []
+var _cur_hab_doors: Dictionary = {}
+var _last_day_t: float = -1.0
 var mars_clock: Node = null
 var _mars_ground_mat: ShaderMaterial = null
 
@@ -96,6 +99,7 @@ func _build_hab_instance(hab_name: String, offset_x: float, has_west_tunnel: boo
 	add_child(hab_root)
 	_cove_keys.clear()
 	_bullnose_keys.clear()
+	_cur_hab_doors.clear()
 	_print_csg = null
 	_build_hab_shell(hab_root, hab_name, Vector3(24, 3.5, 11.5))
 	var living_root := _build_h2_living(hab_root)
@@ -1124,6 +1128,8 @@ func _build_ground() -> void:
 	mars_clock.name = "MarsClock"
 	add_child(mars_clock)
 	mars_clock.call("setup", sun, sky_fill_1, sky_fill_2, sky_mat, e, 1, MarsClockScript.DEFAULT_START_MINUTES)
+	_last_day_t = _get_mars_daylight_factor()
+	mars_clock.time_changed.connect(_on_mars_time_changed)
 
 func _build_hab_shell(hab_root: Node3D, hab_name: String, living_size: Vector3) -> void:
 	var root := Node3D.new()
@@ -1283,7 +1289,7 @@ func _add_prefab_door(
 	kind: String,
 	face_axis: String = "z",
 	slide_sign: float = 1.0
-) -> void:
+) -> Node3D:
 	## Architectural Martian-hab prefab sliding door cassette:
 	## brushed-aluminum casings & threshold, recessed bevel composite leaf (warm ceramic-titanium
 	## for interior SLIDE doors; heavy slate-titanium for pressure HATCHes), stainless kickplates,
@@ -1455,6 +1461,7 @@ func _add_prefab_door(
 		# Reinforced hatch pressure rib
 		_prop_pbr_box(Vector3(leaf_w - 0.10, 0.055, leaf_t + stile_proud * 2.0 + 0.008), accent_m, Vector3(0.0, -0.04, 0.0), leaf, false, false)
 	door.call("setup", leaf, Vector3(slide_sign, 0.0, 0.0), clear_w + 0.015)
+	return door
 
 func _draw_tunnel_rect(parent: Node3D, wall_x: float, inward_sign: float, base_y: float, width: float, height: float, _title: String) -> void:
 	## Flat non-colliding rectangle drawn on the basement end wall to mark future tunnel opening
@@ -2385,6 +2392,7 @@ func _build_airlock_interior(root: Node3D, ftop: float) -> void:
 	_add_airlock_button(ctrl, ctrl, "mars_side", Vector3(ext_con_x, ftop + 1.28, ext_con_z + 0.038), Vector3(0.38, 0.50, 0.18), Vector3(PI * 0.5, 0.0, 0.0), btn_amb_m, 0.034)
 
 	ctrl.call("setup", inner_hatch, Vector3(-1.42, 0.0, 0.0), outer_hatch, Vector3(-1.42, 0.0, 0.0), chamber_light, chamber_tube_mat, inner_led_mat, outer_led_mat, chamber_readout, hab_readout, mars_readout)
+	_cur_hab_doors["airlock"] = ctrl
 
 	# --- 9. HAB-SIDE DUST-TRAP MAT, BOOT BENCH & SUIT-SCRUBBER LOCKER ---
 	_prop_pbr_box(Vector3(1.76, 0.018, 0.70), jamb_m, Vector3(0.0, ftop + 0.009, 5.06), st_root, false, false)
@@ -2418,7 +2426,8 @@ func _add_hygiene_pod(
 	var floor_top := y0 + FLOOR_T * 0.5
 	var t2 := WALL_T * 0.5
 	var door_x := x1 if door_on_plus_x else x0
-	_add_prefab_door(parent, Vector2(door_x, door_z), floor_top, 1.0, 2.10, "SLIDE", "x", 1.0)
+	var hyg_door := _add_prefab_door(parent, Vector2(door_x, door_z), floor_top, 1.0, 2.10, "SLIDE", "x", 1.0)
+	_cur_hab_doors[title.to_lower().replace(" ", "_")] = hyg_door
 	_fillet_room_corners(x0, x1, z0, z1, y0, h + ROOF_WALL_EXTRA_H, true, true, part_z0, true)
 
 	# 3-zone hygiene split: South = Shower (-5.1..-3.35), Center = Sink/Mirror (-3.35..-1.25), North = Toilet (-1.25..+0.15)
@@ -2897,7 +2906,8 @@ func _add_berth(
 	var part_x0 := absf(x0 - H2_X0) > 0.05
 	var part_x1 := absf(x1 - H2_X1) > 0.05
 	var door_x := x1 if door_on_plus_x else x0
-	_add_prefab_door(parent, Vector2(door_x, door_z), y0 + FLOOR_T * 0.5, 1.0, 2.10, "SLIDE", "x", -1.0)
+	var berth_door := _add_prefab_door(parent, Vector2(door_x, door_z), y0 + FLOOR_T * 0.5, 1.0, 2.10, "SLIDE", "x", -1.0)
+	_cur_hab_doors[title.to_lower().replace(" ", "")] = berth_door
 	_fillet_room_corners(x0, x1, z0, z1, y0, h + ROOF_WALL_EXTRA_H, part_x0, part_x1, part_z0, true)
 
 	# Clear interior coordinate frame (equalized 6.25 m E-W x 2.475 m N-S in all 4 berths):
@@ -3198,11 +3208,11 @@ func _build_h2_basement(hab_root: Node3D, has_west_tunnel: bool, has_east_tunnel
 	var hall_w := (NORTH_Z - t2) - (LAB_Z + t2) # 1.30 m clear basement hallway diameter
 	_floor(root, H2_X0, H2_X1, LAB_Z + t2, NORTH_Z - t2, y0, SPINE_FLOOR_COL, 2)
 	if has_west_tunnel:
-		_add_prefab_door(root, Vector2(wx0, 0.0), basement_top, TUNNEL_DOOR_W, TUNNEL_DOOR_H, "HATCH", "x", 1.0)
+		_cur_hab_doors["tunnel_w"] = _add_prefab_door(root, Vector2(wx0, 0.0), basement_top, TUNNEL_DOOR_W, TUNNEL_DOOR_H, "HATCH", "x", 1.0)
 	else:
 		_draw_tunnel_rect(root, H2_X0, 1.0, basement_top, hall_w, BASEMENT_DOOR_H, "TUNNEL W")
 	if has_east_tunnel:
-		_add_prefab_door(root, Vector2(wx1, 0.0), basement_top, TUNNEL_DOOR_W, TUNNEL_DOOR_H, "HATCH", "x", 1.0)
+		_cur_hab_doors["tunnel_e"] = _add_prefab_door(root, Vector2(wx1, 0.0), basement_top, TUNNEL_DOOR_W, TUNNEL_DOOR_H, "HATCH", "x", 1.0)
 	else:
 		_draw_tunnel_rect(root, H2_X1, -1.0, basement_top, hall_w, BASEMENT_DOOR_H, "TUNNEL E")
 
@@ -3215,12 +3225,14 @@ func _build_h2_basement(hab_root: Node3D, has_west_tunnel: bool, has_east_tunnel
 		((LAB_DIVS[1] + t2) + (LAB_DIVS[2] - t2)) * 0.5,
 		((LAB_DIVS[2] + t2) + H2_X1) * 0.5,
 	]
+	var lab_keys := ["lab_a", "lab_b", "lab_c", "player_lab"]
 	var lab_jamb := LAB_DOOR_HALF
 	var seg_start := wx0
-	for dx: float in lab_doors:
+	for li in range(lab_doors.size()):
+		var dx: float = lab_doors[li]
 		_wall_z(root, LAB_Z, seg_start, dx - lab_jamb, y0, h)
 		_wall_z(root, LAB_Z, dx - lab_jamb, dx + lab_jamb, door_top_y, header_h)
-		_add_prefab_door(root, Vector2(dx, LAB_Z), basement_top, LAB_DOOR_HALF * 2.0, BASEMENT_DOOR_H, "SLIDE", "z", 1.0)
+		_cur_hab_doors[lab_keys[li]] = _add_prefab_door(root, Vector2(dx, LAB_Z), basement_top, LAB_DOOR_HALF * 2.0, BASEMENT_DOOR_H, "SLIDE", "z", 1.0)
 		seg_start = dx + lab_jamb
 	_wall_z(root, LAB_Z, seg_start, wx1, y0, h)
 
@@ -3262,11 +3274,11 @@ func _build_h2_basement(hab_root: Node3D, has_west_tunnel: bool, has_east_tunnel
 	# Continuous NORTH_Z crossbar from SHELL_W to MED_EAST_X, closing above both doors
 	_wall_z(root, NORTH_Z, wx0, storm_door_x - storm_jamb, y0, h)
 	_wall_z(root, NORTH_Z, storm_door_x - storm_jamb, storm_door_x + storm_jamb, door_top_y, header_h)
-	_add_prefab_door(root, Vector2(storm_door_x, NORTH_Z), basement_top, 1.0, BASEMENT_DOOR_H, "HATCH", "z", 1.0)
+	_cur_hab_doors["storm_haven"] = _add_prefab_door(root, Vector2(storm_door_x, NORTH_Z), basement_top, 1.0, BASEMENT_DOOR_H, "HATCH", "z", 1.0)
 
 	_wall_z(root, NORTH_Z, storm_door_x + storm_jamb, med_door_x - med_jamb, y0, h)
 	_wall_z(root, NORTH_Z, med_door_x - med_jamb, med_door_x + med_jamb, door_top_y, header_h)
-	_add_prefab_door(root, Vector2(med_door_x, NORTH_Z), basement_top, LAB_DOOR_HALF * 2.0, BASEMENT_DOOR_H, "SLIDE", "z", 1.0)
+	_cur_hab_doors["medical"] = _add_prefab_door(root, Vector2(med_door_x, NORTH_Z), basement_top, LAB_DOOR_HALF * 2.0, BASEMENT_DOOR_H, "SLIDE", "z", 1.0)
 
 	_wall_z(root, NORTH_Z, med_door_x + med_jamb, MED_EAST_X, y0, h)
 	_add_wall_plaque(root, Vector3(storm_door_x + 0.76, b_plaque_y, NORTH_Z - b_wall_off), PI, "SHL S-01", "STORM HAVEN", Color(0.76, 0.56, 0.24))
@@ -4313,15 +4325,19 @@ func _build_tunnel(x0: float, x1: float, tunnel_name: String, label_text: String
 		_box(Vector3(t_len, 0.12, 0.10), curb_col, Vector3(t_mid, y_floor + 0.06, side * (half_chord - 0.03)), root, 1.0, true)
 		_box(Vector3(t_len, 0.045, 0.045), pipe_col, Vector3(t_mid, y_floor + 0.15, side * (half_chord - 0.01)), root, 1.0, false)
 
-	# Overhead crown industrial LED strip fixtures + light switch panel
+	# Overhead crown industrial LED strip fixtures + switchless motion-activated controller (default OFF)
 	var crown_y := yc + r_in - 0.045
 	var tunnel_warm := Color(1.0, 0.92, 0.80)
 	var fx_tw := _ceiling_panel_fixture(root, Vector3(lerpf(x0, x1, 0.30), crown_y, 0.0), Vector2(1.05, 0.24), 1.05, 7.5, tunnel_warm)
 	var fx_te := _ceiling_panel_fixture(root, Vector3(lerpf(x0, x1, 0.70), crown_y, 0.0), Vector2(1.05, 0.24), 1.05, 7.5, tunnel_warm)
-	_add_switch_panel(root, Vector3(x0 + 0.008, -1.33, 0.68), PI * 0.5, "TUNNEL", [
-		{"label": "WEST", "fx": fx_tw},
-		{"label": "EAST", "fx": fx_te},
-	])
+	var amb_tunnel := _add_ambient_probe(root, "Amb_" + tunnel_name, x0, x1, y_floor - 0.06, crown_y + 0.08, -1.25, 1.25, tunnel_warm)
+	var motion: Node3D = TunnelMotionLightScript.new()
+	motion.name = "TunnelMotionLight"
+	root.add_child(motion)
+	# Inset 1.25 m past each tunnel shell entrance so walking past the basement end wall does not false-trigger;
+	# stepping ~1-2 paces inside (capsule r=0.35 m) activates lights and auto-offs after 5.5 s empty.
+	const TRIGGER_INSET := 1.25
+	motion.call("setup", x0 + TRIGGER_INSET, x1 - TRIGGER_INSET, y_floor, crown_y, 1.20, [fx_tw, fx_te], amb_tunnel, 0.24)
 	_batch_static_boxes(root)
 
 func _batch_static_boxes(container: Node3D) -> void:
@@ -4554,49 +4570,64 @@ func _build_interior_lights(hab_root: Node3D) -> void:
 	var amb_berth := Color(1.0, 0.87, 0.74)
 	var amb_common := Color(1.0, 0.91, 0.80)
 	var amb_hyg := Color(1.0, 0.94, 0.88)
+	var amb_airlock := Color(0.92, 0.96, 1.0)
 	var amb_lab := Color(0.96, 0.93, 0.89)
 	var amb_player := Color(0.95, 0.96, 0.92)
 	var amb_med := Color(0.95, 0.98, 0.98)
 	var amb_storm := Color(1.0, 0.88, 0.75)
 
-	# Living deck closed rooms (binary on/off; Hygiene scales across vanity/shower/toilet)
-	_register_ambient_zone(
+	var hab_tag := hab_root.name
+
+	# Living deck closed small rooms (binary on/off; Hygiene scales across vanity/shower/toilet)
+	var z_b1 := _register_ambient_zone(
 		[_add_ambient_probe(up_root, "Amb_Berth1", -11.07, -4.68, up_y0, up_y1, -5.17, -2.555, amb_berth)],
-		[[fx_b1["light"], 1.0]], 0.24
+		[[fx_b1["light"], 1.0]], 0.24, 1.0, true, hab_tag, "berth1"
 	)
-	_register_ambient_zone(
+	var z_b2 := _register_ambient_zone(
 		[_add_ambient_probe(up_root, "Amb_Berth2", -11.07, -4.68, up_y0, up_y1, -2.395, 0.22, amb_berth)],
-		[[fx_b2["light"], 1.0]], 0.24
+		[[fx_b2["light"], 1.0]], 0.24, 1.0, true, hab_tag, "berth2"
 	)
-	_register_ambient_zone(
+	var z_b3 := _register_ambient_zone(
 		[_add_ambient_probe(up_root, "Amb_Berth3", 4.68, 11.07, up_y0, up_y1, -5.17, -2.555, amb_berth)],
-		[[fx_b3["light"], 1.0]], 0.24
+		[[fx_b3["light"], 1.0]], 0.24, 1.0, true, hab_tag, "berth3"
 	)
-	_register_ambient_zone(
+	var z_b4 := _register_ambient_zone(
 		[_add_ambient_probe(up_root, "Amb_Berth4", 4.68, 11.07, up_y0, up_y1, -2.395, 0.22, amb_berth)],
-		[[fx_b4["light"], 1.0]], 0.24
+		[[fx_b4["light"], 1.0]], 0.24, 1.0, true, hab_tag, "berth4"
 	)
-	_register_ambient_zone(
+	var z_hw := _register_ambient_zone(
 		[_add_ambient_probe(up_root, "Amb_HallW", -4.52, -2.23, up_y0, up_y1, -5.17, 0.28, amb_common)],
-		[[fx_whall["light"], 1.0]], 0.22
+		[[fx_whall["light"], 1.0]], 0.22, 1.0, true, hab_tag, "hall_w"
 	)
-	_register_ambient_zone(
+	var z_he := _register_ambient_zone(
 		[_add_ambient_probe(up_root, "Amb_HallE", 2.23, 4.52, up_y0, up_y1, -5.17, 0.28, amb_common)],
-		[[fx_ehall["light"], 1.0]], 0.22
+		[[fx_ehall["light"], 1.0]], 0.22, 1.0, true, hab_tag, "hall_e"
 	)
-	_register_ambient_zone(
+	var z_hyg_w := _register_ambient_zone(
 		[_add_ambient_probe(up_root, "Amb_HygieneW", -2.07, -0.08, up_y0, up_y1, -5.17, 0.22, amb_hyg)],
-		[[fx_hyg_w["light"], 1.0], [fx_shw_w["light"], 0.5], [fx_toi_w["light"], 0.5]], 0.26, 0.80
+		[[fx_hyg_w["light"], 1.0], [fx_shw_w["light"], 0.5], [fx_toi_w["light"], 0.5]], 0.26, 0.80, true, hab_tag, "hygiene_w"
 	)
-	_register_ambient_zone(
+	var z_hyg_e := _register_ambient_zone(
 		[_add_ambient_probe(up_root, "Amb_HygieneE", 0.08, 2.07, up_y0, up_y1, -5.17, 0.22, amb_hyg)],
-		[[fx_hyg_e["light"], 1.0], [fx_shw_e["light"], 0.5], [fx_toi_e["light"], 0.5]], 0.26, 0.80
+		[[fx_hyg_e["light"], 1.0], [fx_shw_e["light"], 0.5], [fx_toi_e["light"], 0.5]], 0.26, 0.80, true, hab_tag, "hygiene_e"
 	)
 
-	# Open ground-level common area (gradual scaling across all 6 switches + inset upper vault fill)
+	# Pressurized EVA Airlock chamber ambient volume (inherits spill from Common via inner hatch or Mars daylight via outer hatch)
+	var airlock_ctrl: Node = _cur_hab_doors.get("airlock", null)
+	var airlock_lights: Array = []
+	if airlock_ctrl != null and airlock_ctrl.has_method("get_chamber_light"):
+		var cl: Light3D = airlock_ctrl.call("get_chamber_light") as Light3D
+		if cl != null:
+			airlock_lights.append([cl, 1.0])
+	var z_airlock := _register_ambient_zone(
+		[_add_ambient_probe(up_root, "Amb_Airlock", -1.65, 1.65, up_y0, 2.55, 5.80, 8.40, amb_airlock)],
+		airlock_lights, 0.24, 1.0, true, hab_tag, "airlock"
+	)
+
+	# Open ground-level common area (main large room; gradual scaling across all 6 switches + inset upper vault fill)
 	var amb_common_lo := _add_ambient_probe(up_root, "Amb_CommonMain", -11.07, 11.07, up_y0, up_y1, 0.38, 5.57, amb_common)
 	var amb_common_hi := _add_ambient_probe(up_root, "Amb_CommonVault", -5.20, 5.20, 2.70, 3.45, 0.45, 3.20, amb_common)
-	_register_ambient_zone(
+	var z_common := _register_ambient_zone(
 		[amb_common_lo, amb_common_hi],
 		[
 			[fx_teleops["light"], 1.0],
@@ -4607,37 +4638,40 @@ func _build_interior_lights(hab_root: Node3D) -> void:
 			[fx_kitchen["light"], 1.0],
 		],
 		0.28,
-		0.85
+		0.85,
+		false,
+		hab_tag,
+		"common"
 	)
 
-	# Basement closed rooms (binary on/off)
-	_register_ambient_zone(
+	# Basement closed small rooms (binary on/off)
+	var z_lab_a := _register_ambient_zone(
 		[_add_ambient_probe(down_root, "Amb_LabA", -11.07, -5.655, dn_y0, dn_y1, -5.17, -0.88, amb_lab)],
-		[[fx_lab_a["light"], 1.0]], 0.24
+		[[fx_lab_a["light"], 1.0]], 0.24, 1.0, true, hab_tag, "lab_a"
 	)
-	_register_ambient_zone(
+	var z_lab_b := _register_ambient_zone(
 		[_add_ambient_probe(down_root, "Amb_LabB", -5.495, -0.08, dn_y0, dn_y1, -5.17, -0.88, amb_lab)],
-		[[fx_lab_b["light"], 1.0]], 0.24
+		[[fx_lab_b["light"], 1.0]], 0.24, 1.0, true, hab_tag, "lab_b"
 	)
-	_register_ambient_zone(
+	var z_lab_c := _register_ambient_zone(
 		[_add_ambient_probe(down_root, "Amb_LabC", 0.08, 5.495, dn_y0, dn_y1, -5.17, -0.88, amb_lab)],
-		[[fx_lab_c["light"], 1.0]], 0.24
+		[[fx_lab_c["light"], 1.0]], 0.24, 1.0, true, hab_tag, "lab_c"
 	)
-	_register_ambient_zone(
+	var z_player_lab := _register_ambient_zone(
 		[_add_ambient_probe(down_root, "Amb_PlayerLab", 5.655, 11.07, dn_y0, dn_y1, -5.17, -0.88, amb_player)],
-		[[fx_lab_p["light"], 1.0]], 0.28
+		[[fx_lab_p["light"], 1.0]], 0.28, 1.0, true, hab_tag, "player_lab"
 	)
-	_register_ambient_zone(
+	var z_storm := _register_ambient_zone(
 		[_add_ambient_probe(down_root, "Amb_StormHaven", -11.07, -6.78, dn_y0, dn_y1, 0.88, 5.57, amb_storm)],
-		[[fx_storm["light"], 1.0]], 0.22
+		[[fx_storm["light"], 1.0]], 0.22, 1.0, true, hab_tag, "storm_haven"
 	)
-	_register_ambient_zone(
+	var z_med := _register_ambient_zone(
 		[_add_ambient_probe(down_root, "Amb_Medical", -6.62, -2.48, dn_y0, dn_y1, 0.88, 5.57, amb_med)],
-		[[fx_med["light"], 1.0]], 0.28
+		[[fx_med["light"], 1.0]], 0.28, 1.0, true, hab_tag, "medical"
 	)
 
 	# Open main basement zone: Spine + Open Shared Storage (gradual scaling across switches)
-	_register_ambient_zone(
+	var z_spine := _register_ambient_zone(
 		[_add_ambient_probe(down_root, "Amb_BasementSpine", -11.07, 11.07, dn_y0, dn_y1, -0.72, 0.72, amb_lab)],
 		[
 			[fx_sp1["light"], 1.0],
@@ -4648,7 +4682,10 @@ func _build_interior_lights(hab_root: Node3D) -> void:
 			[fx_st_e["light"], 0.35],
 		],
 		0.26,
-		0.85
+		0.85,
+		false,
+		hab_tag,
+		"basement_spine"
 	)
 	_register_ambient_zone(
 		[_add_ambient_probe(down_root, "Amb_BasementStorage", -2.32, 11.07, dn_y0, dn_y1, 0.72, 5.57, amb_lab)],
@@ -4660,8 +4697,59 @@ func _build_interior_lights(hab_root: Node3D) -> void:
 			[fx_sp4["light"], 0.30],
 		],
 		0.26,
-		0.85
+		0.85,
+		false,
+		hab_tag,
+		"basement_storage"
 	)
+
+	# Doorway ambient light spill links (~50% of neighbor ambient proportional to live door openness 0..1)
+	const SPILL := 0.50
+	var d_b1: Node = _cur_hab_doors.get("berth1", null)
+	var d_b2: Node = _cur_hab_doors.get("berth2", null)
+	var d_b3: Node = _cur_hab_doors.get("berth3", null)
+	var d_b4: Node = _cur_hab_doors.get("berth4", null)
+	var d_hygw: Node = _cur_hab_doors.get("hygiene_w", null)
+	var d_hyge: Node = _cur_hab_doors.get("hygiene_e", null)
+	var d_laba: Node = _cur_hab_doors.get("lab_a", null)
+	var d_labb: Node = _cur_hab_doors.get("lab_b", null)
+	var d_labc: Node = _cur_hab_doors.get("lab_c", null)
+	var d_plab: Node = _cur_hab_doors.get("player_lab", null)
+	var d_storm: Node = _cur_hab_doors.get("storm_haven", null)
+	var d_med: Node = _cur_hab_doors.get("medical", null)
+
+	_add_spill_link(z_hw, z_common, null, "open", SPILL)
+	_add_spill_link(z_hw, z_b1, d_b1, "slide", SPILL)
+	_add_spill_link(z_hw, z_b2, d_b2, "slide", SPILL)
+	_add_spill_link(z_hw, z_hyg_w, d_hygw, "slide", SPILL)
+
+	_add_spill_link(z_he, z_common, null, "open", SPILL)
+	_add_spill_link(z_he, z_b3, d_b3, "slide", SPILL)
+	_add_spill_link(z_he, z_b4, d_b4, "slide", SPILL)
+	_add_spill_link(z_he, z_hyg_e, d_hyge, "slide", SPILL)
+
+	_add_spill_link(z_b1, z_hw, d_b1, "slide", SPILL)
+	_add_spill_link(z_b2, z_hw, d_b2, "slide", SPILL)
+	_add_spill_link(z_b3, z_he, d_b3, "slide", SPILL)
+	_add_spill_link(z_b4, z_he, d_b4, "slide", SPILL)
+	_add_spill_link(z_hyg_w, z_hw, d_hygw, "slide", SPILL)
+	_add_spill_link(z_hyg_e, z_he, d_hyge, "slide", SPILL)
+
+	_add_spill_link(z_airlock, z_common, airlock_ctrl, "inner", SPILL)
+	_add_spill_link(z_airlock, null, airlock_ctrl, "outer", SPILL, "exterior_daylight")
+
+	_add_spill_link(z_lab_a, z_spine, d_laba, "slide", SPILL)
+	_add_spill_link(z_lab_b, z_spine, d_labb, "slide", SPILL)
+	_add_spill_link(z_lab_c, z_spine, d_labc, "slide", SPILL)
+	_add_spill_link(z_player_lab, z_spine, d_plab, "slide", SPILL)
+	_add_spill_link(z_storm, z_spine, d_storm, "slide", SPILL)
+	_add_spill_link(z_med, z_spine, d_med, "slide", SPILL)
+
+	for door_node in _cur_hab_doors.values():
+		if door_node is Node and (door_node as Node).has_signal("openness_changed"):
+			var cb := Callable(self, "_on_door_openness_changed")
+			if not (door_node as Node).is_connected("openness_changed", cb):
+				(door_node as Node).connect("openness_changed", cb)
 
 	_update_stair_bounce()
 	_update_ambient_zones()
@@ -4719,16 +4807,86 @@ func _register_ambient_zone(
 	probes: Array,
 	weighted_lights: Array,
 	max_energy: float,
-	curve: float = 1.0
-) -> void:
-	_ambient_zones.append({
+	curve: float = 1.0,
+	is_small_room: bool = true,
+	hab_name: String = "",
+	zone_id: String = ""
+) -> Dictionary:
+	var base_col := Color.WHITE
+	if not probes.is_empty() and probes[0] is ReflectionProbe:
+		base_col = (probes[0] as ReflectionProbe).ambient_color
+	var zone := {
+		"hab": hab_name,
+		"id": zone_id,
 		"probes": probes,
 		"lights": weighted_lights,
 		"max_energy": max_energy,
 		"curve": curve,
+		"is_small_room": is_small_room,
+		"base_color": base_col,
+		"spill_links": [],
+		"own_energy": 0.0,
+		"spill_energy": 0.0,
+		"effective_energy": 0.0,
+	}
+	_ambient_zones.append(zone)
+	return zone
+
+func _add_spill_link(
+	target_zone: Dictionary,
+	source_zone: Variant,
+	door: Node,
+	door_side: String = "slide",
+	factor: float = 0.50,
+	source_kind: String = ""
+) -> void:
+	var links: Array = target_zone["spill_links"]
+	links.append({
+		"source_zone": source_zone,
+		"source_kind": source_kind,
+		"door": door,
+		"door_side": door_side,
+		"factor": factor,
 	})
 
+func _get_mars_daylight_factor() -> float:
+	if mars_clock == null:
+		return 0.0
+	var elev: float = float(mars_clock.get("sun_elevation_deg"))
+	return smoothstep(-2.0, 18.0, elev)
+
+func _on_mars_time_changed(_sol: int, _minutes: float) -> void:
+	var day_t := _get_mars_daylight_factor()
+	if absf(day_t - _last_day_t) >= 0.01:
+		_last_day_t = day_t
+		_update_ambient_zones()
+
+func _on_door_openness_changed(_open_t: float = 0.0) -> void:
+	_update_ambient_zones()
+
+func _get_link_openness(link: Dictionary) -> float:
+	var side: String = str(link.get("door_side", "slide"))
+	if side == "open":
+		return 1.0
+	var door: Node = link.get("door", null) as Node
+	if door == null or not is_instance_valid(door):
+		return 0.0
+	if side == "inner":
+		return clampf(float(door.call("get_inner_openness")), 0.0, 1.0)
+	if side == "outer":
+		return clampf(float(door.call("get_outer_openness")), 0.0, 1.0)
+	if door.has_method("get_openness"):
+		return clampf(float(door.call("get_openness")), 0.0, 1.0)
+	return 0.0
+
+func get_ambient_zone(hab_name: String, zone_id: String) -> Dictionary:
+	for z: Dictionary in _ambient_zones:
+		if str(z.get("hab", "")) == hab_name and str(z.get("id", "")) == zone_id:
+			return z
+	return {}
+
 func _update_ambient_zones() -> void:
+	# Pass 1: Own overhead/fixture ambient lighting for every zone
 	for zone: Dictionary in _ambient_zones:
 		var sum_w := 0.0
 		var max_w := 0.0
@@ -4736,14 +4894,62 @@ func _update_ambient_zones() -> void:
 			var l: Light3D = pair[0]
 			var w: float = float(pair[1])
 			max_w += w
-			if l != null and l.visible:
+			if l != null and l.visible and l.light_energy > 0.001:
 				sum_w += w
 		var frac := clampf(sum_w / maxf(0.001, max_w), 0.0, 1.0)
-		var energy := float(zone["max_energy"]) * pow(frac, float(zone["curve"])) if frac > 0.001 else 0.0
+		var own_e := float(zone["max_energy"]) * pow(frac, float(zone["curve"])) if frac > 0.001 else 0.0
+		zone["own_energy"] = own_e
+		zone["spill_energy"] = 0.0
+		zone["effective_energy"] = own_e
+		zone["spill_color"] = zone["base_color"]
+
+	# Pass 2: Doorway ambient light spill for enclosed small rooms (~50% of neighbor ambient * door openness)
+	# Two relaxation passes handle 2-hop corridor attenuation (e.g. Common -> Hall -> Berth) cleanly
+	var ext_day_e := 0.34 * _get_mars_daylight_factor()
+	const EXT_DAY_COL := Color(1.0, 0.84, 0.68)
+	for _iter in range(2):
+		for zone: Dictionary in _ambient_zones:
+			if not bool(zone.get("is_small_room", false)):
+				continue
+			var best_spill := 0.0
+			var best_col: Color = zone["base_color"]
+			for link: Dictionary in zone["spill_links"]:
+				var open_t := _get_link_openness(link)
+				if open_t <= 0.001:
+					continue
+				var src_e := 0.0
+				var src_col: Color = zone["base_color"]
+				var src_zone = link.get("source_zone", null)
+				if src_zone is Dictionary:
+					src_e = float(src_zone["effective_energy"])
+					src_col = src_zone["base_color"]
+				elif str(link.get("source_kind", "")) == "exterior_daylight":
+					src_e = ext_day_e
+					src_col = EXT_DAY_COL
+				var spill_e := src_e * float(link["factor"]) * open_t
+				if spill_e > best_spill:
+					best_spill = spill_e
+					best_col = src_col
+			var own_e: float = float(zone["own_energy"])
+			zone["spill_energy"] = best_spill
+			zone["spill_color"] = best_col
+			zone["effective_energy"] = maxf(own_e, best_spill)
+
+	# Apply final ambient energy & subtly blended spill color to each room's ReflectionProbe(s)
+	for zone: Dictionary in _ambient_zones:
+		var own_e: float = float(zone["own_energy"])
+		var eff_e: float = float(zone["effective_energy"])
+		var base_col: Color = zone["base_color"]
+		var spill_col: Color = zone.get("spill_color", base_col)
+		var col := base_col
+		if eff_e > own_e + 0.001:
+			var t_col := clampf((eff_e - own_e) / maxf(eff_e, 0.001), 0.0, 1.0)
+			col = base_col.lerp(spill_col, t_col)
 		for p in zone["probes"]:
 			var rp := p as ReflectionProbe
 			if rp != null:
-				rp.ambient_color_energy = energy
+				rp.ambient_color_energy = eff_e
+				rp.ambient_color = col
 
 func _update_stair_bounce() -> void:
 	for entry: Dictionary in _stair_bounces:

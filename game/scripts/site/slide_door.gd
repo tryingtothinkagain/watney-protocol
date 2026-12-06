@@ -1,6 +1,8 @@
 extends Node3D
 ## Proximity slide door — opens when the walk camera is near, closes after leave.
 
+signal openness_changed(open_t: float)
+
 @export var open_offset: Vector3 = Vector3(1.0, 0.0, 0.0)
 @export var open_seconds: float = 0.35
 @export var close_delay: float = 0.45
@@ -50,6 +52,19 @@ func _on_exit(body: Node3D) -> void:
 			_leave_timer = close_delay
 			set_process(true)
 
+func get_openness() -> float:
+	return _open_t
+
+func set_openness(t: float) -> void:
+	var clamped := clampf(t, 0.0, 1.0)
+	_want_open = clamped > 0.5
+	_leave_timer = 0.0
+	if not is_equal_approx(_open_t, clamped):
+		_open_t = clamped
+		if _panel != null:
+			_panel.position = _closed_pos.lerp(_open_pos, _open_t)
+		openness_changed.emit(_open_t)
+
 func _process(delta: float) -> void:
 	if _panel == null:
 		set_process(false)
@@ -67,5 +82,6 @@ func _process(delta: float) -> void:
 		_open_t = maxf(_open_t - step, target)
 	if _open_t != prev_t:
 		_panel.position = _closed_pos.lerp(_open_pos, _open_t)
+		openness_changed.emit(_open_t)
 	elif _leave_timer <= 0.0 and is_equal_approx(_open_t, target):
 		set_process(false)
