@@ -11,6 +11,7 @@ signal daytime_changed(is_daytime: bool)
 const DEFAULT_SOL_LENGTH_MINUTES: float = 1477.0 # 24h 37m = 88620 game seconds
 const DEFAULT_TIME_SCALE_MIN_PER_SEC: float = 5.0 # 5 in-game min/s = 300 game sec/s
 const DEFAULT_START_MINUTES: float = 540.0 # Sol 1, 09:00 crisp Martian morning
+const SKY_PANORAMA_PATH: String = "res://assets/sky/eso_milky_way_4k.jpg" # ESO / S. Brunier (CC BY 4.0)
 
 @export var sol_length_minutes: float = DEFAULT_SOL_LENGTH_MINUTES
 @export var time_scale_min_per_sec: float = DEFAULT_TIME_SCALE_MIN_PER_SEC
@@ -49,10 +50,33 @@ func setup(
 	_env = env
 	sol = maxi(1, start_sol)
 	minutes_in_sol = fposmod(start_minutes, sol_length_minutes)
+	_load_starfield_texture()
 	_build_hud()
 	_apply_lighting()
 	_last_is_daytime = is_daytime
 	_update_hud(true)
+
+
+func _load_starfield_texture() -> void:
+	if _sky_mat == null:
+		return
+	var tex: Texture2D = null
+	if ResourceLoader.exists(SKY_PANORAMA_PATH):
+		var loaded := ResourceLoader.load(SKY_PANORAMA_PATH)
+		if loaded is Texture2D:
+			tex = loaded as Texture2D
+	if tex == null:
+		var abs_path := ProjectSettings.globalize_path(SKY_PANORAMA_PATH)
+		if FileAccess.file_exists(abs_path):
+			var img := Image.new()
+			if img.load(abs_path) == OK:
+				img.generate_mipmaps()
+				tex = ImageTexture.create_from_image(img)
+	if tex != null:
+		_sky_mat.set_shader_parameter("starfield_tex", tex)
+		_sky_mat.set_shader_parameter("has_starfield_tex", true)
+	else:
+		_sky_mat.set_shader_parameter("has_starfield_tex", false)
 
 
 func set_time(new_sol: int, new_minutes_in_sol: float) -> void:
@@ -185,6 +209,9 @@ func _apply_lighting() -> void:
 		var ghor_day := Color(0.76, 0.50, 0.33)
 		var g_hor := ghor_night.lerp(ghor_twi, smoothstep(-9.0, 0.5, sun_elevation_deg)).lerp(ghor_day, day_t)
 
+		_sky_mat.set_shader_parameter("hour_angle", hour_angle)
+		_sky_mat.set_shader_parameter("site_latitude_rad", lat)
+		_sky_mat.set_shader_parameter("mars_obliquity_rad", deg_to_rad(25.19))
 		_sky_mat.set_shader_parameter("sky_top_color", sky_top)
 		_sky_mat.set_shader_parameter("sky_horizon_color", sky_hor)
 		_sky_mat.set_shader_parameter("ground_bottom_color", gbot_night.lerp(gbot_day, day_t))

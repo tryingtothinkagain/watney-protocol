@@ -1,14 +1,21 @@
 extends CharacterBody3D
 ## First-person walk review & agronomy lab camera.
 ## WASD · mouse · Q/E or ←/→ turn · Shift sprint · C crouch · Space jump · Click/F interact · Esc
-## Tab lab controls · B build mode · T +24h bunk skip · F1 living · F2 basement · F3 stair top · F6 Player Lab · F11 fullscreen
+## [ / ] mouse sens · O settings · Tab lab controls · B build mode · T +24h bunk skip
+## F1 living · F2 basement · F3 stair top · F6 Player Lab · F11 fullscreen
 
 @export var walk_speed: float = 4.2
 @export var sprint_mult: float = 1.65
 @export var crouch_mult: float = 0.55
-@export var look_sens: float = 0.0024
+@export var look_sens: float = 0.0009
 @export var turn_speed: float = 2.2
 @export var jump_velocity: float = 3.2
+
+const SETTINGS_PATH := "user://settings.cfg"
+const BASE_LOOK_SENS := 0.0012
+const DEFAULT_SENS_SCALE := 0.75
+const MIN_SENS_SCALE := 0.05
+const MAX_SENS_SCALE := 2.00
 
 @onready var _pivot: Node3D = $Pivot
 @onready var _camera: Camera3D = $Pivot/Camera3D
@@ -23,6 +30,15 @@ var _reticle: ColorRect = null
 var _prompt_label: Label = null
 var _prompt_box: PanelContainer = null
 var _hydro_mgr: Node = null
+
+var _sens_scale: float = DEFAULT_SENS_SCALE
+var _settings_open: bool = false
+var _settings_panel: PanelContainer = null
+var _sens_slider: HSlider = null
+var _sens_value_label: Label = null
+var _toast_box: PanelContainer = null
+var _toast_label: Label = null
+var _toast_timer: float = 0.0
 
 const STAND_HEIGHT := 1.7
 const CROUCH_HEIGHT := 1.15
@@ -42,7 +58,9 @@ func _ready() -> void:
 	floor_constant_speed = true
 	floor_block_on_wall = true
 	safe_margin = 0.01
+	_load_settings()
 	_build_interact_hud()
+	_build_settings_ui()
 	_spawn_player_lab()
 	Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
 	call_deferred("_bind_hydro_manager")
@@ -68,7 +86,198 @@ func _on_hydro_modal_changed(is_open: bool) -> void:
 
 
 func _is_modal_open() -> bool:
-	return _hydro_mgr != null and _hydro_mgr.has_method("is_modal_open") and bool(_hydro_mgr.call("is_modal_open"))
+	var hydro_open := _hydro_mgr != null and _hydro_mgr.has_method("is_modal_open") and bool(_hydro_mgr.call("is_modal_open"))
+	return hydro_open or _settings_open
+
+
+func _load_settings() -> void:
+	var cfg := ConfigFile.new()
+	if cfg.load(SETTINGS_PATH) == OK:
+		_sens_scale = clampf(float(cfg.get_value("controls", "mouse_sensitivity", DEFAULT_SENS_SCALE)), MIN_SENS_SCALE, MAX_SENS_SCALE)
+	else:
+		_sens_scale = DEFAULT_SENS_SCALE
+	look_sens = BASE_LOOK_SENS * _sens_scale
+
+
+func _save_settings() -> void:
+	var cfg := ConfigFile.new()
+	cfg.load(SETTINGS_PATH)
+	cfg.set_value("controls", "mouse_sensitivity", snappedf(_sens_scale, 0.01))
+	cfg.save(SETTINGS_PATH)
+
+
+func set_sensitivity_scale(new_scale: float, show_toast: bool = false) -> void:
+	_sens_scale = clampf(snappedf(new_scale, 0.01), MIN_SENS_SCALE, MAX_SENS_SCALE)
+	look_sens = BASE_LOOK_SENS * _sens_scale
+	if _sens_slider != null and not is_equal_approx(_sens_slider.value, _sens_scale):
+		_sens_slider.set_value_no_signal(_sens_scale)
+	if _sens_value_label != null:
+		_sens_value_label.text = "%.2fx" % _sens_scale
+	_save_settings()
+	if show_toast:
+		_show_toast("Mouse Sensitivity: %.2fx   ([ / ] adjust · O Settings)" % _sens_scale)
+
+
+func _step_sensitivity(dir: int) -> void:
+	var step := 0.05 if (_sens_scale < 0.30 or (_sens_scale <= 0.30 and dir < 0)) else 0.10
+	set_sensitivity_scale(_sens_scale + float(dir) * step, true)
+
+
+func _show_toast(msg: String) -> void:
+	if _toast_box == null or _toast_label == null:
+		return
+	_toast_label.text = msg
+	_toast_box.visible = true
+	_toast_box.modulate.a = 1.0
+	_toast_timer = 2.4
+
+
+func set_settings_open(open: bool) -> void:
+	if _settings_open == open:
+		return
+	_settings_open = open
+	if _settings_panel != null:
+		_settings_panel.visible = open
+	if open:
+		_captured = false
+		Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+		if _prompt_box != null:
+			_prompt_box.visible = false
+	else:
+		var hydro_open := _hydro_mgr != null and _hydro_mgr.has_method("is_modal_open") and bool(_hydro_mgr.call("is_modal_open"))
+		if not hydro_open:
+			_captured = true
+			Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
+
+
+func _build_settings_ui() -> void:
+	var layer := CanvasLayer.new()
+	layer.name = "SettingsHUD"
+	layer.layer = 12
+	add_child(layer)
+
+	# Brief top-center toast for [ / ] sensitivity adjustments
+	_toast_box = PanelContainer.new()
+	_toast_box.anchor_left = 0.5
+	_toast_box.anchor_top = 0.0
+	_toast_box.anchor_right = 0.5
+	_toast_box.anchor_bottom = 0.0
+	_toast_box.offset_left = -215
+	_toast_box.offset_top = 16
+	_toast_box.offset_right = 215
+	_toast_box.offset_bottom = 48
+	_toast_box.visible = false
+	_toast_box.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var tsb := StyleBoxFlat.new()
+	tsb.bg_color = Color(0.08, 0.09, 0.12, 0.86)
+	tsb.border_color = Color(0.76, 0.48, 0.28, 0.72)
+	tsb.set_border_width_all(1)
+	tsb.set_corner_radius_all(6)
+	tsb.content_margin_left = 14
+	tsb.content_margin_right = 14
+	tsb.content_margin_top = 6
+	tsb.content_margin_bottom = 6
+	_toast_box.add_theme_stylebox_override("panel", tsb)
+	layer.add_child(_toast_box)
+
+	_toast_label = Label.new()
+	_toast_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_toast_label.add_theme_font_size_override("font_size", 13)
+	_toast_label.add_theme_color_override("font_color", Color(0.96, 0.92, 0.86))
+	_toast_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_toast_box.add_child(_toast_label)
+
+	# Toggleable Settings Panel (O key)
+	_settings_panel = PanelContainer.new()
+	_settings_panel.name = "SettingsPanel"
+	_settings_panel.anchor_left = 0.5
+	_settings_panel.anchor_top = 0.5
+	_settings_panel.anchor_right = 0.5
+	_settings_panel.anchor_bottom = 0.5
+	_settings_panel.offset_left = -220
+	_settings_panel.offset_top = -125
+	_settings_panel.offset_right = 220
+	_settings_panel.offset_bottom = 125
+	_settings_panel.visible = false
+	var psb := StyleBoxFlat.new()
+	psb.bg_color = Color(0.08, 0.09, 0.12, 0.94)
+	psb.border_color = Color(0.76, 0.48, 0.28, 0.78)
+	psb.set_border_width_all(2)
+	psb.set_corner_radius_all(8)
+	psb.content_margin_left = 20
+	psb.content_margin_right = 20
+	psb.content_margin_top = 16
+	psb.content_margin_bottom = 16
+	_settings_panel.add_theme_stylebox_override("panel", psb)
+	layer.add_child(_settings_panel)
+
+	var vbox := VBoxContainer.new()
+	vbox.add_theme_constant_override("separation", 12)
+	_settings_panel.add_child(vbox)
+
+	var title_row := HBoxContainer.new()
+	vbox.add_child(title_row)
+	var title := Label.new()
+	title.text = "CONTROLS & CAMERA SETTINGS"
+	title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	title.add_theme_font_size_override("font_size", 16)
+	title.add_theme_color_override("font_color", Color(0.96, 0.92, 0.86))
+	title_row.add_child(title)
+	var close_x := Button.new()
+	close_x.text = "Close (O)"
+	close_x.pressed.connect(func() -> void: set_settings_open(false))
+	title_row.add_child(close_x)
+
+	var sep := HSeparator.new()
+	vbox.add_child(sep)
+
+	var label_row := HBoxContainer.new()
+	vbox.add_child(label_row)
+	var sl_lbl := Label.new()
+	sl_lbl.text = "Mouse Look Sensitivity"
+	sl_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	sl_lbl.add_theme_font_size_override("font_size", 14)
+	label_row.add_child(sl_lbl)
+	_sens_value_label = Label.new()
+	_sens_value_label.text = "%.2fx" % _sens_scale
+	_sens_value_label.add_theme_font_size_override("font_size", 14)
+	_sens_value_label.add_theme_color_override("font_color", Color(0.92, 0.72, 0.46))
+	label_row.add_child(_sens_value_label)
+
+	_sens_slider = HSlider.new()
+	_sens_slider.min_value = MIN_SENS_SCALE
+	_sens_slider.max_value = MAX_SENS_SCALE
+	_sens_slider.step = 0.05
+	_sens_slider.value = _sens_scale
+	_sens_slider.custom_minimum_size = Vector2(360, 24)
+	_sens_slider.value_changed.connect(func(v: float) -> void: set_sensitivity_scale(v, false))
+	vbox.add_child(_sens_slider)
+
+	var preset_row := HBoxContainer.new()
+	preset_row.add_theme_constant_override("separation", 8)
+	vbox.add_child(preset_row)
+	for preset: Array in [["0.15x Ultra-Low", 0.15], ["0.40x Low", 0.40], ["0.75x Default", 0.75], ["1.30x Fast", 1.30]]:
+		var b := Button.new()
+		b.text = str(preset[0])
+		b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		var val := float(preset[1])
+		b.pressed.connect(func() -> void: set_sensitivity_scale(val, false))
+		preset_row.add_child(b)
+
+	var hint := Label.new()
+	hint.text = "Quick hotkeys anytime: [ slower  ·  ] faster  ·  Saved automatically"
+	hint.add_theme_font_size_override("font_size", 12)
+	hint.add_theme_color_override("font_color", Color(0.72, 0.74, 0.78))
+	vbox.add_child(hint)
+
+
+func _process(delta: float) -> void:
+	if _toast_timer > 0.0 and _toast_box != null:
+		_toast_timer -= delta
+		if _toast_timer <= 0.0:
+			_toast_box.visible = false
+		elif _toast_timer < 0.55:
+			_toast_box.modulate.a = clampf(_toast_timer / 0.55, 0.0, 1.0)
 
 
 func _build_interact_hud() -> void:
@@ -112,12 +321,27 @@ func _build_interact_hud() -> void:
 
 func _unhandled_input(event: InputEvent) -> void:
 	if event is InputEventKey and event.pressed and not event.echo:
+		if _settings_open:
+			if event.keycode == KEY_ESCAPE or event.keycode == KEY_O:
+				set_settings_open(false)
+				return
+			return
 		if _is_modal_open():
 			if event.keycode == KEY_ESCAPE or event.keycode == KEY_TAB:
 				var h: Object = _hydro_mgr.get("hud")
 				if h != null and h.has_method("close_modal"):
 					h.call("close_modal")
 				return
+			return
+
+		if event.keycode == KEY_BRACKETLEFT:
+			_step_sensitivity(-1)
+			return
+		if event.keycode == KEY_BRACKETRIGHT:
+			_step_sensitivity(1)
+			return
+		if event.keycode == KEY_O:
+			set_settings_open(true)
 			return
 
 		if _hydro_mgr != null and _hydro_mgr.has_method("handle_build_key"):
