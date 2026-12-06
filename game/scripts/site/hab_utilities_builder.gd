@@ -217,7 +217,7 @@ static func build_under_stair_mep(sb: Node, parent: Node3D, sd: Dictionary) -> v
 	var sm_x := 0.04
 	var sm_z := 1.35
 	# Raised secondary containment curb + recessed inner floor
-	sb.call("_prop_pbr_box", Vector3(0.56, 0.030, 0.66), sump_m, Vector3(sm_x, ftop + 0.015, sm_z), root, true, false)
+	sb.call("_prop_pbr_box", Vector3(0.56, 0.030, 0.66), sump_m, Vector3(sm_x, ftop + 0.015, sm_z), root, false, false)
 	sb.call("_prop_pbr_box", Vector3(0.58, 0.075, 0.036), curb_m, Vector3(sm_x, ftop + 0.038, sm_z - 0.32), root, false, false)
 	sb.call("_prop_pbr_box", Vector3(0.58, 0.075, 0.036), curb_m, Vector3(sm_x, ftop + 0.038, sm_z + 0.32), root, false, false)
 	sb.call("_prop_pbr_box", Vector3(0.036, 0.075, 0.66), curb_m, Vector3(sm_x - 0.28, ftop + 0.038, sm_z), root, false, false)
@@ -231,9 +231,14 @@ static func build_under_stair_mep(sb: Node, parent: Node3D, sd: Dictionary) -> v
 	# Float-switch control box on west curb lip
 	sb.call("_prop_pbr_box", Vector3(0.09, 0.12, 0.12), nema_m, Vector3(sm_x - 0.18, ftop + 0.14, sm_z + 0.22), root, false, false)
 
-	# Clean single collision proxy enclosing under-stair equipment footprint (strictly inside z=0.80..1.90)
-	var mep_col: MeshInstance3D = sb.call("_box", Vector3(1.52, 1.15, 0.96), Color.WHITE, Vector3(-0.42, ftop + 0.58, 1.35), root, 1.0, true)
-	mep_col.mesh = null
+	# Stepped collision proxies matching the descending stair slope so every collider stays >= 45 cm
+	# below the stair ramp plane (y_ramp(x) = living_top - ((x - start_x) / run_len) * drop).
+	# Zone A: manifold rack + inline filters + circulation pump (x = -0.98..-0.24, top y = -1.62 vs ramp -0.89 at x=-0.24)
+	var mf_col: MeshInstance3D = sb.call("_box", Vector3(0.74, 1.06, 0.94), Color.WHITE, Vector3(-0.61, ftop + 0.53, 1.35), root, 1.0, true)
+	mf_col.mesh = null
+	# Zone B: low graywater lift sump + curb (x = -0.25..+0.33, top y = -2.22 vs ramp -1.74 at x=+0.33)
+	var sump_col: MeshInstance3D = sb.call("_box", Vector3(0.58, 0.46, 0.68), Color.WHITE, Vector3(sm_x, ftop + 0.23, sm_z), root, 1.0, true)
+	sump_col.mesh = null
 
 
 static func build_bulk_storage(sb: Node, parent: Node3D) -> void:
