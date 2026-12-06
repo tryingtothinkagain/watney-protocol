@@ -133,15 +133,38 @@ var total_harvest_count: int = 0
 var manual_readings_taken: int = 0
 var manual_ph_doses: int = 0
 
+# Rockwool plug consumable & Benchtop Steam Autoclave constants
+const ROCKWOOL_PACK_SIZE := 30
+const INITIAL_STERILE_PLUGS := 60
+const INITIAL_RESERVE_PACKS := 6
+const AUTOCLAVE_CAPACITY := 30
+const AUTOCLAVE_CYCLE_MIN := 30.0          # 30 in-game min on MarsClock (7m heat, 16m 121C/15psi hold, 7m vent)
+const AUTOCLAVE_WATER_PER_CYCLE_L := 0.35  # distilled/utility water consumed for steam generation
+const AUTOCLAVE_WATER_CAPACITY_L := 2.0
+const AUTOCLAVE_HEAT_WATTS := 950.0
+const AUTOCLAVE_HOLD_WATTS := 320.0
+const AUTOCLAVE_VENT_WATTS := 15.0
+const AUTOCLAVE_YIELD_RATIO := 0.87        # ~87% basalt rockwool survival (13% root-bound/crumbled fiber attrition)
+
+# Rockwool plug consumable inventory
+var sterile_rockwool_plugs: int = INITIAL_STERILE_PLUGS
+var used_rockwool_plugs: int = 0
+var rockwool_reserve_packs: int = INITIAL_RESERVE_PACKS
+var total_plugs_autoclaved: int = 0
+var total_plugs_discarded_attrition: int = 0
+
 # Hardware graph
-var racks: Dictionary = {}       # rack_id -> dict
-var reservoirs: Dictionary = {}  # res_id -> dict
-var channels: Dictionary = {}    # ch_id -> dict
-var lights: Dictionary = {}      # light_id -> dict
-var plants: Dictionary = {}      # plant_id -> dict
-var germination_bath: Dictionary = {} # Prep-bench 15-site mini-DWC propagation bath
+var racks: Dictionary = {}             # rack_id -> dict
+var reservoirs: Dictionary = {}        # res_id -> dict
+var channels: Dictionary = {}          # ch_id -> dict
+var lights: Dictionary = {}            # light_id -> dict
+var plants: Dictionary = {}            # plant_id -> dict
+var germination_baths: Dictionary = {} # bath_id -> dict (multiple independent placeable 15-cell trays)
+var germination_bath: Dictionary = {}  # primary alias to first placed tray (backwards compat)
+var autoclave: Dictionary = {}         # benchtop 121 C / 15 psi steam autoclave state
 
 var _next_id: int = 1
+var _bath_seq: int = 1
 var alerts: Array[Dictionary] = []
 var active_alert: Dictionary = {}
 
@@ -150,11 +173,56 @@ var protocols: Array[Dictionary] = []
 
 
 func _init() -> void:
+	_init_autoclave()
 	_init_germination_bath()
 	_init_protocols()
 
 
+func _init_autoclave() -> void:
+	autoclave = {
+		"state": "idle", # idle | heating | sterilizing | venting | complete
+		"loaded_plugs": 0,
+		"sterilized_yield": 0,
+		"discarded_attrition": 0,
+		"water_l": 1.0, # primed steam reservoir (refillable up to 2.0 L from carboy)
+		"water_capacity_l": AUTOCLAVE_WATER_CAPACITY_L,
+		"temp_c": cabin_temp_c,
+		"pressure_psi": 0.0,
+		"elapsed_min": 0.0,
+		"cycle_duration_min": AUTOCLAVE_CYCLE_MIN,
+		"door_locked": false,
+		"active_watts": 0.0,
+		"cycles_completed": 0,
+		"last_unload_note": "",
+	}
+
+
+func _sync_primary_bath_alias() -> void:
+	if germination_baths.is_empty():
+		germination_bath = {}
+	else:
+		var keys := germination_baths.keys()
+		keys.sort()
+		germination_bath = germination_baths[keys[0]]
+
+
 func _init_germination_bath() -> void:
+	# Seed 1 initial placeable Mini-DWC tray on the Prep Bench nursery slot
+	# (player can remove/relocate it or place additional independent trays via Build Mode [7])
+	add_germination_bath(Vector3(6.18, -1.782, -3.33), PI * 0.5, "bench", "prep_bench", -1, 2.6)
+
+
+func add_germination_bath(
+	pos: Vector3,
+	yaw: float = 0.0,
+	mount_kind: String = "floor",
+	parent_id: String = "",
+	tier_idx: int = -1,
+	initial_water_l: float = 0.0
+) -> String:
+	var id := "bath_%d" % _bath_seq
+	var label := "Mini-DWC Tray #%d" % _bath_seq
+	_bath_seq += 1
 	var slots: Array[Dictionary] = []
 	for i in range(15):
 		slots.append({
@@ -165,9 +233,16 @@ func _init_germination_bath() -> void:
 			"progress_h": 0.0,
 			"sown_clock": "",
 		})
-	germination_bath = {
+	var bath := {
+		"id": id,
+		"label": label,
+		"pos": pos,
+		"yaw": yaw,
+		"mount_kind": mount_kind, # bench | rack_tier | floor
+		"parent_id": parent_id,
+		"tier_idx": tier_idx,
 		"capacity_l": 4.0,
-		"water_l": 2.6,
+		"water_l": clampf(initial_water_l, 0.0, 4.0),
 		"temp_c": cabin_temp_c,
 		"ec_ds_m": 0.35, # mild starter-bath mineral conductivity
 		"ph": 5.90,
@@ -184,6 +259,33 @@ func _init_germination_bath() -> void:
 		"last_measured_temp": -1.0,
 		"last_measured_clock": "",
 	}
+	germination_baths[id] = bath
+	_sync_primary_bath_alias()
+	_recompute_instant_power()
+	return id
+
+
+func remove_germination_bath(bath_id: String) -> bool:
+	if not germination_baths.has(bath_id):
+		return false
+	var bath: Dictionary = germination_baths[bath_id]
+	total_water_dumped_l += float(bath.get("water_l", 0.0))
+	for s: Dictionary in bath.get("slots", []):
+		if String(s.get("state", "empty")) != "empty":
+			used_rockwool_plugs += 1
+	germination_baths.erase(bath_id)
+	_sync_primary_bath_alias()
+	_recompute_instant_power()
+	return true
+
+
+func restock_rockwool_pack() -> Dictionary:
+	## Open one sealed 30-plug pack of sterile basalt rockwool from bulk agronomy reserves.
+	if rockwool_reserve_packs <= 0:
+		return {"ok": false, "added": 0, "reason": "Bulk rockwool reserves are empty — sterilize used plugs in the benchtop steam autoclave."}
+	rockwool_reserve_packs -= 1
+	sterile_rockwool_plugs += ROCKWOOL_PACK_SIZE
+	return {"ok": true, "added": ROCKWOOL_PACK_SIZE, "reason": ""}
 
 
 func _gen_id(prefix: String) -> String:
@@ -452,6 +554,12 @@ func remove_rack(rack_id: String) -> void:
 			res_del.append(res_id)
 	for res_id in res_del:
 		remove_reservoir(res_id)
+	var bath_del: Array[String] = []
+	for bid: String in germination_baths:
+		if String(germination_baths[bid].get("parent_id", "")) == rack_id:
+			bath_del.append(bid)
+	for bid in bath_del:
+		remove_germination_bath(bid)
 	racks.erase(rack_id)
 	_recompute_instant_power()
 
@@ -475,6 +583,7 @@ func remove_channel(ch_id: String) -> void:
 	for pid: String in ch["site_plants"]:
 		if pid != "" and plants.has(pid):
 			plants.erase(pid)
+			used_rockwool_plugs += 1
 	channels.erase(ch_id)
 	invalidate_ppfd_cache()
 
@@ -1008,21 +1117,38 @@ func harvest_site(ch_id: String, site_idx: int) -> Dictionary:
 		total_harvest_count += 1
 	ch["site_plants"][site_idx] = ""
 	plants.erase(pid)
+	# Recover the spent rockwool plug (whether healthy harvest, dead, or Pythium-infected) for autoclaving
+	used_rockwool_plugs += 1
 	_evaluate_protocols()
-	return {"ok": true, "fresh_g": edible_fresh_g, "dry_g": dry_g, "alive": alive}
+	return {"ok": true, "fresh_g": edible_fresh_g, "dry_g": dry_g, "alive": alive, "used_plug_recovered": true}
 
 
 # ==============================================================================
-# MINI-DWC GERMINATION & PROPAGATION BATH (PREP BENCH -> NFT TRANSPLANT)
+# PLACEABLE MULTI-TRAY MINI-DWC GERMINATION BATHS & BENCHTOP STEAM AUTOCLAVE
 # ==============================================================================
 
-func sow_bath_slot(slot_idx: int) -> bool:
-	var slots: Array = germination_bath.get("slots", [])
+func _resolve_bath(bath_id: String = "") -> Dictionary:
+	if bath_id != "" and germination_baths.has(bath_id):
+		return germination_baths[bath_id]
+	if not germination_bath.is_empty():
+		return germination_bath
+	if not germination_baths.is_empty():
+		_sync_primary_bath_alias()
+		return germination_bath
+	return {}
+
+
+func sow_bath_slot(slot_idx: int, bath_id: String = "") -> bool:
+	var gb := _resolve_bath(bath_id)
+	if gb.is_empty() or sterile_rockwool_plugs <= 0:
+		return false
+	var slots: Array = gb.get("slots", [])
 	if slot_idx < 0 or slot_idx >= slots.size():
 		return false
 	var s: Dictionary = slots[slot_idx]
 	if String(s["state"]) != "empty":
 		return false
+	sterile_rockwool_plugs -= 1
 	s["state"] = "dormant"
 	s["cultivar"] = "Waldmann's Green Lettuce"
 	s["age_h"] = 0.0
@@ -1031,94 +1157,168 @@ func sow_bath_slot(slot_idx: int) -> bool:
 	return true
 
 
-func sow_all_empty_bath_slots() -> int:
-	var count := 0
-	var slots: Array = germination_bath.get("slots", [])
+func sow_bath_count(count: int, bath_id: String = "") -> int:
+	## Manually load and sow N sterile rockwool plugs (1..15), clamped cleanly to both
+	## empty cells in the tray and available sterile_rockwool_plugs inventory.
+	var gb := _resolve_bath(bath_id)
+	if gb.is_empty():
+		return 0
+	var target := clampi(count, 0, int(gb.get("slot_count", 15)))
+	var sown := 0
+	var slots: Array = gb.get("slots", [])
 	for i in range(slots.size()):
-		if sow_bath_slot(i):
-			count += 1
-	return count
+		if sown >= target or sterile_rockwool_plugs <= 0:
+			break
+		if String((slots[i] as Dictionary).get("state", "empty")) == "empty":
+			if sow_bath_slot(i, String(gb["id"])):
+				sown += 1
+	return sown
 
 
-func clear_bath_slot(slot_idx: int) -> void:
-	var slots: Array = germination_bath.get("slots", [])
+func sow_all_empty_bath_slots(bath_id: String = "") -> int:
+	return sow_bath_count(15, bath_id)
+
+
+func clear_bath_slot(slot_idx: int, bath_id: String = "", return_used_plug: bool = true) -> void:
+	var gb := _resolve_bath(bath_id)
+	if gb.is_empty():
+		return
+	var slots: Array = gb.get("slots", [])
 	if slot_idx < 0 or slot_idx >= slots.size():
 		return
 	var s: Dictionary = slots[slot_idx]
+	if return_used_plug and String(s.get("state", "empty")) != "empty":
+		used_rockwool_plugs += 1
 	s["state"] = "empty"
 	s["age_h"] = 0.0
 	s["progress_h"] = 0.0
 	s["sown_clock"] = ""
 
 
-func pour_carboy_into_bath(liters: float) -> float:
-	var cap := float(germination_bath["capacity_l"])
-	var cur := float(germination_bath["water_l"])
+func pour_carboy_into_bath(liters: float, bath_id: String = "") -> float:
+	var gb := _resolve_bath(bath_id)
+	if gb.is_empty():
+		return 0.0
+	var cap := float(gb["capacity_l"])
+	var cur := float(gb["water_l"])
 	var room := maxf(0.0, cap - cur)
 	var amount := minf(minf(maxf(liters, 0.0), carboy_water_l), room)
 	if amount <= 1e-6:
 		return 0.0
 	carboy_water_l -= amount
-	germination_bath["water_l"] = cur + amount
+	gb["water_l"] = cur + amount
 	return amount
 
 
-func set_bath_aerator(on: bool) -> void:
-	germination_bath["aerator_on"] = on
+func set_bath_aerator(on: bool, bath_id: String = "") -> void:
+	var gb := _resolve_bath(bath_id)
+	if gb.is_empty():
+		return
+	gb["aerator_on"] = on
 	_recompute_instant_power()
 
 
-func set_bath_light(on: bool) -> void:
-	germination_bath["light_on"] = on
+func set_bath_light(on: bool, bath_id: String = "") -> void:
+	var gb := _resolve_bath(bath_id)
+	if gb.is_empty():
+		return
+	gb["light_on"] = on
 	_recompute_instant_power()
 
 
-func record_bath_handheld_reading() -> Dictionary:
+func record_bath_handheld_reading(bath_id: String = "") -> Dictionary:
+	var gb := _resolve_bath(bath_id)
+	if gb.is_empty():
+		return {}
 	manual_readings_taken += 1
 	handheld_probe["dips_since_cal"] = int(handheld_probe.get("dips_since_cal", 0)) + 1
 	var ts_clock := format_clock()
-	germination_bath["has_manual_reading"] = true
-	germination_bath["last_measured_ec"] = get_handheld_measured_ec(float(germination_bath["ec_ds_m"]))
-	germination_bath["last_measured_ph"] = get_handheld_measured_ph(float(germination_bath["ph"]))
-	germination_bath["last_measured_temp"] = float(germination_bath["temp_c"])
-	germination_bath["last_measured_clock"] = ts_clock
+	gb["has_manual_reading"] = true
+	gb["last_measured_ec"] = get_handheld_measured_ec(float(gb["ec_ds_m"]))
+	gb["last_measured_ph"] = get_handheld_measured_ph(float(gb["ph"]))
+	gb["last_measured_temp"] = float(gb["temp_c"])
+	gb["last_measured_clock"] = ts_clock
 	_evaluate_protocols()
 	return {
-		"ec_ds_m": float(germination_bath["last_measured_ec"]),
-		"ph": float(germination_bath["last_measured_ph"]),
-		"temp_c": float(germination_bath["last_measured_temp"]),
+		"ec_ds_m": float(gb["last_measured_ec"]),
+		"ph": float(gb["last_measured_ph"]),
+		"temp_c": float(gb["last_measured_temp"]),
 		"clock": ts_clock,
 	}
 
 
-func count_bath_stages() -> Dictionary:
+func count_bath_stages(bath_id: String = "") -> Dictionary:
 	var counts := {"empty": 0, "dormant": 0, "sprouting": 0, "rooted": 0}
-	for s: Dictionary in germination_bath.get("slots", []):
+	var gb := _resolve_bath(bath_id)
+	if gb.is_empty():
+		return counts
+	for s: Dictionary in gb.get("slots", []):
 		var st := String(s.get("state", "empty"))
 		counts[st] = int(counts.get(st, 0)) + 1
 	return counts
 
 
-func count_rooted_bath_plugs() -> int:
-	var n := 0
-	for s: Dictionary in germination_bath.get("slots", []):
-		if String(s.get("state", "empty")) == "rooted":
-			n += 1
-	return n
+func count_all_bath_stages() -> Dictionary:
+	var counts := {"empty": 0, "dormant": 0, "sprouting": 0, "rooted": 0}
+	for bid: String in germination_baths:
+		for s: Dictionary in germination_baths[bid].get("slots", []):
+			var st := String(s.get("state", "empty"))
+			counts[st] = int(counts.get(st, 0)) + 1
+	return counts
 
 
-func take_rooted_plug_from_bath() -> Dictionary:
-	var slots: Array = germination_bath.get("slots", [])
-	for i in range(slots.size()):
-		var s: Dictionary = slots[i]
-		if String(s.get("state", "empty")) == "rooted":
-			var cult := String(s.get("cultivar", "Waldmann's Green Lettuce"))
-			clear_bath_slot(i)
-			return {"ok": true, "slot_idx": i, "cultivar": cult}
+func count_rooted_bath_plugs(bath_id: String = "") -> int:
+	if bath_id != "":
+		if not germination_baths.has(bath_id):
+			return 0
+		var n_one := 0
+		for s: Dictionary in germination_baths[bath_id].get("slots", []):
+			if String(s.get("state", "empty")) == "rooted":
+				n_one += 1
+		return n_one
+	# Total rooted plugs available across ALL placed germination trays
+	var n_all := 0
+	for bid: String in germination_baths:
+		for s: Dictionary in germination_baths[bid].get("slots", []):
+			if String(s.get("state", "empty")) == "rooted":
+				n_all += 1
+	return n_all
+
+
+func find_first_bath_with_rooted() -> String:
+	var keys := germination_baths.keys()
+	keys.sort()
+	for bid in keys:
+		if count_rooted_bath_plugs(String(bid)) > 0:
+			return String(bid)
+	return String(keys[0]) if not keys.is_empty() else ""
+
+
+func take_rooted_plug_from_bath(preferred_bath_id: String = "") -> Dictionary:
+	var order: Array[String] = []
+	if preferred_bath_id != "" and germination_baths.has(preferred_bath_id):
+		order.append(preferred_bath_id)
+	var keys := germination_baths.keys()
+	keys.sort()
+	for k in keys:
+		var ks := String(k)
+		if not order.has(ks):
+			order.append(ks)
+
+	for bid in order:
+		var gb: Dictionary = germination_baths[bid]
+		var slots: Array = gb.get("slots", [])
+		for i in range(slots.size()):
+			var s: Dictionary = slots[i]
+			if String(s.get("state", "empty")) == "rooted":
+				var cult := String(s.get("cultivar", "Waldmann's Green Lettuce"))
+				# Moving plug into NFT channel preserves physical plug (do not add to used_rockwool_plugs)
+				clear_bath_slot(i, bid, false)
+				return {"ok": true, "bath_id": bid, "bath_label": String(gb["label"]), "slot_idx": i, "cultivar": cult}
 	return {"ok": false}
 
 
-func transplant_from_bath(ch_id: String, site_idx: int) -> Dictionary:
+func transplant_from_bath(ch_id: String, site_idx: int, preferred_bath_id: String = "") -> Dictionary:
 	if not channels.has(ch_id):
 		return {"ok": false, "reason": "Channel not found."}
 	var ch: Dictionary = channels[ch_id]
@@ -1126,17 +1326,23 @@ func transplant_from_bath(ch_id: String, site_idx: int) -> Dictionary:
 		return {"ok": false, "reason": "Invalid site index."}
 	if String(ch["site_plants"][site_idx]) != "":
 		return {"ok": false, "reason": "Site is already occupied."}
-	var plug := take_rooted_plug_from_bath()
+	var plug := take_rooted_plug_from_bath(preferred_bath_id)
 	if not bool(plug.get("ok", false)):
 		return {
 			"ok": false,
-			"reason": "No rooted plugs ready in the Prep Bench Mini-DWC Germination Bath. NFT's thin water film needs started roots first — sow seeds in the bath and wait until white root tips emerge.",
+			"reason": "No rooted plugs ready in any placed Mini-DWC Germination Tray. Start seeds in a germination tray until white root tips emerge before loading NFT channels.",
 		}
 	var pid := seed_site(ch_id, site_idx)
-	return {"ok": pid != "", "plant_id": pid, "bath_slot_idx": int(plug["slot_idx"])}
+	return {
+		"ok": pid != "",
+		"plant_id": pid,
+		"bath_id": String(plug["bath_id"]),
+		"bath_label": String(plug["bath_label"]),
+		"bath_slot_idx": int(plug["slot_idx"]),
+	}
 
 
-func transplant_all_from_bath(ch_id: String) -> Dictionary:
+func transplant_all_from_bath(ch_id: String, preferred_bath_id: String = "") -> Dictionary:
 	if not channels.has(ch_id):
 		return {"ok": false, "transplanted": 0, "reason": "Channel not found."}
 	var ch: Dictionary = channels[ch_id]
@@ -1145,7 +1351,7 @@ func transplant_all_from_bath(ch_id: String) -> Dictionary:
 	for i in range(int(ch["site_count"])):
 		if String(ch["site_plants"][i]) == "":
 			empty_sites += 1
-			var res := transplant_from_bath(ch_id, i)
+			var res := transplant_from_bath(ch_id, i, preferred_bath_id)
 			if bool(res.get("ok", false)):
 				moved += 1
 			else:
@@ -1154,14 +1360,15 @@ func transplant_all_from_bath(ch_id: String) -> Dictionary:
 		return {
 			"ok": false,
 			"transplanted": 0,
-			"reason": "No rooted plugs ready in the Prep Bench Mini-DWC Germination Bath. Start seeds in the bath until white root tips emerge before loading NFT channels.",
+			"reason": "No rooted plugs ready in any placed Mini-DWC Germination Tray. Start seeds in a germination tray until white root tips emerge before loading NFT channels.",
 		}
 	return {"ok": moved > 0, "transplanted": moved, "reason": ""}
 
 
-func describe_bath_water_visual() -> String:
-	var wl := float(germination_bath.get("water_l", 0.0))
-	var cap := maxf(float(germination_bath.get("capacity_l", 4.0)), 1.0)
+func describe_bath_water_visual(bath_id: String = "") -> String:
+	var gb := _resolve_bath(bath_id)
+	var wl := float(gb.get("water_l", 0.0))
+	var cap := maxf(float(gb.get("capacity_l", 4.0)), 1.0)
 	var frac := clampf(wl / cap, 0.0, 1.0)
 	if wl <= 0.15:
 		return "Dry tub (plugs dry)"
@@ -1197,50 +1404,201 @@ func describe_bath_slot_short(s: Dictionary) -> String:
 
 
 func _step_germination_bath(dt_h: float) -> float:
-	var w := 0.0
-	var air_on := bool(germination_bath.get("aerator_on", false))
-	var light_on := bool(germination_bath.get("light_on", false))
-	if air_on:
-		w += float(germination_bath.get("aerator_watts", 2.5))
-	if light_on:
-		w += float(germination_bath.get("light_watts", 12.0))
+	var total_w := 0.0
+	for bid: String in germination_baths:
+		var gb: Dictionary = germination_baths[bid]
+		var air_on := bool(gb.get("aerator_on", false))
+		var light_on := bool(gb.get("light_on", false))
+		if air_on:
+			total_w += float(gb.get("aerator_watts", 2.5))
+		if light_on:
+			total_w += float(gb.get("light_watts", 12.0))
 
-	var wl := float(germination_bath.get("water_l", 0.0))
-	# Gentle open-tub evaporation (~0.012 L/h when wet & lit, ~0.006 L/h unlit)
-	if wl > 0.0:
-		var evap := (0.012 if light_on else 0.006) * dt_h
-		wl = maxf(0.0, wl - evap)
-		germination_bath["water_l"] = wl
+		var wl := float(gb.get("water_l", 0.0))
+		if wl > 0.0:
+			var evap := (0.012 if light_on else 0.006) * dt_h
+			wl = maxf(0.0, wl - evap)
+			gb["water_l"] = wl
 
-	# Slight natural pH/temp stabilization in shallow bath
-	var target_t := cabin_temp_c + (0.4 if light_on else 0.0)
-	germination_bath["temp_c"] = lerpf(float(germination_bath.get("temp_c", cabin_temp_c)), target_t, clampf(dt_h * 0.25, 0.0, 1.0))
+		var target_t := cabin_temp_c + (0.4 if light_on else 0.0)
+		gb["temp_c"] = lerpf(float(gb.get("temp_c", cabin_temp_c)), target_t, clampf(dt_h * 0.25, 0.0, 1.0))
 
-	# Progress rate depends on physical bath conditions:
-	# - Moist contact (water_l >= 0.60 L) required for imbibition & rooting
-	# - Micro aerator supplies dissolved O2 (1.0x rate on vs 0.35x stagnant)
-	# - Propagation bar aids cotyledon & root vigor (1.0x on vs 0.55x dim ambient)
-	var has_contact := wl >= 0.60
-	var rate := 0.0
-	if has_contact:
-		rate = (1.0 if air_on else 0.35) * (1.0 if light_on else 0.55)
+		var has_contact := wl >= 0.60
+		var rate := 0.0
+		if has_contact:
+			rate = (1.0 if air_on else 0.35) * (1.0 if light_on else 0.55)
 
-	for s: Dictionary in germination_bath.get("slots", []):
-		var st := String(s.get("state", "empty"))
-		if st == "empty":
-			continue
-		s["age_h"] = float(s.get("age_h", 0.0)) + dt_h
-		if rate > 0.0:
-			var prog := float(s.get("progress_h", 0.0)) + dt_h * rate
-			s["progress_h"] = prog
-			# 0..24h Dormant -> 24..72h Sprouting (Cotyledons) -> >=72h Rooted (Ready for NFT)
-			if prog >= 72.0:
-				s["state"] = "rooted"
-			elif prog >= 24.0:
-				s["state"] = "sprouting"
-			else:
-				s["state"] = "dormant"
-	return w
+		for s: Dictionary in gb.get("slots", []):
+			var st := String(s.get("state", "empty"))
+			if st == "empty":
+				continue
+			s["age_h"] = float(s.get("age_h", 0.0)) + dt_h
+			if rate > 0.0:
+				var prog := float(s.get("progress_h", 0.0)) + dt_h * rate
+				s["progress_h"] = prog
+				# 0..24h Dormant -> 24..72h Sprouting (Cotyledons) -> >=72h Rooted (Ready for NFT)
+				if prog >= 72.0:
+					s["state"] = "rooted"
+				elif prog >= 24.0:
+					s["state"] = "sprouting"
+				else:
+					s["state"] = "dormant"
+	return total_w
+
+
+# ==============================================================================
+# BENCHTOP STEAM AUTOCLAVE (121 C / 15 PSI BASALT ROCKWOOL STERILIZATION)
+# ==============================================================================
+
+func pour_carboy_into_autoclave(liters: float) -> float:
+	var cap := float(autoclave.get("water_capacity_l", AUTOCLAVE_WATER_CAPACITY_L))
+	var cur := float(autoclave.get("water_l", 0.0))
+	var room := maxf(0.0, cap - cur)
+	var amount := minf(minf(maxf(liters, 0.0), carboy_water_l), room)
+	if amount <= 1e-6:
+		return 0.0
+	carboy_water_l -= amount
+	autoclave["water_l"] = cur + amount
+	return amount
+
+
+func load_autoclave_plugs(count: int) -> int:
+	if String(autoclave.get("state", "idle")) != "idle" or bool(autoclave.get("door_locked", false)):
+		return 0
+	var cur := int(autoclave.get("loaded_plugs", 0))
+	var room := maxi(0, AUTOCLAVE_CAPACITY - cur)
+	var to_load := mini(mini(maxi(count, 0), used_rockwool_plugs), room)
+	if to_load <= 0:
+		return 0
+	used_rockwool_plugs -= to_load
+	autoclave["loaded_plugs"] = cur + to_load
+	autoclave["last_unload_note"] = ""
+	return to_load
+
+
+func start_autoclave_cycle() -> Dictionary:
+	var st := String(autoclave.get("state", "idle"))
+	if st != "idle":
+		return {"ok": false, "reason": "Autoclave chamber must be idle (unload completed batch first)."}
+	var loaded := int(autoclave.get("loaded_plugs", 0))
+	if loaded <= 0:
+		return {"ok": false, "reason": "Load used rockwool plugs into the chamber first."}
+	if float(autoclave.get("water_l", 0.0)) < AUTOCLAVE_WATER_PER_CYCLE_L - 1e-5:
+		return {"ok": false, "reason": "Steam boiler needs at least %.2f L of water (pour from carboy)." % AUTOCLAVE_WATER_PER_CYCLE_L}
+
+	autoclave["water_l"] = maxf(0.0, float(autoclave["water_l"]) - AUTOCLAVE_WATER_PER_CYCLE_L)
+	autoclave["state"] = "heating"
+	autoclave["door_locked"] = true
+	autoclave["elapsed_min"] = 0.0
+	autoclave["sterilized_yield"] = 0
+	autoclave["discarded_attrition"] = 0
+	autoclave["active_watts"] = AUTOCLAVE_HEAT_WATTS
+	autoclave["last_unload_note"] = ""
+	_recompute_instant_power()
+	return {"ok": true, "reason": ""}
+
+
+func unload_autoclave_chamber() -> Dictionary:
+	if bool(autoclave.get("door_locked", false)):
+		return {"ok": false, "recovered": 0, "discarded": 0, "reason": "Door interlock engaged — wait for 121 °C steam vent & depressurization."}
+	var st := String(autoclave.get("state", "idle"))
+	var loaded := int(autoclave.get("loaded_plugs", 0))
+	if st == "complete":
+		var rec := int(autoclave.get("sterilized_yield", 0))
+		var disc := int(autoclave.get("discarded_attrition", 0))
+		sterile_rockwool_plugs += rec
+		total_plugs_autoclaved += rec
+		total_plugs_discarded_attrition += disc
+		autoclave["loaded_plugs"] = 0
+		autoclave["sterilized_yield"] = 0
+		autoclave["discarded_attrition"] = 0
+		autoclave["state"] = "idle"
+		autoclave["elapsed_min"] = 0.0
+		var note := "Unloaded %d sterile basalt rockwool plug%s (%d crumbled/root-bound fiber%s discarded)." % [
+			rec, ("s" if rec != 1 else ""), disc, ("s" if disc != 1 else "")
+		]
+		autoclave["last_unload_note"] = note
+		return {"ok": true, "recovered": rec, "discarded": disc, "note": note}
+	elif st == "idle" and loaded > 0:
+		used_rockwool_plugs += loaded
+		autoclave["loaded_plugs"] = 0
+		var note := "Removed %d unsterilized plug%s back to used bin." % [loaded, ("s" if loaded != 1 else "")]
+		autoclave["last_unload_note"] = note
+		return {"ok": true, "recovered": 0, "discarded": 0, "returned_used": loaded, "note": note}
+	return {"ok": false, "recovered": 0, "discarded": 0, "reason": "Chamber is already empty."}
+
+
+func describe_autoclave_state() -> String:
+	match String(autoclave.get("state", "idle")):
+		"idle":
+			var ld := int(autoclave.get("loaded_plugs", 0))
+			return "Standby (%d / %d loaded)" % [ld, AUTOCLAVE_CAPACITY] if ld > 0 else "Standby (chamber empty)"
+		"heating":
+			return "Heating & Steam Purge (door locked)"
+		"sterilizing":
+			return "Sterilizing Hold — 121 °C / 15 psi (door locked)"
+		"venting":
+			return "Venting Steam & Depressurizing (door locked)"
+		"complete":
+			return "Cycle Complete — %d sterile plugs ready to unload" % int(autoclave.get("sterilized_yield", 0))
+	return "Standby"
+
+
+func _step_autoclave(dt_h: float) -> float:
+	var st := String(autoclave.get("state", "idle"))
+	var dur := float(autoclave.get("cycle_duration_min", AUTOCLAVE_CYCLE_MIN))
+	if st == "idle" or st == "complete":
+		autoclave["active_watts"] = 0.0
+		autoclave["pressure_psi"] = 0.0
+		autoclave["door_locked"] = false
+		autoclave["temp_c"] = lerpf(float(autoclave.get("temp_c", cabin_temp_c)), cabin_temp_c, clampf(dt_h * 2.5, 0.0, 1.0))
+		return 0.0
+
+	var elapsed := float(autoclave.get("elapsed_min", 0.0)) + dt_h * 60.0
+	autoclave["elapsed_min"] = minf(elapsed, dur)
+
+	if elapsed >= dur:
+		var loaded := int(autoclave.get("loaded_plugs", 0))
+		var rec := maxi(1, int(round(float(loaded) * AUTOCLAVE_YIELD_RATIO))) if loaded > 0 else 0
+		rec = mini(rec, loaded)
+		var disc := maxi(0, loaded - rec)
+		autoclave["state"] = "complete"
+		autoclave["door_locked"] = false
+		autoclave["temp_c"] = 45.0
+		autoclave["pressure_psi"] = 0.0
+		autoclave["sterilized_yield"] = rec
+		autoclave["discarded_attrition"] = disc
+		autoclave["cycles_completed"] = int(autoclave.get("cycles_completed", 0)) + 1
+		autoclave["active_watts"] = 0.0
+		return 0.0
+
+	# Phase 1 (0..7 min): Heat-up & air purge to 121 C / 15 psi
+	if elapsed < 7.0:
+		var f := clampf(elapsed / 7.0, 0.0, 1.0)
+		autoclave["state"] = "heating"
+		autoclave["door_locked"] = true
+		autoclave["temp_c"] = lerpf(cabin_temp_c, 121.0, f)
+		autoclave["pressure_psi"] = lerpf(0.0, 15.0, pow(f, 1.4))
+		autoclave["active_watts"] = AUTOCLAVE_HEAT_WATTS
+		return AUTOCLAVE_HEAT_WATTS
+
+	# Phase 2 (7..23 min): Pressurized saturated-steam sterilization hold at 121 C / 15 psi
+	if elapsed < 23.0:
+		autoclave["state"] = "sterilizing"
+		autoclave["door_locked"] = true
+		autoclave["temp_c"] = 121.0
+		autoclave["pressure_psi"] = 15.0
+		autoclave["active_watts"] = AUTOCLAVE_HOLD_WATTS
+		return AUTOCLAVE_HOLD_WATTS
+
+	# Phase 3 (23..30 min): Controlled steam exhaust vent & depressurization
+	var vf := clampf((elapsed - 23.0) / maxf(dur - 23.0, 1.0), 0.0, 1.0)
+	autoclave["state"] = "venting"
+	autoclave["door_locked"] = true
+	autoclave["temp_c"] = lerpf(121.0, 48.0, vf)
+	autoclave["pressure_psi"] = lerpf(15.0, 0.0, vf)
+	autoclave["active_watts"] = AUTOCLAVE_VENT_WATTS
+	return AUTOCLAVE_VENT_WATTS
 
 
 func record_handheld_reading(res_id: String) -> Dictionary:
@@ -1668,10 +2026,13 @@ func _recompute_instant_power() -> void:
 			w += float(r["pump_watts"])
 		if bool(r["peristaltic_installed"]):
 			w += 3.5 + float(r["peristaltic_active_w"])
-	if bool(germination_bath.get("aerator_on", false)):
-		w += float(germination_bath.get("aerator_watts", 2.5))
-	if bool(germination_bath.get("light_on", false)):
-		w += float(germination_bath.get("light_watts", 12.0))
+	for bid: String in germination_baths:
+		var gb: Dictionary = germination_baths[bid]
+		if bool(gb.get("aerator_on", false)):
+			w += float(gb.get("aerator_watts", 2.5))
+		if bool(gb.get("light_on", false)):
+			w += float(gb.get("light_watts", 12.0))
+	w += float(autoclave.get("active_watts", 0.0))
 	current_power_w = w
 
 
@@ -1774,9 +2135,10 @@ func step_hour(dt_h: float) -> void:
 	handheld_probe["ph_drift"] = clampf(float(handheld_probe.get("ph_drift", 0.0)) + 0.00022 * dt_h, -1.2, 1.2)
 	handheld_probe["ec_drift_factor"] = clampf(float(handheld_probe.get("ec_drift_factor", 1.0)) - 0.00010 * dt_h, 0.72, 1.25)
 
-	# 1. Accumulate power for lights and mini-DWC propagation bath
+	# 1. Accumulate power for lights, all placed mini-DWC germination trays, and benchtop steam autoclave
 	var step_w := 0.0
 	step_w += _step_germination_bath(dt_h)
+	step_w += _step_autoclave(dt_h)
 	var light_on_cache := {}
 	for led_id: String in lights:
 		var l: Dictionary = lights[led_id]

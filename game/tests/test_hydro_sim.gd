@@ -28,6 +28,9 @@ func _init() -> void:
 	_test_mobile_vs_immobile_leaf_diagnostics(failures)
 	_test_probe_drift_and_bench_calibration(failures)
 	_test_performance_tick_budget_and_ppfd_cache(failures)
+	_test_multi_tray_germination_and_manual_seeding_count(failures)
+	_test_rockwool_consumable_accounting_and_restock(failures)
+	_test_steam_autoclave_cycle_and_attrition_yield(failures)
 
 	if failures.is_empty():
 		print("PASS: all HydroSim verification checks succeeded.")
@@ -1220,5 +1223,169 @@ func _test_performance_tick_budget_and_ppfd_cache(failures: Array[String]) -> vo
 	var avg_ms := float(Time.get_ticks_usec() - t0) / 20000.0
 	print("  Perf benchmark (%d reservoirs, %d plants): %.3f ms/tick" % [n_res, n_plants, avg_ms])
 	_assert(n_plants >= 140 and avg_ms < 8.0, "High-density sim tick stays well within frame budget (%.3f ms/tick for %d plants)" % [avg_ms, n_plants], failures)
+
+
+func _test_multi_tray_germination_and_manual_seeding_count(failures: Array[String]) -> void:
+	print("[Test 21] Multiple independent placed germination trays, manual seeding count (1..15) & cross-tray NFT transplant...")
+	var sim = HydroSimScript.new()
+	var rk: String = sim.add_rack("rack_2tier", Vector3(9.0, -2.68, -3.0), -PI * 0.5)
+	var res: String = sim.add_reservoir("sump_30l", rk, Vector3.ZERO)
+	var chs: Array[String] = sim.add_tier_channels(rk, 0, res) # 3 channels = 14 hex sites total (5+4+5)
+
+	# Starter bath_1 is on bench; place a 2nd tray on floor stand and a 3rd tray on open Rack Tier 1
+	var b1 := "bath_1"
+	var b2: String = sim.add_germination_bath(Vector3(7.6, -2.68, -2.5), 0.0, "floor", "", -1, 0.0)
+	var b3: String = sim.add_germination_bath(Vector3(0.0, 1.46, 0.0), 0.0, "rack_tier", rk, 1, 0.0)
+	_assert(sim.germination_baths.size() == 3, "Three independent germination trays registered (got %d)" % sim.germination_baths.size(), failures)
+
+	# Manual seeding count: sow exact 14 plugs into 15-cell Tray #1 (matching a 14-site NFT shelf!)
+	var start_sterile: int = sim.sterile_rockwool_plugs
+	var sown1: int = sim.sow_bath_count(14, b1)
+	var c1: Dictionary = sim.count_bath_stages(b1)
+	_assert(sown1 == 14 and int(c1["dormant"]) == 14 and int(c1["empty"]) == 1, "Manual count sowed exact 14 plugs into 15-cell tray (dormant=%d, empty=%d)" % [int(c1["dormant"]), int(c1["empty"])], failures)
+	_assert(sim.sterile_rockwool_plugs == start_sterile - 14, "Sowing 14 plugs consumed exact 14 sterile rockwool plugs", failures)
+
+	# Sow 6 plugs into Tray #2, leave Tray #2 aerated/lit while keeping Tray #1 dry/off to prove true independence!
+	sim.draw_utility_water(4.0)
+	sim.pour_carboy_into_bath(2.5, b2)
+	sim.set_bath_aerator(true, b2)
+	sim.set_bath_light(true, b2)
+	var sown2: int = sim.sow_bath_count(6, b2)
+	_assert(sown2 == 6, "Sowed 6 plugs into Tray #2", failures)
+
+	# Keep Tray #1 OFF (aerator=false, light=false) so its progress is slow (0.35*0.55 = 0.1925x) while Tray #2 roots at 1.0x!
+	sim.set_bath_aerator(false, b1)
+	sim.set_bath_light(false, b1)
+	for _h in range(76):
+		sim.step_hour(1.0)
+
+	var c1_after: Dictionary = sim.count_bath_stages(b1)
+	var c2_after: Dictionary = sim.count_bath_stages(b2)
+	_assert(int(c2_after["rooted"]) == 6 and int(c1_after["rooted"]) == 0, "Independent tray stepping: lit/aerated Tray #2 rooted all 6 while unlit Tray #1 stayed dormant/sprouting (b2=%d, b1=%d)" % [int(c2_after["rooted"]), int(c1_after["rooted"])], failures)
+	_assert(sim.count_rooted_bath_plugs() == 6, "Global rooted count aggregates across all placed trays (got %d)" % sim.count_rooted_bath_plugs(), failures)
+
+	# Transplant from ANY placed tray into NFT channels seamlessly!
+	var tres1: Dictionary = sim.transplant_all_from_bath(chs[0]) # 5 sites -> pulls 5 from Tray #2
+	var tres2: Dictionary = sim.transplant_from_bath(chs[1], 0)  # 1 site -> pulls last 1 from Tray #2
+	_assert(int(tres1["transplanted"]) == 5 and bool(tres2["ok"]) and String(tres2["bath_id"]) == b2, "NFT channels seamlessly pulled all 6 rooted plugs from Tray #2", failures)
+	_assert(sim.count_rooted_bath_plugs() == 0, "All 6 rooted plugs consumed from Tray #2", failures)
+
+	# Test clamping when sterile inventory is smaller than requested count (e.g., 3 sterile left, ask for 10)
+	sim.sterile_rockwool_plugs = 3
+	var clamped_sown: int = sim.sow_bath_count(10, b3)
+	_assert(clamped_sown == 3 and sim.sterile_rockwool_plugs == 0, "Manual seeding cleanly clamped by available sterile rockwool inventory (sown=%d)" % clamped_sown, failures)
+
+	# Removing Tray #3 recovers its 3 occupied plugs into used_rockwool_plugs!
+	var used_before_rm: int = sim.used_rockwool_plugs
+	sim.remove_germination_bath(b3)
+	_assert(sim.germination_baths.size() == 2 and sim.used_rockwool_plugs == used_before_rm + 3, "Removing occupied tray cleanly recovered 3 used rockwool plugs", failures)
+
+
+func _test_rockwool_consumable_accounting_and_restock(failures: Array[String]) -> void:
+	print("[Test 22] Tracked basalt rockwool consumable accounting (seed / transplant / harvest / Pythium pull / reserve restock)...")
+	var sim = HydroSimScript.new()
+	var rk: String = sim.add_rack("rack_1tier", Vector3.ZERO, 0.0)
+	var res: String = sim.add_reservoir("carboy_10l", rk, Vector3.ZERO)
+	var ch: String = sim.add_channel(rk, 0, res, 4)
+	sim.add_light(rk, 0)
+	sim.draw_utility_water(10.0)
+	sim.pour_carboy_into_reservoir(res, 10.0)
+	sim.set_pump_on(res, true)
+
+	_assert(sim.sterile_rockwool_plugs == HydroSimScript.INITIAL_STERILE_PLUGS and sim.used_rockwool_plugs == 0, "Lab starts with %d sterile plugs and 0 used plugs" % HydroSimScript.INITIAL_STERILE_PLUGS, failures)
+
+	# Sow 4 plugs in bath_1 (-4 sterile), root them, transplant 2 into NFT (0 change on transplant!)
+	sim.set_bath_aerator(true, "bath_1")
+	sim.set_bath_light(true, "bath_1")
+	sim.sow_bath_count(4, "bath_1")
+	_assert(sim.sterile_rockwool_plugs == HydroSimScript.INITIAL_STERILE_PLUGS - 4, "Sowing 4 plugs decremented sterile stock by 4", failures)
+	for _h in range(76):
+		sim.step_hour(1.0)
+
+	var st_before_tx: int = sim.sterile_rockwool_plugs
+	var used_before_tx: int = sim.used_rockwool_plugs
+	sim.transplant_from_bath(ch, 0)
+	sim.transplant_from_bath(ch, 1)
+	_assert(sim.sterile_rockwool_plugs == st_before_tx and sim.used_rockwool_plugs == used_before_tx, "Transplanting rooted plugs into NFT preserves plug inventory without double-counting", failures)
+
+	# Harvest healthy plant at site 0 -> +1 used plug; mark site 1 dead/Pythium & pull -> +1 used plug; clear 1 tray cell -> +1 used plug!
+	sim.harvest_site(ch, 0)
+	var pid1: String = sim.channels[ch]["site_plants"][1]
+	sim.plants[pid1]["root_rot"] = 0.95
+	sim.plants[pid1]["alive"] = false
+	sim.harvest_site(ch, 1)
+	sim.clear_bath_slot(2, "bath_1", true)
+	_assert(sim.used_rockwool_plugs == 3, "Harvest, dead/Pythium pull, and manual tray pull each recovered 1 used rockwool plug (got %d)" % sim.used_rockwool_plugs, failures)
+
+	# Restock fresh pack from bulk agronomy reserves (+30 sterile plugs, -1 pack)
+	var packs0: int = sim.rockwool_reserve_packs
+	var st0: int = sim.sterile_rockwool_plugs
+	var rres: Dictionary = sim.restock_rockwool_pack()
+	_assert(bool(rres["ok"]) and sim.sterile_rockwool_plugs == st0 + 30 and sim.rockwool_reserve_packs == packs0 - 1, "Restocking reserve pack added +30 sterile plugs and consumed 1 pack", failures)
+
+	# Exhausting all reserve packs refuses cleanly
+	sim.rockwool_reserve_packs = 0
+	var rfail: Dictionary = sim.restock_rockwool_pack()
+	_assert(not bool(rfail["ok"]), "Empty reserve packs refuse restock cleanly", failures)
+
+
+func _test_steam_autoclave_cycle_and_attrition_yield(failures: Array[String]) -> void:
+	print("[Test 23] Benchtop 121 C / 15 psi steam autoclave cycle on MarsClock, water use, door lock & ~87% attrition yield...")
+	var holder := Node.new()
+	root.add_child(holder)
+	var clock := MarsClockScript.new()
+	clock.name = "MarsClock"
+	clock.set_time(1, 540.0)
+	holder.add_child(clock)
+
+	var mgr := HydroLabManagerScript.new()
+	holder.add_child(mgr)
+	if mgr.sim == null:
+		mgr._ready()
+	var sim = mgr.sim
+
+	# Verify zero floating Label3D even with benchtop autoclave & multiple placed germination trays!
+	sim.add_germination_bath(Vector3(7.6, mgr.FLOOR_Y, -2.5), 0.0, "floor")
+	mgr.rebuild_all_hardware_visuals()
+	_assert(_count_label3d(mgr) == 0, "Zero floating Label3D with benchtop steam autoclave and multiple placed trays", failures)
+
+	# Give 35 used plugs and verify capacity clamp to 30
+	sim.used_rockwool_plugs = 35
+	var loaded: int = sim.load_autoclave_plugs(35)
+	_assert(loaded == 30 and sim.used_rockwool_plugs == 5 and int(sim.autoclave["loaded_plugs"]) == 30, "Autoclave chamber clamped batch cleanly to 30 capacity (loaded=%d, bin=%d)" % [loaded, sim.used_rockwool_plugs], failures)
+
+	# Verify boiler water check + start cycle consumes 0.35 L & locks door
+	var w_before: float = float(sim.autoclave["water_l"])
+	var sres: Dictionary = sim.start_autoclave_cycle()
+	_assert(bool(sres["ok"]) and bool(sim.autoclave["door_locked"]) and absf(float(sim.autoclave["water_l"]) - (w_before - 0.35)) < 0.001, "Starting steam cycle locked door and consumed 0.35 L boiler water", failures)
+
+	# Advance 15 in-game minutes via MarsClock -> must be in 121 C / 15 psi sterilizing hold with door locked!
+	var step_s := (15.0 / float(clock.time_scale_min_per_sec)) / 30.0
+	for _i in range(30):
+		clock._process(step_s)
+	_assert(String(sim.autoclave["state"]) == "sterilizing" and absf(float(sim.autoclave["temp_c"]) - 121.0) < 0.5 and absf(float(sim.autoclave["pressure_psi"]) - 15.0) < 0.2, "Mid-cycle on MarsClock holds 121 C / 15 psi (state=%s, T=%.1f, P=%.1f)" % [String(sim.autoclave["state"]), float(sim.autoclave["temp_c"]), float(sim.autoclave["pressure_psi"])], failures)
+	var mid_unload: Dictionary = sim.unload_autoclave_chamber()
+	_assert(not bool(mid_unload["ok"]), "Pressurized door interlock blocks mid-cycle unload", failures)
+
+	# Advance remaining 18 in-game minutes via MarsClock -> cycle completes, depressurizes, door unlocks!
+	var step_s2 := (18.0 / float(clock.time_scale_min_per_sec)) / 30.0
+	for _i in range(30):
+		clock._process(step_s2)
+	_assert(String(sim.autoclave["state"]) == "complete" and not bool(sim.autoclave["door_locked"]) and float(sim.autoclave["pressure_psi"]) == 0.0, "30-min MarsClock cycle completed, vented to 0 psi, and unlocked door (state=%s)" % String(sim.autoclave["state"]), failures)
+
+	# Unload chamber -> realistic ~87% basalt rockwool yield (30 loaded -> 26 sterile recovered, 4 crumbled fibers discarded!)
+	var st_before_u: int = sim.sterile_rockwool_plugs
+	var ures: Dictionary = sim.unload_autoclave_chamber()
+	var rec: int = int(ures["recovered"])
+	var disc: int = int(ures["discarded"])
+	_assert(bool(ures["ok"]) and rec == 26 and disc == 4 and sim.sterile_rockwool_plugs == st_before_u + 26, "Autoclave unload yielded realistic ~87%% sterile basalt rockwool (recovered=%d, attrition=%d)" % [rec, disc], failures)
+	_assert(String(sim.autoclave["state"]) == "idle" and int(sim.autoclave["loaded_plugs"]) == 0, "Autoclave returned cleanly to idle after unload", failures)
+
+	# Verify boiler refill from carboy works
+	sim.draw_utility_water(2.0)
+	var poured_ac: float = sim.pour_carboy_into_autoclave(2.0)
+	_assert(poured_ac > 1.0 and absf(float(sim.autoclave["water_l"]) - 2.0) < 0.01, "Carboy cleanly refilled autoclave steam boiler to 2.0 L", failures)
+
+	holder.queue_free()
 
 

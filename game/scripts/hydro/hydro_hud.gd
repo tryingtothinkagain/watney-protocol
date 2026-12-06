@@ -33,6 +33,10 @@ var _modal_aux_idx: int = -1
 var _last_harvest_text: String = ""
 var _last_transplant_note: String = ""
 var _bath_selected_idx: int = 0
+var _bath_sow_count: int = 14
+var _bath_note: String = ""
+var _autoclave_note: String = ""
+var _prep_note: String = ""
 var _rule_edit_id: String = ""
 var _inline_cal_note: String = ""
 var _modal_refresh_fn: Callable = Callable()
@@ -122,7 +126,11 @@ func _is_station_valid(kind: String, target_id: String) -> bool:
 			return sim.lights.has(target_id)
 		"rack":
 			return sim.racks.has(target_id)
-		"water_tap", "prep_bench", "germination_bath", "lab_control":
+		"germination_bath":
+			if target_id == "" or target_id == "germination_bath":
+				return not sim.germination_baths.is_empty()
+			return sim.germination_baths.has(target_id)
+		"water_tap", "prep_bench", "autoclave", "lab_control":
 			return true
 	return false
 
@@ -413,6 +421,8 @@ func _rebuild_modal_contents() -> void:
 			_build_prep_bench_modal()
 		"germination_bath":
 			_build_germination_bath_modal()
+		"autoclave":
+			_build_autoclave_modal()
 		"rack":
 			_build_rack_modal()
 		"lab_control":
@@ -838,9 +848,9 @@ func _build_channel_site_modal() -> void:
 		var tres := sim.transplant_all_from_bath(_modal_target_id)
 		if bool(tres.get("ok", false)):
 			var moved := int(tres.get("transplanted", 0))
-			_last_transplant_note = "Transplanted %d rooted plug%s from the Prep Bench Mini-DWC Bath." % [moved, ("s" if moved != 1 else "")]
+			_last_transplant_note = "Transplanted %d rooted plug%s from placed Mini-DWC germination trays." % [moved, ("s" if moved != 1 else "")]
 		else:
-			_last_transplant_note = String(tres.get("reason", "No rooted plugs ready in the Mini-DWC Germination Bath."))
+			_last_transplant_note = String(tres.get("reason", "No rooted plugs ready in any placed Mini-DWC Germination Tray."))
 		do_refresh.call()
 	var harvest_all_cb := func():
 		var harvested_n := 0
@@ -853,8 +863,8 @@ func _build_channel_site_modal() -> void:
 					harvested_n += 1
 					harvested_g += float(hres.get("fresh_g", 0.0))
 		if harvested_n > 0:
-			_last_harvest_text = "Weighed Harvest (%d head%s): %.1f g fresh" % [
-				harvested_n, ("s" if harvested_n != 1 else ""), harvested_g
+			_last_harvest_text = "Weighed Harvest (%d head%s): %.1f g fresh (+%d used rockwool plug%s -> Autoclave)" % [
+				harvested_n, ("s" if harvested_n != 1 else ""), harvested_g, harvested_n, ("s" if harvested_n != 1 else "")
 			]
 		do_refresh.call()
 	_add_btn_row([
@@ -877,17 +887,26 @@ func _build_channel_site_modal() -> void:
 		if pid == "" or not sim.plants.has(pid):
 			var tres := sim.transplant_from_bath(_modal_target_id, idx)
 			if bool(tres.get("ok", false)):
-				_last_transplant_note = "Transplanted rooted plug from Mini-DWC Bath into Site #%d." % (idx + 1)
+				_last_transplant_note = "Transplanted rooted plug from %s into Site #%d." % [
+					String(tres.get("bath_label", "Mini-DWC Tray")), idx + 1
+				]
 			else:
-				_last_transplant_note = String(tres.get("reason", "No rooted plugs ready in Mini-DWC Bath."))
+				_last_transplant_note = String(tres.get("reason", "No rooted plugs ready in any Mini-DWC Tray."))
 		else:
 			var hres := sim.harvest_site(_modal_target_id, idx)
 			if bool(hres.get("ok", false)):
-				_last_harvest_text = "Weighed Harvest (Site #%d): %.1f g fresh" % [idx + 1, float(hres.get("fresh_g", 0.0))]
+				_last_harvest_text = "Weighed Harvest (Site #%d): %.1f g fresh (+1 used rockwool plug recovered)" % [idx + 1, float(hres.get("fresh_g", 0.0))]
 		do_refresh.call()
+	var open_tray_cb := func():
+		var bid: String = sim.find_first_bath_with_rooted()
+		if bid != "":
+			navigate_to_station("germination_bath", bid)
+		else:
+			_last_transplant_note = "No Mini-DWC Germination Trays placed — enter Build Mode [B] -> [7] to place one."
+			do_refresh.call()
 	var site_action_row := _add_btn_row([
 		["Transplant Rooted Plug Here", site_action_cb],
-		["Open Mini-DWC Bath", func(): navigate_to_station("germination_bath", "germination_bath")],
+		["Open Mini-DWC Tray", open_tray_cb],
 	])
 	var site_action_btn: Button = site_action_row[0]
 
@@ -942,13 +961,14 @@ func _build_channel_site_modal() -> void:
 
 		var pid := String(cur_ch["site_plants"][idx])
 		var rooted_avail := sim.count_rooted_bath_plugs()
+		var n_trays := sim.germination_baths.size()
 		if pid == "" or not sim.plants.has(pid):
 			if rooted_avail > 0:
-				plant_lbl.text = "Empty net cup — %d rooted plug%s ready in the Prep Bench Mini-DWC Bath for transplant." % [
-					rooted_avail, ("s" if rooted_avail != 1 else "")
+				plant_lbl.text = "Empty net cup — %d rooted plug%s ready across %d germination tray%s for transplant." % [
+					rooted_avail, ("s" if rooted_avail != 1 else ""), n_trays, ("s" if n_trays != 1 else "")
 				]
 			else:
-				plant_lbl.text = "Empty net cup — NFT's thin water film requires started roots first.\nSow seeds in the Prep Bench Mini-DWC Germination Bath and wait for white root tips."
+				plant_lbl.text = "Empty net cup — NFT's thin water film requires started roots first.\nSow sterile rockwool plugs in any Mini-DWC Germination Tray and wait for white root tips."
 			plant_lbl.add_theme_color_override("font_color", Color(0.86, 0.90, 0.92))
 			site_action_btn.text = "Transplant Rooted Plug (%d Ready)" % rooted_avail
 		else:
@@ -1045,9 +1065,38 @@ func _build_light_modal() -> void:
 
 func _build_prep_bench_modal() -> void:
 	_modal_title.text = "Agronomist Prep Bench & Sponsor Protocols"
+	_prep_note = ""
+
+	# Placed Mini-DWC Germination Trays quick navigation
+	var tray_keys := sim.germination_baths.keys()
+	tray_keys.sort()
+	var tray_btns: Dictionary = {}
+	if tray_keys.is_empty():
+		_add_info("No Mini-DWC Germination Trays placed — enter Build Mode [B] -> [7] to place trays on this bench, open rack tiers, or lab floor.", Color(0.84, 0.80, 0.68))
+	else:
+		_add_section("Placed Mini-DWC Germination Trays (%d)" % tray_keys.size())
+		for bid_v in tray_keys:
+			var bid := String(bid_v)
+			var target_bid := bid
+			tray_btns[bid] = _add_btn_row([["", func(): navigate_to_station("germination_bath", target_bid)]])[0]
+
+	_modal_body.add_child(HSeparator.new())
+	_add_section("Basalt Rockwool Plug Inventory & Reserve Packs")
+	var plug_lbl := _add_info("", Color(0.76, 0.94, 0.80))
+	var prep_note_lbl := _add_info("", Color(0.98, 0.84, 0.52))
+	var restock_cb := func():
+		var rres: Dictionary = sim.restock_rockwool_pack()
+		if bool(rres.get("ok", false)):
+			_prep_note = "Opened fresh bulk pack: +%d sterile basalt rockwool plugs added to bench bin." % int(rres["added"])
+		else:
+			_prep_note = String(rres.get("reason", "No reserve packs left."))
+		refresh_status()
+		_refresh_modal_in_place()
 	_add_btn_row([
-		["Open Mini-DWC Germination Bath (15-Plug Nursery)", func(): navigate_to_station("germination_bath", "germination_bath")],
+		["Open Fresh 30-Plug Pack from Reserve", restock_cb],
+		["Open Steam Autoclave", func(): navigate_to_station("autoclave", "autoclave")],
 	])
+
 	_modal_body.add_child(HSeparator.new())
 	_add_section("4-Jug Stock Inventory")
 	var jug_lbls: Dictionary = {}
@@ -1077,6 +1126,21 @@ func _build_prep_bench_modal() -> void:
 		proto_blocks.append({"title": title_l, "steps": step_ls})
 
 	var update_fn := func():
+		for bid: String in tray_btns:
+			if sim.germination_baths.has(bid):
+				var gb: Dictionary = sim.germination_baths[bid]
+				var c := sim.count_bath_stages(bid)
+				(tray_btns[bid] as Button).text = "%s (%s) — %d Rooted · %d Sprout · %d Empty" % [
+					String(gb["label"]), String(gb.get("mount_kind", "bench")).replace("_", " ").capitalize(),
+					int(c["rooted"]), int(c["sprouting"]), int(c["empty"])
+				]
+		plug_lbl.text = "Sterile Rockwool Plugs Ready: %d  ·  Used Plugs (For Autoclave): %d\nBulk Agronomy Reserves: %d sealed packs (%d plugs)  ·  Autoclave: %s" % [
+			sim.sterile_rockwool_plugs, sim.used_rockwool_plugs,
+			sim.rockwool_reserve_packs, sim.rockwool_reserve_packs * HydroSimScript.ROCKWOOL_PACK_SIZE,
+			sim.describe_autoclave_state(),
+		]
+		prep_note_lbl.visible = _prep_note != ""
+		prep_note_lbl.text = _prep_note
 		for jk: String in jug_lbls:
 			var j: Dictionary = sim.jugs[jk]
 			(jug_lbls[jk] as Label).text = "• %s: %.0f / %.0f mL remaining (%.0f mL dosed)" % [
@@ -1110,8 +1174,18 @@ func _build_prep_bench_modal() -> void:
 
 
 func _build_germination_bath_modal() -> void:
-	_modal_title.text = "Mini-DWC Germination & Propagation Bath"
-	_add_info("Start lettuce seeds in rockwool plugs over aerated starter water until white root tips emerge, then transplant rooted plugs into NFT channels.")
+	var target_bid := _modal_target_id
+	if target_bid == "" or target_bid == "germination_bath" or not sim.germination_baths.has(target_bid):
+		target_bid = sim.find_first_bath_with_rooted()
+	if target_bid == "" or not sim.germination_baths.has(target_bid):
+		_modal_title.text = "Mini-DWC Germination Trays"
+		_add_info("No Mini-DWC Germination Trays are currently placed. Enter Build Mode [B] and press [7] to place independent germination trays on the Prep Bench, open rack tiers, or lab floor.")
+		return
+
+	_bath_note = ""
+	var gb0: Dictionary = sim.germination_baths[target_bid]
+	_modal_title.text = "%s — 15-Cell Propagation Bath" % String(gb0["label"])
+	_add_info("Start lettuce seeds in sterile basalt rockwool plugs over aerated starter water until white root tips emerge, then transplant rooted plugs into NFT channels. Place additional trays via Build Mode [B] -> [7] or remove with [X].")
 
 	var refresh_holder: Array[Callable] = [Callable()]
 	var do_refresh := func():
@@ -1123,12 +1197,12 @@ func _build_germination_bath_modal() -> void:
 	_add_section("1 · Bath Water, Micro Air-Pump & Propagation Light")
 	var water_lbl := _add_info("", Color(0.58, 0.88, 1.0))
 	_add_btn_row([
-		["Pour +0.5 L from Carboy", func(): sim.pour_carboy_into_bath(0.5); do_refresh.call()],
-		["Pour +1.5 L from Carboy", func(): sim.pour_carboy_into_bath(1.5); do_refresh.call()],
+		["Pour +0.5 L from Carboy", func(): sim.pour_carboy_into_bath(0.5, target_bid); do_refresh.call()],
+		["Pour +1.5 L from Carboy", func(): sim.pour_carboy_into_bath(1.5, target_bid); do_refresh.call()],
 	])
 	var sw_btns := _add_btn_row([
-		["Micro Air-Pump: OFF", func(): sim.set_bath_aerator(not bool(sim.germination_bath.get("aerator_on", false))); do_refresh.call()],
-		["Propagation LED: OFF", func(): sim.set_bath_light(not bool(sim.germination_bath.get("light_on", false))); do_refresh.call()],
+		["Micro Air-Pump: OFF", func(): sim.set_bath_aerator(not bool(sim.germination_baths[target_bid].get("aerator_on", false)), target_bid); do_refresh.call()],
+		["Propagation LED: OFF", func(): sim.set_bath_light(not bool(sim.germination_baths[target_bid].get("light_on", false)), target_bid); do_refresh.call()],
 	])
 	var air_btn: Button = sw_btns[0]
 	var light_btn: Button = sw_btns[1]
@@ -1137,17 +1211,67 @@ func _build_germination_bath_modal() -> void:
 	_modal_body.add_child(HSeparator.new())
 	_add_section("2 · Handheld Probe Check (Manual Snapshot)")
 	_add_btn_row([
-		["Hand-Measure Bath (EC / pH / Temp)", func(): sim.record_bath_handheld_reading(); do_refresh.call()],
+		["Hand-Measure Bath (EC / pH / Temp)", func(): sim.record_bath_handheld_reading(target_bid); do_refresh.call()],
 	])
 	var meter_lbl := _add_info("", Color(0.76, 0.82, 0.86))
 
-	# 3. 15-Plug Floating Propagation Tray (3 rows x 5 columns)
+	# 3. Manual Seeding Count (1..15) + Rockwool Inventory
 	_modal_body.add_child(HSeparator.new())
-	_add_section("3 · 15-Cell Rockwool Propagation Tray (5×3)")
+	_add_section("3 · Manual Seeding & 15-Cell Propagation Tray (5×3)")
+	var stock_lbl := _add_info("", Color(0.78, 0.92, 0.96))
 	var summary_lbl := _add_info("", Color(0.72, 0.96, 0.76))
+	var bath_note_lbl := _add_info("", Color(0.98, 0.80, 0.46))
+
+	var do_sow_n := func(req_n: int):
+		var c_before := sim.count_bath_stages(target_bid)
+		var empty_n := int(c_before["empty"])
+		var avail_n := sim.sterile_rockwool_plugs
+		var sown := sim.sow_bath_count(req_n, target_bid)
+		if sown > 0:
+			var clamp_note := ""
+			if sown < req_n:
+				clamp_note = " (clamped by %s)" % ("empty cells" if empty_n < avail_n else "sterile rockwool stock")
+			_bath_note = "Sowed %d sterile rockwool plug%s%s." % [sown, ("s" if sown != 1 else ""), clamp_note]
+		elif empty_n <= 0:
+			_bath_note = "Tray is already full (0 empty cells)."
+		else:
+			_bath_note = "Out of sterile rockwool plugs — sterilize used plugs in the Steam Autoclave or open a reserve pack at the Prep Bench."
+		do_refresh.call()
+
+	# Count stepper row (1..15) + explicit Sow N button
+	var cnt_row := HBoxContainer.new()
+	cnt_row.add_theme_constant_override("separation", 6)
+	_modal_body.add_child(cnt_row)
+	var cnt_lbl := Label.new()
+	cnt_lbl.text = "Manual Plug Count (1–15):"
+	cnt_lbl.add_theme_font_size_override("font_size", 13)
+	cnt_row.add_child(cnt_lbl)
+
+	var count_spin := SpinBox.new()
+	count_spin.min_value = 1
+	count_spin.max_value = 15
+	count_spin.step = 1
+	count_spin.value = clampi(_bath_sow_count, 1, 15)
+	count_spin.custom_minimum_size = Vector2(76, 0)
+	count_spin.value_changed.connect(func(v: float): _bath_sow_count = int(round(v)); do_refresh.call())
+	cnt_row.add_child(count_spin)
+
+	var sow_n_btn := Button.new()
+	sow_n_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	sow_n_btn.focus_mode = Control.FOCUS_NONE
+	sow_n_btn.pressed.connect(func(): do_sow_n.call(int(round(count_spin.value))))
+	cnt_row.add_child(sow_n_btn)
+
+	# Quick seeding presets (+1, +7, +14 full 3-channel NFT shelf, Fill)
 	_add_btn_row([
-		["Sow All Empty Plugs (Lettuce)", func(): sim.sow_all_empty_bath_slots(); do_refresh.call()],
-		["Open Prep Bench & Protocols", func(): navigate_to_station("prep_bench", "prep_bench")],
+		["Sow +1", func(): do_sow_n.call(1)],
+		["Sow +7", func(): do_sow_n.call(7)],
+		["Sow +14 (1 Shelf)", func(): do_sow_n.call(14)],
+		["Fill Empty", func(): do_sow_n.call(15)],
+	])
+	_add_btn_row([
+		["Open Steam Autoclave", func(): navigate_to_station("autoclave", "autoclave")],
+		["Open Prep Bench", func(): navigate_to_station("prep_bench", "prep_bench")],
 	])
 
 	var cell_btns: Array[Button] = []
@@ -1167,21 +1291,30 @@ func _build_germination_bath_modal() -> void:
 
 	var sel_lbl := _add_info("", Color(0.86, 0.90, 0.92))
 	var cell_act_btn: Button = _add_btn_row([["Sow Lettuce Seed in Cell", func():
-		var slots: Array = sim.germination_bath.get("slots", [])
+		if not sim.germination_baths.has(target_bid):
+			return
+		var slots: Array = sim.germination_baths[target_bid].get("slots", [])
 		var idx := clampi(_bath_selected_idx, 0, slots.size() - 1)
 		if String(slots[idx].get("state", "empty")) == "empty":
-			sim.sow_bath_slot(idx)
+			if not sim.sow_bath_slot(idx, target_bid):
+				_bath_note = "Out of sterile rockwool plugs — autoclave used plugs or open a reserve pack."
+			else:
+				_bath_note = ""
 		else:
-			sim.clear_bath_slot(idx)
+			sim.clear_bath_slot(idx, target_bid, true)
+			_bath_note = "Pulled plug from Cell #%d -> +1 used rockwool plug for Autoclave." % (idx + 1)
 		do_refresh.call()
 	]])[0]
 
 	var update_fn := func():
-		var gb: Dictionary = sim.germination_bath
+		if not sim.germination_baths.has(target_bid):
+			close_modal()
+			return
+		var gb: Dictionary = sim.germination_baths[target_bid]
 		var air_on := bool(gb.get("aerator_on", false))
 		var light_on := bool(gb.get("light_on", false))
 		water_lbl.text = "Tub Level: %s  (4 L bath)  |  Carried Carboy: %.2f L\nAir-Stone: %s  ·  Propagation Bar: %s" % [
-			sim.describe_bath_water_visual(),
+			sim.describe_bath_water_visual(target_bid),
 			sim.carboy_water_l,
 			("Bubbling (2.5 W)" if (air_on and float(gb.get("water_l", 0.0)) >= 0.45) else ("ON — tub dry" if air_on else "OFF")),
 			("ON (12 W)" if light_on else "OFF"),
@@ -1201,10 +1334,18 @@ func _build_germination_bath_modal() -> void:
 			meter_lbl.text = "Unmeasured — dip handheld probe if you want to check bath EC, pH, or temperature."
 			meter_lbl.add_theme_color_override("font_color", Color(0.76, 0.82, 0.86))
 
-		var counts := sim.count_bath_stages()
+		var counts := sim.count_bath_stages(target_bid)
+		stock_lbl.text = "Rockwool Inventory: %d Sterile Ready  ·  %d Used (Autoclave)  ·  %d Reserve Packs" % [
+			sim.sterile_rockwool_plugs, sim.used_rockwool_plugs, sim.rockwool_reserve_packs
+		]
 		summary_lbl.text = "Tray Status: %d Rooted (NFT-ready) · %d Sprouting · %d Dormant · %d Empty" % [
 			int(counts["rooted"]), int(counts["sprouting"]), int(counts["dormant"]), int(counts["empty"])
 		]
+		var req_v := int(round(count_spin.value))
+		var eff_v := mini(req_v, mini(int(counts["empty"]), sim.sterile_rockwool_plugs))
+		sow_n_btn.text = "Sow %d Plug%s (%d avail)" % [req_v, ("s" if req_v != 1 else ""), eff_v]
+		bath_note_lbl.visible = _bath_note != ""
+		bath_note_lbl.text = _bath_note
 
 		var slots: Array = gb.get("slots", [])
 		var idx := clampi(_bath_selected_idx, 0, slots.size() - 1)
@@ -1219,15 +1360,123 @@ func _build_germination_bath_modal() -> void:
 		var cur_s: Dictionary = slots[idx]
 		var st := String(cur_s.get("state", "empty"))
 		if st == "empty":
-			sel_lbl.text = "Cell #%d: Empty tray cell — sow a lettuce seed plug here." % (idx + 1)
-			cell_act_btn.text = "Sow Lettuce Seed in Cell #%d" % (idx + 1)
+			sel_lbl.text = "Cell #%d: Empty tray cell — sow 1 sterile rockwool plug here." % (idx + 1)
+			cell_act_btn.text = "Sow 1 Sterile Plug in Cell #%d" % (idx + 1)
 		else:
 			sel_lbl.text = "Cell #%d (%s)\nVisual Stage: %s\nSown: %s" % [
 				idx + 1, String(cur_s.get("cultivar", "Lettuce")),
 				sim.describe_bath_slot_visual(cur_s),
 				String(cur_s.get("sown_clock", "Logged")),
 			]
-			cell_act_btn.text = "Clear Plug from Cell #%d" % (idx + 1)
+			cell_act_btn.text = "Pull Plug from Cell #%d (-> Used Bin)" % (idx + 1)
+
+	refresh_holder[0] = update_fn
+	_modal_refresh_fn = update_fn
+	update_fn.call()
+
+
+func _build_autoclave_modal() -> void:
+	_modal_title.text = "Benchtop Steam Autoclave (121 °C · 15 psi)"
+	_add_info("Saturated-steam pressure sterilizer for reclaiming used basalt rockwool plugs (kills Pythium & root pathogens). ~87% survival yield per cycle; crumbled/root-bound fibers are discarded on unload.")
+	_autoclave_note = ""
+
+	var refresh_holder: Array[Callable] = [Callable()]
+	var do_refresh := func():
+		refresh_status()
+		if refresh_holder[0].is_valid():
+			refresh_holder[0].call()
+
+	# 1. Chamber Telemetry & Analog Gauge State
+	_add_section("1 · Pressure Chamber & Steam Boiler")
+	var status_lbl := _add_info("", Color(0.62, 0.90, 1.0))
+	var boiler_lbl := _add_info("", Color(0.76, 0.88, 0.96))
+	_add_btn_row([
+		["Pour +0.5 L Steam Water", func(): sim.pour_carboy_into_autoclave(0.5); do_refresh.call()],
+		["Fill Steam Boiler (2.0 L)", func(): sim.pour_carboy_into_autoclave(2.0); do_refresh.call()],
+	])
+
+	# 2. Rockwool Batch Loading (up to 30 used plugs)
+	_modal_body.add_child(HSeparator.new())
+	_add_section("2 · Used Basalt Rockwool Batch (Max 30 Plugs)")
+	var inv_lbl := _add_info("", Color(0.78, 0.94, 0.80))
+	var load_btns := _add_btn_row([
+		["Load +5 Used", func(): sim.load_autoclave_plugs(5); do_refresh.call()],
+		["Load +15 Used", func(): sim.load_autoclave_plugs(15); do_refresh.call()],
+		["Load All (Max 30)", func(): sim.load_autoclave_plugs(HydroSimScript.AUTOCLAVE_CAPACITY); do_refresh.call()],
+	])
+
+	# 3. Sterilization Cycle Control (MarsClock-driven 30 min)
+	_modal_body.add_child(HSeparator.new())
+	_add_section("3 · 121 °C / 15 psi Steam Sterilization Cycle (30 min)")
+	var on_start_cycle := func():
+		var sres: Dictionary = sim.start_autoclave_cycle()
+		if not bool(sres.get("ok", false)):
+			_autoclave_note = String(sres.get("reason", "Cannot start cycle."))
+		else:
+			_autoclave_note = "Door handwheel locked — heating chamber to 121 °C / 15 psi on MarsClock."
+		do_refresh.call()
+	var on_unload_chamber := func():
+		var ures: Dictionary = sim.unload_autoclave_chamber()
+		if bool(ures.get("ok", false)):
+			_autoclave_note = String(ures.get("note", "Chamber unloaded."))
+		else:
+			_autoclave_note = String(ures.get("reason", "Door locked."))
+		do_refresh.call()
+	var cycle_btns := _add_btn_row([
+		["Start 121 °C Cycle (30 min · 0.35 L)", on_start_cycle],
+		["Unload Chamber", on_unload_chamber],
+	])
+	var start_btn: Button = cycle_btns[0]
+	var unload_btn: Button = cycle_btns[1]
+	var note_lbl := _add_info("", Color(0.98, 0.84, 0.50))
+
+	_modal_body.add_child(HSeparator.new())
+	_add_btn_row([
+		["Open Prep Bench & Reserve Packs", func(): navigate_to_station("prep_bench", "prep_bench")],
+		["Lab Control & Clock", func(): navigate_to_station("lab_control", "lab_control")],
+	])
+
+	var update_fn := func():
+		var ac: Dictionary = sim.autoclave
+		var st := String(ac.get("state", "idle"))
+		var locked := bool(ac.get("door_locked", false))
+		var elapsed := float(ac.get("elapsed_min", 0.0))
+		var dur := float(ac.get("cycle_duration_min", HydroSimScript.AUTOCLAVE_CYCLE_MIN))
+		status_lbl.text = "Phase: %s\nBourdon Gauge: %.1f °C  ·  %.1f psi  |  Door: %s\nCycle Timer: %.1f / %.0f min  ·  Draw: %.0f W  ·  Completed Cycles: %d" % [
+			sim.describe_autoclave_state(),
+			float(ac.get("temp_c", sim.cabin_temp_c)),
+			float(ac.get("pressure_psi", 0.0)),
+			("LOCKED (PRESSURIZED)" if locked else "UNLOCKED"),
+			elapsed, dur,
+			float(ac.get("active_watts", 0.0)),
+			int(ac.get("cycles_completed", 0)),
+		]
+		if st == "sterilizing":
+			status_lbl.add_theme_color_override("font_color", Color(0.98, 0.56, 0.42))
+		elif st == "complete":
+			status_lbl.add_theme_color_override("font_color", Color(0.50, 0.96, 0.66))
+		else:
+			status_lbl.add_theme_color_override("font_color", Color(0.62, 0.90, 1.0))
+
+		boiler_lbl.text = "Steam Boiler Water: %.2f / %.1f L  (0.35 L per cycle)  |  Carried Carboy: %.2f L" % [
+			float(ac.get("water_l", 0.0)), float(ac.get("water_capacity_l", 2.0)), sim.carboy_water_l
+		]
+		var loaded := int(ac.get("loaded_plugs", 0))
+		inv_lbl.text = "Chamber Basket: %d / %d used plugs loaded\nLab Sterile Plugs: %d  ·  Used Bin: %d  ·  Lifetime Reclaimed: %d (Attrition: %d)" % [
+			loaded, HydroSimScript.AUTOCLAVE_CAPACITY,
+			sim.sterile_rockwool_plugs, sim.used_rockwool_plugs,
+			sim.total_plugs_autoclaved, sim.total_plugs_discarded_attrition,
+		]
+		var can_load := (st == "idle") and (not locked) and (sim.used_rockwool_plugs > 0) and (loaded < HydroSimScript.AUTOCLAVE_CAPACITY)
+		for lb: Button in load_btns:
+			lb.disabled = not can_load
+		start_btn.disabled = (st != "idle") or (loaded <= 0) or (float(ac.get("water_l", 0.0)) < HydroSimScript.AUTOCLAVE_WATER_PER_CYCLE_L - 1e-5)
+		unload_btn.disabled = locked or (st != "complete" and loaded <= 0)
+		unload_btn.text = ("Unload %d Sterile Plugs" % int(ac.get("sterilized_yield", 0))) if st == "complete" else "Unload Chamber"
+
+		var show_note := _autoclave_note if _autoclave_note != "" else String(ac.get("last_unload_note", ""))
+		note_lbl.visible = show_note != ""
+		note_lbl.text = show_note
 
 	refresh_holder[0] = update_fn
 	_modal_refresh_fn = update_fn
@@ -1378,14 +1627,22 @@ func _build_lab_control_modal() -> void:
 	])
 
 	_modal_body.add_child(HSeparator.new())
-	_add_section("Modular Construction & Propagation")
+	_add_section("Modular Construction, Propagation & Sterilization")
 	var build_cb := func():
 		close_modal()
 		build_mode_requested.emit(true)
 	_add_btn_row([
-		["Enter Free-Form Build Mode [B]", build_cb],
-		["Mini-DWC Germination Bath", func(): navigate_to_station("germination_bath", "germination_bath")],
+		["Enter Build Mode [B]", build_cb],
+		["Steam Autoclave", func(): navigate_to_station("autoclave", "autoclave")],
+		["Prep Bench", func(): navigate_to_station("prep_bench", "prep_bench")],
 	])
+	var lab_tray_btns: Dictionary = {}
+	var lab_tray_keys := sim.germination_baths.keys()
+	lab_tray_keys.sort()
+	for bid_v in lab_tray_keys:
+		var bid := String(bid_v)
+		var target_bid := bid
+		lab_tray_btns[bid] = _add_btn_row([["", func(): navigate_to_station("germination_bath", target_bid)]])[0]
 
 	_modal_body.add_child(HSeparator.new())
 	_add_section("H2 Lab HVAC & Canopy Airflow")
@@ -1426,11 +1683,19 @@ func _build_lab_control_modal() -> void:
 		climate_lbl.text = "Temp: %.1f °C · RH: %.0f%% · VPD: %.2f kPa · Airflow: %.2f m/s · CO₂: %.0f ppm" % [
 			sim.cabin_temp_c, sim.cabin_rh * 100.0, sim.compute_vpd_kpa(), sim.canopy_airflow_m_s, sim.cabin_co2_ppm
 		]
-		ledger_lbl.text = "Breaker Draw: %.1f W  ·  Electrical Meter: %.2f kWh\nUtility Tap Drawn: %.2f L\nWeighed Harvest Total: %.1f g fresh (%d heads)" % [
+		ledger_lbl.text = "Breaker Draw: %.1f W  ·  Electrical Meter: %.2f kWh\nUtility Tap Drawn: %.2f L  ·  Rockwool: %d Sterile / %d Used / %d Packs\nAutoclave: %s\nWeighed Harvest Total: %.1f g fresh (%d heads)" % [
 			sim.current_power_w, sim.total_energy_kwh,
-			sim.total_water_drawn_l,
+			sim.total_water_drawn_l, sim.sterile_rockwool_plugs, sim.used_rockwool_plugs, sim.rockwool_reserve_packs,
+			sim.describe_autoclave_state(),
 			sim.total_harvest_fresh_g, sim.total_harvest_count,
 		]
+		for bid: String in lab_tray_btns:
+			if sim.germination_baths.has(bid):
+				var gb: Dictionary = sim.germination_baths[bid]
+				var c := sim.count_bath_stages(bid)
+				(lab_tray_btns[bid] as Button).text = "%s — %d Rooted · %d Sprout · %d Empty" % [
+					String(gb["label"]), int(c["rooted"]), int(c["sprouting"]), int(c["empty"])
+				]
 		for rid: String in res_btns:
 			if sim.reservoirs.has(rid):
 				var rr: Dictionary = sim.reservoirs[rid]
