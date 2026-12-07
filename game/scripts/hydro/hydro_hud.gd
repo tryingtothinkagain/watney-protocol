@@ -39,6 +39,8 @@ var _autoclave_note: String = ""
 var _prep_note: String = ""
 var _rule_edit_id: String = ""
 var _inline_cal_note: String = ""
+var _ruleset_clip_note: String = ""
+var _ruleset_clip_ok: bool = true
 var _modal_refresh_fn: Callable = Callable()
 var _nav_history: Array[Dictionary] = []
 
@@ -106,6 +108,8 @@ func _open_modal_state(kind: String, target_id: String, aux_idx: int, emit_open:
 	_modal_aux_idx = aux_idx
 	_last_harvest_text = ""
 	_last_transplant_note = ""
+	_ruleset_clip_note = ""
+	_ruleset_clip_ok = true
 	_modal_open = true
 	_modal_bg.visible = true
 	_update_back_button()
@@ -536,6 +540,7 @@ func _build_reservoir_modal() -> void:
 	var peri_lbl: Label = null
 	var peri_toggle_btn: Button = null
 	var inline_cal_lbl: Label = null
+	var ruleset_clip_lbl: Label = null
 	var rule_row_lbls: Dictionary = {}
 	var rule_toggle_btns: Dictionary = {}
 	var ch_names := {"part_a": "Part A", "part_b": "Part B", "ph_down": "pH-Down", "ph_up": "pH-Up"}
@@ -556,7 +561,7 @@ func _build_reservoir_modal() -> void:
 		var peri_btns := _add_btn_row([
 			["Enable Controller", peri_toggle_cb],
 			["Replace Silicone Tubes", func(): sim.replace_peristaltic_tubes(_modal_target_id); do_refresh.call()],
-			["Unmount", func(): sim.install_peristaltic(_modal_target_id, false); _rule_edit_id = ""; _rebuild_modal_contents()],
+			["Unmount", func(): sim.install_peristaltic(_modal_target_id, false); _rule_edit_id = ""; _ruleset_clip_note = ""; _rebuild_modal_contents()],
 		])
 		peri_toggle_btn = peri_btns[0]
 
@@ -577,6 +582,47 @@ func _build_reservoir_modal() -> void:
 			["Calibrate Inline Probes", cal_inline_cb],
 		])
 		inline_cal_lbl = _add_info("", Color(0.76, 0.88, 0.96))
+
+		# Full Ruleset Copy / Paste across reservoirs (in-session + OS clipboard JSON)
+		var copy_ruleset_cb := func():
+			var cres := sim.copy_dosing_ruleset_to_session(_modal_target_id)
+			if bool(cres.get("ok", false)):
+				var json_str := String(cres.get("json", ""))
+				if DisplayServer.has_feature(DisplayServer.FEATURE_CLIPBOARD):
+					DisplayServer.clipboard_set(json_str)
+				var cnt := int(cres.get("count", 0))
+				_ruleset_clip_ok = true
+				if cnt == 0:
+					_ruleset_clip_note = "Copied 0 rules (empty ruleset) to clipboard."
+				else:
+					_ruleset_clip_note = "Copied %d %s to clipboard." % [cnt, "rule" if cnt == 1 else "rules"]
+			else:
+				_ruleset_clip_ok = false
+				_ruleset_clip_note = String(cres.get("reason", "Failed to copy ruleset."))
+			do_refresh.call()
+		var paste_ruleset_cb := func():
+			var ext_clip := ""
+			if DisplayServer.has_feature(DisplayServer.FEATURE_CLIPBOARD):
+				ext_clip = DisplayServer.clipboard_get()
+			var pres := sim.paste_dosing_ruleset_from_sources(_modal_target_id, ext_clip)
+			if bool(pres.get("ok", false)):
+				var cnt := int(pres.get("count", 0))
+				_rule_edit_id = ""
+				_ruleset_clip_ok = true
+				if cnt == 0:
+					_ruleset_clip_note = "Pasted 0 rules (ruleset cleared)."
+				else:
+					_ruleset_clip_note = "Pasted %d %s (timers reset)." % [cnt, "rule" if cnt == 1 else "rules"]
+				_rebuild_modal_contents()
+			else:
+				_ruleset_clip_ok = false
+				_ruleset_clip_note = String(pres.get("reason", "Invalid ruleset in clipboard."))
+				do_refresh.call()
+		_add_btn_row([
+			["Copy Ruleset", copy_ruleset_cb],
+			["Paste Ruleset", paste_ruleset_cb],
+		])
+		ruleset_clip_lbl = _add_info("", Color(0.62, 0.94, 0.74))
 
 		# Configured Trigger -> Action Rules
 		_add_info("Configured Trigger → Action Rules (stagger Part B >= 5 min after Part A to avoid A+B precipitation):", Color(0.84, 0.88, 0.92))
@@ -790,6 +836,10 @@ func _build_reservoir_modal() -> void:
 			if inline_cal_lbl != null:
 				inline_cal_lbl.visible = _inline_cal_note != ""
 				inline_cal_lbl.text = _inline_cal_note
+			if ruleset_clip_lbl != null:
+				ruleset_clip_lbl.visible = _ruleset_clip_note != ""
+				ruleset_clip_lbl.text = _ruleset_clip_note
+				ruleset_clip_lbl.add_theme_color_override("font_color", Color(0.62, 0.94, 0.74) if _ruleset_clip_ok else Color(0.98, 0.56, 0.44))
 			for rr_d: Dictionary in cur_rules:
 				var rid_k := String(rr_d.get("id", ""))
 				var en := bool(rr_d.get("enabled", true))
