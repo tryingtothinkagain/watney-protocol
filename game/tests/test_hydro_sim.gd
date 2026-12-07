@@ -31,6 +31,7 @@ func _init() -> void:
 	_test_multi_tray_germination_and_manual_seeding_count(failures)
 	_test_rockwool_consumable_accounting_and_restock(failures)
 	_test_steam_autoclave_cycle_and_attrition_yield(failures)
+	_test_peristaltic_ruleset_copy_paste(failures)
 
 	if failures.is_empty():
 		print("PASS: all HydroSim verification checks succeeded.")
@@ -1387,5 +1388,154 @@ func _test_steam_autoclave_cycle_and_attrition_yield(failures: Array[String]) ->
 	_assert(poured_ac > 1.0 and absf(float(sim.autoclave["water_l"]) - 2.0) < 0.01, "Carboy cleanly refilled autoclave steam boiler to 2.0 L", failures)
 
 	holder.queue_free()
+
+
+func _test_peristaltic_ruleset_copy_paste(failures: Array[String]) -> void:
+	print("[Test 24] 4-head peristaltic dosing ruleset Copy/Paste JSON round-trip, deep-copy isolation, timer reset & validation...")
+	var sim = HydroSimScript.new()
+	var rk: String = sim.add_rack("rack_2tier", Vector3.ZERO, 0.0)
+	var res_src: String = sim.add_reservoir("sump_30l", rk, Vector3.ZERO)
+	var res_dst: String = sim.add_reservoir("sump_30l", "", Vector3(2.0, 0.0, 0.0), 0.0)
+	sim.install_peristaltic(res_src, true)
+	sim.install_peristaltic(res_dst, true)
+
+	# Configure a custom 3-rule ruleset on res_src (including disabled rule + stagger delay)
+	sim.clear_dosing_rules(res_src)
+	var r1_id: String = sim.add_dosing_rule(res_src, "ec", "<", 1.35, "part_a", 22.5, 25.0, 0.0, true)
+	var r2_id: String = sim.add_dosing_rule(res_src, "ec", "<", 1.35, "part_b", 22.5, 25.0, 8.0, true)
+	sim.add_dosing_rule(res_src, "ph", ">", 6.15, "ph_down", 3.5, 18.0, 2.0, false)
+
+	# Simulate active firing & pending stagger timers on source rules
+	sim.draw_utility_water(10.0)
+	sim.pour_carboy_into_reservoir(res_src, 10.0)
+	sim.set_pump_on(res_src, true)
+	sim.set_peristaltic_enabled(res_src, true)
+	sim.step_hour(0.05) # 3 min -> r1 fires, r2 enters pending stagger
+	var src_rules: Array = sim.reservoirs[res_src]["dosing_rules"]
+	_assert(int(src_rules[0]["fired_count"]) == 1 and float(src_rules[0]["last_fired_h"]) >= 0.0, "Source rule #1 fired and recorded runtime cooldown timestamp", failures)
+	_assert(float(src_rules[1]["pending_since_h"]) >= 0.0, "Source rule #2 recorded pending stagger timer", failures)
+
+	# Set distinct target reservoir state (jugs, inline drift/cal, tube wear, manual reading) that paste must NEVER disturb
+	sim.reservoirs[res_dst]["inline_ph_drift"] = 0.42
+	sim.reservoirs[res_dst]["inline_ec_drift_frac"] = 0.91
+	sim.reservoirs[res_dst]["inline_last_cal_clock"] = "Sol 3 · 10:00"
+	sim.reservoirs[res_dst]["peristaltic_tube_wear"] = 17.5
+	sim.reservoirs[res_dst]["has_manual_reading"] = true
+	sim.reservoirs[res_dst]["last_measured_ec"] = 1.44
+	var jug_a_before: float = float(sim.jugs["part_a"]["remaining_ml"])
+
+	# 1. Export JSON round-trip & import onto target reservoir (cleanly replacing starter 4 rules)
+	var exported_json: String = sim.export_dosing_ruleset_json(res_src)
+	_assert(exported_json.find("watney.dosing_ruleset") != -1 and exported_json.find("last_fired_h") == -1, "Exported JSON includes schema marker and excludes runtime timers", failures)
+	var imp: Dictionary = sim.import_dosing_ruleset(res_dst, exported_json)
+	_assert(bool(imp["ok"]) and int(imp["count"]) == 3, "Imported 3-rule JSON payload cleanly onto target reservoir (count=%d)" % int(imp.get("count", -1)), failures)
+
+	var dst_rules: Array = sim.reservoirs[res_dst]["dosing_rules"]
+	_assert(dst_rules.size() == 3, "Target reservoir now holds exact 3 pasted rules (replaced starter 4)", failures)
+	_assert(String(dst_rules[0]["metric"]) == "ec" and String(dst_rules[0]["op"]) == "<" and absf(float(dst_rules[0]["threshold"]) - 1.35) < 0.001 and absf(float(dst_rules[0]["dose_ml"]) - 22.5) < 0.01 and bool(dst_rules[0]["enabled"]), "Pasted rule #1 preserved metric/op/threshold/dose/enabled", failures)
+	_assert(String(dst_rules[1]["channel"]) == "part_b" and absf(float(dst_rules[1]["delay_min"]) - 8.0) < 0.01 and absf(float(dst_rules[1]["cooldown_min"]) - 25.0) < 0.01, "Pasted rule #2 preserved channel/delay/cooldown", failures)
+	_assert(String(dst_rules[2]["metric"]) == "ph" and String(dst_rules[2]["op"]) == ">" and String(dst_rules[2]["channel"]) == "ph_down" and not bool(dst_rules[2]["enabled"]), "Pasted rule #3 preserved disabled state and pH fields", failures)
+
+	# 2. Verify runtime timers were cleanly reset on pasted rules
+	_assert(float(dst_rules[0]["last_fired_h"]) == -999.0 and float(dst_rules[0]["pending_since_h"]) == -1.0 and int(dst_rules[0]["fired_count"]) == 0, "Pasted rule #1 reset cooldown and fired_count timers", failures)
+	_assert(float(dst_rules[1]["last_fired_h"]) == -999.0 and float(dst_rules[1]["pending_since_h"]) == -1.0 and int(dst_rules[1]["fired_count"]) == 0, "Pasted rule #2 reset pending stagger timer", failures)
+
+	# 3. Verify target reservoir jugs, calibration, probe drift, tube wear & manual reading untouched
+	_assert(absf(float(sim.reservoirs[res_dst]["inline_ph_drift"]) - 0.42) < 0.001 and String(sim.reservoirs[res_dst]["inline_last_cal_clock"]) == "Sol 3 · 10:00", "Paste left target inline probe drift & calibration untouched", failures)
+	_assert(absf(float(sim.reservoirs[res_dst]["peristaltic_tube_wear"]) - 17.5) < 0.001 and absf(float(sim.reservoirs[res_dst]["last_measured_ec"]) - 1.44) < 0.001 and absf(float(sim.jugs["part_a"]["remaining_ml"]) - jug_a_before) < 0.001, "Paste left target tubing wear, manual reading & jugs untouched", failures)
+
+	# 4. Deep-copy isolation: mutating source and target rules independently never leaks
+	_assert(String(dst_rules[0]["id"]) != r1_id and String(dst_rules[1]["id"]) != r2_id, "Pasted rules received brand-new unique rule IDs", failures)
+	sim.update_dosing_rule(res_src, r1_id, {"threshold": 2.10, "dose_ml": 50.0})
+	_assert(absf(float(sim.reservoirs[res_dst]["dosing_rules"][0]["threshold"]) - 1.35) < 0.001, "Mutating source rule after paste leaves target reservoir isolated", failures)
+	sim.update_dosing_rule(res_dst, String(dst_rules[0]["id"]), {"threshold": 0.95})
+	_assert(absf(float(sim.reservoirs[res_src]["dosing_rules"][0]["threshold"]) - 2.10) < 0.001, "Mutating target rule after paste leaves source reservoir isolated", failures)
+
+	# 5. Field clamping on out-of-bounds valid numeric payload
+	var clamped_payload := {
+		"schema": HydroSimScript.DOSING_RULESET_SCHEMA,
+		"version": HydroSimScript.DOSING_RULESET_VERSION,
+		"rules": [
+			{"metric": "ec", "op": "<", "threshold": 99.0, "channel": "part_a", "dose_ml": 999.0, "cooldown_min": 9999.0, "delay_min": 500.0, "enabled": true},
+		],
+	}
+	var clamp_res: Dictionary = sim.import_dosing_ruleset(res_dst, JSON.stringify(clamped_payload))
+	var cr0: Dictionary = sim.reservoirs[res_dst]["dosing_rules"][0]
+	_assert(bool(clamp_res["ok"]) and absf(float(cr0["threshold"]) - 4.0) < 0.001 and absf(float(cr0["dose_ml"]) - 250.0) < 0.001 and absf(float(cr0["cooldown_min"]) - 720.0) < 0.001 and absf(float(cr0["delay_min"]) - 180.0) < 0.001, "Out-of-range numeric fields clamped safely on import", failures)
+
+	# 6. Invalid payloads rejected cleanly without modifying target reservoir
+	var bad_payloads: Array[String] = [
+		"",
+		"not json at all",
+		"{\"schema\":\"other\",\"version\":1,\"rules\":[]}",
+		"{\"schema\":\"watney.dosing_ruleset\",\"version\":99,\"rules\":[]}",
+		"{\"schema\":\"watney.dosing_ruleset\",\"version\":1,\"rules\":[{\"metric\":\"temp\",\"op\":\"<\",\"threshold\":1.2,\"channel\":\"part_a\",\"dose_ml\":10,\"cooldown_min\":15}]}",
+		"{\"schema\":\"watney.dosing_ruleset\",\"version\":1,\"rules\":[{\"metric\":\"ec\",\"op\":\"==\",\"threshold\":1.2,\"channel\":\"part_a\",\"dose_ml\":10,\"cooldown_min\":15}]}",
+		"{\"schema\":\"watney.dosing_ruleset\",\"version\":1,\"rules\":[{\"metric\":\"ec\",\"op\":\"<\",\"threshold\":\"bad\",\"channel\":\"part_a\",\"dose_ml\":10,\"cooldown_min\":15}]}",
+	]
+	var all_bad_rejected := true
+	for bp in bad_payloads:
+		var br: Dictionary = sim.import_dosing_ruleset(res_dst, bp)
+		if bool(br["ok"]):
+			all_bad_rejected = false
+	_assert(all_bad_rejected and sim.reservoirs[res_dst]["dosing_rules"].size() == 1, "Malformed / wrong-schema / invalid-field payloads rejected without altering target ruleset", failures)
+
+	# 7. OS clipboard precedence vs in-session fallback + empty (0-rule) ruleset copy/paste
+	sim.copy_dosing_ruleset_to_session(res_src) # 3 rules in session
+	var fallback_res: Dictionary = sim.paste_dosing_ruleset_from_sources(res_dst, "random non-json browser text")
+	_assert(bool(fallback_res["ok"]) and String(fallback_res["source"]) == "session" and int(fallback_res["count"]) == 3, "Invalid OS clipboard cleanly fell back to in-session copied ruleset", failures)
+
+	var ext_override_json := JSON.stringify({
+		"schema": HydroSimScript.DOSING_RULESET_SCHEMA,
+		"version": HydroSimScript.DOSING_RULESET_VERSION,
+		"rules": [
+			{"metric": "ph", "op": "<", "threshold": 5.40, "channel": "ph_up", "dose_ml": 4.0, "cooldown_min": 12.0, "delay_min": 0.0, "enabled": true},
+		],
+	})
+	var ext_res: Dictionary = sim.paste_dosing_ruleset_from_sources(res_dst, ext_override_json)
+	_assert(bool(ext_res["ok"]) and String(ext_res["source"]) == "clipboard" and int(ext_res["count"]) == 1 and String(sim.reservoirs[res_dst]["dosing_rules"][0]["channel"]) == "ph_up", "Valid external OS clipboard JSON took precedence over in-session copy", failures)
+
+	# Empty (0-rule) ruleset copy & paste clears target cleanly
+	sim.clear_dosing_rules(res_src)
+	var empty_copy: Dictionary = sim.copy_dosing_ruleset_to_session(res_src)
+	var empty_paste: Dictionary = sim.paste_dosing_ruleset_from_sources(res_dst, "")
+	_assert(bool(empty_copy["ok"]) and int(empty_copy["count"]) == 0 and bool(empty_paste["ok"]) and int(empty_paste["count"]) == 0 and sim.reservoirs[res_dst]["dosing_rules"].is_empty(), "Copying and pasting an empty (0-rule) ruleset cleanly clears target rules", failures)
+
+	# 8. HUD Reservoir modal Copy/Paste button wiring & inline feedback (zero top alerts)
+	sim.reset_starter_dosing_rules(res_src)
+	var hud := HydroHudScript.new()
+	root.add_child(hud)
+	hud.setup(sim)
+	hud.open_station("reservoir", res_src)
+	var btns_src: Array[Button] = []
+	_collect_buttons(hud._modal_body, btns_src)
+	var copy_btn := _find_btn(btns_src, "Copy Ruleset")
+	var paste_btn_src := _find_btn(btns_src, "Paste Ruleset")
+	_assert(copy_btn != null and paste_btn_src != null, "Reservoir modal exposes Copy Ruleset and Paste Ruleset buttons", failures)
+	if copy_btn != null:
+		copy_btn.pressed.emit()
+	var lbls_src: Array[Label] = []
+	_collect_labels(hud._modal_body, lbls_src)
+	var saw_copied_inline := false
+	for l in lbls_src:
+		if l.visible and l.text.find("Copied 4 rules") != -1:
+			saw_copied_inline = true
+	_assert(saw_copied_inline, "Copy Ruleset displays inline 'Copied 4 rules' feedback inside Reservoir modal", failures)
+
+	# Switch to target reservoir (currently 0 rules) and click Paste Ruleset
+	hud.open_station("reservoir", res_dst)
+	var btns_dst: Array[Button] = []
+	_collect_buttons(hud._modal_body, btns_dst)
+	var paste_btn_dst := _find_btn(btns_dst, "Paste Ruleset")
+	if paste_btn_dst != null:
+		paste_btn_dst.pressed.emit()
+	var lbls_dst: Array[Label] = []
+	_collect_labels(hud._modal_body, lbls_dst)
+	var saw_pasted_inline := false
+	for l in lbls_dst:
+		if l.visible and l.text.find("Pasted 4 rules") != -1:
+			saw_pasted_inline = true
+	_assert(sim.reservoirs[res_dst]["dosing_rules"].size() == 4 and saw_pasted_inline, "Paste Ruleset copied all 4 rules into target reservoir and showed inline feedback", failures)
+	hud.queue_free()
 
 

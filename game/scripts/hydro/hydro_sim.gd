@@ -153,6 +153,13 @@ var rockwool_reserve_packs: int = INITIAL_RESERVE_PACKS
 var total_plugs_autoclaved: int = 0
 var total_plugs_discarded_attrition: int = 0
 
+# 4-head peristaltic dosing ruleset clipboard schema & in-session buffer
+const DOSING_RULESET_SCHEMA := "watney.dosing_ruleset"
+const DOSING_RULESET_VERSION := 1
+const DOSING_RULESET_MAX_RULES := 64
+var has_copied_dosing_ruleset: bool = false
+var copied_dosing_ruleset_json: String = ""
+
 # Hardware graph
 var racks: Dictionary = {}             # rack_id -> dict
 var reservoirs: Dictionary = {}        # res_id -> dict
@@ -891,6 +898,200 @@ func clear_dosing_rules(res_id: String) -> void:
 	if not reservoirs.has(res_id):
 		return
 	reservoirs[res_id]["dosing_rules"] = []
+
+
+func export_dosing_ruleset(res_id: String) -> Dictionary:
+	## Export a reservoir's complete 4-head peristaltic dosing ruleset as a clean,
+	## deep-copied, schema-versioned dictionary (excluding per-reservoir runtime timers).
+	if not reservoirs.has(res_id):
+		return {}
+	var r: Dictionary = reservoirs[res_id]
+	var src_rules: Array = r.get("dosing_rules", [])
+	var out_rules: Array[Dictionary] = []
+	for rule: Dictionary in src_rules:
+		var m := String(rule.get("metric", "ec")).to_lower()
+		if m != "ec" and m != "ph":
+			m = "ec"
+		var op := "<" if String(rule.get("op", "<")) == "<" else ">"
+		var ch := String(rule.get("channel", "part_a")).to_lower()
+		if not (ch in ["part_a", "part_b", "ph_down", "ph_up"]):
+			ch = "part_a"
+		var thr := float(rule.get("threshold", 1.15 if m == "ec" else 5.80))
+		thr = clampf(thr, 0.10, 4.00) if m == "ec" else clampf(thr, 3.50, 8.50)
+		out_rules.append({
+			"metric": m,
+			"op": op,
+			"threshold": snappedf(thr, 0.001),
+			"channel": ch,
+			"dose_ml": snappedf(clampf(float(rule.get("dose_ml", 10.0)), 0.5, 250.0), 0.01),
+			"cooldown_min": snappedf(clampf(float(rule.get("cooldown_min", 15.0)), 0.0, 720.0), 0.01),
+			"delay_min": snappedf(clampf(float(rule.get("delay_min", 0.0)), 0.0, 180.0), 0.01),
+			"enabled": bool(rule.get("enabled", true)),
+		})
+	return {
+		"schema": DOSING_RULESET_SCHEMA,
+		"version": DOSING_RULESET_VERSION,
+		"rules": out_rules,
+	}
+
+
+func export_dosing_ruleset_json(res_id: String) -> String:
+	var payload := export_dosing_ruleset(res_id)
+	if payload.is_empty():
+		return ""
+	return JSON.stringify(payload)
+
+
+func _is_valid_finite_number(v: Variant) -> bool:
+	var t := typeof(v)
+	if t != TYPE_INT and t != TYPE_FLOAT:
+		return false
+	var f := float(v)
+	return not is_nan(f) and not is_inf(f)
+
+
+func validate_dosing_ruleset_payload(payload: Variant) -> Dictionary:
+	## Validate and normalize a JSON string or Dictionary into a deep-copied array of dosing rules.
+	## Rejects malformed JSON, wrong schema/version, invalid enums, or non-numeric fields.
+	var data: Dictionary = {}
+	if typeof(payload) == TYPE_STRING:
+		var raw := String(payload).strip_edges()
+		if raw == "":
+			return {"ok": false, "reason": "Clipboard is empty.", "rules": []}
+		var json := JSON.new()
+		if json.parse(raw) != OK or typeof(json.data) != TYPE_DICTIONARY:
+			return {"ok": false, "reason": "Clipboard does not contain a valid dosing ruleset.", "rules": []}
+		data = json.data
+	elif typeof(payload) == TYPE_DICTIONARY:
+		data = payload
+	else:
+		return {"ok": false, "reason": "Invalid dosing ruleset payload.", "rules": []}
+
+	if String(data.get("schema", "")) != DOSING_RULESET_SCHEMA:
+		return {"ok": false, "reason": "Clipboard JSON is not a dosing ruleset.", "rules": []}
+	var ver_v: Variant = data.get("version", -1)
+	if not _is_valid_finite_number(ver_v) or int(ver_v) != DOSING_RULESET_VERSION or float(ver_v) != float(DOSING_RULESET_VERSION):
+		return {"ok": false, "reason": "Unsupported dosing ruleset version.", "rules": []}
+	if not data.has("rules") or typeof(data["rules"]) != TYPE_ARRAY:
+		return {"ok": false, "reason": "Dosing ruleset is missing a rules array.", "rules": []}
+
+	var raw_rules: Array = data["rules"]
+	if raw_rules.size() > DOSING_RULESET_MAX_RULES:
+		return {"ok": false, "reason": "Dosing ruleset exceeds maximum of %d rules." % DOSING_RULESET_MAX_RULES, "rules": []}
+
+	var normalized: Array[Dictionary] = []
+	for idx in range(raw_rules.size()):
+		var item: Variant = raw_rules[idx]
+		if typeof(item) != TYPE_DICTIONARY:
+			return {"ok": false, "reason": "Rule #%d is malformed." % (idx + 1), "rules": []}
+		var d: Dictionary = item
+		if typeof(d.get("metric", null)) != TYPE_STRING:
+			return {"ok": false, "reason": "Rule #%d has invalid metric." % (idx + 1), "rules": []}
+		var m := String(d["metric"]).to_lower()
+		if m != "ec" and m != "ph":
+			return {"ok": false, "reason": "Rule #%d metric must be 'ec' or 'ph'." % (idx + 1), "rules": []}
+
+		if typeof(d.get("op", null)) != TYPE_STRING:
+			return {"ok": false, "reason": "Rule #%d has invalid operator." % (idx + 1), "rules": []}
+		var op := String(d["op"])
+		if op != "<" and op != ">":
+			return {"ok": false, "reason": "Rule #%d operator must be '<' or '>'." % (idx + 1), "rules": []}
+
+		if typeof(d.get("channel", null)) != TYPE_STRING:
+			return {"ok": false, "reason": "Rule #%d has invalid channel." % (idx + 1), "rules": []}
+		var ch := String(d["channel"]).to_lower()
+		if not (ch in ["part_a", "part_b", "ph_down", "ph_up"]):
+			return {"ok": false, "reason": "Rule #%d has unknown dosing channel." % (idx + 1), "rules": []}
+
+		if not _is_valid_finite_number(d.get("threshold", null)):
+			return {"ok": false, "reason": "Rule #%d has invalid threshold." % (idx + 1), "rules": []}
+		if not _is_valid_finite_number(d.get("dose_ml", null)):
+			return {"ok": false, "reason": "Rule #%d has invalid dose_ml." % (idx + 1), "rules": []}
+		if not _is_valid_finite_number(d.get("cooldown_min", null)):
+			return {"ok": false, "reason": "Rule #%d has invalid cooldown_min." % (idx + 1), "rules": []}
+
+		var delay_v: Variant = d.get("delay_min", 0.0)
+		if not _is_valid_finite_number(delay_v):
+			return {"ok": false, "reason": "Rule #%d has invalid delay_min." % (idx + 1), "rules": []}
+
+		var enabled_v: Variant = d.get("enabled", true)
+		if typeof(enabled_v) != TYPE_BOOL:
+			return {"ok": false, "reason": "Rule #%d has invalid enabled flag." % (idx + 1), "rules": []}
+
+		var thr := clampf(float(d["threshold"]), 0.10, 4.00) if m == "ec" else clampf(float(d["threshold"]), 3.50, 8.50)
+		normalized.append({
+			"metric": m,
+			"op": op,
+			"threshold": thr,
+			"channel": ch,
+			"dose_ml": clampf(float(d["dose_ml"]), 0.5, 250.0),
+			"cooldown_min": clampf(float(d["cooldown_min"]), 0.0, 720.0),
+			"delay_min": clampf(float(delay_v), 0.0, 180.0),
+			"enabled": bool(enabled_v),
+		})
+
+	return {"ok": true, "version": DOSING_RULESET_VERSION, "rules": normalized}
+
+
+func import_dosing_ruleset(res_id: String, payload: Variant) -> Dictionary:
+	## Validate and replace a target reservoir's dosing ruleset from a JSON string or Dictionary.
+	## Performs a full deep copy with fresh IDs and reset runtime timers; leaves jugs, probe state,
+	## calibration, wear, and water chemistry completely untouched.
+	if not reservoirs.has(res_id):
+		return {"ok": false, "reason": "Target reservoir not found.", "count": 0}
+	var check := validate_dosing_ruleset_payload(payload)
+	if not bool(check.get("ok", false)):
+		return {"ok": false, "reason": String(check.get("reason", "Invalid dosing ruleset.")), "count": 0}
+
+	var validated_rules: Array = check["rules"]
+	reservoirs[res_id]["dosing_rules"] = []
+	for rule: Dictionary in validated_rules:
+		add_dosing_rule(
+			res_id,
+			String(rule["metric"]),
+			String(rule["op"]),
+			float(rule["threshold"]),
+			String(rule["channel"]),
+			float(rule["dose_ml"]),
+			float(rule["cooldown_min"]),
+			float(rule["delay_min"]),
+			bool(rule["enabled"])
+		)
+	return {"ok": true, "count": validated_rules.size()}
+
+
+func copy_dosing_ruleset_to_session(res_id: String) -> Dictionary:
+	## Copy a reservoir's complete ruleset into the in-session clipboard buffer and return JSON.
+	if not reservoirs.has(res_id):
+		return {"ok": false, "reason": "Source reservoir not found.", "count": 0, "json": ""}
+	var payload := export_dosing_ruleset(res_id)
+	var json_str := JSON.stringify(payload)
+	has_copied_dosing_ruleset = true
+	copied_dosing_ruleset_json = json_str
+	var cnt: int = (payload["rules"] as Array).size()
+	return {"ok": true, "count": cnt, "json": json_str}
+
+
+func paste_dosing_ruleset_from_sources(res_id: String, external_clipboard_text: String = "") -> Dictionary:
+	## Paste a ruleset into target reservoir, preferring valid JSON from the OS clipboard when
+	## present and falling back cleanly to the in-session copied ruleset otherwise.
+	if not reservoirs.has(res_id):
+		return {"ok": false, "reason": "Target reservoir not found.", "count": 0, "source": ""}
+	var ext_trimmed := external_clipboard_text.strip_edges()
+	if ext_trimmed != "":
+		var ext_check := validate_dosing_ruleset_payload(ext_trimmed)
+		if bool(ext_check.get("ok", false)):
+			var res := import_dosing_ruleset(res_id, ext_trimmed)
+			res["source"] = "clipboard"
+			return res
+	if has_copied_dosing_ruleset and copied_dosing_ruleset_json != "":
+		var ses_res := import_dosing_ruleset(res_id, copied_dosing_ruleset_json)
+		ses_res["source"] = "session"
+		return ses_res
+	if ext_trimmed != "":
+		var err_check := validate_dosing_ruleset_payload(ext_trimmed)
+		return {"ok": false, "reason": String(err_check.get("reason", "Clipboard does not contain a valid dosing ruleset.")), "count": 0, "source": ""}
+	return {"ok": false, "reason": "No copied dosing ruleset in clipboard.", "count": 0, "source": ""}
 
 
 func set_peristaltic_enabled(res_id: String, enabled: bool) -> void:
