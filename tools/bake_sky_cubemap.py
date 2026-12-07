@@ -5,9 +5,11 @@ Mathematical Pipeline (all resampling performed in exact IEC 61966-2-1 linear li
   1. Linearize sRGB input `game/assets/sky/eso_milky_way_4k.jpg` (4096x2048 equirectangular).
   2. Heal ESO's faint original mosaic background step across the u=0/1 (l=180 deg) wrap seam
      using a C^2 cosine-squared low-frequency background offset (zero alteration to stars).
-  3. Project onto a 6-face OpenGL/Vulkan/Godot 4 Cubemap (+X, -X, +Y, -Y, +Z, -Z) in Galactic
-     shader coordinates (gdir.x = X_gal [l=0,b=0], gdir.y = Z_gal [b=+90], gdir.z = Y_gal [l=90,b=0])
-     using exact 3D Great-Circle Tangential EWA equalization on S^2:
+  3. Project onto a 6-face OpenGL/Vulkan/Godot 4 Cubemap (+X, -X, +Y, -Y, +Z, -Z) in right-handed
+     Galactic shader coordinates (gdir.x = +X_gal [l=0,b=0], gdir.y = +Z_gal [b=+90], gdir.z = -Y_gal [l=-90,b=0])
+     so that viewing from inside the cubemap with Galactic Center ahead (+X) and NGP up (+Y) places
+     Cygnus (l=+90, -Z) to the LEFT and Vela/LMC (l=-90, +Z) to the RIGHT — 100% unmirrored!
+     Uses exact 3D Great-Circle Tangential EWA equalization on S^2:
        - Equirectangular pixels have angular footprint (d_theta, d_theta * cos(b)).
        - At high |b|, vertical (radial) sampling quantizes star PSF to ~sigma_0 * d_theta while
          horizontal (tangential) oversampling preserves sharper width ~sigma_0 * d_theta * cos(b),
@@ -73,14 +75,15 @@ def heal_wrap_seam_background(img_lin: np.ndarray, band_px: int = 48, heal_width
 
 
 def sample_equirect_catmull_y_linear_x(img_lin: np.ndarray, dirs: np.ndarray) -> np.ndarray:
-    """Sample equirectangular panorama in linear light matching mars_sky.gdshader UV convention:
-       u = fract(0.5 - atan2(gdir.z, gdir.x) / TAU)
-       v = 0.5 - asin(gdir.y) / PI
+    """Sample equirectangular panorama in linear light matching right-handed Galactic gdir
+    (gdir.x = +cos b cos l, gdir.y = +sin b, gdir.z = -cos b sin l):
+       u = fract(0.5 + atan2(gdir.z, gdir.x) / TAU)  [= 0.5 - l / TAU]
+       v = 0.5 - asin(gdir.y) / PI                   [= 0.5 - b / PI]
     Uses Catmull-Rom cubic interpolation vertically to keep radial star PSF sharp, and
     periodic linear interpolation horizontally.
     """
     H, W, C = img_lin.shape
-    u = (0.5 - np.arctan2(dirs[..., 2], dirs[..., 0]) / (2.0 * np.pi)) % 1.0
+    u = (0.5 + np.arctan2(dirs[..., 2], dirs[..., 0]) / (2.0 * np.pi)) % 1.0
     v = 0.5 - np.arcsin(np.clip(dirs[..., 1], -1.0, 1.0)) / np.pi
 
     x = u * W - 0.5

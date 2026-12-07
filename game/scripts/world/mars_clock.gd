@@ -17,8 +17,8 @@ const SKY_CUBEMAP_FACE_PATHS: Array[String] = [
 	"res://assets/sky/cubemap/nx.jpg", # -X (Galactic Anticenter l=180, b=0)
 	"res://assets/sky/cubemap/py.jpg", # +Y (North Galactic Pole b=+90)
 	"res://assets/sky/cubemap/ny.jpg", # -Y (South Galactic Pole b=-90)
-	"res://assets/sky/cubemap/pz.jpg", # +Z (Cygnus l=+90, b=0)
-	"res://assets/sky/cubemap/nz.jpg", # -Z (Vela l=-90, b=0)
+	"res://assets/sky/cubemap/pz.jpg", # +Z (Vela/Carina/LMC l=-90, b=0; RIGHT of GC)
+	"res://assets/sky/cubemap/nz.jpg", # -Z (Cygnus/Deneb l=+90, b=0; LEFT of GC)
 ]
 
 # Astronomical & Ephemeris Constants (IAU 2015 / Allison & McEwen 2000 / NASA Mars24 / JPL)
@@ -80,6 +80,7 @@ var is_daytime: bool = true
 var solar_longitude_deg: float = 0.0
 var solar_declination_rad: float = 0.0
 var solar_declination_deg: float = 0.0
+var equation_of_time_deg: float = 0.0 # EOT = alpha_FMS - sun_RA (deg); Mars real analemma ±12.7° (±51 min)
 var local_sidereal_time_rad: float = 0.0
 var sun_direction: Vector3 = Vector3(0.5, 0.5, -0.5).normalized()
 var sky_to_galactic: Basis = Basis.IDENTITY
@@ -165,12 +166,13 @@ func _init_celestial_frames() -> void:
 	# Rows are [x_gal, y_gal, z_gal] so _icrs_to_gal_rh * v_icrs = v_gal
 	_icrs_to_gal_rh = Basis(x_gal, y_gal, z_gal).transposed()
 
-	# 3. Galactic (X_gal, Y_gal, Z_gal) -> Shader gdir (gdir.x = X_gal, gdir.y = Z_gal, gdir.z = Y_gal) (det = -1)
-	# Combined with horiz_to_marseq (det = -1 for site_builder's East=+X, Up=+Y, North=+Z),
-	# sky_to_galactic = _marseq_to_gal_shader * horiz_to_marseq has exact det = +1.0!
+	# 3. Right-Handed Galactic (X_gal, Y_gal, Z_gal) -> Right-Handed Cubemap gdir:
+	#    gdir.x = +X_gal (l=0 Galactic Center), gdir.y = +Z_gal (b=+90 NGP), gdir.z = -Y_gal (l=-90 Vela/LMC)
+	#    Strictly proper SO(3) rotation (det = +1.0): looking at GC (+X) with NGP up (+Y),
+	#    screen-LEFT is -Z (Cygnus l=+90) and screen-RIGHT is +Z (Vela/LMC l=-90) — 100% unmirrored!
 	var gal_perm := Basis(
 		Vector3(1.0, 0.0, 0.0),
-		Vector3(0.0, 0.0, 1.0),
+		Vector3(0.0, 0.0, -1.0),
 		Vector3(0.0, 1.0, 0.0)
 	)
 	_marseq_to_gal_shader = gal_perm * _icrs_to_gal_rh * _marseq_to_icrs
@@ -404,14 +406,18 @@ func get_daylight_hours() -> float:
 	return (h0 / PI) * sol_hours
 
 
+func get_solar_noon_hour() -> float:
+	# Apparent solar noon in Local Mean Solar Time (accounts for Mars's real ±51 min Equation of Time)
+	var sol_hours := sol_length_minutes / 60.0
+	return sol_hours * (0.5 - equation_of_time_deg / 360.0)
+
+
 func get_sunrise_hour() -> float:
-	var noon_h := (sol_length_minutes / 60.0) * 0.5
-	return noon_h - get_daylight_hours() * 0.5
+	return get_solar_noon_hour() - get_daylight_hours() * 0.5
 
 
 func get_sunset_hour() -> float:
-	var noon_h := (sol_length_minutes / 60.0) * 0.5
-	return noon_h + get_daylight_hours() * 0.5
+	return get_solar_noon_hour() + get_daylight_hours() * 0.5
 
 
 func get_sun_direction() -> Vector3:
@@ -570,16 +576,25 @@ func _update_astronomy() -> void:
 		sin(solar_declination_rad)
 	).normalized()
 
-	# 3. Local Solar Hour Angle & Mars Local Sidereal Time
-	# Advances by 360 deg * (1 + 1/668.5991) per sol so stars drift ~0.54 deg/sol across seasons
+	# 3. Local Mean Solar Hour Angle & Exact Constant-Rate Mars Local Sidereal Time (LST)
+	#    Using Fictitious Mean Sun (alpha_FMS) guarantees Mars's sidereal rotation rate is strictly
+	#    constant at 360° × (88775.244 / 88642.663) = 360.53844° per sol (1 + 1/668.5991 rev/sol)
+	#    while producing Mars's real ±51-minute Equation of Time (analemma).
 	var hour_angle := get_hour_angle_rad()
-	local_sidereal_time_rad = fposmod(sun_ra_mars + hour_angle, TAU)
+	equation_of_time_deg = wrapf(alpha_fms_deg - rad_to_deg(sun_ra_mars), -180.0, 180.0)
+	local_sidereal_time_rad = fposmod(deg_to_rad(alpha_fms_deg) + hour_angle, TAU)
 
-	# 4. Local Mars Horizontal (East=+X, Up=+Y, North=+Z, matching site_builder.gd) -> Mars Equatorial
+	# 4. Strictly Right-Handed Local Mars Horizontal -> Mars Equatorial (SO(3), det = +1.0):
+	#    North = +Z (H2 airlock side; Mars NCP at (0, sin lat, +cos lat) in Cygnus),
+	#    South = -Z (Sun/Phobos/Deimos transit arc), Up = +Y,
+	#    East = North × Up = -X (screen LEFT facing South, screen RIGHT facing North),
+	#    West = +X (screen RIGHT facing South, screen LEFT facing North).
+	#    Guarantees: CCW star rotation looking North at NCP, Left-to-Right transit facing South,
+	#    and 100% unmirrored constellations across the entire skybox!
 	var lat_rad := deg_to_rad(site_latitude_deg)
 	var cl := cos(lat_rad)
 	var sl := sin(lat_rad)
-	var u_east := Vector3(1.0, 0.0, 0.0)
+	var u_east := Vector3(-1.0, 0.0, 0.0)
 	var u_merid := Vector3(0.0, cl, -sl) # South meridian on Mars celestial equator
 	var u_pole := Vector3(0.0, sl, cl) # Mars North Celestial Pole due North (+Z), alt = lat
 
@@ -588,16 +603,16 @@ func _update_astronomy() -> void:
 	var row0 := -s_lst * u_east + c_lst * u_merid
 	var row1 := c_lst * u_east + s_lst * u_merid
 	var row2 := u_pole
-	var horiz_to_marseq := Basis(row0, row1, row2).transposed() # Orthogonal, det = -1
+	var horiz_to_marseq := Basis(row0, row1, row2).transposed() # Proper SO(3) rotation, det = +1.0
 	var marseq_to_horiz := horiz_to_marseq.transposed()
 
-	# 5. Orthonormal Sky-to-Galactic Rotation Matrix (det = +1.0)
+	# 5. Orthonormal Sky-to-Galactic Rotation Matrix (SO(3), det = +1.0)
 	sky_to_galactic = (_marseq_to_gal_shader * horiz_to_marseq).orthonormalized()
 
-	# 6. Local Sun Direction, Elevation & Compass Azimuth (0=N, 90=E, 180=S, 270=W)
+	# 6. Local Sun Direction, Elevation & Standard Compass Azimuth (0=N +Z, 90=E -X, 180=S -Z, 270=W +X)
 	sun_direction = (marseq_to_horiz * sun_meq).normalized()
 	sun_elevation_deg = rad_to_deg(asin(clampf(sun_direction.y, -1.0, 1.0)))
-	sun_azimuth_deg = fposmod(rad_to_deg(atan2(sun_direction.x, sun_direction.z)), 360.0)
+	sun_azimuth_deg = fposmod(rad_to_deg(atan2(-sun_direction.x, sun_direction.z)), 360.0)
 	is_daytime = sun_elevation_deg > 0.0
 
 	# 7. Earth Ephemeris (Standish JPL J2000 Keplerian elements -> ICRS -> Mars Local Horizontal)

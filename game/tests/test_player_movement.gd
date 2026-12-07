@@ -293,8 +293,132 @@ func _run() -> void:
 		"WalkPlayer climbs H2 stairs smoothly with acceleration in %d ticks (%.2f s, end pos=%s)" % [climb_steps, float(climb_steps) * dt, str(player.global_position)]
 	)
 
+	print("[Test 8] Airlock handrail colliders (block walk-through, walkable top, jump-to-roof across H1/H2/H3)...")
+	# Verify both West & East handrail StaticBody3D colliders exist on layer 1 across all 3 habs
+	for hab_name: String in ["H1", "H2_PLAYER", "H3"]:
+		var hab_node := scene.get_node_or_null(hab_name)
+		var air_static := hab_node.get_node_or_null("H2_Living/AirlockStatic") if hab_node != null else null
+		var col_w := air_static.get_node_or_null("AirlockHandrailCollider_W") as StaticBody3D if air_static != null else null
+		var col_e := air_static.get_node_or_null("AirlockHandrailCollider_E") as StaticBody3D if air_static != null else null
+		_assert(
+			col_w != null and col_e != null and col_w.collision_layer == 1 and col_e.collision_layer == 1,
+			"%s has West & East layer-1 AirlockHandrailCollider bodies" % hab_name
+		)
+
+	# 8a. Walking into porch & sloped ramp handrails is strictly blocked (cannot pass through)
+	var porch_y := living_top # 0.19 m
+	var rail_top_y := porch_y + 1.12 # 1.31 m
+	await _settle_on_floor(player, Vector3(0.40, porch_y + 0.05, 9.20))
+	for _i in range(45):
+		player.call("step_movement", wish_east, false, false, dt)
+		await physics_frame
+	_assert(
+		player.global_position.x < 0.90,
+		"East porch handrail blocks walk-through from porch (stopped at x=%.3f < 0.90)" % player.global_position.x
+	)
+
+	await _settle_on_floor(player, Vector3(-0.40, porch_y + 0.05, 9.20))
+	for _i in range(45):
+		player.call("step_movement", wish_west, false, false, dt)
+		await physics_frame
+	_assert(
+		player.global_position.x > -0.90,
+		"West porch handrail blocks walk-through from porch (stopped at x=%.3f > -0.90)" % player.global_position.x
+	)
+
+	await _settle_on_floor(player, Vector3(0.40, porch_y + 0.05, 10.45))
+	for _i in range(45):
+		player.call("step_movement", wish_east, false, false, dt)
+		await physics_frame
+	_assert(
+		player.global_position.x < 0.90,
+		"East sloped ramp handrail blocks walk-through from ramp (stopped at x=%.3f < 0.90)" % player.global_position.x
+	)
+
+	# 8b. Standing on top of porch & ramp handrails is supported + walkable without sliding off
+	for side_x: float in [-1.24, 1.24]:
+		await _settle_on_floor(player, Vector3(side_x, rail_top_y + 0.08, 9.55))
+		_assert(
+			player.is_on_floor() and absf(player.global_position.y - rail_top_y) < 0.03,
+			"WalkPlayer stands stably on porch rail at x=%.2f (on_floor=%s, y=%.3f vs %.3f)" % [side_x, str(player.is_on_floor()), player.global_position.y, rail_top_y]
+		)
+		var stayed_on_rail := true
+		for _i in range(15):
+			player.call("step_movement", wish_north, false, false, dt)
+			await physics_frame
+			if not player.is_on_floor() or absf(player.global_position.y - rail_top_y) > 0.05:
+				stayed_on_rail = false
+				break
+		_assert(
+			stayed_on_rail and player.global_position.z < 9.10,
+			"WalkPlayer walks smoothly along porch top rail at x=%.2f without sliding off (z=%.3f, y=%.3f)" % [side_x, player.global_position.z, player.global_position.y]
+		)
+
+	# Sloped ramp rail top is also walkable (supported on floor)
+	await _settle_on_floor(player, Vector3(1.24, rail_top_y + 0.05, 10.44))
+	_assert(
+		player.is_on_floor() and player.global_position.y > 1.14 and player.global_position.y < 1.26,
+		"WalkPlayer stands cleanly on sloped ramp rail top (on_floor=%s, y=%.3f)" % [str(player.is_on_floor()), player.global_position.y]
+	)
+
+	# 8c. Jumping from porch onto rail succeeds cleanly (steer onto x=1.24 rail top)
+	await _settle_on_floor(player, Vector3(0.75, porch_y + 0.05, 9.20))
+	var landed_on_rail := false
+	for tick in range(1, 105):
+		var want_jump := (tick == 1)
+		var dx := 1.24 - player.global_position.x
+		var dir := Vector3.ZERO
+		if dx > 0.08 and player.velocity.x < 1.2:
+			dir = wish_east
+		elif dx < -0.05 or (dx < 0.20 and player.velocity.x > 0.8):
+			dir = wish_west
+		player.call("step_movement", dir, false, want_jump, dt)
+		await physics_frame
+		if tick > 20 and player.is_on_floor() and absf(player.global_position.y - rail_top_y) < 0.05 and absf(player.global_position.x - 1.24) < 0.25:
+			landed_on_rail = true
+			break
+	_assert(
+		landed_on_rail,
+		"WalkPlayer jumps from porch deck (y=%.2f) onto East handrail top (pos=%s)" % [porch_y, str(player.global_position)]
+	)
+
+	# 8d. Jumping from BOTH West & East porch handrails onto the airlock roof succeeds cleanly
+	for side_x: float in [-1.24, 1.24]:
+		await _settle_on_floor(player, Vector3(side_x, rail_top_y + 0.08, 9.15))
+		var landed_airlock_roof := false
+		var peak_y := player.global_position.y
+		for tick in range(1, 95):
+			var want_jump := (tick == 1)
+			var dir := wish_north if player.global_position.z > 8.15 else Vector3.ZERO
+			player.call("step_movement", dir, false, want_jump, dt)
+			await physics_frame
+			peak_y = maxf(peak_y, player.global_position.y)
+			if tick > 25 and player.is_on_floor() and player.global_position.y >= 2.45 and player.global_position.z <= 8.65:
+				landed_airlock_roof = true
+				break
+		_assert(
+			landed_airlock_roof,
+			"WalkPlayer jumps from x=%.2f porch handrail onto airlock roof (peak_y=%.3f, end=%s)" % [side_x, peak_y, str(player.global_position)]
+		)
+
+	# 8e. From airlock roof, WalkPlayer hops cleanly onto main H2 vaulted roof
+	await _settle_on_floor(player, Vector3(0.0, 2.75, 6.45))
+	var landed_hab_roof := false
+	for tick in range(1, 80):
+		var want_jump := (tick == 1)
+		var dir := wish_north if player.global_position.z > 5.30 else Vector3.ZERO
+		player.call("step_movement", dir, false, want_jump, dt)
+		await physics_frame
+		if tick > 20 and player.is_on_floor() and player.global_position.y >= 2.88 and player.global_position.z <= 5.65:
+			landed_hab_roof = true
+			break
+	_assert(
+		landed_hab_roof,
+		"WalkPlayer hops from airlock roof onto main H2 hab roof (end=%s)" % str(player.global_position)
+	)
+
 	if _failures == 0:
-		print("PASS: all WalkPlayer movement acceleration, deceleration, air, modal, and stair checks succeeded.")
+		print("PASS: all WalkPlayer movement acceleration, deceleration, air, modal, stair, and airlock handrail/roof checks succeeded.")
 		quit(0)
 	else:
 		print("FAILED: %d check(s) failed." % _failures)

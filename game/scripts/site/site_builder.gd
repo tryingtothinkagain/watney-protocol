@@ -2121,7 +2121,7 @@ func _build_airlock_interior(root: Node3D, ftop: float) -> void:
 	var ch_len := ch_z1 - ch_z0 # 2.60
 	var ch_hw := 1.65
 	var ch_wall_t := 0.14
-	var ch_wall_h := 2.28
+	var ch_wall_h := 2.18
 
 	# Solid deck floor slab extending cleanly from SHELL_N through chamber & exterior porch (z = 5.50..9.72)
 	var deck_h := ftop + 0.02 # 0.21 m down to Mars grade (-0.02)
@@ -2136,7 +2136,7 @@ func _build_airlock_interior(root: Node3D, ftop: float) -> void:
 	_prop_pbr_box(Vector3(ch_wall_t, ch_wall_h, 2.16), hull_m, Vector3(-ch_hw - ch_wall_t * 0.5, ftop + ch_wall_h * 0.5, ch_zc), st_root, true, true)
 
 	# Armored external West door-pocket housings (tucked cleanly under sloped roof eave)
-	var pocket_h := 2.20
+	var pocket_h := 2.14
 	for pz: float in [5.92, 8.28]:
 		_prop_pbr_box(Vector3(0.62, pocket_h, 0.22), frame_m, Vector3(-ch_hw - 0.31, ftop + pocket_h * 0.5, pz), st_root, true, true)
 		_prop_pbr_box(Vector3(0.08, pocket_h, 0.26), jamb_m, Vector3(-ch_hw - 0.62, ftop + pocket_h * 0.5, pz), st_root, false, false)
@@ -2152,15 +2152,15 @@ func _build_airlock_interior(root: Node3D, ftop: float) -> void:
 	# Vaulted aerospace pressure roof (3-segment arched deck: sloped shoulders + flat crown, NO plain box roof!)
 	var roof_len := ch_len + 0.34
 	var roof_zc := ch_zc + 0.11
-	_prop_pbr_box(Vector3(1.90, 0.14, roof_len), hull_m, Vector3(0.0, ftop + 2.52, roof_zc), st_root, true, true)
+	_prop_pbr_box(Vector3(1.90, 0.14, roof_len), hull_m, Vector3(0.0, ftop + 2.42, roof_zc), st_root, true, true)
 	for sx: float in [-1.0, 1.0]:
-		_prop_pbr_box(Vector3(1.10, 0.13, roof_len), hull_m, Vector3(sx * 1.38, ftop + 2.38, roof_zc), st_root, true, true, Vector3(0.0, 0.0, -sx * 0.26))
+		_prop_pbr_box(Vector3(1.10, 0.13, roof_len), hull_m, Vector3(sx * 1.38, ftop + 2.28, roof_zc), st_root, true, true, Vector3(0.0, 0.0, -sx * 0.26))
 	# 5 exterior structural hoop ribs wrapping the curved pressure hull
 	for ri in range(5):
 		var rz := ch_z0 + 0.22 + float(ri) * 0.56
-		_prop_pbr_box(Vector3(1.98, 0.18, 0.09), frame_m, Vector3(0.0, ftop + 2.55, rz), st_root, false, true)
+		_prop_pbr_box(Vector3(1.98, 0.18, 0.09), frame_m, Vector3(0.0, ftop + 2.45, rz), st_root, false, true)
 		for sx: float in [-1.0, 1.0]:
-			_prop_pbr_box(Vector3(1.16, 0.17, 0.09), frame_m, Vector3(sx * 1.40, ftop + 2.41, rz), st_root, false, true, Vector3(0.0, 0.0, -sx * 0.26))
+			_prop_pbr_box(Vector3(1.16, 0.17, 0.09), frame_m, Vector3(sx * 1.40, ftop + 2.31, rz), st_root, false, true, Vector3(0.0, 0.0, -sx * 0.26))
 			_prop_pbr_box(Vector3(0.09, ch_wall_h + 0.06, 0.09), frame_m, Vector3(sx * (ch_hw + ch_wall_t + 0.02), ftop + ch_wall_h * 0.5, rz), st_root, false, false)
 
 	# Twin external cylindrical O2 & N2 high-pressure gas bottles cradled on the East roof shoulder
@@ -2189,8 +2189,10 @@ func _build_airlock_interior(root: Node3D, ftop: float) -> void:
 		var bx := side * (open_w * 0.5 + collar_w * 0.5 - 0.02)
 		for by_off: float in [0.24, 0.72, 1.20, 1.68, 2.16]:
 			_prop_cyl(0.018, 0.018, 0.018, bolt_m, Vector3(bx, ftop + by_off, ext_fl_z + 0.032), st_root, Vector3(PI * 0.5, 0.0, 0.0), false, 6)
-	# Upper bulkhead header infill above outer hatch up to vaulted roof
-	_prop_pbr_box(Vector3(ch_hw * 2.0 + 0.28, 0.34, 0.26), hull_m, Vector3(0.0, ftop + 2.38, outer_mid), st_root, true, true)
+	# Upper bulkhead header infill above outer hatch tucked cleanly under flat crown & sloped roof shoulders
+	_prop_pbr_box(Vector3(1.90, 0.24, 0.26), hull_m, Vector3(0.0, ftop + 2.32, outer_mid), st_root, true, true)
+	for sx: float in [-1.0, 1.0]:
+		_prop_pbr_box(Vector3(0.88, 0.14, 0.26), hull_m, Vector3(sx * 1.34, ftop + 2.23, outer_mid), st_root, true, true, Vector3(0.0, 0.0, -sx * 0.26))
 
 	# --- 4. INTERIOR AIRLOCK FITTINGS (EVA suit-up bench, suit racks, pressure manifold) ---
 	# West wall: grained walnut EVA suit-up bench + cylindrical stainless helmet/suit hooks
@@ -2223,18 +2225,49 @@ func _build_airlock_interior(root: Node3D, ftop: float) -> void:
 	var ramp_zc := porch_z1 + ramp_run * 0.5
 	var ramp_yc := (ftop - 0.02) * 0.5 - ramp_t * 0.5 * cos(ramp_ang)
 	_prop_pbr_box(Vector3(2.30, ramp_t, ramp_len), frame_m, Vector3(0.0, ramp_yc, ramp_zc), st_root, true, true, Vector3(ramp_ang, 0.0, 0.0))
-	# Side safety curbs & cylindrical yellow handrails flanking porch and ramp
+	# Side safety curbs, cylindrical yellow handrails & solid walkable layer-1 colliders flanking porch and ramp
+	var rail_h := 1.12 # 1.12 m industrial guardrail (porch rail top = ftop + 1.12 = 1.31 m; jumpable from porch & to roof)
+	var rail_top_bar := rail_h - 0.018
+	var rail_mid_bar := 0.58
+	var rail_col_w := 0.20 # flat 20 cm walkable top surface + solid blocking barrier so player cannot pass through
+	var ramp_col_h := rail_h * cos(ramp_ang) + 0.06
+	var ramp_up := Vector3(0.0, cos(ramp_ang), sin(ramp_ang))
 	for sx: float in [-1.0, 1.0]:
 		var rx := sx * 1.24
 		# Porch stanchions + horizontal top/mid rails
 		for pz_st: float in [porch_z0 + 0.10, porch_z1 - 0.04]:
-			_prop_cyl(0.020, 0.022, 1.00, frame_m, Vector3(rx, ftop + 0.50, pz_st), st_root, Vector3.ZERO, false, 10)
-		for ry_bar: float in [0.54, 0.98]:
+			_prop_cyl(0.020, 0.022, rail_h, frame_m, Vector3(rx, ftop + rail_h * 0.5, pz_st), st_root, Vector3.ZERO, false, 10)
+		for ry_bar: float in [rail_mid_bar, rail_top_bar]:
 			_prop_cyl(0.018, 0.018, porch_z1 - porch_z0, hazard_m, Vector3(rx, ftop + ry_bar, (porch_z0 + porch_z1) * 0.5), st_root, Vector3(PI * 0.5, 0.0, 0.0), false, 10)
 		# Ramp lower stanchion + sloped handrails
-		_prop_cyl(0.020, 0.022, 1.00, frame_m, Vector3(rx, -0.02 + 0.50, porch_z1 + ramp_run - 0.06), st_root, Vector3.ZERO, false, 10)
-		for ry_bar: float in [0.54, 0.98]:
+		_prop_cyl(0.020, 0.022, rail_h, frame_m, Vector3(rx, -0.02 + rail_h * 0.5, porch_z1 + ramp_run - 0.06), st_root, Vector3.ZERO, false, 10)
+		for ry_bar: float in [rail_mid_bar, rail_top_bar]:
 			_prop_cyl(0.018, 0.018, ramp_len, hazard_m, Vector3(rx, (ftop - 0.02) * 0.5 + ry_bar, ramp_zc), st_root, Vector3(PI * 0.5 + ramp_ang, 0.0, 0.0), false, 10)
+
+		# Solid layer-1 StaticBody3D handrail assembly (blocks walk-through + flat walkable top along porch & sloped ramp)
+		var rail_body := StaticBody3D.new()
+		rail_body.name = "AirlockHandrailCollider_%s" % ("W" if sx < 0.0 else "E")
+		rail_body.collision_layer = 1
+		rail_body.collision_mask = 0
+		st_root.add_child(rail_body)
+
+		var porch_cs := CollisionShape3D.new()
+		porch_cs.name = "PorchRailCol"
+		var porch_box := BoxShape3D.new()
+		porch_box.size = Vector3(rail_col_w, rail_h, (porch_z1 - porch_z0) + 0.04)
+		porch_cs.shape = porch_box
+		porch_cs.position = Vector3(rx, ftop + rail_h * 0.5, (porch_z0 + porch_z1) * 0.5)
+		rail_body.add_child(porch_cs)
+
+		var ramp_cs := CollisionShape3D.new()
+		ramp_cs.name = "RampRailCol"
+		var ramp_box := BoxShape3D.new()
+		ramp_box.size = Vector3(rail_col_w, ramp_col_h, ramp_len + 0.04)
+		ramp_cs.shape = ramp_box
+		var ramp_top_mid := Vector3(rx, (ftop - 0.02) * 0.5 + rail_h, ramp_zc)
+		ramp_cs.position = ramp_top_mid - ramp_up * (ramp_col_h * 0.5)
+		ramp_cs.rotation = Vector3(ramp_ang, 0.0, 0.0)
+		rail_body.add_child(ramp_cs)
 
 	# --- 6. MOTORIZED SLIDING PRESSURE HATCHES (Inner + Outer) ---
 	var hatch_y := ftop + 0.02 + 1.07 # bottom clears floor by 2 cm
@@ -2258,7 +2291,7 @@ func _build_airlock_interior(root: Node3D, ftop: float) -> void:
 	c_tube.material_override = chamber_tube_mat
 	c_tube.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	c_tube.gi_mode = GeometryInstance3D.GI_MODE_DISABLED
-	c_tube.position = Vector3(0.0, ftop + 2.41, ch_zc)
+	c_tube.position = Vector3(0.0, ftop + 2.32, ch_zc)
 	c_tube.rotation = Vector3(PI * 0.5, 0.0, 0.0)
 	ctrl.add_child(c_tube)
 
@@ -4627,7 +4660,7 @@ func _build_interior_lights(hab_root: Node3D) -> void:
 		if cl != null:
 			airlock_lights.append([cl, 1.0])
 	var z_airlock := _register_ambient_zone(
-		[_add_ambient_probe(up_root, "Amb_Airlock", -1.65, 1.65, up_y0, 2.55, 5.80, 8.40, amb_airlock)],
+		[_add_ambient_probe(up_root, "Amb_Airlock", -1.65, 1.65, up_y0, 2.52, 5.80, 8.40, amb_airlock)],
 		airlock_lights, 0.24, 1.0, true, hab_tag, "airlock"
 	)
 

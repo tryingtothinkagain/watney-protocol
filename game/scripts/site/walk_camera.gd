@@ -22,6 +22,19 @@ const DEFAULT_SENS_SCALE := 0.75
 const MIN_SENS_SCALE := 0.05
 const MAX_SENS_SCALE := 2.00
 
+const DEFAULT_SOL_LENGTH_MIN := 1477.0
+const DEFAULT_TIME_SCALE_MIN_PER_SEC := 3.3
+const REALTIME_MIN_PER_SEC := 1.0 / 60.0
+const MAX_TIME_SCALE_MIN_PER_SEC := 198.0
+const TIME_SPEED_PRESETS: Array[Dictionary] = [
+	{"id": "pause", "label": "Pause (0×)", "short": "Paused (0×)", "rate": 0.0, "paused": true},
+	{"id": "realtime", "label": "Real-Time (1×)", "short": "Real-Time (1×)", "rate": REALTIME_MIN_PER_SEC, "paused": false},
+	{"id": "normal", "label": "Normal (Default)", "short": "Normal", "rate": 3.3, "paused": false},
+	{"id": "fast", "label": "Fast (4×)", "short": "Fast (4×)", "rate": 13.2, "paused": false},
+	{"id": "skywatch", "label": "Sky Watch (20×)", "short": "Sky Watch (20×)", "rate": 66.0, "paused": false},
+	{"id": "ultra", "label": "Ultra (60×)", "short": "Ultra (60×)", "rate": 198.0, "paused": false},
+]
+
 @onready var _pivot: Node3D = $Pivot
 @onready var _camera: Camera3D = $Pivot/Camera3D
 @onready var _collision: CollisionShape3D = $CollisionShape3D
@@ -38,12 +51,19 @@ var _hover_glow_mat: StandardMaterial3D = null
 var _glow_target: Object = null
 var _glow_meshes: Array[MeshInstance3D] = []
 var _hydro_mgr: Node = null
+var _mars_clock: Node = null
 
 var _sens_scale: float = DEFAULT_SENS_SCALE
 var _settings_open: bool = false
 var _settings_panel: PanelContainer = null
 var _sens_slider: HSlider = null
 var _sens_value_label: Label = null
+var _time_slider: HSlider = null
+var _time_value_label: Label = null
+var _time_preset_btns: Array[Dictionary] = []
+var _time_btn_style_normal: StyleBoxFlat = null
+var _time_btn_style_hover: StyleBoxFlat = null
+var _time_btn_style_active: StyleBoxFlat = null
 var _toast_box: PanelContainer = null
 var _toast_label: Label = null
 var _toast_timer: float = 0.0
@@ -76,11 +96,198 @@ func _ready() -> void:
 
 
 func _bind_hydro_manager() -> void:
-	_hydro_mgr = get_parent().get_node_or_null("HydroLabManager")
+	_hydro_mgr = get_parent().get_node_or_null("HydroLabManager") if get_parent() != null else null
 	if _hydro_mgr != null and _hydro_mgr.get("hud") != null:
 		var h: Object = _hydro_mgr.get("hud")
-		if h.has_signal("modal_changed"):
+		if h.has_signal("modal_changed") and not h.is_connected("modal_changed", _on_hydro_modal_changed):
 			h.connect("modal_changed", _on_hydro_modal_changed)
+	_ensure_mars_clock()
+	_refresh_time_speed_ui()
+
+
+func _ensure_mars_clock() -> Node:
+	if _mars_clock != null and is_instance_valid(_mars_clock):
+		return _mars_clock
+	if _hydro_mgr != null and is_instance_valid(_hydro_mgr):
+		var mc: Variant = _hydro_mgr.get("mars_clock")
+		if mc is Node and is_instance_valid(mc):
+			_mars_clock = mc as Node
+			return _mars_clock
+	var p := get_parent()
+	if p != null:
+		var sibling := p.get_node_or_null("MarsClock")
+		if sibling != null:
+			_mars_clock = sibling
+			return _mars_clock
+		if "mars_clock" in p:
+			var prop_mc: Variant = p.get("mars_clock")
+			if prop_mc is Node and is_instance_valid(prop_mc):
+				_mars_clock = prop_mc as Node
+				return _mars_clock
+	if is_inside_tree():
+		var tree := get_tree()
+		if tree != null and tree.root != null:
+			var found := tree.root.find_child("MarsClock", true, false)
+			if found != null:
+				_mars_clock = found
+				return _mars_clock
+	return null
+
+
+func _get_live_time_state() -> Dictionary:
+	var mc := _ensure_mars_clock()
+	if mc != null:
+		var sol_len := maxf(60.0, float(mc.get("sol_length_minutes")))
+		var rate := maxf(0.0, float(mc.get("time_scale_min_per_sec")))
+		var is_paused := bool(mc.get("paused"))
+		return {"rate": rate, "paused": is_paused, "sol_len": sol_len}
+	if _hydro_mgr != null and is_instance_valid(_hydro_mgr):
+		var sim_obj: Variant = _hydro_mgr.get("sim")
+		if sim_obj is Object:
+			var is_paused := bool((sim_obj as Object).get("paused"))
+			var rate := maxf(0.0, float((sim_obj as Object).get("world_time_scale_min_per_sec")))
+			return {"rate": rate, "paused": is_paused, "sol_len": DEFAULT_SOL_LENGTH_MIN}
+	return {"rate": DEFAULT_TIME_SCALE_MIN_PER_SEC, "paused": false, "sol_len": DEFAULT_SOL_LENGTH_MIN}
+
+
+func set_time_speed(rate_min_per_sec: float, is_paused: bool = false) -> void:
+	var rate := clampf(rate_min_per_sec, 0.0, MAX_TIME_SCALE_MIN_PER_SEC)
+	var pause_now := is_paused or rate <= 0.0001
+	var mc := _ensure_mars_clock()
+
+	if _hydro_mgr != null and is_instance_valid(_hydro_mgr):
+		if pause_now:
+			if _hydro_mgr.has_method("set_world_clock_paused"):
+				_hydro_mgr.call("set_world_clock_paused", true)
+		else:
+			if _hydro_mgr.has_method("set_world_clock_rate"):
+				_hydro_mgr.call("set_world_clock_rate", rate)
+
+	# Also directly update MarsClock in case HydroLabManager is absent or unbound.
+	if mc != null:
+		if pause_now:
+			mc.set("paused", true)
+		else:
+			mc.set("paused", false)
+			mc.set("time_scale_min_per_sec", rate)
+
+	if _hydro_mgr != null and is_instance_valid(_hydro_mgr):
+		var h: Variant = _hydro_mgr.get("hud")
+		if h is Object and (h as Object).has_method("refresh_status"):
+			(h as Object).call("refresh_status")
+
+	_refresh_time_speed_ui()
+
+
+func _rate_to_slider(rate: float, is_paused: bool) -> float:
+	if is_paused or rate <= 0.0001:
+		return 0.0
+	var lo := log(REALTIME_MIN_PER_SEC)
+	var hi := log(MAX_TIME_SCALE_MIN_PER_SEC)
+	var clamped := clampf(rate, REALTIME_MIN_PER_SEC, MAX_TIME_SCALE_MIN_PER_SEC)
+	var t := clampf((log(clamped) - lo) / maxf(0.0001, hi - lo), 0.0, 1.0)
+	return 1.0 + t * 99.0
+
+
+func _slider_to_rate(slider_val: float) -> float:
+	if slider_val < 0.75:
+		return 0.0
+	var lo := log(REALTIME_MIN_PER_SEC)
+	var hi := log(MAX_TIME_SCALE_MIN_PER_SEC)
+	var t := clampf((slider_val - 1.0) / 99.0, 0.0, 1.0)
+	var rate := exp(lerpf(lo, hi, t))
+	# Gentle snap when dragging very close to a named preset
+	for p: Dictionary in TIME_SPEED_PRESETS:
+		if bool(p["paused"]):
+			continue
+		var pr := float(p["rate"])
+		if absf(slider_val - _rate_to_slider(pr, false)) <= 0.8:
+			return pr
+	return clampf(rate, REALTIME_MIN_PER_SEC, MAX_TIME_SCALE_MIN_PER_SEC)
+
+
+func _match_time_preset_id(rate: float, is_paused: bool) -> String:
+	if is_paused or rate <= 0.0001:
+		return "pause"
+	for p: Dictionary in TIME_SPEED_PRESETS:
+		if bool(p["paused"]):
+			continue
+		var pr := float(p["rate"])
+		if pr > 0.0 and absf(rate - pr) <= maxf(0.002, pr * 0.03):
+			return String(p["id"])
+	return ""
+
+
+func _format_sol_duration(rate: float, sol_len_min: float) -> String:
+	if rate <= 0.0001:
+		return "paused"
+	var sol_sec := sol_len_min / rate
+	if sol_sec >= 3600.0:
+		return "~%.1fh/sol" % (sol_sec / 3600.0)
+	if sol_sec >= 60.0:
+		return "~%.1fm/sol" % (sol_sec / 60.0)
+	return "~%.1fs/sol" % sol_sec
+
+
+func _format_time_speed_readout(rate: float, is_paused: bool, sol_len_min: float) -> String:
+	if is_paused or rate <= 0.0001:
+		return "Paused (0×) · Clock Stopped"
+	var dur := _format_sol_duration(rate, sol_len_min)
+	var rate_txt: String
+	if rate < 0.1:
+		rate_txt = "%.2f min/s" % rate
+	elif rate < 10.0:
+		rate_txt = "%.1f min/s" % rate
+	else:
+		rate_txt = "%.1f min/s" % rate if absf(rate - roundf(rate)) > 0.05 else "%.0f min/s" % rate
+
+	var preset_id := _match_time_preset_id(rate, false)
+	if preset_id != "":
+		for p: Dictionary in TIME_SPEED_PRESETS:
+			if String(p["id"]) == preset_id:
+				return "%s · %s (%s)" % [String(p["short"]), rate_txt, dur]
+
+	var mult := rate / DEFAULT_TIME_SCALE_MIN_PER_SEC
+	if mult < 0.1:
+		return "Custom (%.1f× real) · %s (%s)" % [rate / REALTIME_MIN_PER_SEC, rate_txt, dur]
+	if mult < 10.0:
+		return "Custom (%.2f×) · %s (%s)" % [mult, rate_txt, dur]
+	return "Custom (%.1f×) · %s (%s)" % [mult, rate_txt, dur]
+
+
+func _refresh_time_speed_ui() -> void:
+	var st := _get_live_time_state()
+	var rate := float(st["rate"])
+	var is_paused := bool(st["paused"])
+	var sol_len := float(st["sol_len"])
+
+	if _time_value_label != null:
+		_time_value_label.text = _format_time_speed_readout(rate, is_paused, sol_len)
+		_time_value_label.add_theme_color_override(
+			"font_color",
+			Color(0.95, 0.56, 0.44) if is_paused else Color(0.92, 0.72, 0.46)
+		)
+
+	if _time_slider != null:
+		var target_val := _rate_to_slider(rate, is_paused)
+		if not is_equal_approx(_time_slider.value, target_val):
+			_time_slider.set_value_no_signal(target_val)
+
+	var active_id := _match_time_preset_id(rate, is_paused)
+	for entry: Dictionary in _time_preset_btns:
+		var btn: Button = entry["button"] as Button
+		if btn == null or not is_instance_valid(btn):
+			continue
+		var is_active := String(entry["id"]) == active_id
+		if is_active and _time_btn_style_active != null:
+			btn.add_theme_stylebox_override("normal", _time_btn_style_active)
+			btn.add_theme_stylebox_override("hover", _time_btn_style_active)
+			btn.add_theme_color_override("font_color", Color(1.0, 0.96, 0.88))
+		elif _time_btn_style_normal != null:
+			btn.add_theme_stylebox_override("normal", _time_btn_style_normal)
+			if _time_btn_style_hover != null:
+				btn.add_theme_stylebox_override("hover", _time_btn_style_hover)
+			btn.add_theme_color_override("font_color", Color(0.84, 0.86, 0.90))
 
 
 func _on_hydro_modal_changed(is_open: bool) -> void:
@@ -154,6 +361,7 @@ func set_settings_open(open: bool) -> void:
 		_clear_hover_glow()
 		if _prompt_box != null:
 			_prompt_box.visible = false
+		_refresh_time_speed_ui()
 	else:
 		var hydro_open := _hydro_mgr != null and _hydro_mgr.has_method("is_modal_open") and bool(_hydro_mgr.call("is_modal_open"))
 		if not hydro_open:
@@ -205,10 +413,10 @@ func _build_settings_ui() -> void:
 	_settings_panel.anchor_top = 0.5
 	_settings_panel.anchor_right = 0.5
 	_settings_panel.anchor_bottom = 0.5
-	_settings_panel.offset_left = -220
-	_settings_panel.offset_top = -125
-	_settings_panel.offset_right = 220
-	_settings_panel.offset_bottom = 125
+	_settings_panel.offset_left = -275
+	_settings_panel.offset_top = -215
+	_settings_panel.offset_right = 275
+	_settings_panel.offset_bottom = 215
 	_settings_panel.visible = false
 	var psb := StyleBoxFlat.new()
 	psb.bg_color = Color(0.08, 0.09, 0.12, 0.94)
@@ -223,13 +431,13 @@ func _build_settings_ui() -> void:
 	layer.add_child(_settings_panel)
 
 	var vbox := VBoxContainer.new()
-	vbox.add_theme_constant_override("separation", 12)
+	vbox.add_theme_constant_override("separation", 11)
 	_settings_panel.add_child(vbox)
 
 	var title_row := HBoxContainer.new()
 	vbox.add_child(title_row)
 	var title := Label.new()
-	title.text = "CONTROLS & CAMERA SETTINGS"
+	title.text = "OPTIONS · CONTROLS & TIME SPEED"
 	title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	title.add_theme_font_size_override("font_size", 16)
 	title.add_theme_color_override("font_color", Color(0.96, 0.92, 0.86))
@@ -260,7 +468,7 @@ func _build_settings_ui() -> void:
 	_sens_slider.max_value = MAX_SENS_SCALE
 	_sens_slider.step = 0.05
 	_sens_slider.value = _sens_scale
-	_sens_slider.custom_minimum_size = Vector2(360, 24)
+	_sens_slider.custom_minimum_size = Vector2(460, 24)
 	_sens_slider.value_changed.connect(func(v: float) -> void: set_sensitivity_scale(v, false))
 	vbox.add_child(_sens_slider)
 
@@ -280,6 +488,90 @@ func _build_settings_ui() -> void:
 	hint.add_theme_font_size_override("font_size", 12)
 	hint.add_theme_color_override("font_color", Color(0.72, 0.74, 0.78))
 	vbox.add_child(hint)
+
+	var sep_time := HSeparator.new()
+	vbox.add_child(sep_time)
+
+	var time_header := HBoxContainer.new()
+	vbox.add_child(time_header)
+	var time_lbl := Label.new()
+	time_lbl.text = "Mars Time Speed"
+	time_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	time_lbl.add_theme_font_size_override("font_size", 14)
+	time_header.add_child(time_lbl)
+	_time_value_label = Label.new()
+	_time_value_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	_time_value_label.add_theme_font_size_override("font_size", 13)
+	_time_value_label.add_theme_color_override("font_color", Color(0.92, 0.72, 0.46))
+	time_header.add_child(_time_value_label)
+
+	_time_slider = HSlider.new()
+	_time_slider.min_value = 0.0
+	_time_slider.max_value = 100.0
+	_time_slider.step = 0.5
+	_time_slider.custom_minimum_size = Vector2(460, 24)
+	_time_slider.value_changed.connect(func(v: float) -> void:
+		if v < 0.75:
+			set_time_speed(0.0, true)
+		else:
+			set_time_speed(_slider_to_rate(v), false)
+	)
+	vbox.add_child(_time_slider)
+
+	_time_btn_style_normal = StyleBoxFlat.new()
+	_time_btn_style_normal.bg_color = Color(0.14, 0.16, 0.21, 0.92)
+	_time_btn_style_normal.border_color = Color(0.32, 0.36, 0.44, 0.75)
+	_time_btn_style_normal.set_border_width_all(1)
+	_time_btn_style_normal.set_corner_radius_all(5)
+	_time_btn_style_normal.content_margin_left = 8
+	_time_btn_style_normal.content_margin_right = 8
+	_time_btn_style_normal.content_margin_top = 6
+	_time_btn_style_normal.content_margin_bottom = 6
+
+	_time_btn_style_hover = StyleBoxFlat.new()
+	_time_btn_style_hover.bg_color = Color(0.20, 0.23, 0.30, 0.96)
+	_time_btn_style_hover.border_color = Color(0.62, 0.48, 0.34, 0.85)
+	_time_btn_style_hover.set_border_width_all(1)
+	_time_btn_style_hover.set_corner_radius_all(5)
+	_time_btn_style_hover.content_margin_left = 8
+	_time_btn_style_hover.content_margin_right = 8
+	_time_btn_style_hover.content_margin_top = 6
+	_time_btn_style_hover.content_margin_bottom = 6
+
+	_time_btn_style_active = StyleBoxFlat.new()
+	_time_btn_style_active.bg_color = Color(0.42, 0.24, 0.13, 0.96)
+	_time_btn_style_active.border_color = Color(0.94, 0.66, 0.38, 0.98)
+	_time_btn_style_active.set_border_width_all(2)
+	_time_btn_style_active.set_corner_radius_all(5)
+	_time_btn_style_active.content_margin_left = 8
+	_time_btn_style_active.content_margin_right = 8
+	_time_btn_style_active.content_margin_top = 6
+	_time_btn_style_active.content_margin_bottom = 6
+
+	_time_preset_btns.clear()
+	var time_grid := GridContainer.new()
+	time_grid.columns = 3
+	time_grid.add_theme_constant_override("h_separation", 8)
+	time_grid.add_theme_constant_override("v_separation", 8)
+	vbox.add_child(time_grid)
+	for preset: Dictionary in TIME_SPEED_PRESETS:
+		var tb := Button.new()
+		tb.text = String(preset["label"])
+		tb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		tb.add_theme_font_size_override("font_size", 13)
+		var pr := float(preset["rate"])
+		var pp := bool(preset["paused"])
+		tb.pressed.connect(func() -> void: set_time_speed(pr, pp))
+		time_grid.add_child(tb)
+		_time_preset_btns.append({"id": String(preset["id"]), "button": tb})
+
+	var time_hint := Label.new()
+	time_hint.text = "Syncs live with Mars sky, moons & Hydro Lab · Try Sky Watch (20×) for Phobos & Deimos"
+	time_hint.add_theme_font_size_override("font_size", 12)
+	time_hint.add_theme_color_override("font_color", Color(0.72, 0.74, 0.78))
+	vbox.add_child(time_hint)
+
+	_refresh_time_speed_ui()
 
 
 func _process(delta: float) -> void:

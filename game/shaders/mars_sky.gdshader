@@ -16,7 +16,7 @@ uniform float hour_angle = 0.0;
 uniform float site_latitude_rad = 0.694641; // 39.8 deg N (Arcadia Planitia)
 uniform float mars_obliquity_rad = 0.439682; // 25.1919 deg Mars axial obliquity
 
-// Exact orthonormal transform: Mars Local Horizontal (E=+X, U=+Y, N=+Z) -> Galactic shader frame
+// Exact orthonormal transform: Mars Local Horizontal (E=-X, U=+Y, N=+Z) -> Right-Handed Galactic cubemap frame
 uniform mat3 sky_to_galactic = mat3(1.0);
 
 uniform vec3 sky_top_color : source_color = vec3(0.56, 0.36, 0.25);
@@ -90,9 +90,9 @@ void sky() {
 			if (has_starfield_cube) {
 				star_rgb = texture(starfield_cube, gdir).rgb;
 			} else if (has_starfield_tex) {
-				// Graceful fallback to 4K equirectangular panorama if cubemap faces are unavailable
+				// Graceful fallback to 4K equirectangular panorama matching right-handed gdir=(X_gal, Z_gal, -Y_gal)
 				float gx_safe = (abs(gdir.x) < 1e-6 && abs(gdir.z) < 1e-6) ? 1e-6 : gdir.x;
-				float u = fract(0.5 - atan(gdir.z, gx_safe) / TAU);
+				float u = fract(0.5 + atan(gdir.z, gx_safe) / TAU);
 				float v = clamp(0.5 - asin(clamp(gdir.y, -1.0, 1.0)) / PI, 0.002, 0.998);
 				vec2 uv = vec2(u, v);
 
@@ -101,11 +101,11 @@ void sky() {
 				float r2 = max(gdir.x * gdir.x + gdir.z * gdir.z, 0.008);
 				float r = sqrt(r2);
 				vec2 duv_dx = clamp(vec2(
-					(gdir.z * dg_dx.x - gdir.x * dg_dx.z) / (TAU * r2),
+					(gdir.x * dg_dx.z - gdir.z * dg_dx.x) / (TAU * r2),
 					-dg_dx.y / (PI * r)
 				), vec2(-0.06), vec2(0.06));
 				vec2 duv_dy = clamp(vec2(
-					(gdir.z * dg_dy.x - gdir.x * dg_dy.z) / (TAU * r2),
+					(gdir.x * dg_dy.z - gdir.z * dg_dy.x) / (TAU * r2),
 					-dg_dy.y / (PI * r)
 				), vec2(-0.06), vec2(0.06));
 
