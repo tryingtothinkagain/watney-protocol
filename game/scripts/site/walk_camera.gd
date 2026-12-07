@@ -7,6 +7,11 @@ extends CharacterBody3D
 @export var walk_speed: float = 4.2
 @export var sprint_mult: float = 1.65
 @export var crouch_mult: float = 0.55
+@export var ground_accel: float = 22.0
+@export var ground_decel: float = 34.0
+@export var ground_turn_accel: float = 44.0
+@export var air_accel: float = 7.5
+@export var air_decel: float = 3.5
 @export var look_sens: float = 0.0009
 @export var turn_speed: float = 2.2
 @export var jump_velocity: float = 3.2
@@ -432,9 +437,79 @@ func _update_interact_hover() -> void:
 		_prompt_box.visible = false
 
 
+func compute_horizontal_velocity(current: Vector2, wish_dir: Vector2, target_speed: float, on_floor: bool, delta: float) -> Vector2:
+	if wish_dir == Vector2.ZERO or target_speed <= 0.0:
+		var decel := ground_decel if on_floor else air_decel
+		return current.move_toward(Vector2.ZERO, decel * delta)
+
+	var wish_unit := wish_dir.normalized()
+	var target := wish_unit * target_speed
+	if not on_floor:
+		return current.move_toward(target, air_accel * delta)
+
+	var rate := ground_accel
+	var cur_speed_sq := current.length_squared()
+	if cur_speed_sq > 0.0001:
+		var cur_speed := sqrt(cur_speed_sq)
+		var align := (current / cur_speed).dot(wish_unit)
+		if align < 0.99:
+			var turn_t := clampf(1.0 - align, 0.0, 1.0)
+			rate = lerpf(ground_accel, ground_turn_accel, turn_t)
+			if cur_speed > target_speed:
+				rate = maxf(rate, ground_decel)
+		elif cur_speed > target_speed:
+			rate = ground_decel
+
+	return current.move_toward(target, rate * delta)
+
+
+func step_locked_movement(delta: float) -> void:
+	var grav: float = float(ProjectSettings.get_setting("physics/3d/default_gravity"))
+	if not is_on_floor():
+		velocity.y -= grav * delta
+	elif velocity.y < 0.0:
+		velocity.y = 0.0
+	velocity.x = 0.0
+	velocity.z = 0.0
+	if not is_on_floor():
+		move_and_slide()
+
+
+func step_movement(wish: Vector3, sprinting: bool, jumping: bool, delta: float) -> void:
+	var grav: float = float(ProjectSettings.get_setting("physics/3d/default_gravity"))
+	if not is_on_floor():
+		velocity.y -= grav * delta
+	else:
+		if jumping:
+			velocity.y = jump_velocity
+		elif velocity.y < 0.0:
+			velocity.y = 0.0
+
+	var flat_wish := Vector2(wish.x, wish.z)
+	if flat_wish != Vector2.ZERO:
+		flat_wish = flat_wish.normalized()
+
+	var speed := walk_speed
+	if _crouching:
+		speed *= crouch_mult
+	elif sprinting:
+		speed *= sprint_mult
+
+	var horiz := compute_horizontal_velocity(
+		Vector2(velocity.x, velocity.z),
+		flat_wish,
+		speed,
+		is_on_floor(),
+		delta
+	)
+	velocity.x = horiz.x
+	velocity.z = horiz.y
+	move_and_slide()
+
+
 func _physics_process(delta: float) -> void:
 	if _is_modal_open():
-		velocity = Vector3.ZERO
+		step_locked_movement(delta)
 		_update_interact_hover()
 		return
 
@@ -446,15 +521,6 @@ func _physics_process(delta: float) -> void:
 	if turn != 0.0:
 		_yaw += turn * turn_speed * delta
 		_pivot.rotation = Vector3(_pitch, _yaw, 0.0)
-
-	var grav: float = float(ProjectSettings.get_setting("physics/3d/default_gravity"))
-	if not is_on_floor():
-		velocity.y -= grav * delta
-	else:
-		if Input.is_key_pressed(KEY_SPACE):
-			velocity.y = jump_velocity
-		elif velocity.y < 0.0:
-			velocity.y = 0.0
 
 	var wish := Vector3.ZERO
 	var basis := Basis(Vector3.UP, _yaw)
@@ -470,15 +536,7 @@ func _physics_process(delta: float) -> void:
 	if wish != Vector3.ZERO:
 		wish = wish.normalized()
 
-	var speed := walk_speed
-	if _crouching:
-		speed *= crouch_mult
-	elif Input.is_key_pressed(KEY_SHIFT):
-		speed *= sprint_mult
-
-	velocity.x = wish.x * speed
-	velocity.z = wish.z * speed
-	move_and_slide()
+	step_movement(wish, Input.is_key_pressed(KEY_SHIFT), Input.is_key_pressed(KEY_SPACE), delta)
 	_update_interact_hover()
 
 
