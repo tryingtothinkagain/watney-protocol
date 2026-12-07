@@ -1,0 +1,44 @@
+Watney Protocol License — All Rights Reserved (Personal Local Evaluation Only)
+
+Copyright (c) 2026 Samuel Mayfield. All rights reserved.
+
+1. Ownership and Reservation of Rights
+All original source code, scripts, shaders, scenes, game design, documentation,
+artwork, models, audio, and other original assets in this repository (collectively,
+the "Work") are the exclusive property of Samuel Mayfield (the "Copyright Holder").
+Except as expressly permitted below, all rights are reserved, including all
+commercial publishing and distribution rights across all platforms and storefronts
+(including, without limitation, Steam and other digital or physical storefronts).
+
+2. Permitted Personal Local Evaluation
+You are granted a limited, revocable, non-exclusive, non-transferable license to:
+  (a) view this repository; and
+  (b) clone, compile, and run the Work locally on your own computer solely for
+      personal, non-commercial evaluation, study, and testing.
+
+3. Restrictions
+Without the prior written permission of the Copyright Holder, you may NOT:
+  (a) use the Work, in whole or in part, for any commercial purpose, including
+      selling, licensing, monetizing, or offering ad-supported, paid, or hosted
+      distributions or services;
+  (b) redistribute, republish, upload, or otherwise make available compiled builds,
+      source code, assets, or derivative works of the Work (whether free or paid); or
+  (c) remove or alter any copyright, attribution, or license notices.
+
+Nothing in this license limits standard repository viewing or forking performed
+under GitHub's Terms of Service solely for viewing the repository or submitting
+pull requests / contributions back to this repository.
+
+4. Third-Party Materials
+This license applies only to original materials owned by the Copyright Holder.
+Third-party assets and reference materials tracked in this repository are listed
+in THIRD_PARTY_NOTICES.md and remain governed by their own respective licenses
+and copyright notices.
+
+5. Disclaimer of Warranty and Limitation of Liability
+THE WORK IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED,
+INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A
+PARTICULAR PURPOSE, AND NONINFRINGEMENT. IN NO EVENT SHALL THE COPYRIGHT HOLDER
+BE LIABLE FOR ANY CLAIM, DAMAGES, OR OTHER LIABILITY, WHETHER IN AN ACTION OF
+CONTRACT, TORT, OR OTHERWISE, ARISING FROM, OUT OF, OR IN CONNECTION WITH THE
+WORK OR THE USE OR OTHER DEALINGS IN THE WORK.

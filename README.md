@@ -25,3 +25,9 @@ You arrive as a botanist at a small research outpost. The Alpha is the **first ~
 - Preserve `research/`.
 - Simulation truth ≠ mesh nodes.
 - **Game direction decisions require the creative director** (see agent guide).
+
+## License
+
+Copyright (c) 2026 Samuel Mayfield. All rights reserved.
+
+You may view this repository and clone, compile, and run the project locally for **personal, non-commercial evaluation, study, and testing**. Commercial use and redistribution of builds, assets, or derivative works are not permitted without prior written permission. See [`LICENSE`](LICENSE) for full terms and [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md) for third-party attributions and notices.
