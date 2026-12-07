@@ -1,62 +1,60 @@
-# Ticket board (clean slate)
+# Ticket board — Watney Protocol
 
-Details in `docs/tickets/<id>.md`. Update status there and keep this index synced.
+Reconciled against `main` (`c6c2499`) on 2026-12-07 (`D-011`).
+Legacy Dec 2 ticket files live in `docs/tickets/` for reference; active work is tracked below.
 
 **Tags:** `alpha` · `meta` · `later` (blocked until M3)
 
 ## M0 — Foundation
 
-| ID | Title | Status |
-|----|-------|--------|
-| A1 | Clean-slate repo spine | done |
-| A2 | Sim API contract draft (`docs/SIM_API.md`) | todo |
-| A3 | Headless test harness + HOW_TO_RUN | todo |
-| A4 | Save format v0 stub | todo |
-| A5 | Provenance / decisions process | todo |
+| ID | Title | Status | Notes |
+|----|-------|--------|-------|
+| A1 | Clean-slate repo spine | done | Completed Dec 1 |
+| A3 | Unified headless test runner + `HOW_TO_RUN` | done | `tools/run_tests.ps1` + `tools/launch.ps1` |
+| A4 | Save / Load for `HydroSim` + `MarsClock` | todo | Still needed on `main` |
+| A5 | Provenance legend (`docs/PROVENANCE.md`) | done | Restored on `main` |
 
-## M1 — Vertical slice
+## M1 — Vertical Slice (Lettuce Lab & Outpost Shell)
 
-| ID | Title | Status |
-|----|-------|--------|
-| B1 | Time: pause, scale, bunk skip hooks | todo |
-| B2 | Water + N/P/K ledger + conservation tests | todo |
-| B5 | Crop model v0 (one teaching crop) | todo |
-| C1 | Hab shell blockout (lab + bunk) | todo |
-| C5 | Minimal instruments (enough to measure the slice) | todo |
-| D6 | Bunk skip + at least one alert interrupt | todo |
+| ID | Title | Status | Notes |
+|----|-------|--------|-------|
+| B1 | Time: pause, scale, `MarsClock` (24h37m sol), bunk skip | done | In `mars_clock.gd` + `hydro_sim.gd` |
+| B2 | Water + 7-element Hoagland chemistry + conservation | done | In `hydro_sim.gd` + `test_hydro_sim.gd` |
+| B5 | Crop model v0: Waldmann's Green butterhead lettuce | done | In `hydro_sim.gd` |
+| C1 | Outpost shell: H1–H3 CHAPEA habs, tunnels, airlocks, MEP | done | In `site_builder.gd` + `hab_utilities_builder.gd` |
+| C5 | Instruments: drifting handheld/inline EC & pH probes + calibration | done | In `hydro_sim.gd` + `hydro_hud.gd` |
+| D6 | Bunk skip + alert interrupts + pump/chemistry failure modes | done | In `hydro_sim.gd` |
 
-## M2 — Lab loop
+## M2 — Playability, Lab Loop & Base Life (Current Focus)
 
-| ID | Title | Status |
-|----|-------|--------|
-| B3 | Reservoir / NFT topology | todo |
-| B4 | Power allocation | todo |
-| B6 | Second crop (director-approved) | todo |
-| B8 | Instrument-gated observations | todo |
-| C3 | Placement ghost | todo |
-| C4 | Hose / reservoir UX | todo |
-| C6 | Readable plant visuals for dozens of plants | todo |
-| D7 | Blueprints with real costs | todo |
+| ID | Title | Status | Notes |
+|----|-------|--------|-------|
+| H1 | **Hydroponics playability & interaction polish** | next | Awaiting director's playtest feedback list |
+| B3 | Modular NFT racks, reservoirs, 4-head peristaltic doser, germination + autoclave | done | Implemented on `main`; subject to `H1` polish |
+| N1 | **Integrate NPC branch (`110cf09`) into `main`** | todo | Tessa rig + CMU mocap + morning routine (`site_builder.gd`, `slide_door.gd` merge) |
+| N2 | Flesh out crew NPCs across H2 (4 crew) & base routines | todo | Follows `N1` |
+| B4 | Power & consumables budget accounting across lab/hab | todo | Tie into resupply pressure |
+| B6 | **Second crop: Dwarf Tomato + DWC / Dutch Bucket** | todo | Director-approved (`D-016`); teaches DWC vs NFT contrast |
+| B7 | **Third crop: Potato + Air-Gap DWC / Aeroponics / Substrate** | todo | Director-approved (`D-016`); realistic tuber-submersion rot failure mode |
+| C6 | Readable plant visuals across growth stages & crops | todo | Refine beyond current lettuce stand-ins |
+| D7 | Blueprints / equipment requisitions with real costs | todo | After `H1` |
 
-## M3 — Arrival → next shipment
+## M3 — Alpha: Arrival → Next Earth Shipment (~2 Years)
 
-| ID | Title | Status |
-|----|-------|--------|
-| D1 | Mail / protocol reading UI | todo |
-| D2 | Onboarding / first grant (director-shaped) | todo |
-| E1 | Lettuce (or chosen crop) science baseline from `research/` | todo |
-| E4 | Arrival + next-shipment calendar research note | todo |
-| S1 | Pre-resupply pressure design (ask director) | todo |
+| ID | Title | Status | Notes |
+|----|-------|--------|-------|
+| D1 | **TIST Lab Procedures / Protocols UI** (mail & procedure sheets) | todo | Texas Institute for Science and Technology (`D-015`) |
+| D2 | Onboarding procedures & incentive structure (director-shaped) | todo | Needs director discussion on rewards + non-lab activities |
+| N3 | Casual crew NPC requests (fresh produce / galley feedback) | todo | Follows `N2` |
+| E4 | Arrival + next-shipment (~26-month) calendar note | todo | |
+| S1 | Pre-resupply pressure & downtime/base-life design | todo | Ask director |
 
-## Later (do not start)
+## Later (do not start until M3 accepted)
 
-| ID | Title | Status |
-|----|-------|--------|
-| F1 | Deep automation programming | later |
-| F4 | Earth-tension / politics meter | later |
-| F6 | Genetics | later |
-| F7 | Multi-colony | later |
-
-## Note
-
-Default: **do not** revive archive implementation. Tickets are greenfield unless the director points at a specific archived file.
+| ID | Title | Status | Notes |
+|----|-------|--------|-------|
+| N4 | **Dynamic NPC cooking using player-supplied harvests** | later | Director note (`D-017`) — sophisticated routine integration |
+| F1 | Deep automation programming | later | |
+| F4 | Earth-tension / politics meter | later | |
+| F6 | Genetics | later | |
+| F7 | Multi-colony | later | |

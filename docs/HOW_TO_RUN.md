@@ -1,19 +1,41 @@
 # How to run
 
-## Godot
+## Godot Engine
 
-1. Install Godot **4.4+** (standard or .NET build is fine; Alpha starts GDScript-first).
-2. Open `game/project.godot`.
-3. Press Play. Expected for M0: empty main scene stub loads without errors.
+- **Installed binary (Windows / Steam):** `D:\SteamLibrary\steamapps\common\Godot Engine\godot.windows.opt.tools.64.exe` (Godot **4.7.2.stable.steam**, Forward+).
+- **Project path:** `C:\Users\Samuel\Documents\Mars\Watney-Protocol\game`
 
-## Tests (once harness exists)
+### Quick launch (recommended)
 
-Document the exact headless command here when ticket **A3** lands. Placeholder:
+Use [`tools/launch.ps1`](../tools/launch.ps1) from PowerShell:
 
-```text
-godot --path game --headless -s res://tests/run_tests.gd
+```powershell
+# Launch main build (H1-H3 + H2 Player Lab hydroponics)
+powershell -ExecutionPolicy Bypass -File .\tools\launch.ps1 -Target main
+
+# Launch NPC morning routine test worktree
+powershell -ExecutionPolicy Bypass -File .\tools\launch.ps1 -Target npc
+
+# Launch NPC character studio preview worktree
+powershell -ExecutionPolicy Bypass -File .\tools\launch.ps1 -Target npc-studio
+```
+
+> **Agent rule:** Launch the relevant target at the end of every game/code change for director inspection (`D-013`).
+
+## Headless Tests
+
+Run the unified headless test suite via [`tools/run_tests.ps1`](../tools/run_tests.ps1):
+
+```powershell
+powershell -ExecutionPolicy Bypass -File .\tools\run_tests.ps1
+```
+
+Or run an individual Godot headless test directly:
+
+```powershell
+& "D:\SteamLibrary\steamapps\common\Godot Engine\godot.windows.opt.tools.64.exe" --headless --path game -s res://tests/test_hydro_sim.gd
 ```
 
 ## Archive
 
-Old builds: `C:\Users\Samuel\Documents\Mars\Watney-Protocol_archive_2026-12-01`
+Prior pre-reset tree (do not reuse without director approval): `C:\Users\Samuel\Documents\Mars\Watney-Protocol_archive_2026-12-01`
