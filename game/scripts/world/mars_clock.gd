@@ -1,21 +1,66 @@
 class_name MarsClock
 extends Node
-## Martian world clock & atmospheric day/night cycle controller.
+## Martian world clock, Keplerian astronomical ephemeris, and atmospheric day/night cycle controller.
 ## Advances at 3.3 in-game minutes per real second (66% speed) across a 24h 37m Martian sol (1477 minutes).
-## Hours/minutes run 00:00..24:36, then roll over cleanly to Sol + 1 at 00:00.
+## Anchored to Arcadia Planitia (39.8° N, 202.1° E) with Sol 1 arriving 2037-12-17 00:00:00 UTC (JD 2465409.5).
 
 signal time_changed(sol: int, minutes_in_sol: float)
 signal sol_changed(new_sol: int)
 signal daytime_changed(is_daytime: bool)
 
-const DEFAULT_SOL_LENGTH_MINUTES: float = 1477.0 # 24h 37m = 88620 game seconds
+const DEFAULT_SOL_LENGTH_MINUTES: float = 1477.0 # 24h 37m = 88620 game seconds (kept for hydro lockstep)
 const DEFAULT_TIME_SCALE_MIN_PER_SEC: float = 3.3 # 66% of 5.0 -> 3.3 in-game min/s (~7.46 real min/sol)
 const DEFAULT_START_MINUTES: float = 540.0 # Sol 1, 09:00 crisp Martian morning
 const SKY_PANORAMA_PATH: String = "res://assets/sky/eso_milky_way_4k.jpg" # ESO / S. Brunier (CC BY 4.0)
 
+# Astronomical & Ephemeris Constants (IAU 2015 / Allison & McEwen 2000 / NASA Mars24 / JPL)
+const ARRIVAL_JD_UTC_DEFAULT: float = 2465409.5 # 2037-12-17 00:00:00 UTC
+const J2000_JD: float = 2451545.0 # 2000-01-01 12:00:00 TT
+const TT_MINUS_UTC_DAYS: float = 69.184 / 86400.0
+const MARS_SOL_EARTH_DAYS: float = 1.0274912517 # 88775.244147 s mean Martian solar day
+const MARS_TROPICAL_YEAR_SOLS: float = 668.5991
+const MARS_OBLIQUITY_DEG: float = 25.1919
+const MARS_OBLIQUITY_RAD: float = deg_to_rad(MARS_OBLIQUITY_DEG)
+const MARS_ECCENTRICITY: float = 0.09340
+const EARTH_OBLIQUITY_J2000_RAD: float = deg_to_rad(23.4392911)
+
+# IAU 2015 Mars North Celestial Pole & Orbital Pole (J2000 ICRS)
+const MARS_POLE_RA_DEG: float = 317.68143
+const MARS_POLE_DEC_DEG: float = 52.88650
+const MARS_ORBIT_INC_DEG: float = 1.849726
+const MARS_ORBIT_NODE_DEG: float = 49.558093
+
+# IAU / Hipparcos J2000 Galactic Frame
+const GAL_POLE_RA_DEG: float = 192.85948
+const GAL_POLE_DEC_DEG: float = 27.12825
+const GAL_LON_NCP_DEG: float = 122.93192
+
+# Mars & Moons Physical / Orbital Parameters (NASA JPL / Jacobson 2010)
+const MARS_RADIUS_KM: float = 3396.2
+const SUN_ANGULAR_RADIUS_AT_MARS_RAD: float = 0.00305 # ~0.175 deg solar limb radius at 1.524 AU
+
+const PHOBOS_SMA_KM: float = 9376.0
+const PHOBOS_ECC: float = 0.0151
+const PHOBOS_INC_RAD: float = deg_to_rad(1.08)
+const PHOBOS_PERIOD_HOURS: float = 7.65384
+const PHOBOS_MEAN_MOTION_DEG_PER_DAY: float = 360.0 / (PHOBOS_PERIOD_HOURS / 24.0) # 1128.845 deg/Earth-day
+const PHOBOS_RADIUS_KM: float = 11.27
+const PHOBOS_VIS_SCALE: float = 1.45 # ~0.26 deg diameter at 39.8° N transit (true physical ~0.18 deg)
+
+const DEIMOS_SMA_KM: float = 23463.0
+const DEIMOS_ECC: float = 0.00033
+const DEIMOS_INC_RAD: float = deg_to_rad(1.79)
+const DEIMOS_PERIOD_HOURS: float = 30.2986
+const DEIMOS_MEAN_MOTION_DEG_PER_DAY: float = 360.0 / (DEIMOS_PERIOD_HOURS / 24.0) # 285.1617 deg/Earth-day
+const DEIMOS_RADIUS_KM: float = 6.2
+const DEIMOS_VIS_SCALE: float = 1.25 # ~0.042 deg diameter crisp sunlit star-like disk
+
 @export var sol_length_minutes: float = DEFAULT_SOL_LENGTH_MINUTES
 @export var time_scale_min_per_sec: float = DEFAULT_TIME_SCALE_MIN_PER_SEC
 @export var paused: bool = false
+@export var site_latitude_deg: float = 39.8 # Arcadia Planitia 39.8° N, 202.1° E
+@export var site_longitude_deg: float = 202.1
+@export var arrival_jd_utc: float = ARRIVAL_JD_UTC_DEFAULT
 
 var sol: int = 1
 var minutes_in_sol: float = DEFAULT_START_MINUTES
@@ -23,15 +68,104 @@ var sun_elevation_deg: float = 0.0
 var sun_azimuth_deg: float = 0.0
 var is_daytime: bool = true
 
+# Live Astronomical Ephemeris State
+var solar_longitude_deg: float = 0.0
+var solar_declination_rad: float = 0.0
+var solar_declination_deg: float = 0.0
+var local_sidereal_time_rad: float = 0.0
+var sun_direction: Vector3 = Vector3(0.5, 0.5, -0.5).normalized()
+var sky_to_galactic: Basis = Basis.IDENTITY
+
+var earth_direction: Vector3 = Vector3(0.0, -1.0, 0.0)
+var earth_phase: float = 0.5
+var earth_distance_au: float = 1.5
+var earth_elongation_deg: float = 0.0
+var earth_magnitude: float = 0.0
+var earth_brightness: float = 0.0
+
+var phobos_direction: Vector3 = Vector3(0.0, -1.0, 0.0)
+var phobos_distance_km: float = PHOBOS_SMA_KM
+var phobos_ang_rad: float = 0.0022
+var phobos_true_ang_rad: float = 0.0016
+var phobos_eclipse: float = 0.0
+
+var deimos_direction: Vector3 = Vector3(0.0, -1.0, 0.0)
+var deimos_distance_km: float = DEIMOS_SMA_KM
+var deimos_ang_rad: float = 0.00038
+var deimos_true_ang_rad: float = 0.00030
+var deimos_eclipse: float = 0.0
+
+# Precomputed fixed celestial reference frame transformations
+var _marseq_to_icrs: Basis = Basis.IDENTITY
+var _icrs_to_gal_rh: Basis = Basis.IDENTITY
+var _marseq_to_gal_shader: Basis = Basis.IDENTITY
+var _frames_ready: bool = false
+
 var _sun: DirectionalLight3D = null
 var _sky_fill_se: DirectionalLight3D = null
 var _sky_fill_wsw: DirectionalLight3D = null
 var _sky_mat: ShaderMaterial = null
 var _env: Environment = null
 var _clock_label: Label = null
+var _date_label: Label = null
 var _phase_label: Label = null
 var _last_displayed_min: int = -1
+var _last_displayed_sol: int = -1
 var _last_is_daytime: bool = true
+
+
+func _init() -> void:
+	_init_celestial_frames()
+	_update_astronomy()
+
+
+func _init_celestial_frames() -> void:
+	if _frames_ready:
+		return
+	# 1. Mars Equatorial (X = Mars Northern Vernal Equinox Ls=0, Z = Mars NCP) -> ICRS J2000 (det = +1)
+	var ap := deg_to_rad(MARS_POLE_RA_DEG)
+	var dp := deg_to_rad(MARS_POLE_DEC_DEG)
+	var z_mars := Vector3(cos(dp) * cos(ap), cos(dp) * sin(ap), sin(dp)).normalized()
+
+	var inc_m := deg_to_rad(MARS_ORBIT_INC_DEG)
+	var node_m := deg_to_rad(MARS_ORBIT_NODE_DEG)
+	var n_orb_ecl := Vector3(sin(inc_m) * sin(node_m), -sin(inc_m) * cos(node_m), cos(inc_m))
+	var ce0 := cos(EARTH_OBLIQUITY_J2000_RAD)
+	var se0 := sin(EARTH_OBLIQUITY_J2000_RAD)
+	var n_orb_icrs := Vector3(
+		n_orb_ecl.x,
+		n_orb_ecl.y * ce0 - n_orb_ecl.z * se0,
+		n_orb_ecl.y * se0 + n_orb_ecl.z * ce0
+	).normalized()
+
+	var x_mars := z_mars.cross(n_orb_icrs).normalized()
+	var y_mars := z_mars.cross(x_mars).normalized()
+	# Columns are [x_mars, y_mars, z_mars] so _marseq_to_icrs * v_meq = v_icrs
+	_marseq_to_icrs = Basis(x_mars, y_mars, z_mars)
+
+	# 2. ICRS J2000 -> Right-Handed Galactic (X = Galactic Center l=0 b=0, Y = l=90 b=0, Z = GNP b=+90) (det = +1)
+	var ag := deg_to_rad(GAL_POLE_RA_DEG)
+	var dg := deg_to_rad(GAL_POLE_DEC_DEG)
+	var z_gal := Vector3(cos(dg) * cos(ag), cos(dg) * sin(ag), sin(dg)).normalized()
+	var z_icrs := Vector3(0.0, 0.0, 1.0)
+	var u_ncp := (z_icrs - z_gal * z_icrs.dot(z_gal)).normalized()
+	var v_ncp := z_gal.cross(u_ncp).normalized()
+	var l_ncp := deg_to_rad(GAL_LON_NCP_DEG)
+	var x_gal := (cos(l_ncp) * u_ncp - sin(l_ncp) * v_ncp).normalized()
+	var y_gal := z_gal.cross(x_gal).normalized()
+	# Rows are [x_gal, y_gal, z_gal] so _icrs_to_gal_rh * v_icrs = v_gal
+	_icrs_to_gal_rh = Basis(x_gal, y_gal, z_gal).transposed()
+
+	# 3. Galactic (X_gal, Y_gal, Z_gal) -> Shader gdir (gdir.x = X_gal, gdir.y = Z_gal, gdir.z = Y_gal) (det = -1)
+	# Combined with horiz_to_marseq (det = -1 for site_builder's East=+X, Up=+Y, North=+Z),
+	# sky_to_galactic = _marseq_to_gal_shader * horiz_to_marseq has exact det = +1.0!
+	var gal_perm := Basis(
+		Vector3(1.0, 0.0, 0.0),
+		Vector3(0.0, 0.0, 1.0),
+		Vector3(0.0, 1.0, 0.0)
+	)
+	_marseq_to_gal_shader = gal_perm * _icrs_to_gal_rh * _marseq_to_icrs
+	_frames_ready = true
 
 
 func setup(
@@ -43,6 +177,7 @@ func setup(
 	start_sol: int = 1,
 	start_minutes: float = DEFAULT_START_MINUTES
 ) -> void:
+	_init_celestial_frames()
 	_sun = sun
 	_sky_fill_se = sky_fill_se
 	_sky_fill_wsw = sky_fill_wsw
@@ -98,14 +233,164 @@ func get_day_fraction() -> float:
 	return clampf(minutes_in_sol / maxf(1.0, sol_length_minutes), 0.0, 1.0)
 
 
+func get_hour_angle_rad() -> float:
+	# -PI at local midnight (00:00), 0 at local solar noon (~12:18.5), +PI at next midnight
+	return (get_day_fraction() - 0.5) * TAU
+
+
 func get_hours_minutes() -> Vector2i:
 	var whole_min := int(floor(minutes_in_sol)) % int(sol_length_minutes)
 	return Vector2i(whole_min / 60, whole_min % 60)
 
 
 func get_formatted_time() -> String:
+	# Preserved exact format for backward compatibility with hydro_sim.gd & test_hydro_sim.gd
 	var hm := get_hours_minutes()
 	return "Sol %d  %02d:%02d" % [sol, hm.x, hm.y]
+
+
+func format_clock_text() -> String:
+	var hm := get_hours_minutes()
+	return "Sol %d  %02d:%02d  ·  %s  ·  %s (Ls %.1f°)" % [
+		sol, hm.x, hm.y, format_earth_date(), get_season_name(), solar_longitude_deg
+	]
+
+
+func get_elapsed_sols() -> float:
+	return float(sol - 1) + minutes_in_sol / maxf(1.0, sol_length_minutes)
+
+
+func get_julian_date_utc() -> float:
+	return arrival_jd_utc + get_elapsed_sols() * MARS_SOL_EARTH_DAYS
+
+
+func get_earth_date_dict() -> Dictionary:
+	var jd := get_julian_date_utc()
+	var z := int(floor(jd + 0.5))
+	var f := (jd + 0.5) - float(z)
+	var a := z
+	if z >= 2299161:
+		var alpha := int(floor((float(z) - 1867216.25) / 36524.25))
+		a = z + 1 + alpha - int(floor(float(alpha) / 4.0))
+	var b := a + 1524
+	var c := int(floor((float(b) - 122.1) / 365.25))
+	var d := int(floor(365.25 * float(c)))
+	var e := int(floor(float(b - d) / 30.6001))
+	var day := b - d - int(floor(30.6001 * float(e)))
+	var month := (e - 1) if e < 14 else (e - 13)
+	var year := (c - 4716) if month > 2 else (c - 4715)
+	var total_sec := clampi(int(floor(f * 86400.0)), 0, 86399)
+	var hour := total_sec / 3600
+	var minute := (total_sec % 3600) / 60
+	var second := total_sec % 60
+	return {
+		"year": year,
+		"month": month,
+		"day": day,
+		"hour": hour,
+		"minute": minute,
+		"second": second,
+	}
+
+
+func format_earth_date() -> String:
+	var dt := get_earth_date_dict()
+	return "%04d-%02d-%02d UTC" % [int(dt["year"]), int(dt["month"]), int(dt["day"])]
+
+
+func get_solar_longitude_deg() -> float:
+	return solar_longitude_deg
+
+
+func get_solar_declination_rad() -> float:
+	return solar_declination_rad
+
+
+func get_solar_declination_deg() -> float:
+	return solar_declination_deg
+
+
+func get_season_name() -> String:
+	var ls := fposmod(solar_longitude_deg, 360.0)
+	if ls < 90.0:
+		return "Northern Spring"
+	elif ls < 180.0:
+		return "Northern Summer"
+	elif ls < 270.0:
+		return "Northern Autumn"
+	return "Northern Winter"
+
+
+func get_short_season_name() -> String:
+	var ls := fposmod(solar_longitude_deg, 360.0)
+	if ls < 90.0:
+		return "N. Spring"
+	elif ls < 180.0:
+		return "N. Summer"
+	elif ls < 270.0:
+		return "N. Autumn"
+	return "N. Winter"
+
+
+func get_daylight_hours() -> float:
+	var lat_rad := deg_to_rad(site_latitude_deg)
+	var cos_h0 := clampf(-tan(lat_rad) * tan(solar_declination_rad), -1.0, 1.0)
+	var h0 := acos(cos_h0)
+	var sol_hours := sol_length_minutes / 60.0
+	return (h0 / PI) * sol_hours
+
+
+func get_sunrise_hour() -> float:
+	var noon_h := (sol_length_minutes / 60.0) * 0.5
+	return noon_h - get_daylight_hours() * 0.5
+
+
+func get_sunset_hour() -> float:
+	var noon_h := (sol_length_minutes / 60.0) * 0.5
+	return noon_h + get_daylight_hours() * 0.5
+
+
+func get_sun_direction() -> Vector3:
+	return sun_direction
+
+
+func get_local_sidereal_time_rad() -> float:
+	return local_sidereal_time_rad
+
+
+func get_sky_to_galactic_basis() -> Basis:
+	return sky_to_galactic
+
+
+func get_earth_state() -> Dictionary:
+	return {
+		"dir": earth_direction,
+		"phase": earth_phase,
+		"distance_au": earth_distance_au,
+		"elongation_deg": earth_elongation_deg,
+		"magnitude": earth_magnitude,
+		"brightness": earth_brightness,
+	}
+
+
+func get_phobos_state() -> Dictionary:
+	return {
+		"dir": phobos_direction,
+		"distance_km": phobos_distance_km,
+		"ang_rad": phobos_ang_rad,
+		"true_ang_rad": phobos_true_ang_rad,
+		"eclipse": phobos_eclipse,
+	}
+
+
+func get_deimos_state() -> Dictionary:
+	return {
+		"dir": deimos_direction,
+		"distance_km": deimos_distance_km,
+		"ang_rad": deimos_ang_rad,
+		"true_ang_rad": deimos_true_ang_rad,
+		"eclipse": deimos_eclipse,
+	}
 
 
 func _process(delta: float) -> void:
@@ -126,26 +411,218 @@ func _process(delta: float) -> void:
 	time_changed.emit(sol, minutes_in_sol)
 
 
-func _apply_lighting() -> void:
-	# Solar arc over 24h 37m sol: midnight = 00:00, sunrise ≈ 06:09, noon ≈ 12:18, sunset ≈ 18:28
-	var frac := get_day_fraction()
-	var hour_angle := (frac - 0.5) * TAU # -PI at midnight, 0 at solar noon, +PI at next midnight
+func _solve_kepler(mean_anom_rad: float, ecc: float) -> float:
+	var m := wrapf(mean_anom_rad, -PI, PI)
+	var e_anom := m + ecc * sin(m) * (1.0 + ecc * cos(m))
+	for _i in range(6):
+		var f_val := e_anom - ecc * sin(e_anom) - m
+		var fp := 1.0 - ecc * cos(e_anom)
+		e_anom -= f_val / fp
+	return e_anom
 
-	# Realistic mid-latitude (~28 deg N) Martian solar arc sweeping East (+X) -> South (-Z) -> West (-X)
-	var lat := deg_to_rad(28.0)
-	var elev_sin := cos(lat) * cos(hour_angle)
-	var elev_rad := asin(clampf(elev_sin, -1.0, 1.0))
-	sun_elevation_deg = rad_to_deg(elev_rad)
 
-	# Sun vector pointing FROM world origin TOWARD the sun in the sky:
-	# Rising in East (+X) at morning (hour_angle = -PI/2), arcing South (-Z) at noon, setting West (-X)
-	var sun_dir := Vector3(
-		-sin(hour_angle),
-		cos(lat) * cos(hour_angle),
-		-sin(lat) * cos(hour_angle)
+func _planet_heliocentric_icrs_au(
+	a_au: float,
+	ecc: float,
+	inc_deg: float,
+	mean_lon_deg: float,
+	lon_peri_deg: float,
+	node_deg: float
+) -> Vector3:
+	var omega := deg_to_rad(lon_peri_deg - node_deg)
+	var node := deg_to_rad(node_deg)
+	var inc := deg_to_rad(inc_deg)
+	var m_rad := deg_to_rad(mean_lon_deg - lon_peri_deg)
+	var e_anom := _solve_kepler(m_rad, ecc)
+	var x_orb := a_au * (cos(e_anom) - ecc)
+	var y_orb := a_au * sqrt(maxf(0.0, 1.0 - ecc * ecc)) * sin(e_anom)
+
+	var co := cos(omega)
+	var so := sin(omega)
+	var cn := cos(node)
+	var sn := sin(node)
+	var ci := cos(inc)
+	var si := sin(inc)
+
+	var x_ecl := (co * cn - so * sn * ci) * x_orb + (-so * cn - co * sn * ci) * y_orb
+	var y_ecl := (co * sn + so * cn * ci) * x_orb + (-so * sn + co * cn * ci) * y_orb
+	var z_ecl := (so * si) * x_orb + (co * si) * y_orb
+
+	var ce0 := cos(EARTH_OBLIQUITY_J2000_RAD)
+	var se0 := sin(EARTH_OBLIQUITY_J2000_RAD)
+	return Vector3(
+		x_ecl,
+		y_ecl * ce0 - z_ecl * se0,
+		y_ecl * se0 + z_ecl * ce0
+	)
+
+
+func _compute_mars_eclipse(moon_pos_meq_km: Vector3, sun_dir_meq: Vector3) -> float:
+	# Exact cylindrical/conical Mars umbra + penumbra shadow check
+	var along := -moon_pos_meq_km.dot(sun_dir_meq)
+	if along <= 0.0:
+		return 0.0
+	var perp := (moon_pos_meq_km + sun_dir_meq * along).length()
+	var cone_spread := along * tan(SUN_ANGULAR_RADIUS_AT_MARS_RAD)
+	var r_umbra := maxf(0.0, MARS_RADIUS_KM - cone_spread)
+	var r_penumbra := MARS_RADIUS_KM + cone_spread
+	return 1.0 - smoothstep(r_umbra, r_penumbra, perp)
+
+
+func _update_astronomy() -> void:
+	_init_celestial_frames()
+	var jd_utc := get_julian_date_utc()
+	var dt_j2000 := (jd_utc - J2000_JD) + TT_MINUS_UTC_DAYS
+
+	# 1. Allison & McEwen (2000) / NASA Mars24 Solar Longitude Ls
+	var m_deg := fposmod(19.3870 + 0.52402075 * dt_j2000, 360.0)
+	var alpha_fms_deg := fposmod(270.3863 + 0.52403840 * dt_j2000, 360.0)
+	var pbs_deg := (
+		0.0071 * cos(deg_to_rad(0.985626 * dt_j2000 / 2.2353 + 49.409))
+		+ 0.0057 * cos(deg_to_rad(0.985626 * dt_j2000 / 2.7543 + 168.173))
+		+ 0.0039 * cos(deg_to_rad(0.985626 * dt_j2000 / 1.1177 + 191.837))
+		+ 0.0037 * cos(deg_to_rad(0.985626 * dt_j2000 / 15.7866 + 21.736))
+		+ 0.0021 * cos(deg_to_rad(0.985626 * dt_j2000 / 2.1354 + 15.704))
+		+ 0.0020 * cos(deg_to_rad(0.985626 * dt_j2000 / 2.4694 + 95.528))
+		+ 0.0018 * cos(deg_to_rad(0.985626 * dt_j2000 / 32.8493 + 49.095))
+	)
+	var m_rad := deg_to_rad(m_deg)
+	var e_anom := _solve_kepler(m_rad, MARS_ECCENTRICITY)
+	var true_anom := 2.0 * atan2(
+		sqrt(1.0 + MARS_ECCENTRICITY) * sin(e_anom * 0.5),
+		sqrt(1.0 - MARS_ECCENTRICITY) * cos(e_anom * 0.5)
+	)
+	var eq_center_deg := rad_to_deg(wrapf(true_anom - m_rad, -PI, PI)) + pbs_deg
+	solar_longitude_deg = fposmod(alpha_fms_deg + eq_center_deg, 360.0)
+
+	# 2. Solar Declination & Mars Equatorial Sun Coordinates
+	var ls_rad := deg_to_rad(solar_longitude_deg)
+	solar_declination_rad = asin(clampf(sin(MARS_OBLIQUITY_RAD) * sin(ls_rad), -1.0, 1.0))
+	solar_declination_deg = rad_to_deg(solar_declination_rad)
+	var sun_ra_mars := fposmod(atan2(cos(MARS_OBLIQUITY_RAD) * sin(ls_rad), cos(ls_rad)), TAU)
+	var sun_meq := Vector3(
+		cos(solar_declination_rad) * cos(sun_ra_mars),
+		cos(solar_declination_rad) * sin(sun_ra_mars),
+		sin(solar_declination_rad)
 	).normalized()
-	sun_azimuth_deg = fposmod(rad_to_deg(atan2(sun_dir.x, -sun_dir.z)), 360.0)
+
+	# 3. Local Solar Hour Angle & Mars Local Sidereal Time
+	# Advances by 360 deg * (1 + 1/668.5991) per sol so stars drift ~0.54 deg/sol across seasons
+	var hour_angle := get_hour_angle_rad()
+	local_sidereal_time_rad = fposmod(sun_ra_mars + hour_angle, TAU)
+
+	# 4. Local Mars Horizontal (East=+X, Up=+Y, North=+Z, matching site_builder.gd) -> Mars Equatorial
+	var lat_rad := deg_to_rad(site_latitude_deg)
+	var cl := cos(lat_rad)
+	var sl := sin(lat_rad)
+	var u_east := Vector3(1.0, 0.0, 0.0)
+	var u_merid := Vector3(0.0, cl, -sl) # South meridian on Mars celestial equator
+	var u_pole := Vector3(0.0, sl, cl) # Mars North Celestial Pole due North (+Z), alt = lat
+
+	var c_lst := cos(local_sidereal_time_rad)
+	var s_lst := sin(local_sidereal_time_rad)
+	var row0 := -s_lst * u_east + c_lst * u_merid
+	var row1 := c_lst * u_east + s_lst * u_merid
+	var row2 := u_pole
+	var horiz_to_marseq := Basis(row0, row1, row2).transposed() # Orthogonal, det = -1
+	var marseq_to_horiz := horiz_to_marseq.transposed()
+
+	# 5. Orthonormal Sky-to-Galactic Rotation Matrix (det = +1.0)
+	sky_to_galactic = (_marseq_to_gal_shader * horiz_to_marseq).orthonormalized()
+
+	# 6. Local Sun Direction, Elevation & Compass Azimuth (0=N, 90=E, 180=S, 270=W)
+	sun_direction = (marseq_to_horiz * sun_meq).normalized()
+	sun_elevation_deg = rad_to_deg(asin(clampf(sun_direction.y, -1.0, 1.0)))
+	sun_azimuth_deg = fposmod(rad_to_deg(atan2(sun_direction.x, sun_direction.z)), 360.0)
 	is_daytime = sun_elevation_deg > 0.0
+
+	# 7. Earth Ephemeris (Standish JPL J2000 Keplerian elements -> ICRS -> Mars Local Horizontal)
+	var t_cent := dt_j2000 / 36525.0
+	var r_earth_icrs := _planet_heliocentric_icrs_au(
+		1.00000261 + 0.00000562 * t_cent,
+		0.01671123 - 0.00004392 * t_cent,
+		-0.00001531 - 0.01294668 * t_cent,
+		100.46457166 + 35999.37244981 * t_cent,
+		102.93768193 + 0.32327364 * t_cent,
+		0.0
+	)
+	var r_mars_icrs := _planet_heliocentric_icrs_au(
+		1.52371034 + 0.00001847 * t_cent,
+		0.09339410 + 0.00007882 * t_cent,
+		1.84969142 - 0.00813131 * t_cent,
+		-4.55343205 + 19140.30268499 * t_cent,
+		-23.94362959 + 0.44441088 * t_cent,
+		49.55953891 - 0.29257343 * t_cent
+	)
+	var r_m2e_icrs := r_earth_icrs - r_mars_icrs
+	earth_distance_au = maxf(0.01, r_m2e_icrs.length())
+	var u_earth_icrs := r_m2e_icrs / earth_distance_au
+	var u_earth_meq := _marseq_to_icrs.transposed() * u_earth_icrs
+	earth_direction = (marseq_to_horiz * u_earth_meq).normalized()
+
+	var v_es := -r_earth_icrs.normalized()
+	var v_em := (-r_m2e_icrs).normalized()
+	var cos_phase := clampf(v_es.dot(v_em), -1.0, 1.0)
+	var phase_angle := acos(cos_phase)
+	earth_phase = 0.5 * (1.0 + cos_phase)
+
+	var u_mars_to_sun_icrs := -r_mars_icrs.normalized()
+	var elong_rad := acos(clampf(u_earth_icrs.dot(u_mars_to_sun_icrs), -1.0, 1.0))
+	earth_elongation_deg = rad_to_deg(elong_rad)
+
+	var phi_lambert := maxf((sin(phase_angle) + (PI - phase_angle) * cos(phase_angle)) / PI, 1e-4)
+	var r_earth_au := maxf(0.5, r_earth_icrs.length())
+	var flux_ratio := phi_lambert / (r_earth_au * r_earth_au * earth_distance_au * earth_distance_au)
+	earth_magnitude = -3.99 - 2.5 * (log(flux_ratio) / log(10.0))
+	# Convert visual magnitude (~+1.5 dim to -2.6 brilliant pale-blue star) + solar conjunction glare fade
+	var mag_t := clampf((1.5 - earth_magnitude) / 4.2, 0.0, 1.25)
+	var solar_glare_fade := smoothstep(deg_to_rad(5.0), deg_to_rad(13.5), elong_rad)
+	earth_brightness = mag_t * solar_glare_fade
+
+	# 8. Observer Topocentric Surface Position on Mars in Mars Equatorial (km)
+	var p_obs_meq := Vector3(cl * c_lst, cl * s_lst, sl) * MARS_RADIUS_KM
+
+	# 9. Phobos Topocentric Ephemeris (prograde 7.65384h -> rises WEST, sets EAST!)
+	var node_p := fposmod(deg_to_rad(164.9 - 0.435 * dt_j2000), TAU)
+	var lon_p := fposmod(deg_to_rad(92.47 + PHOBOS_MEAN_MOTION_DEG_PER_DAY * dt_j2000), TAU)
+	var u_p := lon_p - node_p
+	var r_p_km := PHOBOS_SMA_KM * (1.0 - PHOBOS_ECC * cos(u_p))
+	var p_phobos_meq := Vector3(
+		r_p_km * (cos(node_p) * cos(u_p) - sin(node_p) * sin(u_p) * cos(PHOBOS_INC_RAD)),
+		r_p_km * (sin(node_p) * cos(u_p) + cos(node_p) * sin(u_p) * cos(PHOBOS_INC_RAD)),
+		r_p_km * (sin(u_p) * sin(PHOBOS_INC_RAD))
+	)
+	var v_topo_p := p_phobos_meq - p_obs_meq
+	phobos_distance_km = maxf(100.0, v_topo_p.length())
+	phobos_direction = (marseq_to_horiz * (v_topo_p / phobos_distance_km)).normalized()
+	phobos_true_ang_rad = atan(PHOBOS_RADIUS_KM / phobos_distance_km)
+	phobos_ang_rad = phobos_true_ang_rad * PHOBOS_VIS_SCALE
+	phobos_eclipse = _compute_mars_eclipse(p_phobos_meq, sun_meq)
+
+	# 10. Deimos Topocentric Ephemeris (prograde 30.2986h -> rises slowly EAST, sets WEST!)
+	var node_d := fposmod(deg_to_rad(24.5 - 0.018 * dt_j2000), TAU)
+	var lon_d := fposmod(deg_to_rad(281.6 + DEIMOS_MEAN_MOTION_DEG_PER_DAY * dt_j2000), TAU)
+	var u_d := lon_d - node_d
+	var r_d_km := DEIMOS_SMA_KM * (1.0 - DEIMOS_ECC * cos(u_d))
+	var p_deimos_meq := Vector3(
+		r_d_km * (cos(node_d) * cos(u_d) - sin(node_d) * sin(u_d) * cos(DEIMOS_INC_RAD)),
+		r_d_km * (sin(node_d) * cos(u_d) + cos(node_d) * sin(u_d) * cos(DEIMOS_INC_RAD)),
+		r_d_km * (sin(u_d) * sin(DEIMOS_INC_RAD))
+	)
+	var v_topo_d := p_deimos_meq - p_obs_meq
+	deimos_distance_km = maxf(100.0, v_topo_d.length())
+	deimos_direction = (marseq_to_horiz * (v_topo_d / deimos_distance_km)).normalized()
+	deimos_true_ang_rad = atan(DEIMOS_RADIUS_KM / deimos_distance_km)
+	deimos_ang_rad = deimos_true_ang_rad * DEIMOS_VIS_SCALE
+	deimos_eclipse = _compute_mars_eclipse(p_deimos_meq, sun_meq)
+
+
+func _apply_lighting() -> void:
+	_update_astronomy()
+
+	var hour_angle := get_hour_angle_rad()
+	var lat := deg_to_rad(site_latitude_deg)
+	var sun_dir := sun_direction
 
 	# Smooth atmospheric factors
 	var day_t := smoothstep(-2.0, 18.0, sun_elevation_deg) # 0 at night, 1 in full daylight
@@ -158,8 +635,8 @@ func _apply_lighting() -> void:
 	if _sun != null:
 		if sun_elevation_deg > 0.15:
 			_sun.visible = true
-			# DirectionalLight3D shines along its local -Z axis -> look from sun_dir toward origin
-			_sun.look_at_from_position(sun_dir * 40.0, Vector3.ZERO, Vector3.UP)
+			var up_hint := Vector3.UP if absf(sun_dir.y) < 0.995 else Vector3.FORWARD
+			_sun.look_at_from_position(sun_dir * 40.0, Vector3.ZERO, up_hint)
 			var sun_col_low := Color(1.0, 0.68, 0.44)
 			var sun_col_mid := Color(1.0, 0.94, 0.86)
 			_sun.light_color = sun_col_low.lerp(sun_col_mid, smoothstep(2.0, 28.0, sun_elevation_deg))
@@ -188,7 +665,7 @@ func _apply_lighting() -> void:
 		_sky_fill_wsw.light_energy = energy_wsw
 		_sky_fill_wsw.visible = energy_wsw > 0.01
 
-	# 3. Martian procedural sky shader (butterscotch midday -> dusty amber/blue-glow sunset -> starry night)
+	# 3. Martian procedural sky shader (butterscotch midday -> dusty amber/blue-glow sunset -> starry night + Earth/Phobos/Deimos)
 	if _sky_mat != null:
 		var top_night := Color(0.010, 0.013, 0.026)
 		var top_twi := Color(0.15, 0.15, 0.24)
@@ -211,7 +688,8 @@ func _apply_lighting() -> void:
 
 		_sky_mat.set_shader_parameter("hour_angle", hour_angle)
 		_sky_mat.set_shader_parameter("site_latitude_rad", lat)
-		_sky_mat.set_shader_parameter("mars_obliquity_rad", deg_to_rad(25.19))
+		_sky_mat.set_shader_parameter("mars_obliquity_rad", MARS_OBLIQUITY_RAD)
+		_sky_mat.set_shader_parameter("sky_to_galactic", sky_to_galactic)
 		_sky_mat.set_shader_parameter("sky_top_color", sky_top)
 		_sky_mat.set_shader_parameter("sky_horizon_color", sky_hor)
 		_sky_mat.set_shader_parameter("ground_bottom_color", gbot_night.lerp(gbot_day, day_t))
@@ -221,6 +699,17 @@ func _apply_lighting() -> void:
 		_sky_mat.set_shader_parameter("sun_visibility", horizon_vis)
 		_sky_mat.set_shader_parameter("sunset_factor", twilight_t)
 		_sky_mat.set_shader_parameter("star_visibility", star_t)
+
+		# Celestial bodies (Earth, Phobos, Deimos)
+		_sky_mat.set_shader_parameter("earth_dir", earth_direction)
+		_sky_mat.set_shader_parameter("earth_phase", earth_phase)
+		_sky_mat.set_shader_parameter("earth_brightness", earth_brightness)
+		_sky_mat.set_shader_parameter("phobos_dir", phobos_direction)
+		_sky_mat.set_shader_parameter("phobos_ang_rad", phobos_ang_rad)
+		_sky_mat.set_shader_parameter("phobos_eclipse", phobos_eclipse)
+		_sky_mat.set_shader_parameter("deimos_dir", deimos_direction)
+		_sky_mat.set_shader_parameter("deimos_ang_rad", deimos_ang_rad)
+		_sky_mat.set_shader_parameter("deimos_eclipse", deimos_eclipse)
 
 	# Keep global unshadowed ambient strictly 0.0 at all hours so sealed dark habs never leak
 	if _env != null:
@@ -238,10 +727,10 @@ func _build_hud() -> void:
 	panel.anchor_top = 0.0
 	panel.anchor_right = 1.0
 	panel.anchor_bottom = 0.0
-	panel.offset_left = -196
+	panel.offset_left = -278
 	panel.offset_top = 14
 	panel.offset_right = -14
-	panel.offset_bottom = 68
+	panel.offset_bottom = 86
 	panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
 
 	var sb := StyleBoxFlat.new()
@@ -274,6 +763,13 @@ func _build_hud() -> void:
 	_clock_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	vbox.add_child(_clock_label)
 
+	_date_label = Label.new()
+	_date_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	_date_label.add_theme_font_size_override("font_size", 11)
+	_date_label.add_theme_color_override("font_color", Color(0.76, 0.82, 0.90))
+	_date_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	vbox.add_child(_date_label)
+
 	_phase_label = Label.new()
 	_phase_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 	_phase_label.add_theme_font_size_override("font_size", 11)
@@ -284,17 +780,22 @@ func _build_hud() -> void:
 
 func _update_hud(force: bool) -> void:
 	var whole_min := int(floor(minutes_in_sol))
-	if not force and whole_min == _last_displayed_min:
+	if not force and whole_min == _last_displayed_min and sol == _last_displayed_sol:
 		return
 	_last_displayed_min = whole_min
+	_last_displayed_sol = sol
 	if _clock_label != null:
 		_clock_label.text = get_formatted_time()
+	if _date_label != null:
+		_date_label.text = "%s  ·  %s (Ls %.1f°)" % [
+			format_earth_date(),
+			get_short_season_name(),
+			solar_longitude_deg,
+		]
 	if _phase_label != null:
-		var phase_txt := "NIGHT"
+		var phase_txt := "MARS NIGHT"
 		if sun_elevation_deg >= 12.0:
 			phase_txt = "MARS DAY  ·  %d°" % int(round(sun_elevation_deg))
 		elif sun_elevation_deg > -6.0:
 			phase_txt = ("DAWN" if minutes_in_sol < sol_length_minutes * 0.5 else "DUSK") + "  ·  %d°" % int(round(sun_elevation_deg))
-		else:
-			phase_txt = "MARS NIGHT"
-		_phase_label.text = phase_txt
+		_phase_label.text = "%s  ·  Day %.1fh" % [phase_txt, get_daylight_hours()]

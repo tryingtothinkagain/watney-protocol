@@ -25,5 +25,5 @@ transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 1.55, 0)
 
 [node name="Camera3D" type="Camera3D" parent="WalkPlayer/Pivot"]
 fov = 75.0
-far = 400.0
+far = 4500.0
 current = true

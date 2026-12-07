@@ -8,6 +8,8 @@ const AirlockButtonScript := preload("res://scripts/site/airlock_button.gd")
 const TunnelMotionLightScript := preload("res://scripts/site/tunnel_motion_light.gd")
 const PlanarMirrorScript := preload("res://scripts/site/planar_mirror.gd")
 const HabUtilitiesBuilder := preload("res://scripts/site/hab_utilities_builder.gd")
+const MarsLandscapeBuilder := preload("res://scripts/site/mars_landscape_builder.gd")
+const MarsSurfaceInfraBuilder := preload("res://scripts/site/mars_surface_infra_builder.gd")
 const HydroLabManagerScript := preload("res://scripts/hydro/hydro_lab_manager.gd")
 const MarsClockScript := preload("res://scripts/world/mars_clock.gd")
 const LavacreteShader := preload("res://shaders/lavacrete.gdshader")
@@ -81,6 +83,7 @@ var _mars_ground_mat: ShaderMaterial = null
 func _ready() -> void:
 	print("SiteBuilder: building blockout…")
 	_build_ground()
+	MarsSurfaceInfraBuilder.build_surface_infrastructure(self, MarsLandscapeBuilder.sample_terrain_height)
 	_build_hab_instance("H1", -HAB_SPACING_X, false, true)
 	_build_hab_instance("H2 PLAYER", 0.0, true, true)
 	_build_hab_instance("H3", HAB_SPACING_X, true, false)
@@ -961,19 +964,8 @@ func _add_wall_plaque(
 	root.add_child(title_lbl)
 
 func _build_ground() -> void:
-	# Cut all 3 aligned hab footprints (H1=-30, H2=0, H3=+30) cleanly along the exterior printed
-	# wall centerlines (15 cm inside the 30 cm outer shell, 15 cm outside basement interiors) so
-	# Mars regolith meets every hab perimeter with zero gap and never pokes into any basement.
-	var half_x := H2_X1 + WALL_T * 0.5 # 11.15 m (mid-wall of 11.00..11.30 shell)
-	var gz0 := H2_Z0 - WALL_T * 0.5 # -5.25 m (mid-wall of -5.40..-5.10 shell)
-	var gz1 := H2_Z1 + WALL_T * 0.5 # +5.65 m (mid-wall of +5.50..+5.80 shell)
-	var world_x0 := -180.0
-	var world_x1 := 180.0
-	var world_z0 := -120.0
-	var world_z1 := 120.0
-	# Grade top at -0.02, bottom at -0.14 (clears buried circular tunnel outer crown at -0.16!)
-	var ground_h := 0.12
-	var ground_yc := -0.08
+	# Horizon-spanning Arcadia Planitia terrain, flat graded outpost pad with exact H1/H2/H3
+	# basement cutouts, walkable near collision, and instanced fractured basalt rock fields.
 	var g_root := Node3D.new()
 	g_root.name = "MarsGround"
 	add_child(g_root)
@@ -982,44 +974,7 @@ func _build_ground() -> void:
 		_mars_ground_mat = ShaderMaterial.new()
 		_mars_ground_mat.shader = MarsRegolithShader
 
-	# Full-width south & north aprons + mid-band strips flanking H1, H2, H3
-	var ground_slabs := [
-		[Vector3(world_x1 - world_x0, ground_h, gz0 - world_z0), Vector3((world_x0 + world_x1) * 0.5, ground_yc, (world_z0 + gz0) * 0.5)],
-		[Vector3(world_x1 - world_x0, ground_h, world_z1 - gz1), Vector3((world_x0 + world_x1) * 0.5, ground_yc, (gz1 + world_z1) * 0.5)],
-	]
-	var mid_zc := (gz0 + gz1) * 0.5
-	var mid_dz := gz1 - gz0
-	var x_strips := [
-		[world_x0, -HAB_SPACING_X - half_x],
-		[-HAB_SPACING_X + half_x, -half_x],
-		[half_x, HAB_SPACING_X - half_x],
-		[HAB_SPACING_X + half_x, world_x1],
-	]
-	for s: Array in x_strips:
-		var sx0: float = float(s[0])
-		var sx1: float = float(s[1])
-		ground_slabs.append([Vector3(sx1 - sx0, ground_h, mid_dz), Vector3((sx0 + sx1) * 0.5, ground_yc, mid_zc)])
-
-	for slab: Array in ground_slabs:
-		var sz: Vector3 = slab[0]
-		var pos: Vector3 = slab[1]
-		var mi := MeshInstance3D.new()
-		var bm := BoxMesh.new()
-		bm.size = sz
-		mi.mesh = bm
-		mi.material_override = _mars_ground_mat
-		mi.position = pos
-		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
-		g_root.add_child(mi)
-		var body := StaticBody3D.new()
-		body.collision_layer = 1
-		body.collision_mask = 0
-		var cs := CollisionShape3D.new()
-		var bs := BoxShape3D.new()
-		bs.size = sz
-		cs.shape = bs
-		body.add_child(cs)
-		mi.add_child(body)
+	MarsLandscapeBuilder.build_landscape(g_root, _mars_ground_mat)
 
 	# Primary Mars sun + soft shadow-casting Mars sky-dome bounce fill lights, driven over the
 	# 24h 37m Martian sol by MarsClock. 4-split cascades + tight normal bias ensure zero interior
@@ -1131,6 +1086,7 @@ func _build_ground() -> void:
 	add_child(mars_clock)
 	mars_clock.call("setup", sun, sky_fill_1, sky_fill_2, sky_mat, e, 1, MarsClockScript.DEFAULT_START_MINUTES)
 	_last_day_t = _get_mars_daylight_factor()
+	_sync_ground_haze()
 	mars_clock.time_changed.connect(_on_mars_time_changed)
 
 func _build_hab_shell(hab_root: Node3D, hab_name: String, living_size: Vector3) -> void:
@@ -4907,7 +4863,19 @@ func _get_mars_daylight_factor() -> float:
 	var elev: float = float(mars_clock.get("sun_elevation_deg"))
 	return smoothstep(-2.0, 18.0, elev)
 
+func _sync_ground_haze() -> void:
+	if _mars_ground_mat == null or mars_clock == null:
+		return
+	var elev: float = float(mars_clock.get("sun_elevation_deg"))
+	var day_t := smoothstep(-2.0, 18.0, elev)
+	var twilight_t := smoothstep(-10.0, 0.0, elev) * (1.0 - smoothstep(4.0, 22.0, elev))
+	var sun_dir: Vector3 = mars_clock.call("get_sun_direction")
+	_mars_ground_mat.set_shader_parameter("day_t", day_t)
+	_mars_ground_mat.set_shader_parameter("twilight_t", twilight_t)
+	_mars_ground_mat.set_shader_parameter("sun_direction", sun_dir)
+
 func _on_mars_time_changed(_sol: int, _minutes: float) -> void:
+	_sync_ground_haze()
 	var day_t := _get_mars_daylight_factor()
 	if absf(day_t - _last_day_t) >= 0.01:
 		_last_day_t = day_t
