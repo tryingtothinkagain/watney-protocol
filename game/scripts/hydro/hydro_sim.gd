@@ -232,6 +232,7 @@ func get_all_crop_references() -> Array[Dictionary]:
 	return out
 
 # Clock & time control
+const MARS_SOL_HOURS := 1477.0 / 60.0 # Exact 24h 37m Martian sol (24.616667 h)
 var sim_hours: float = 0.0
 var paused: bool = false
 var time_scale: float = 1.0 # 1.0 = real-time, 60.0 = 1 min/s, 600.0 = 10 min/s, 3600.0 = 1 hr/s
@@ -277,7 +278,9 @@ var _ppfd_cache_dirty: bool = true
 
 # Ledgers (mass, water, power, harvest)
 const UTILITY_HISTORY_MAX_HOURS := 720.0 # 30-day rolling hourly utility ledger
+const SAMPLE_LOG_MAX_ENTRIES := 200
 var _utility_history: Array[Dictionary] = [] # [{h: float, water_l: float, energy_kwh: float}]
+var sample_log: Array[Dictionary] = [] # [{sim_h, clock, kind, station, summary, ec, ph, temp_c, ...}]
 var total_water_drawn_l: float = 0.0
 var total_water_dumped_l: float = 0.0
 var total_transpired_l: float = 0.0
@@ -291,6 +294,9 @@ var manual_readings_taken: int = 0
 var manual_reading_times_h: Array[float] = []
 var manual_ph_doses: int = 0
 var handheld_calibrations_done: int = 0
+var acid_cliff_observed: bool = false
+var manual_ph_up_recoveries: int = 0
+var acid_cliff_recovered_verified: bool = false
 
 # Rockwool plug consumable & Benchtop Steam Autoclave constants
 const ROCKWOOL_PACK_SIZE := 30
@@ -1104,6 +1110,7 @@ func dose_reservoir_from_jug(res_id: String, jug_key: String, ml: float, is_manu
 	jug["remaining_ml"] = float(jug["remaining_ml"]) - actual_ml
 	jug["dosed_ml"] = float(jug["dosed_ml"]) + actual_ml
 	var vol_l := actual_ml * 0.001
+	var ph_before := float(r["ph"])
 
 	if jug_key == "part_a":
 		for e in STOCK_PART_A:
@@ -1138,6 +1145,20 @@ func dose_reservoir_from_jug(res_id: String, jug_key: String, ml: float, is_manu
 			manual_ph_doses += 1
 
 	_recompute_solution_state(r)
+	if is_manual and (jug_key == "ph_down" or jug_key == "ph_up"):
+		if jug_key == "ph_up":
+			var ph_after := float(r["ph"])
+			if (ph_before < 5.45 and ph_after > ph_before) or (acid_cliff_observed and ph_after >= 5.50 and ph_after <= 6.20):
+				manual_ph_up_recoveries += 1
+		_append_sample_log(
+			"titration",
+			String(r["label"]),
+			"Dosed %.1f mL %s" % [actual_ml, String(jug["name"])],
+			-1.0,
+			-1.0,
+			-1.0,
+			{"jug_key": jug_key, "dose_ml": actual_ml, "res_id": res_id}
+		)
 	if eval_protocols:
 		_evaluate_protocols()
 	return actual_ml
@@ -1565,6 +1586,11 @@ func calibrate_handheld_probe() -> Dictionary:
 	handheld_probe["hours_since_cal"] = 0.0
 	handheld_probe["last_calibrated_clock"] = format_clock()
 	handheld_calibrations_done += 1
+	_append_sample_log(
+		"calibration",
+		"Prep Bench Calibration",
+		"2-point pH (7.00 / 4.01) & EC (1.413 mS/cm) handheld probe calibration"
+	)
 	_evaluate_protocols()
 	return check_handheld_probe_in_buffers()
 
@@ -1589,6 +1615,15 @@ func calibrate_inline_probes(res_id: String) -> bool:
 	r["inline_ec_drift_factor"] = 1.0
 	r["inline_hours_since_cal"] = 0.0
 	r["inline_last_cal_clock"] = format_clock()
+	_append_sample_log(
+		"calibration",
+		String(r["label"]),
+		"Inline 4-head controller pH/EC probes calibrated",
+		-1.0,
+		-1.0,
+		-1.0,
+		{"res_id": res_id}
+	)
 	return true
 
 
@@ -1792,6 +1827,18 @@ func harvest_site(ch_id: String, site_idx: int) -> Dictionary:
 		total_harvest_dry_g += dry_g
 		total_harvest_count += 1
 		harvest_by_crop[ck] = float(harvest_by_crop.get(ck, 0.0)) + edible_fresh_g
+	if alive:
+		var cult := String(p.get("cultivar", CROP_SPECS.get(ck, {}).get("cultivar", ck)))
+		var q_suffix := (" · " + quality_note) if quality_note != "" else ""
+		_append_sample_log(
+			"harvest",
+			String(ch["label"]),
+			"%s — %.1f g fresh (%.2f g dry)%s" % [cult, edible_fresh_g, dry_g, q_suffix],
+			-1.0,
+			-1.0,
+			-1.0,
+			{"crop_key": ck, "cultivar": cult, "fresh_g": edible_fresh_g, "dry_g": dry_g, "quality_note": quality_note}
+		)
 	ch["site_plants"][site_idx] = ""
 	plants.erase(pid)
 	var recovered_plug := bool(CROP_SPECS.get(ck, {}).get("uses_plug", true))
@@ -1946,6 +1993,18 @@ func record_bath_handheld_reading(bath_id: String = "") -> Dictionary:
 	gb["last_measured_ph"] = get_handheld_measured_ph(float(gb["ph"]))
 	gb["last_measured_temp"] = float(gb["temp_c"])
 	gb["last_measured_clock"] = ts_clock
+	var m_ec := float(gb["last_measured_ec"])
+	var m_ph := float(gb["last_measured_ph"])
+	var m_t := float(gb["last_measured_temp"])
+	_append_sample_log(
+		"probe_sample",
+		String(gb["label"]),
+		"EC %.2f dS/m · pH %.2f · %.1f °C" % [m_ec, m_ph, m_t],
+		m_ec,
+		m_ph,
+		m_t,
+		{"bath_id": String(gb["id"]), "water_l": float(gb["water_l"])}
+	)
 	_evaluate_protocols()
 	return {
 		"ec_ds_m": float(gb["last_measured_ec"]),
@@ -2328,6 +2387,36 @@ func _step_autoclave(dt_h: float) -> float:
 	return AUTOCLAVE_VENT_WATTS
 
 
+func _append_sample_log(kind: String, station: String, summary: String, ec: float = -1.0, ph: float = -1.0, temp_c: float = -1.0, extra: Dictionary = {}) -> void:
+	var entry := {
+		"sim_h": sim_hours,
+		"clock": format_clock(),
+		"kind": kind,
+		"station": station,
+		"summary": summary,
+		"ec": ec,
+		"ph": ph,
+		"temp_c": temp_c,
+	}
+	for k in extra:
+		entry[k] = extra[k]
+	sample_log.append(entry)
+	while sample_log.size() > SAMPLE_LOG_MAX_ENTRIES:
+		sample_log.remove_at(0)
+
+
+func get_sample_log(newest_first: bool = true) -> Array[Dictionary]:
+	## Return recorded lab notebook / sample log entries (newest-first by default for Lab PC display).
+	var out: Array[Dictionary] = []
+	if newest_first:
+		for i in range(sample_log.size() - 1, -1, -1):
+			out.append(sample_log[i])
+	else:
+		for item: Dictionary in sample_log:
+			out.append(item)
+	return out
+
+
 func get_distinct_day_readings_count() -> int:
 	## Greedily count handheld probe samples spaced strictly more than 25.0 sim hours apart.
 	## The first logged reading always counts as Day 1.
@@ -2361,22 +2450,42 @@ func record_handheld_reading(res_id: String) -> Dictionary:
 	for e in ELEMENTS:
 		ion_mm[e] = (float(r["ions_mol"][e]) / vol) * 1000.0 if float(r["water_l"]) > 0.01 else 0.0
 	var ts_clock := format_clock()
+	var m_ec := get_handheld_measured_ec(float(r["ec_ds_m"]))
+	var m_ph := get_handheld_measured_ph(float(r["ph"]))
+	var m_temp := float(r["temp_c"])
+	var m_do := float(r["do_mg_l"])
 	r["has_manual_reading"] = true
-	r["last_measured_ec"] = get_handheld_measured_ec(float(r["ec_ds_m"]))
-	r["last_measured_ph"] = get_handheld_measured_ph(float(r["ph"]))
-	r["last_measured_temp"] = float(r["temp_c"])
-	r["last_measured_do"] = float(r["do_mg_l"])
+	r["last_measured_ec"] = m_ec
+	r["last_measured_ph"] = m_ph
+	r["last_measured_temp"] = m_temp
+	r["last_measured_do"] = m_do
 	r["last_measured_ions_mm"] = ion_mm.duplicate()
 	r["last_measured_clock"] = ts_clock
 	r["last_measured_sim_h"] = sim_hours
+
+	if float(r["water_l"]) > 0.15:
+		if m_ph < 5.35 or float(r["ph"]) < 5.35:
+			acid_cliff_observed = true
+		elif acid_cliff_observed and manual_ph_up_recoveries >= 1 and m_ph >= 5.48 and m_ph <= 6.15 and float(r["ph"]) >= 5.40 and float(r["ph"]) <= 6.25:
+			acid_cliff_recovered_verified = true
+
+	_append_sample_log(
+		"probe_sample",
+		String(r["label"]),
+		"EC %.2f dS/m · pH %.2f · %.1f °C · DO %.1f mg/L" % [m_ec, m_ph, m_temp, m_do],
+		m_ec,
+		m_ph,
+		m_temp,
+		{"do_mg_l": m_do, "water_l": float(r["water_l"]), "res_id": res_id}
+	)
 	_evaluate_protocols()
 	return {
 		"water_l": float(r["water_l"]),
 		"capacity_l": float(r["capacity_l"]),
-		"ec_ds_m": float(r["last_measured_ec"]),
-		"ph": float(r["last_measured_ph"]),
-		"temp_c": float(r["last_measured_temp"]),
-		"do_mg_l": float(r["last_measured_do"]),
+		"ec_ds_m": m_ec,
+		"ph": m_ph,
+		"temp_c": m_temp,
+		"do_mg_l": m_do,
 		"ions_mm": ion_mm,
 		"clock": ts_clock,
 		"sim_h": sim_hours,
@@ -3016,6 +3125,11 @@ func bunk_skip(hours: float) -> Dictionary:
 		"interrupted": interrupted,
 		"reason": interrupt_reason,
 	}
+
+
+func bunk_skip_sols(sols: float) -> Dictionary:
+	## Advance simulation by a multiple of Martian sols (1 sol = 24h 37m = 1477/60 h).
+	return bunk_skip(maxf(sols, 0.0) * MARS_SOL_HOURS)
 
 
 func step_hour(dt_h: float) -> void:
@@ -3776,14 +3890,14 @@ func _init_protocols() -> void:
 			"title": "SOP-101 · Baseline ½-Hoagland NFT Commissioning (Lettuce)",
 			"sponsor": "Texas Institute for Science and Technology · Martian Agronomy Div.",
 			"objective": "Commission your first recirculating NFT bench on reclaimed habitat water and grow a full channel of Waldmann's Green butterhead lettuce to harvest.",
-			"bench_spec": "Target EC: 1.0–1.4 dS/m  ·  Target pH: 5.5–6.1  ·  Canopy PPFD: 200–350 µmol/m²/s  ·  Photoperiod: 16 h  ·  Cycle: ~26–30 days",
-			"walkthrough_notes": "1. Open Build Mode [B] and place a 2-Tier or 1-Tier NFT Rack plus a Mini-DWC Germination Tray.\n2. Fill the germination tray (~2.6 L), turn its aerator & light ON, and sow lettuce plugs (wait ~3 days / 72 h for white root tips).\n3. Fill the rack sump (at least 10 L; 20–30 L buffers pH better), turn the circulation pump ON, dose Part A (10 mL/L), let water circulate for several minutes, then dose equal Part B (10 mL/L) to reach EC 1.0–1.4 dS/m cleanly.\n4. Dip your handheld probe and titrate with 0.4M HNO₃ pH-Down until pH sits between 5.5 and 6.1.\n5. Transplant rooted plugs to fill EVERY site on an entire lit NFT channel (verify LED height/dimmer gives 200–350 µmol/m²/s).\n6. Keep sump water, EC (1.0–1.4 dS/m), and pH (5.5–6.1) maintained across ~26–30 days (use bunk time-skip in Lab Ops [Tab]; Rosette ~Day 5, Heading ~Day 15, Harvestable ~Day 26–30), then harvest and weigh at least 80 g.",
+			"bench_spec": "Target EC: 1.0–1.4 dS/m  ·  Target pH: 5.5–6.1  ·  Canopy PPFD: 200–350 µmol/m²/s  ·  Photoperiod: 16 h  ·  Cycle: ~26–30 sols",
+			"walkthrough_notes": "1. Open Build Mode [B] and place a 2-Tier or 1-Tier NFT Rack plus a Mini-DWC Germination Tray.\n2. Fill the germination tray (~2.6 L), turn its aerator & light ON, and sow lettuce plugs (wait ~3 sols / 72 h for white root tips).\n3. Fill the rack sump (at least 10 L; 20–30 L buffers pH better), turn the circulation pump ON, dose Part A (10 mL/L), let water circulate for several minutes, then dose equal Part B (10 mL/L) to reach EC 1.0–1.4 dS/m cleanly.\n4. Dip your handheld probe and titrate with 0.4M HNO₃ pH-Down until pH sits between 5.5 and 6.1.\n5. Transplant rooted plugs to fill EVERY site on an entire lit NFT channel (verify LED height/dimmer gives 200–350 µmol/m²/s).\n6. Keep sump water, EC (1.0–1.4 dS/m), and pH (5.5–6.1) maintained across ~26–30 sols (use bunk sol-skip in Lab Ops [Tab]; Rosette ~Sol 5, Heading ~Sol 15, Harvestable ~Sol 26–30), then harvest and weigh at least 80 g.",
 			"steps": [
 				{"id": "draw_water", "text": "Draw at least 10 L of reclaimed habitat utility water into your sump or lab vessels", "done": false},
 				{"id": "fill_sump", "text": "Place a 2-Tier or 1-Tier NFT Rack [B], fill its sump (at least 10 L), turn pump ON, dose Part A, circulate to mix, then dose equal Part B (EC 1.0–1.4 dS/m)", "done": false},
 				{"id": "set_ph", "text": "Dip your handheld probe and titrate with 0.4M HNO₃ pH-Down until pH sits between 5.5 and 6.1 with circulation pump ON", "done": false},
-				{"id": "seed_channel", "text": "Place a Mini-DWC Germination Tray [B] (~2.6 L, aerator & light ON), root lettuce plugs (~3 days), and transplant to fill every site on an entire lit NFT channel (200–400 µmol/m²/s)", "done": false},
-				{"id": "harvest_baseline", "text": "Maintain water, EC (1.0–1.4 dS/m), and pH (5.5–6.1) for ~26–30 days, then harvest and weigh at least 80 g of mature lettuce", "done": false},
+				{"id": "seed_channel", "text": "Place a Mini-DWC Germination Tray [B] (~2.6 L, aerator & light ON), root lettuce plugs (~3 sols), and transplant to fill every site on an entire lit NFT channel (200–400 µmol/m²/s)", "done": false},
+				{"id": "harvest_baseline", "text": "Maintain water, EC (1.0–1.4 dS/m), and pH (5.5–6.1) for ~26–30 sols, then harvest and weigh at least 80 g of mature lettuce", "done": false},
 			],
 			"complete": false,
 		},
@@ -3791,11 +3905,11 @@ func _init_protocols() -> void:
 			"id": "TIST-SOP-102",
 			"title": "SOP-102 · Nitrate Alkalinization, Probe Discipline & 4-Head Automation",
 			"sponsor": "Texas Institute for Science and Technology · Martian Agronomy Div.",
-			"objective": "Establish multi-day handheld sampling discipline, counter nitrate-driven pH climb with nitric acid, and commission staggered 4-head peristaltic automation.",
-			"bench_spec": "Default Probe Poll Cadence: 30 min  ·  Stagger Part B at least 5 min after Part A (prevents milky CaSO₄ precipitation)  ·  Sample across 3 separate days (> 25 h apart).",
-			"walkthrough_notes": "1. Dip your handheld probe into a reservoir or bath on 3 separate days of a run — each counted sample must be spaced strictly more than 25 sim hours apart so you observe real multi-day drift.\n2. As plants absorb nitrate (NO₃⁻), roots release OH⁻/HCO₃⁻ and push pH upward; manually dose 0.4M HNO₃ pH-Down to restore pH 5.5–6.1.\n3. Open any reservoir or DWC console, mount the 4-Head Peristaltic Dosing Controller, verify Part B has a stagger delay of at least 5 min after Part A (starter template uses 6 min), and enable automation. The controller samples inline probes every 30 min (configurable) and executes pending staggered doses cleanly.",
+			"objective": "Establish multi-sol handheld sampling discipline, counter nitrate-driven pH climb with nitric acid, and commission staggered 4-head peristaltic automation.",
+			"bench_spec": "Default Probe Poll Cadence: 30 min  ·  Stagger Part B at least 5 min after Part A (prevents milky CaSO₄ precipitation)  ·  Sample across 3 separate sols (> 25 h apart).",
+			"walkthrough_notes": "1. Dip your handheld probe into a reservoir or bath across 3 separate sols of a run — each counted sample must be spaced strictly more than 25 sim hours apart so you observe real multi-sol drift.\n2. As plants absorb nitrate (NO₃⁻), roots release OH⁻/HCO₃⁻ and push pH upward; manually dose 0.4M HNO₃ pH-Down to restore pH 5.5–6.1.\n3. Open any reservoir or DWC console, mount the 4-Head Peristaltic Dosing Controller, verify Part B has a stagger delay of at least 5 min after Part A (starter template uses 6 min), and enable automation. The controller samples inline probes every 30 min (configurable) and executes pending staggered doses cleanly.",
 			"steps": [
-				{"id": "take_readings", "text": "Log manual handheld pH/EC probe readings across 3 separate days of a run (each > 25 hours apart)", "done": false},
+				{"id": "take_readings", "text": "Log manual handheld pH/EC probe readings across 3 separate sols of a run (each > 25 hours apart)", "done": false},
 				{"id": "counter_drift", "text": "Observe nitrate-driven pH climb and manually dose 0.4M HNO₃ pH-Down to restore pH 5.5–6.1", "done": false},
 				{"id": "test_peristaltic", "text": "Mount and enable a 4-Head Peristaltic Dosing Controller on any reservoir or DWC unit (stagger Part B at least 5 min after Part A)", "done": false},
 			],
@@ -3807,7 +3921,7 @@ func _init_protocols() -> void:
 			"sponsor": "Texas Institute for Science and Technology · Martian Agronomy Div.",
 			"objective": "Verify and zero handheld probe calibration drift against Prep Bench buffer standards, then operate at least two isolated nutrient loops simultaneously.",
 			"bench_spec": "Prep Bench Buffer Standards: pH 7.00 / 4.01 & EC 1.413 mS/cm  ·  Independent sumps/DWC vessels isolate chemistry, dissolved O₂, and root-rot outbreaks.",
-			"walkthrough_notes": "1. Both handheld and inline EC/pH probes drift over multi-week runs (faster in cloudy or warm tanks). Inspect the Prep Bench Calibration station, verify probe readings in the pH 7.00, pH 4.01, and EC 1.413 buffer standards, and run a 2-point handheld calibration.\n2. Commission at least 2 independent active reservoirs or DWC vessels with pumps/air-stones ON and living crops simultaneously so a single failure cannot contaminate the entire lab.\n3. Keep both loops topped off, balanced, and calibrated across their growth cycles until cumulative weighed harvest reaches at least 250 g.",
+			"walkthrough_notes": "1. Both handheld and inline EC/pH probes drift over multi-sol runs (faster in cloudy or warm tanks). Inspect the Prep Bench Calibration station, verify probe readings in the pH 7.00, pH 4.01, and EC 1.413 buffer standards, and run a 2-point handheld calibration.\n2. Commission at least 2 independent active reservoirs or DWC vessels with pumps/air-stones ON and living crops simultaneously so a single failure cannot contaminate the entire lab.\n3. Keep both loops topped off, balanced, and calibrated across their growth cycles until cumulative weighed harvest reaches at least 250 g.",
 			"steps": [
 				{"id": "cal_probe", "text": "Verify probe accuracy against the Prep Bench buffer standards (pH 7.00 / 4.01 & EC 1.413) and run a 2-point handheld calibration", "done": false},
 				{"id": "two_loops", "text": "Operate at least 2 independent active reservoirs or DWC units with living crops simultaneously (isolates chemistry & pathogens)", "done": false},
@@ -3820,12 +3934,12 @@ func _init_protocols() -> void:
 			"title": "SOP-201 · Fruiting Trial: Red Robin Dwarf Tomato (DWC)",
 			"sponsor": "Texas Institute for Science and Technology · Martian Agronomy Div.",
 			"objective": "Grow ripe Red Robin dwarf cherry tomatoes in aerated Deep Water Culture (preventing NFT channel clogging) while maintaining xylem calcium transport.",
-			"bench_spec": "Target EC: 1.5–2.4 dS/m  ·  pH: 5.6–6.3  ·  PPFD: 300–520 µmol/m²/s  ·  Air-Stone ON  ·  VPD ≥ 0.60 kPa  ·  Cycle: ~48–55 days",
-			"walkthrough_notes": "1. Open Build Mode [B], place a 20L or 40L Aerated DWC unit, fill with 12–16 L (20L bucket) or 24–32 L (40L tub), and turn its Air-Stone ON immediately.\n2. Mix Part A first (14–16 mL/L), circulate to dilute, then add equal Part B to reach EC 1.5–2.4 dS/m; titrate pH to 5.6–6.3 with 0.4M HNO₃. Verify overhead LED delivers 300–520 µmol/m²/s PPFD (16 h photoperiod).\n3. Plant Red Robin Dwarf Tomato into the DWC basket. Maintain VPD ≥ 0.60 kPa and plentiful Ca during fruiting to prevent dark leathery Blossom-End Rot.\n4. Timeline milestones: Vegetative ~Day 6, Yellow Blossoms ~Day 18–20, Green Fruit Trusses ~Day 30–34, Ripe Red Tomatoes ~Day 48–55. Keep water topped off and harvest at least 60 g ripe fruit.",
+			"bench_spec": "Target EC: 1.5–2.4 dS/m  ·  pH: 5.6–6.3  ·  PPFD: 300–520 µmol/m²/s  ·  Air-Stone ON  ·  VPD ≥ 0.60 kPa  ·  Cycle: ~48–55 sols",
+			"walkthrough_notes": "1. Open Build Mode [B], place a 20L or 40L Aerated DWC unit, fill with 12–16 L (20L bucket) or 24–32 L (40L tub), and turn its Air-Stone ON immediately.\n2. Mix Part A first (14–16 mL/L), circulate to dilute, then add equal Part B to reach EC 1.5–2.4 dS/m; titrate pH to 5.6–6.3 with 0.4M HNO₃. Verify overhead LED delivers 300–520 µmol/m²/s PPFD (16 h photoperiod).\n3. Plant Red Robin Dwarf Tomato into the DWC basket. Maintain VPD ≥ 0.60 kPa and plentiful Ca during fruiting to prevent dark leathery Blossom-End Rot.\n4. Timeline milestones: Vegetative ~Sol 6, Yellow Blossoms ~Sol 18–20, Green Fruit Trusses ~Sol 30–34, Ripe Red Tomatoes ~Sol 48–55. Keep water topped off and harvest at least 60 g ripe fruit.",
 			"steps": [
 				{"id": "place_dwc", "text": "Place a 20L or 40L Aerated DWC unit [B], fill water above the lower root zone, and turn its Air-Stone ON", "done": false},
 				{"id": "plant_tomato", "text": "Mix EC 1.5–2.4 dS/m & pH 5.6–6.3 (PPFD 300–520 µmol/m²/s) and plant Red Robin Dwarf Tomato in the aerated DWC vessel (EC at least 1.2 dS/m)", "done": false},
-				{"id": "harvest_tomato", "text": "Maintain aeration, EC, and VPD ≥ 0.60 kPa (~48–55 days; flowering ~Day 18–20, fruiting ~Day 30–34), then harvest at least 60 g ripe fruit", "done": false},
+				{"id": "harvest_tomato", "text": "Maintain aeration, EC, and VPD ≥ 0.60 kPa (~48–55 sols; flowering ~Sol 18–20, fruiting ~Sol 30–34), then harvest at least 60 g ripe fruit", "done": false},
 			],
 			"complete": false,
 		},
@@ -3834,12 +3948,26 @@ func _init_protocols() -> void:
 			"title": "SOP-202 · Air-Gap Tuberization Trial: Norland Potato (DWC)",
 			"sponsor": "Texas Institute for Science and Technology · Martian Agronomy Div.",
 			"objective": "Produce firm, clean Norland tubers in Air-Gap DWC by keeping lower roots submerged in aerated solution while holding the upper tuber basket in humid air.",
-			"bench_spec": "20L DWC Waterline: 8–13.5 L (below 14 L amber basket rim; below 28 L in 40L tub)  ·  EC: 1.4–2.2 dS/m  ·  pH: 5.4–6.0  ·  Photoperiod: 12–16 h  ·  Cycle: ~52–65 days",
-			"walkthrough_notes": "1. Open Build Mode [B] and place a 20L (or 40L) Aerated DWC unit. Fill strictly BELOW the upper basket rim (8–13.5 L in a 20L bucket; 16–27 L in a 40L tub) so lower fibrous roots drink while the upper tuber basket stays dry and humid.\n2. Turn Air-Stone ON, mix Part A then Part B to EC 1.4–2.2 dS/m, titrate pH to 5.4–6.0, and set LED to 320–550 µmol/m²/s PPFD on a 12–16 h photoperiod (> 17 h suppresses tuber bulking).\n3. Plant a Norland seed potato eye in the upper basket. Never top off above the 14 L (20L) or 28 L (40L) rim — submerging tubers triggers swollen white bumps and soft rot.\n4. Timeline milestones: Leafy Haulm ~Day 5–16, Stolon Initiation ~Day 16–18, Tuber Bulking ~Day 28+, Mature Tubers ~Day 52–65. Harvest at least 150 g healthy tubers.",
+			"bench_spec": "20L DWC Waterline: 8–13.5 L (below 14 L amber basket rim; below 28 L in 40L tub)  ·  EC: 1.4–2.2 dS/m  ·  pH: 5.4–6.0  ·  Photoperiod: 12–16 h  ·  Cycle: ~52–65 sols",
+			"walkthrough_notes": "1. Open Build Mode [B] and place a 20L (or 40L) Aerated DWC unit. Fill strictly BELOW the upper basket rim (8–13.5 L in a 20L bucket; 16–27 L in a 40L tub) so lower fibrous roots drink while the upper tuber basket stays dry and humid.\n2. Turn Air-Stone ON, mix Part A then Part B to EC 1.4–2.2 dS/m, titrate pH to 5.4–6.0, and set LED to 320–550 µmol/m²/s PPFD on a 12–16 h photoperiod (> 17 h suppresses tuber bulking).\n3. Plant a Norland seed potato eye in the upper basket. Never top off above the 14 L (20L) or 28 L (40L) rim — submerging tubers triggers swollen white bumps and soft rot.\n4. Timeline milestones: Leafy Haulm ~Sol 5–16, Stolon Initiation ~Sol 16–18, Tuber Bulking ~Sol 28+, Mature Tubers ~Sol 52–65. Harvest at least 150 g healthy tubers.",
 			"steps": [
 				{"id": "plant_potato", "text": "Fill a 20L DWC bucket to 8–13.5 L (below 14 L rim), turn Air-Stone ON, mix EC 1.4–2.2 dS/m & pH 5.4–6.0, set 12–16 h photoperiod, and plant a Norland seed potato", "done": false},
-				{"id": "hold_air_gap", "text": "Keep waterline strictly below the 14 L basket rim (28 L in 40L tub) through stolon initiation (~Day 16–18) and tuber bulking (~Day 28+)", "done": false},
-				{"id": "harvest_potato", "text": "Maintain air-gap waterline and nutrients (~52–65 days), then harvest at least 150 g healthy Norland tubers", "done": false},
+				{"id": "hold_air_gap", "text": "Keep waterline strictly below the 14 L basket rim (28 L in 40L tub) through stolon initiation (~Sol 16–18) and tuber bulking (~Sol 28+)", "done": false},
+				{"id": "harvest_potato", "text": "Maintain air-gap waterline and nutrients (~52–65 sols), then harvest at least 150 g healthy Norland tubers", "done": false},
+			],
+			"complete": false,
+		},
+		{
+			"id": "TIST-SOP-104",
+			"title": "SOP-104 · Acid-Cliff Buffering & pH-Up Recovery",
+			"sponsor": "Texas Institute for Science and Technology · Martian Agronomy Div.",
+			"objective": "Observe carbonate alkalinity collapse below pH 5.3 (the acid titration cliff) and practice controlled recovery using 0.4M KOH pH-Up.",
+			"bench_spec": "Carbonate Buffer Zone: pH 6.2–7.2 (pKa₁ = 6.35)  ·  Acid Cliff: below pH 5.35  ·  Recovery Stock: 0.4M KOH pH-Up (adds OH⁻ + K⁺)  ·  Restore Band: pH 5.5–6.1",
+			"walkthrough_notes": "WHY THIS MATTERS: Reclaimed habitat water carries bicarbonate buffer (~0.62 meq/L) that resists early acid additions near pH 6.2–7.0. Once that buffer is exhausted below pH 5.3, tiny acid doses — or low-alkalinity glacial ice meltwater and ammonium/bio-nitrification acidification — plunge pH steeply off the acid cliff (< 4.7), locking out Ca²⁺/Mg²⁺ and burning roots.\n1. Use any filled 10L carboy, bench sump, or DWC vessel (recommended: an unplanted 10L trial vessel). Dose 0.4M HNO₃ pH-Down incrementally (e.g., ~7–10 mL in 10 L) until carbonate buffering breaks and pH plunges below 5.35.\n2. Dip your handheld probe into the vessel to observe and log the acid-cliff drop (< 5.35) in your Lab Notebook.\n3. Manually dose 0.4M KOH pH-Up in small 1–2 mL increments to restore carbonate alkalinity without overshooting above pH 6.2 (note that KOH also adds K⁺).\n4. Dip your handheld probe again once pH settles cleanly back inside the 5.5–6.1 operating band to verify recovery.",
+			"steps": [
+				{"id": "observe_acid_drop", "text": "Log a handheld probe reading on a reservoir or DWC vessel whose solution has dropped below pH 5.35 (acid-cliff zone)", "done": false},
+				{"id": "dose_ph_up", "text": "Dose 0.4M KOH pH-Up manually to arrest the acid drop and raise solution alkalinity", "done": false},
+				{"id": "recover_ph_band", "text": "Restore that vessel's pH cleanly back into the 5.5–6.1 operating band and verify with a handheld probe reading", "done": false},
 			],
 			"complete": false,
 		},
@@ -3982,6 +4110,22 @@ func _evaluate_protocols() -> void:
 					if float(harvest_by_crop.get("potato", 0.0)) >= 150.0:
 						st["done"] = true
 		p5["complete"] = _all_steps_done(p5["steps"])
+
+	# Update TIST-SOP-104 (Acid-Cliff Buffering & pH-Up Recovery)
+	if protocols.size() > 5:
+		var p6: Dictionary = protocols[5]
+		for st: Dictionary in p6["steps"]:
+			match st["id"]:
+				"observe_acid_drop":
+					if acid_cliff_observed:
+						st["done"] = true
+				"dose_ph_up":
+					if manual_ph_up_recoveries >= 1:
+						st["done"] = true
+				"recover_ph_band":
+					if acid_cliff_recovered_verified:
+						st["done"] = true
+		p6["complete"] = _all_steps_done(p6["steps"])
 
 
 func _all_steps_done(steps: Array) -> bool:

@@ -40,7 +40,8 @@ var _bath_crop_key: String = "lettuce"
 var _bath_note: String = ""
 var _dwc_note: String = ""
 var _selected_sop_idx: int = 0
-var _pc_tab: String = "sops" # sops | inventory | utilities | reference | ops
+var _pc_tab: String = "sops" # sops | log | inventory | utilities | reference | ops
+var _pc_log_filter: String = "all" # all | probe_sample | titration | calibration | harvest
 var _pc_ref_crop: String = "lettuce" # lettuce | tomato | potato
 var _build_icon_cache: Dictionary = {}
 var _last_viewed: Dictionary = {"kind": "lab_pc", "target_id": "lab_pc", "aux_idx": -1, "sop_idx": 0}
@@ -96,11 +97,20 @@ func is_build_catalog_open() -> bool:
 
 
 func set_pc_tab(tab_key: String) -> void:
-	if not (tab_key in ["sops", "inventory", "utilities", "reference", "ops"]):
+	if not (tab_key in ["sops", "log", "inventory", "utilities", "reference", "ops"]):
 		return
 	_pc_tab = tab_key
 	station_viewed.emit("lab_pc", _pc_tab, -1, _selected_sop_idx)
 	if _modal_open and _modal_kind == "lab_pc":
+		_rebuild_modal_contents()
+
+
+func set_pc_log_filter(filter_key: String) -> void:
+	if not (filter_key in ["all", "probe_sample", "titration", "calibration", "harvest"]):
+		return
+	_pc_log_filter = filter_key
+	station_viewed.emit("lab_pc", "log", -1, _selected_sop_idx)
+	if _modal_open and _modal_kind == "lab_pc" and _pc_tab == "log":
 		_rebuild_modal_contents()
 
 
@@ -444,8 +454,9 @@ func refresh_status() -> void:
 func _format_pc_tabs_strip() -> String:
 	var tabs := [
 		["sops", "TIST Procedures"],
-		["inventory", "Lab Inventory"],
-		["utilities", "Utilities & Telemetry"],
+		["log", "Sample Log"],
+		["inventory", "Inventory"],
+		["utilities", "Utilities"],
 		["reference", "Crop Reference"],
 		["ops", "Lab Ops"],
 	]
@@ -454,8 +465,21 @@ func _format_pc_tabs_strip() -> String:
 		if String(t[0]) == _pc_tab:
 			parts.append("[▸ %s]" % String(t[1]))
 		else:
-			parts.append("  %s  " % String(t[1]))
+			parts.append(" %s " % String(t[1]))
 	return "  ".join(parts)
+
+
+func _sample_log_tag_info(kind: String) -> Dictionary:
+	match kind:
+		"probe_sample":
+			return {"tag": "[SAMPLE]", "col": Color(0.48, 0.90, 1.0)}
+		"titration":
+			return {"tag": "[TITRATION]", "col": Color(0.98, 0.80, 0.42)}
+		"calibration":
+			return {"tag": "[CAL]", "col": Color(0.82, 0.66, 0.98)}
+		"harvest":
+			return {"tag": "[HARVEST]", "col": Color(0.48, 0.96, 0.64)}
+	return {"tag": "[LOG]", "col": Color(0.84, 0.88, 0.92)}
 
 
 func get_pc_screen_state() -> Dictionary:
@@ -466,6 +490,41 @@ func get_pc_screen_state() -> Dictionary:
 	var tabs_strip := _format_pc_tabs_strip()
 	var clock_str := sim.format_clock()
 	var footer := "Click PC for Full-Screen Workstation OS  ·  [B] Build Menu  ·  [Tab] Lab Ops"
+
+	if _pc_tab == "log":
+		var all_entries: Array[Dictionary] = sim.get_sample_log(true)
+		var filtered: Array[Dictionary] = []
+		for e in all_entries:
+			if _pc_log_filter == "all" or String(e.get("kind", "")) == _pc_log_filter:
+				filtered.append(e)
+		var filter_names := {
+			"all": "All Events",
+			"probe_sample": "Probe Samples",
+			"titration": "Titrations",
+			"calibration": "Calibrations",
+			"harvest": "Harvests",
+		}
+		var lines: PackedStringArray = []
+		var max_show := mini(7, filtered.size())
+		for i in range(max_show):
+			var e: Dictionary = filtered[i]
+			var tag := String(_sample_log_tag_info(String(e.get("kind", "")))["tag"])
+			lines.append("%s %s · %s — %s" % [
+				tag, String(e.get("clock", "")), String(e.get("station", "")), String(e.get("summary", ""))
+			])
+		if lines.is_empty():
+			lines.append("No logged lab entries yet — dip your handheld probe, dose nutrients/pH, calibrate, or weigh a harvest.")
+		return {
+			"header": header,
+			"badge": "LOG · %d ENTRIES" % filtered.size(),
+			"tabs": tabs_strip,
+			"title": "Sample & Experiment Log",
+			"subtitle": "Filter: %s  ·  Showing %d of %d recorded entries (newest first)" % [
+				String(filter_names.get(_pc_log_filter, "All Events")), max_show, filtered.size()
+			],
+			"body": "\n".join(lines),
+			"footer": footer,
+		}
 
 	if _pc_tab == "inventory":
 		var nft_ch_n := 0
@@ -973,11 +1032,12 @@ func _make_pc_card(parent: Control, bg: Color = Color(0.065, 0.10, 0.135, 0.92),
 func _build_lab_pc_modal() -> void:
 	_modal_title.text = "TIST · Martian Agronomy Workstation OS"
 
-	# Top 5-Tab Workstation OS Navigation Bar
+	# Top 6-Tab Workstation OS Navigation Bar
 	var os_tabs := [
 		["sops", "TIST Procedures"],
-		["inventory", "Lab Inventory"],
-		["utilities", "Utilities & Telemetry"],
+		["log", "Sample Log"],
+		["inventory", "Inventory"],
+		["utilities", "Utilities"],
 		["reference", "Crop Reference"],
 		["ops", "Lab Ops"],
 	]
@@ -1002,6 +1062,8 @@ func _build_lab_pc_modal() -> void:
 	_modal_body.add_child(HSeparator.new())
 
 	match _pc_tab:
+		"log":
+			_build_pc_tab_log()
 		"inventory":
 			_build_pc_tab_inventory()
 		"utilities":
@@ -1014,15 +1076,115 @@ func _build_lab_pc_modal() -> void:
 			_build_pc_tab_sops()
 
 
+func _build_pc_tab_log() -> void:
+	_add_info("Reverse-chronological laboratory notebook recording handheld probe dips, manual titrations, probe calibrations, and weighed harvests.", Color(0.72, 0.90, 0.96))
+
+	var filters := [
+		["all", "All"],
+		["probe_sample", "Probe Samples"],
+		["titration", "Titrations"],
+		["calibration", "Calibrations"],
+		["harvest", "Harvests"],
+	]
+	var f_row := HBoxContainer.new()
+	f_row.add_theme_constant_override("separation", 6)
+	_modal_body.add_child(f_row)
+	var active_f := _make_panel_style(Color(0.12, 0.30, 0.24, 0.96), Color(0.42, 0.94, 0.68, 1.0))
+	var idle_f := _make_panel_style(Color(0.07, 0.11, 0.15, 0.92), Color(0.24, 0.44, 0.54, 0.70))
+	for f in filters:
+		var fkey := String(f[0])
+		var fname := String(f[1])
+		var fb := Button.new()
+		fb.text = ("▸ " + fname) if fkey == _pc_log_filter else fname
+		fb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		fb.focus_mode = Control.FOCUS_NONE
+		fb.add_theme_stylebox_override("normal", active_f if fkey == _pc_log_filter else idle_f)
+		fb.pressed.connect(func(): set_pc_log_filter(fkey))
+		f_row.add_child(fb)
+
+	var summary_lbl := _add_info("", Color(0.86, 0.92, 0.95))
+	var log_card := _make_pc_card(_modal_body)
+	var list_box := VBoxContainer.new()
+	list_box.add_theme_constant_override("separation", 5)
+	log_card.add_child(list_box)
+
+	var last_sig_holder: Array[String] = [""]
+	var update_fn := func():
+		var all_entries: Array[Dictionary] = sim.get_sample_log(true)
+		var filtered: Array[Dictionary] = []
+		for e in all_entries:
+			if _pc_log_filter == "all" or String(e.get("kind", "")) == _pc_log_filter:
+				filtered.append(e)
+		var sig := "%s:%d:%s" % [
+			_pc_log_filter,
+			filtered.size(),
+			String(filtered[0].get("clock", "")) + String(filtered[0].get("summary", "")) if not filtered.is_empty() else ""
+		]
+		summary_lbl.text = "Recorded Lab Events: %d matching (%d total in notebook)" % [filtered.size(), all_entries.size()]
+		if sig == last_sig_holder[0]:
+			return
+		last_sig_holder[0] = sig
+		for c in list_box.get_children():
+			list_box.remove_child(c)
+			c.queue_free()
+		if filtered.is_empty():
+			_add_info("No entries match this filter yet. Dip your handheld probe, dose nutrients/pH, run a calibration, or weigh a harvest to populate the notebook.", Color(0.76, 0.82, 0.86), list_box)
+			return
+		var show_n := mini(60, filtered.size())
+		for i in range(show_n):
+			var e: Dictionary = filtered[i]
+			var info := _sample_log_tag_info(String(e.get("kind", "")))
+			var row := HBoxContainer.new()
+			row.add_theme_constant_override("separation", 8)
+			list_box.add_child(row)
+
+			var tag_l := Label.new()
+			tag_l.text = String(info["tag"])
+			tag_l.custom_minimum_size = Vector2(96, 0)
+			tag_l.add_theme_font_size_override("font_size", 12)
+			tag_l.add_theme_color_override("font_color", info["col"])
+			row.add_child(tag_l)
+
+			var clk_l := Label.new()
+			clk_l.text = String(e.get("clock", ""))
+			clk_l.custom_minimum_size = Vector2(118, 0)
+			clk_l.add_theme_font_size_override("font_size", 12)
+			clk_l.add_theme_color_override("font_color", Color(0.70, 0.80, 0.86))
+			row.add_child(clk_l)
+
+			var txt_l := Label.new()
+			txt_l.text = "%s — %s" % [String(e.get("station", "")), String(e.get("summary", ""))]
+			txt_l.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			txt_l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+			txt_l.add_theme_font_size_override("font_size", 13)
+			txt_l.add_theme_color_override("font_color", Color(0.90, 0.94, 0.96))
+			row.add_child(txt_l)
+
+	_modal_refresh_fn = update_fn
+	update_fn.call()
+
+
+func _get_sorted_protocol_indices() -> Array[int]:
+	var order: Array[int] = []
+	for i in range(sim.protocols.size()):
+		order.append(i)
+	order.sort_custom(func(a: int, b: int) -> bool:
+		return String(sim.protocols[a].get("id", "")) < String(sim.protocols[b].get("id", ""))
+	)
+	return order
+
+
 func _build_pc_tab_sops() -> void:
 	_add_info("Texas Institute for Science and Technology — Martian Agronomy Division  ·  Active tab & SOP stay live 1:1 on your 24\" desk monitor.", Color(0.70, 0.88, 0.95))
 
-	# SOP Selector Strip (SOP-101 .. SOP-202)
+	# SOP Selector Strip sorted by official SOP ID (SOP-101, 102, 103, 104, 201, 202)
+	var sorted_indices := _get_sorted_protocol_indices()
 	var tab_btns: Array[Button] = []
 	var sop_row := HBoxContainer.new()
+	sop_row.name = "SOPTabRow"
 	sop_row.add_theme_constant_override("separation", 6)
 	_modal_body.add_child(sop_row)
-	for pi in range(sim.protocols.size()):
+	for pi in sorted_indices:
 		var b := Button.new()
 		b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		b.focus_mode = Control.FOCUS_NONE
@@ -1064,12 +1226,13 @@ func _build_pc_tab_sops() -> void:
 	var notes_lbl := _add_info("", Color(0.84, 0.94, 0.90), right_card)
 
 	var update_fn := func():
-		for ti in range(tab_btns.size()):
-			var tp: Dictionary = sim.protocols[ti]
+		for bi in range(tab_btns.size()):
+			var pi: int = sorted_indices[bi]
+			var tp: Dictionary = sim.protocols[pi]
 			var short_id := String(tp["id"]).replace("TIST-", "")
-			var sel := "▸ " if ti == idx else ""
+			var sel := "▸ " if pi == idx else ""
 			var chk := " ✓" if bool(tp["complete"]) else ""
-			tab_btns[ti].text = sel + short_id + chk
+			tab_btns[bi].text = sel + short_id + chk
 		var cur_sop: Dictionary = sim.protocols[idx]
 		var status_str := "VERIFIED COMPLETE" if bool(cur_sop["complete"]) else "IN PROGRESS"
 		doc_hdr.text = "%s  —  [%s]\nSponsor: %s" % [String(cur_sop["title"]), status_str, String(cur_sop.get("sponsor", "TIST"))]
@@ -1325,12 +1488,12 @@ func _build_pc_tab_ops() -> void:
 		], time_card)
 
 	time_card.add_child(HSeparator.new())
-	_add_section("Bunk Time-Skip (Syncs MarsClock)", time_card)
+	_add_section("Bunk Time-Skip (Martian Sols · Syncs MarsClock)", time_card)
 	_add_btn_row([
-		["+6 Hours", func(): _do_bunk_skip(6.0); do_refresh.call()],
-		["+24 Hours", func(): _do_bunk_skip(24.0); do_refresh.call()],
-		["+3 Days", func(): _do_bunk_skip(72.0); do_refresh.call()],
-		["+7 Days", func(): _do_bunk_skip(168.0); do_refresh.call()],
+		["+¼ Sol", func(): _do_bunk_skip_sols(0.25); do_refresh.call()],
+		["+1 Sol", func(): _do_bunk_skip_sols(1.0); do_refresh.call()],
+		["+3 Sols", func(): _do_bunk_skip_sols(3.0); do_refresh.call()],
+		["+7 Sols", func(): _do_bunk_skip_sols(7.0); do_refresh.call()],
 	], time_card)
 
 	# Right Card: H2 Lab HVAC & Canopy Airflow
@@ -2807,6 +2970,10 @@ func _do_bunk_skip(hours: float) -> void:
 		sim.bunk_skip(hours)
 
 
+func _do_bunk_skip_sols(sols: float) -> void:
+	_do_bunk_skip(maxf(sols, 0.0) * HydroSimScript.MARS_SOL_HOURS)
+
+
 func _do_set_clock_paused(is_paused: bool) -> void:
 	if _clock_pause_cb.is_valid():
 		_clock_pause_cb.call(is_paused)
@@ -2851,12 +3018,12 @@ func _build_lab_control_modal() -> void:
 			["3600x", func(): sim.paused = false; sim.time_scale = 3600.0; do_refresh.call()],
 		])
 
-	_add_section("Bunk Skip (Syncs MarsClock)")
+	_add_section("Bunk Skip (Martian Sols · Syncs MarsClock)")
 	_add_btn_row([
-		["+6 Hours", func(): _do_bunk_skip(6.0); do_refresh.call()],
-		["+24 Hours", func(): _do_bunk_skip(24.0); do_refresh.call()],
-		["+3 Days", func(): _do_bunk_skip(72.0); do_refresh.call()],
-		["+7 Days", func(): _do_bunk_skip(168.0); do_refresh.call()],
+		["+¼ Sol", func(): _do_bunk_skip_sols(0.25); do_refresh.call()],
+		["+1 Sol", func(): _do_bunk_skip_sols(1.0); do_refresh.call()],
+		["+3 Sols", func(): _do_bunk_skip_sols(3.0); do_refresh.call()],
+		["+7 Sols", func(): _do_bunk_skip_sols(7.0); do_refresh.call()],
 	])
 
 	_modal_body.add_child(HSeparator.new())

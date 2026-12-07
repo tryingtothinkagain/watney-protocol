@@ -34,6 +34,7 @@ func _init() -> void:
 	_test_peristaltic_ruleset_copy_paste(failures)
 	_test_hydro_playability_dwc_crops_build_and_pc(failures)
 	_test_wave2_pc_os_build_ux_nomagic_and_sops(failures)
+	_test_sample_log_sop104_and_sol_skips(failures)
 
 	if failures.is_empty():
 		print("PASS: all HydroSim verification checks succeeded.")
@@ -239,18 +240,20 @@ func _test_hud_buttons_persist_stationary_cursor(failures: Array[String]) -> voi
 	_assert(is_instance_valid(btn_dose) and btn_dose.get_instance_id() == id_dose, "Reservoir '+10 mL' button persisted across clicks/ticks", failures)
 	_assert(absf(sim.reservoirs[res]["water_l"] - 10.0) < 0.01, "Two stationary clicks on '+5 L' filled 10.0 L (got %.2f L)" % sim.reservoirs[res]["water_l"], failures)
 
-	# 3. Lab Control modal: +6 Hours persists across 0.2s ticks and repeated clicks
+	# 3. Lab Control modal: +¼ Sol persists across 0.2s ticks and repeated clicks
 	hud.open_station("lab_control")
 	btns.clear()
 	_collect_buttons(hud._modal_body, btns)
-	var btn_6h := _find_btn(btns, "+6 Hours")
-	var id_6h := btn_6h.get_instance_id()
+	var btn_qsol := _find_btn(btns, "+¼ Sol")
+	_assert(btn_qsol != null, "Lab Control modal has '+¼ Sol' button", failures)
+	var id_qsol := btn_qsol.get_instance_id()
 	hud._process(0.25)
-	btn_6h.pressed.emit()
+	btn_qsol.pressed.emit()
 	hud._process(0.25)
-	btn_6h.pressed.emit()
-	_assert(is_instance_valid(btn_6h) and btn_6h.get_instance_id() == id_6h, "Lab Control '+6 Hours' button persisted across ticks/clicks", failures)
-	_assert(absf(sim.sim_hours - 12.0) < 0.05, "Two stationary clicks on '+6 Hours' advanced 12.0 h (got %.2f h)" % sim.sim_hours, failures)
+	btn_qsol.pressed.emit()
+	_assert(is_instance_valid(btn_qsol) and btn_qsol.get_instance_id() == id_qsol, "Lab Control '+¼ Sol' button persisted across ticks/clicks", failures)
+	var exp_half_sol_h := 0.5 * HydroSimScript.MARS_SOL_HOURS
+	_assert(absf(sim.sim_hours - exp_half_sol_h) < 0.05, "Two stationary clicks on '+¼ Sol' advanced %.3f h (got %.3f h)" % [exp_half_sol_h, sim.sim_hours], failures)
 
 	# 4. Site & Light modals open and survive refresh ticks cleanly
 	hud.open_station("site", ch, 0)
@@ -442,19 +445,21 @@ func _test_mars_clock_drives_hydro_sim_automatically(failures: Array[String]) ->
 	_assert(absf((mgr.sim.sim_hours - h_before_skip) - 6.0) < 0.01, "bunk_skip_synced advanced HydroSim exactly +6.0h (got %.3fh)" % (mgr.sim.sim_hours - h_before_skip), failures)
 	_assert(absf((clock_min_after - clock_min_before) - 360.0) < 0.5, "bunk_skip_synced advanced MarsClock exactly +360 min (got %.1f min)" % (clock_min_after - clock_min_before), failures)
 
-	# Lab Control HUD button 'Live (3.3m/s)' and '+6 Hours' keep MarsClock + HydroSim in lockstep
+	# Lab Control HUD button 'Live (3.3m/s)' and '+¼ Sol' keep MarsClock + HydroSim in lockstep
 	mgr.hud.open_station("lab_control")
 	var btns: Array[Button] = []
 	_collect_buttons(mgr.hud._modal_body, btns)
 	var live_btn := _find_btn(btns, "Live (3.3m/s)")
-	var btn_6h := _find_btn(btns, "+6 Hours")
-	_assert(live_btn != null and btn_6h != null, "Lab Control shows MarsClock Live (3.3m/s) and +6 Hours controls", failures)
+	var btn_qsol := _find_btn(btns, "+¼ Sol")
+	_assert(live_btn != null and btn_qsol != null, "Lab Control shows MarsClock Live (3.3m/s) and +¼ Sol controls", failures)
 	var min_pre_hud: float = float(clock.sol - 1) * float(clock.sol_length_minutes) + float(clock.minutes_in_sol)
 	var h_pre_hud: float = mgr.sim.sim_hours
-	btn_6h.pressed.emit()
+	btn_qsol.pressed.emit()
 	var min_post_hud: float = float(clock.sol - 1) * float(clock.sol_length_minutes) + float(clock.minutes_in_sol)
-	_assert(absf((mgr.sim.sim_hours - h_pre_hud) - 6.0) < 0.01, "HUD '+6 Hours' advanced HydroSim +6.0h", failures)
-	_assert(absf((min_post_hud - min_pre_hud) - 360.0) < 0.5, "HUD '+6 Hours' advanced MarsClock +360 min in lockstep", failures)
+	var exp_qsol_h := 0.25 * HydroSimScript.MARS_SOL_HOURS
+	var exp_qsol_min := 0.25 * 1477.0
+	_assert(absf((mgr.sim.sim_hours - h_pre_hud) - exp_qsol_h) < 0.02, "HUD '+¼ Sol' advanced HydroSim +%.3fh (got %.3fh)" % [exp_qsol_h, mgr.sim.sim_hours - h_pre_hud], failures)
+	_assert(absf((min_post_hud - min_pre_hud) - exp_qsol_min) < 0.5, "HUD '+¼ Sol' advanced MarsClock +%.2f min in lockstep (got %.2f min)" % [exp_qsol_min, min_post_hud - min_pre_hud], failures)
 
 	root.remove_child(holder)
 	holder.free()
@@ -1923,6 +1928,127 @@ func _test_wave2_pc_os_build_ux_nomagic_and_sops(failures: Array[String]) -> voi
 	_assert(not bool(sim_sop.protocols[2]["steps"][0]["done"]), "SOP-103 Step 1 stays PENDING before handheld probe calibration", failures)
 	sim_sop.calibrate_handheld_probe()
 	_assert(sim_sop.handheld_calibrations_done >= 1 and bool(sim_sop.protocols[2]["steps"][0]["done"]), "SOP-103 Step 1 passes after handheld probe calibration", failures)
+
+	holder.queue_free()
+
+
+func _test_sample_log_sop104_and_sol_skips(failures: Array[String]) -> void:
+	print("[Test 27] Sample Log PC tab + 1:1 monitor, sorted SOP-104 acid-cliff recovery & Martian Sol bunk time-skips...")
+	var holder := Node.new()
+	root.add_child(holder)
+
+	var clock := MarsClockScript.new()
+	clock.name = "MarsClock"
+	clock.set_time(1, 540.0)
+	holder.add_child(clock)
+
+	var mgr := HydroLabManagerScript.new()
+	holder.add_child(mgr)
+	if mgr.sim == null:
+		mgr._ready()
+	var sim = mgr.sim
+	var hud = mgr.hud
+
+	# 1. Populate all 4 sample_log kinds (probe_sample, titration, calibration, harvest) + verify TIST-SOP-104!
+	var rk: String = sim.add_rack("rack_1tier", Vector3(9.0, mgr.FLOOR_Y, -3.0), 0.0)
+	var res: String = sim.add_reservoir("carboy_10l", rk, Vector3.ZERO)
+	var ch: String = sim.add_channel(rk, 0, res, 4)
+	sim.add_light(rk, 0, 220.0, 2)
+	sim.fill_reservoir_utility(res, 10.0)
+	sim.set_pump_on(res, true)
+	sim.dose_reservoir_from_jug(res, "part_a", 100.0)
+	sim.step_hour(0.20)
+	sim.dose_reservoir_from_jug(res, "part_b", 100.0)
+
+	# Push pH off the carbonate acid cliff (< 5.35) with pH-Down, then observe via handheld probe -> Step 1 of SOP-104
+	sim.dose_reservoir_from_jug(res, "ph_down", 9.0)
+	var snap_acid: Dictionary = sim.record_handheld_reading(res)
+	_assert(float(snap_acid["ph"]) < 5.35, "Excess 0.4M HNO3 pushed solution below pH 5.35 acid cliff (got %.2f)" % float(snap_acid["ph"]), failures)
+	_assert(sim.protocols.size() > 5 and String(sim.protocols[5]["id"]) == "TIST-SOP-104", "TIST-SOP-104 present at protocols[5]", failures)
+	_assert(bool(sim.protocols[5]["steps"][0]["done"]) and not bool(sim.protocols[5]["complete"]), "SOP-104 Step 1 (observe_acid_drop) passed on acid probe dip", failures)
+
+	# Manually dose pH-Up to recover into 5.5..6.1 -> Step 2, then verify via handheld probe -> Step 3 & SOP-104 COMPLETE!
+	sim.dose_reservoir_from_jug(res, "ph_up", 6.0)
+	_assert(bool(sim.protocols[5]["steps"][1]["done"]), "SOP-104 Step 2 (dose_ph_up) passed on manual KOH recovery", failures)
+	var snap_rec: Dictionary = sim.record_handheld_reading(res)
+	_assert(float(snap_rec["ph"]) >= 5.5 and float(snap_rec["ph"]) <= 6.1, "Manual KOH pH-Up recovered pH cleanly into 5.5–6.1 band (got %.2f)" % float(snap_rec["ph"]), failures)
+	_assert(bool(sim.protocols[5]["steps"][2]["done"]) and bool(sim.protocols[5]["complete"]), "SOP-104 completed cleanly after verifying recovery with handheld probe", failures)
+
+	# Also log a calibration and a harvest so all 4 log kinds exist!
+	sim.calibrate_handheld_probe()
+	var pid: String = sim.seed_site(ch, 0)
+	sim.plants[pid]["dry_kg"] = 0.0080
+	sim.plants[pid]["tissue_water_kg"] = 0.1480
+	sim.plants[pid]["stage"] = "harvestable"
+	sim.harvest_site(ch, 0)
+
+	var log_entries: Array[Dictionary] = sim.get_sample_log(true)
+	var seen_kinds := {}
+	for e in log_entries:
+		seen_kinds[String(e.get("kind", ""))] = true
+	_assert(seen_kinds.has("probe_sample") and seen_kinds.has("titration") and seen_kinds.has("calibration") and seen_kinds.has("harvest"), "sample_log captured all 4 event kinds (probe_sample, titration, calibration, harvest)", failures)
+	_assert(String(log_entries[0]["kind"]) == "harvest", "get_sample_log(true) returns newest-first ordering (first='%s')" % String(log_entries[0]["kind"]), failures)
+
+	# 2. Lab PC SOP selector strip renders sorted by ID: SOP-101, 102, 103, 104, 201, 202
+	hud.open_station("lab_pc", "lab_pc")
+	hud.set_pc_tab("sops")
+	var sop_row: Node = hud._modal_body.find_child("SOPTabRow", true, false)
+	var sop_tab_labels: Array[String] = []
+	if sop_row != null:
+		for c in sop_row.get_children():
+			if c is Button:
+				sop_tab_labels.append((c as Button).text)
+	_assert(sop_tab_labels.size() == 6, "Lab PC SOP tab strip renders all 6 SOPs (got %d)" % sop_tab_labels.size(), failures)
+	var idx_103 := -1
+	var idx_104 := -1
+	var idx_201 := -1
+	for i in range(sop_tab_labels.size()):
+		if sop_tab_labels[i].find("SOP-103") >= 0:
+			idx_103 = i
+		elif sop_tab_labels[i].find("SOP-104") >= 0:
+			idx_104 = i
+		elif sop_tab_labels[i].find("SOP-201") >= 0:
+			idx_201 = i
+	_assert(idx_103 >= 0 and idx_104 == idx_103 + 1 and idx_201 == idx_104 + 1, "SOP tabs sorted by ID so SOP-104 sits cleanly between SOP-103 and SOP-201 (%s)" % str(sop_tab_labels), failures)
+
+	# 3. Lab PC "Sample Log" ("log") tab renders entries, supports filters & mirrors live to 24" desk monitor
+	hud.set_pc_tab("log")
+	var log_txt := _modal_all_text(hud._modal_body)
+	var mon_log_title := String((mgr._pc_visuals["pc_title_lbl"] as Label).text)
+	var mon_log_body := String((mgr._pc_visuals["pc_body_lbl"] as Label).text)
+	_assert(log_txt.find("[SAMPLE]") >= 0 and log_txt.find("[TITRATION]") >= 0 and log_txt.find("[CAL]") >= 0 and log_txt.find("[HARVEST]") >= 0, "Lab PC Sample Log tab displays color-coded [SAMPLE], [TITRATION], [CAL] & [HARVEST] entries", failures)
+	_assert(mon_log_title.find("Sample & Experiment Log") >= 0 and mon_log_body.find("[HARVEST]") >= 0 and mon_log_body.find("[CAL]") >= 0, "24-in desk monitor mirrors live Sample Log entries 1:1 ('%s')" % mon_log_title, failures)
+
+	hud.set_pc_log_filter("calibration")
+	var cal_only_txt := _modal_all_text(hud._modal_body)
+	_assert(cal_only_txt.find("[CAL]") >= 0 and cal_only_txt.find("[HARVEST]") < 0, "Sample Log Calibrations filter isolates [CAL] entries cleanly", failures)
+	hud.set_pc_log_filter("all")
+
+	# 4. Sol-Multiple Bunk Time-Skips (+¼ Sol, +1 Sol, +3 Sols, +7 Sols) in Lab PC Ops, Lab Control, bunk_skip_sols & KEY_T
+	hud.set_pc_tab("ops")
+	var pc_ops_txt := _modal_all_text(hud._modal_body)
+	_assert(pc_ops_txt.find("+¼ Sol") >= 0 and pc_ops_txt.find("+1 Sol") >= 0 and pc_ops_txt.find("+3 Sols") >= 0 and pc_ops_txt.find("+7 Sols") >= 0, "Lab PC Ops tab exposes Sol-multiple bunk skips (+¼/+1/+3/+7 Sols)", failures)
+	_assert(pc_ops_txt.find("+6 Hours") < 0 and pc_ops_txt.find("+24 Hours") < 0 and pc_ops_txt.find("+3 Days") < 0 and pc_ops_txt.find("+7 Days") < 0 and pc_ops_txt.find(">=") < 0, "Lab PC Ops tab removed Earth-hour/day bunk skips and has zero '>='", failures)
+	hud.close_modal()
+
+	# Verify sim.bunk_skip_sols(1.0) on standalone sim
+	var sim_sol = HydroSimScript.new()
+	var h0: float = sim_sol.sim_hours
+	sim_sol.bunk_skip_sols(1.0)
+	_assert(absf((sim_sol.sim_hours - h0) - HydroSimScript.MARS_SOL_HOURS) < 0.01, "sim.bunk_skip_sols(1.0) advances exact Martian Sol (%.4f h)" % (sim_sol.sim_hours - h0), failures)
+
+	# Verify bunk_skip_sols_synced(0.25) and KEY_T (1.0 Sol) keep MarsClock at exact 1477 min/sol multiples
+	var min_b0: float = float(clock.sol - 1) * float(clock.sol_length_minutes) + float(clock.minutes_in_sol)
+	var sim_h0: float = sim.sim_hours
+	mgr.bunk_skip_sols_synced(0.25)
+	var min_b1: float = float(clock.sol - 1) * float(clock.sol_length_minutes) + float(clock.minutes_in_sol)
+	_assert(absf((sim.sim_hours - sim_h0) - 0.25 * HydroSimScript.MARS_SOL_HOURS) < 0.02 and absf((min_b1 - min_b0) - 0.25 * 1477.0) < 0.5, "bunk_skip_sols_synced(0.25) advances exact ¼ Sol (%.2f min)" % (min_b1 - min_b0), failures)
+
+	var min_t0: float = min_b1
+	var sim_ht0: float = sim.sim_hours
+	mgr.handle_build_key(KEY_T)
+	var min_t1: float = float(clock.sol - 1) * float(clock.sol_length_minutes) + float(clock.minutes_in_sol)
+	_assert(absf((sim.sim_hours - sim_ht0) - HydroSimScript.MARS_SOL_HOURS) < 0.02 and absf((min_t1 - min_t0) - 1477.0) < 0.5, "KEY_T hotkey advances exact 1.0 Martian Sol (%.1f min)" % (min_t1 - min_t0), failures)
 
 	holder.queue_free()
 

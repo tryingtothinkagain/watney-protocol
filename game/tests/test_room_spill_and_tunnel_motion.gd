@@ -215,8 +215,32 @@ func _test_tunnel_ambient_spill(sb: Node) -> void:
 		var rp: ReflectionProbe = z_tun["probes"][0] as ReflectionProbe
 		_assert(rp != null, "%s has bounded ReflectionProbe" % tname)
 		if rp != null:
+			var r_in: float = float(sb.get("TUNNEL_R_IN"))
+			var r_out: float = float(sb.get("TUNNEL_R_OUT"))
+			var y_c: float = float(sb.get("TUNNEL_Y_C"))
+			var y_floor: float = float(sb.get("BASEMENT_Y")) + float(sb.get("FLOOR_T")) * 0.5
+			var blend: float = rp.blend_distance
+			var half_z := rp.size.z * 0.5
 			var top_y := rp.global_position.y + rp.size.y * 0.5
-			_assert(top_y < -0.15, "%s ambient probe stays buried beneath Martian surface (top_y=%.3f < -0.15)" % [tname, top_y])
+			var bot_y := rp.global_position.y - rp.size.y * 0.5
+			_assert(
+				half_z > r_in + blend + 0.01 and half_z <= r_out,
+				"%s probe Z half-extent strictly covers curved equator + blend (%.3f > %.3f, <= %.3f)" % [tname, half_z, r_in + blend, r_out]
+			)
+			_assert(
+				top_y - blend > y_c + r_in and top_y < -0.16,
+				"%s probe Y top covers inner crown at full strength & stays buried (full_top=%.3f > %.3f, top_y=%.3f < -0.16)" % [tname, top_y - blend, y_c + r_in, top_y]
+			)
+			_assert(
+				bot_y + blend < y_floor,
+				"%s probe Y bottom covers walkable floor at full strength (full_bot=%.3f < %.3f)" % [tname, bot_y + blend, y_floor]
+			)
+			var half_x := rp.size.x * 0.5
+			var shell_span: float = (float(sb.get("HAB_SPACING_X")) - 2.0 * (float(sb.get("H2_X1")) + float(sb.get("WALL_T")))) * 0.5
+			_assert(
+				half_x - blend > shell_span and half_x < shell_span + float(sb.get("WALL_T")) * 0.5,
+				"%s probe X covers tunnel end collars at full strength without crossing door leaf (half_x=%.3f, span=%.3f)" % [tname, half_x, shell_span]
+			)
 
 		var links: Array = z_tun["spill_links"]
 		_assert(links.size() == 2, "%s has 2 basement-spine spill links (got %d)" % [tname, links.size()])

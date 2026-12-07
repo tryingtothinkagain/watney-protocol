@@ -209,6 +209,10 @@ func bunk_skip_synced(hours: float) -> Dictionary:
 	return res
 
 
+func bunk_skip_sols_synced(sols: float) -> Dictionary:
+	return bunk_skip_synced(maxf(sols, 0.0) * HydroSimScript.MARS_SOL_HOURS)
+
+
 func is_modal_open() -> bool:
 	return hud != null and hud.is_modal_open()
 
@@ -957,7 +961,7 @@ func handle_build_key(keycode: int) -> bool:
 			hud.open_station("lab_control")
 		return true
 	if keycode == KEY_T and not is_modal_open():
-		bunk_skip_synced(24.0)
+		bunk_skip_sols_synced(1.0)
 		return true
 
 	if not build_mode:

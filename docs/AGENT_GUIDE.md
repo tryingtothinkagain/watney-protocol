@@ -40,7 +40,8 @@ When unsure whether something is "direction" or "engineering," **ask**.
 5. No surprise paid assets/APIs.
 6. Prefer one complete vertical slice over many stubs.
 7. **Always launch the game at the end of every code/game change** via `tools/launch.ps1` (Godot 4.7.2 Steam binary) so the director gets a live build to inspect and a clear signal that the pass is finished.
-8. Tag science coefficients honestly using [`docs/PROVENANCE.md`](PROVENANCE.md). Realistic failure modes should teach real-world transferable agronomy lessons.
+8. **Push to `origin main` after every major change** (`D-018`) so playtesters pulling from GitHub stay current.
+9. Tag science coefficients honestly using [`docs/PROVENANCE.md`](PROVENANCE.md). Realistic failure modes should teach real-world transferable agronomy lessons.
 
 ## Ticket workflow
 

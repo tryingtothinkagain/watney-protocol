@@ -4334,9 +4334,21 @@ func _build_tunnel(x0: float, x1: float, tunnel_name: String, label_text: String
 	var fx_te := _ceiling_panel_fixture(root, Vector3(lerpf(x0, x1, 0.70), crown_y, 0.0), Vector2(1.05, 0.24), 1.05, 7.5, tunnel_warm)
 	var base_tw_e: float = (fx_tw["light"] as Light3D).light_energy
 	var base_te_e: float = (fx_te["light"] as Light3D).light_energy
-	# Bounded strictly inside tunnel outer shell faces [x0, x1] and buried barrel crown (<= -0.325 m vs Martian
-	# surface at -0.02 m) so ambient light never bleeds to the surface or into adjacent hab walls.
-	var amb_tunnel := _add_ambient_probe(root, "Amb_" + tunnel_name, x0, x1, y_floor - 0.06, crown_y + 0.06, -1.25, 1.25, tunnel_warm)
+	# Bounded inside tunnel outer barrel (r_out=1.50 m, crown -0.16 m vs Martian surface -0.02 m) and 20 cm
+	# shy of adjacent hab interiors (x0-0.30 / x1+0.30), while keeping every inner brick/floor/end-wall vertex
+	# (r_in=1.32 m, floor=-2.68 m, crown=-0.34 m, ends x0/x1) strictly inside the full-strength inner box
+	# (half_extent - blend_distance 0.06 m) so the curved wall equators & crown never drop into dark bands.
+	var amb_tunnel := _add_ambient_probe(
+		root,
+		"Amb_" + tunnel_name,
+		x0 - 0.10,
+		x1 + 0.10,
+		y_floor - 0.10,
+		yc + r_in + 0.10,
+		-(r_in + 0.14),
+		r_in + 0.14,
+		tunnel_warm
+	)
 	var z_tunnel := _register_ambient_zone(
 		[amb_tunnel],
 		[
