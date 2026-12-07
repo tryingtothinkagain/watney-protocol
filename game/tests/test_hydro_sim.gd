@@ -32,6 +32,7 @@ func _init() -> void:
 	_test_rockwool_consumable_accounting_and_restock(failures)
 	_test_steam_autoclave_cycle_and_attrition_yield(failures)
 	_test_peristaltic_ruleset_copy_paste(failures)
+	_test_hydro_playability_dwc_crops_build_and_pc(failures)
 
 	if failures.is_empty():
 		print("PASS: all HydroSim verification checks succeeded.")
@@ -219,11 +220,11 @@ func _test_hud_buttons_persist_stationary_cursor(failures: Array[String]) -> voi
 	_assert(_find_btn(btns_after, "+2 L").get_instance_id() == id_2l, "Water Tap '+2 L' kept exact same Button instance", failures)
 	_assert(absf(sim.carboy_water_l - 4.0) < 0.01, "Two stationary clicks on '+2 L' drew 4.0 L (got %.2f L)" % sim.carboy_water_l, failures)
 
-	# 2. Reservoir modal: Pour +2 L and +10 mL keep exact same Button instances
+	# 2. Reservoir modal: direct '+5 L' and '+10 mL' keep exact same Button instances
 	hud.open_station("reservoir", res)
 	btns.clear()
 	_collect_buttons(hud._modal_body, btns)
-	var btn_pour := _find_btn(btns, "Pour +2 L")
+	var btn_pour := _find_btn(btns, "+5 L")
 	var btn_dose := _find_btn(btns, "+10 mL")
 	var id_pour := btn_pour.get_instance_id()
 	var id_dose := btn_dose.get_instance_id()
@@ -233,9 +234,9 @@ func _test_hud_buttons_persist_stationary_cursor(failures: Array[String]) -> voi
 	btn_dose.pressed.emit()
 	hud._process(0.25)
 	btn_dose.pressed.emit()
-	_assert(is_instance_valid(btn_pour) and btn_pour.get_instance_id() == id_pour, "Reservoir 'Pour +2 L' button persisted across clicks/ticks", failures)
+	_assert(is_instance_valid(btn_pour) and btn_pour.get_instance_id() == id_pour, "Reservoir '+5 L' button persisted across clicks/ticks", failures)
 	_assert(is_instance_valid(btn_dose) and btn_dose.get_instance_id() == id_dose, "Reservoir '+10 mL' button persisted across clicks/ticks", failures)
-	_assert(absf(sim.reservoirs[res]["water_l"] - 4.0) < 0.01, "Two stationary clicks on 'Pour +2 L' poured 4.0 L (got %.2f L)" % sim.reservoirs[res]["water_l"], failures)
+	_assert(absf(sim.reservoirs[res]["water_l"] - 10.0) < 0.01, "Two stationary clicks on '+5 L' filled 10.0 L (got %.2f L)" % sim.reservoirs[res]["water_l"], failures)
 
 	# 3. Lab Control modal: +6 Hours persists across 0.2s ticks and repeated clicks
 	hud.open_station("lab_control")
@@ -694,7 +695,8 @@ func _test_mini_dwc_germination_bath_and_transplant(failures: Array[String]) -> 
 	var early_res: Dictionary = sim.transplant_from_bath(ch, 0)
 	_assert(not bool(early_res["ok"]) and String(early_res["reason"]).find("Mini-DWC") >= 0, "NFT transplant cleanly requires rooted plugs from Mini-DWC bath first", failures)
 
-	# 2. Fill carboy at lab sink, top off bath, turn on aerator & propagation LED, sow 15 plugs
+	# 2. Place a Mini-DWC germination tray, fill water, turn on aerator & propagation LED, sow 15 plugs
+	sim.add_germination_bath(Vector3(7.6, -2.68, -2.5), 0.0, "floor", "", -1, 2.6)
 	sim.draw_utility_water(4.0)
 	var poured: float = sim.pour_carboy_into_bath(1.4)
 	_assert(poured > 0.5, "Carboy water poured into Mini-DWC bath (%.2f L)" % poured, failures)
@@ -1233,9 +1235,9 @@ func _test_multi_tray_germination_and_manual_seeding_count(failures: Array[Strin
 	var res: String = sim.add_reservoir("sump_30l", rk, Vector3.ZERO)
 	var chs: Array[String] = sim.add_tier_channels(rk, 0, res) # 3 channels = 14 hex sites total (5+4+5)
 
-	# Starter bath_1 is on bench; place a 2nd tray on floor stand and a 3rd tray on open Rack Tier 1
-	var b1 := "bath_1"
-	var b2: String = sim.add_germination_bath(Vector3(7.6, -2.68, -2.5), 0.0, "floor", "", -1, 0.0)
+	# Desk starts clean (0 trays); place 3 independent trays (two floor stands + one open Rack Tier 1)
+	var b1: String = sim.add_germination_bath(Vector3(7.2, -2.68, -2.5), 0.0, "floor", "", -1, 2.6)
+	var b2: String = sim.add_germination_bath(Vector3(7.8, -2.68, -2.5), 0.0, "floor", "", -1, 0.0)
 	var b3: String = sim.add_germination_bath(Vector3(0.0, 1.46, 0.0), 0.0, "rack_tier", rk, 1, 0.0)
 	_assert(sim.germination_baths.size() == 3, "Three independent germination trays registered (got %d)" % sim.germination_baths.size(), failures)
 
@@ -1295,10 +1297,11 @@ func _test_rockwool_consumable_accounting_and_restock(failures: Array[String]) -
 
 	_assert(sim.sterile_rockwool_plugs == HydroSimScript.INITIAL_STERILE_PLUGS and sim.used_rockwool_plugs == 0, "Lab starts with %d sterile plugs and 0 used plugs" % HydroSimScript.INITIAL_STERILE_PLUGS, failures)
 
-	# Sow 4 plugs in bath_1 (-4 sterile), root them, transplant 2 into NFT (0 change on transplant!)
-	sim.set_bath_aerator(true, "bath_1")
-	sim.set_bath_light(true, "bath_1")
-	sim.sow_bath_count(4, "bath_1")
+	# Place bath_1, sow 4 plugs (-4 sterile), root them, transplant 2 into NFT (0 change on transplant!)
+	var b1: String = sim.add_germination_bath(Vector3(7.6, -2.68, -2.5), 0.0, "floor", "", -1, 2.6)
+	sim.set_bath_aerator(true, b1)
+	sim.set_bath_light(true, b1)
+	sim.sow_bath_count(4, b1)
 	_assert(sim.sterile_rockwool_plugs == HydroSimScript.INITIAL_STERILE_PLUGS - 4, "Sowing 4 plugs decremented sterile stock by 4", failures)
 	for _h in range(76):
 		sim.step_hour(1.0)
@@ -1537,5 +1540,166 @@ func _test_peristaltic_ruleset_copy_paste(failures: Array[String]) -> void:
 			saw_pasted_inline = true
 	_assert(sim.reservoirs[res_dst]["dosing_rules"].size() == 4 and saw_pasted_inline, "Paste Ruleset copied all 4 rules into target reservoir and showed inline feedback", failures)
 	hud.queue_free()
+
+
+func _test_hydro_playability_dwc_crops_build_and_pc(failures: Array[String]) -> void:
+	print("[Test 25] Clean desk, live 24-in PC monitor, direct fills, 4-head SOP & labels, build catalog/full-mesh ghosts, Tomato & Air-Gap Potato DWC...")
+	var holder := Node.new()
+	root.add_child(holder)
+	var mgr := HydroLabManagerScript.new()
+	holder.add_child(mgr)
+	if mgr.sim == null:
+		mgr._ready()
+	var sim = mgr.sim
+	var hud = mgr.hud
+
+	# 1. Clean desk: 0 pre-placed germination trays on startup
+	_assert(sim.germination_baths.is_empty(), "Desk starts clean with 0 pre-placed germination trays", failures)
+
+	# 2. Full-size 24" desk PC exists with live SubViewport screen & reflects last viewed station/SOP
+	_assert(mgr._pc_visuals.has("pc_viewport") and mgr._pc_visuals.has("pc_title_lbl"), "Prep Bench builds full-size PC with live SubViewport screen", failures)
+	var init_pc_title := String((mgr._pc_visuals["pc_title_lbl"] as Label).text)
+	_assert(init_pc_title.find("SOP-101") >= 0, "Desk PC defaults to displaying active TIST SOP-101 ('%s')" % init_pc_title, failures)
+
+	# 3. Direct alpha water fill & drain conserve water ledger + chemistry cleanly
+	var rk: String = sim.add_rack("rack_2tier", Vector3(9.0, -2.68, -3.0), 0.0)
+	var res: String = sim.add_reservoir("sump_30l", rk, Vector3.ZERO)
+	var filled: float = sim.fill_reservoir_utility(res, 25.0)
+	_assert(absf(filled - 25.0) < 0.01 and absf(sim.total_water_drawn_l - 25.0) < 0.01, "Direct utility fill added 25.0 L and tracked water ledger accurately", failures)
+	var drained: float = sim.drain_reservoir_water(res, 5.0)
+	_assert(absf(drained - 5.0) < 0.01 and absf(float(sim.reservoirs[res]["water_l"]) - 20.0) < 0.01, "Controlled drain lowered reservoir to 20.0 L cleanly", failures)
+
+	# 4. Fixed 4-head peristaltic SOP (TIST-SOP-102) text & instant evaluation on enable
+	var sop2: Dictionary = sim.protocols[1]
+	_assert(String(sop2["id"]) == "TIST-SOP-102" and String(sop2["sponsor"]).find("Texas Institute for Science and Technology") >= 0, "Procedures use TIST SOP branding (%s)" % String(sop2["id"]), failures)
+	var peri_step_txt := ""
+	for st: Dictionary in sop2["steps"]:
+		if String(st["id"]) == "test_peristaltic":
+			peri_step_txt = String(st["text"])
+	_assert(peri_step_txt.find("4-Head") >= 0 and peri_step_txt.find("3-head") < 0, "SOP-102 references 4-Head Peristaltic Dosing Controller (not 3-head)", failures)
+	sim.install_peristaltic(res, true)
+	sim.set_peristaltic_enabled(res, true)
+	var peri_done := false
+	for st: Dictionary in sim.protocols[1]["steps"]:
+		if String(st["id"]) == "test_peristaltic":
+			peri_done = bool(st["done"])
+	_assert(peri_done, "Enabling 4-head peristaltic controller immediately completes SOP-102 step", failures)
+
+	# 5. Plain-English 4-head dosing automation labels in HUD + live PC mirror update
+	hud.open_station("reservoir", res)
+	var res_txt := _modal_all_text(hud._modal_body)
+	_assert(res_txt.find("Nutrient EC") >= 0 and res_txt.find("Wait ") >= 0, "Reservoir modal shows plain-English 4-head dosing rule labels", failures)
+	var pc_after_res := String((mgr._pc_visuals["pc_title_lbl"] as Label).text)
+	_assert(pc_after_res.find("30L Bench Sump") >= 0, "Desk PC screen automatically mirrored last viewed Reservoir ('%s')" % pc_after_res, failures)
+	hud.close_modal()
+
+	# 6. Build Catalog popup (KEY_B), continuous placement & full-object translucent ghost (with front water meter tag!)
+	mgr.handle_build_key(KEY_B)
+	_assert(hud.is_build_catalog_open(), "Pressing [B] opens Build Catalog popup menu", failures)
+	hud.build_tool_selected.emit(1)
+	_assert(mgr.build_mode and mgr.build_tool == 1, "Selecting item from Build Catalog enters placement mode", failures)
+	var ghost_meshes := 0
+	var ghost_front_meters := 0
+	var ghost_colliders := 0
+	var stack: Array[Node] = [mgr._ghost_content]
+	while not stack.is_empty():
+		var cur_n: Node = stack.pop_back()
+		for ch_n in cur_n.get_children():
+			if ch_n is MeshInstance3D:
+				ghost_meshes += 1
+				if ch_n.has_meta("ghost_front_meter") and bool(ch_n.get_meta("ghost_front_meter")):
+					ghost_front_meters += 1
+			elif ch_n is CollisionObject3D and not ch_n.is_queued_for_deletion():
+				ghost_colliders += 1
+			stack.append(ch_n)
+	_assert(ghost_meshes >= 20 and ghost_front_meters >= 3 and ghost_colliders == 0, "Full-object translucent ghost built %d meshes, %d highlighted front water-meter parts, %d colliders" % [ghost_meshes, ghost_front_meters, ghost_colliders], failures)
+	mgr.handle_build_key(KEY_B)
+	_assert(not mgr.build_mode, "Pressing [B] while placing exits Build Mode cleanly", failures)
+
+	# 7. Dwarf Tomato in 20L DWC Bucket -> healthy ripe fruit harvest + SOP-201
+	var sim_crop = HydroSimScript.new()
+	var dwc_tom: String = sim_crop.add_dwc_bucket("dwc_20l", Vector3(8.5, -2.68, -2.5), 0.0)
+	var tom_u: Dictionary = sim_crop.dwc_units[dwc_tom]
+	var tom_res := String(tom_u["reservoir_id"])
+	var tom_ch := String(tom_u["channel_id"])
+	sim_crop.fill_reservoir_utility(tom_res, 14.0)
+	sim_crop.set_pump_on(tom_res, true)
+	sim_crop.dose_reservoir_from_jug(tom_res, "part_a", 220.0)
+	sim_crop.step_hour(0.5)
+	sim_crop.dose_reservoir_from_jug(tom_res, "part_b", 220.0)
+	sim_crop.dose_reservoir_from_jug(tom_res, "ph_down", 6.0)
+	sim_crop.install_peristaltic(tom_res, true)
+	sim_crop.clear_dosing_rules(tom_res)
+	sim_crop.add_dosing_rule(tom_res, "ec", "<", 1.75, "part_a", 20.0, 20.0, 0.0, true)
+	sim_crop.add_dosing_rule(tom_res, "ec", "<", 1.75, "part_b", 20.0, 20.0, 6.0, true)
+	sim_crop.add_dosing_rule(tom_res, "ph", ">", 6.10, "ph_down", 2.0, 15.0, 0.0, true)
+	sim_crop.add_dosing_rule(tom_res, "ph", "<", 5.55, "ph_up", 2.0, 15.0, 0.0, true)
+	sim_crop.set_peristaltic_enabled(tom_res, true)
+	var tom_seed: Dictionary = sim_crop.seed_dwc_site(dwc_tom, 0, "tomato")
+	_assert(bool(tom_seed["ok"]), "Seeded Red Robin Dwarf Tomato in 20L DWC Bucket", failures)
+
+	# 8. Norland Potato Air-Gap DWC (safe 12L air-gap) VS Overfilled Submerged DWC (19L -> tuber soft rot!)
+	var dwc_pot_ok: String = sim_crop.add_dwc_bucket("dwc_20l", Vector3(9.2, -2.68, -2.5), 0.0)
+	var pok_res := String(sim_crop.dwc_units[dwc_pot_ok]["reservoir_id"])
+	var pok_ch := String(sim_crop.dwc_units[dwc_pot_ok]["channel_id"])
+	sim_crop.fill_reservoir_utility(pok_res, 12.0)
+	sim_crop.set_pump_on(pok_res, true)
+	sim_crop.dose_reservoir_from_jug(pok_res, "part_a", 180.0)
+	sim_crop.step_hour(0.5)
+	sim_crop.dose_reservoir_from_jug(pok_res, "part_b", 180.0)
+	sim_crop.dose_reservoir_from_jug(pok_res, "ph_down", 6.0)
+	sim_crop.install_peristaltic(pok_res, true)
+	sim_crop.set_peristaltic_enabled(pok_res, true)
+	sim_crop.seed_dwc_site(dwc_pot_ok, 0, "potato")
+
+	var dwc_pot_wet: String = sim_crop.add_dwc_bucket("dwc_20l", Vector3(9.9, -2.68, -2.5), 0.0)
+	var pwet_res := String(sim_crop.dwc_units[dwc_pot_wet]["reservoir_id"])
+	var pwet_ch := String(sim_crop.dwc_units[dwc_pot_wet]["channel_id"])
+	sim_crop.fill_reservoir_utility(pwet_res, 19.0) # OVERFILLED above 14 L amber air-gap ring!
+	sim_crop.set_pump_on(pwet_res, true)
+	sim_crop.dose_reservoir_from_jug(pwet_res, "part_a", 260.0)
+	sim_crop.step_hour(0.5)
+	sim_crop.dose_reservoir_from_jug(pwet_res, "part_b", 260.0)
+	sim_crop.dose_reservoir_from_jug(pwet_res, "ph_down", 8.0)
+	sim_crop.install_peristaltic(pwet_res, true)
+	sim_crop.set_peristaltic_enabled(pwet_res, true)
+	sim_crop.seed_dwc_site(dwc_pot_wet, 0, "potato")
+
+	# Step 56 days (refilling safe bucket to 12 L and keeping overfilled bucket submerged at 19 L)
+	for day_i in range(56):
+		for _h in range(24):
+			sim_crop.step_hour(1.0)
+		sim_crop.refill_all_jugs()
+		var tom_w := float(sim_crop.reservoirs[tom_res]["water_l"])
+		if tom_w < 13.0:
+			sim_crop.fill_reservoir_utility(tom_res, 14.0 - tom_w)
+		var pok_w := float(sim_crop.reservoirs[pok_res]["water_l"])
+		if pok_w < 11.5:
+			sim_crop.fill_reservoir_utility(pok_res, 12.5 - pok_w)
+		var pwet_w := float(sim_crop.reservoirs[pwet_res]["water_l"])
+		if pwet_w < 18.5:
+			sim_crop.fill_reservoir_utility(pwet_res, 19.0 - pwet_w)
+
+	var tom_p: Dictionary = sim_crop.plants[String(sim_crop.channels[tom_ch]["site_plants"][0])]
+	var pok_p: Dictionary = sim_crop.plants[String(sim_crop.channels[pok_ch]["site_plants"][0])]
+	var pwet_p: Dictionary = sim_crop.plants[String(sim_crop.channels[pwet_ch]["site_plants"][0])]
+	print("  Day 56 DWC: Tomato=%.0fg (%s) | Air-Gap Potato=%.0fg rot=%.2f | Overfilled Potato=%.0fg rot=%.2f" % [
+		float(tom_p["fruit_fresh_g"]), String(tom_p["stage"]),
+		float(pok_p["tuber_fresh_g"]), float(pok_p["tuber_rot"]),
+		float(pwet_p["tuber_fresh_g"]), float(pwet_p["tuber_rot"]),
+	])
+	_assert(bool(tom_p["alive"]) and float(tom_p["fruit_fresh_g"]) >= 60.0 and String(tom_p["stage"]) == "harvestable", "Red Robin Dwarf Tomato ripened to harvestable fruit in 20L DWC (%.0f g)" % float(tom_p["fruit_fresh_g"]), failures)
+	_assert(bool(pok_p["alive"]) and float(pok_p["tuber_fresh_g"]) >= 150.0 and float(pok_p["tuber_rot"]) < 0.05, "Air-Gap Norland Potato (12 L) bulked clean rot-free tubers (%.0f g, rot=%.2f)" % [float(pok_p["tuber_fresh_g"]), float(pok_p["tuber_rot"])], failures)
+	_assert(float(pwet_p["tuber_rot"]) >= 0.70, "Overfilled DWC Potato (19 L > 14 L air-gap) suffered realistic lenticel hypoxia & tuber soft rot (rot=%.2f)" % float(pwet_p["tuber_rot"]), failures)
+
+	var h_tom: Dictionary = sim_crop.harvest_site(tom_ch, 0)
+	var h_pok: Dictionary = sim_crop.harvest_site(pok_ch, 0)
+	var h_pwet: Dictionary = sim_crop.harvest_site(pwet_ch, 0)
+	_assert(float(h_tom["fresh_g"]) >= 60.0 and bool(sim_crop.protocols[3]["complete"]), "Harvesting DWC Dwarf Tomato completed TIST-SOP-201 (%.0f g)" % float(h_tom["fresh_g"]), failures)
+	_assert(float(h_pok["fresh_g"]) >= 150.0 and bool(sim_crop.protocols[4]["complete"]), "Harvesting Air-Gap Norland Potato completed TIST-SOP-202 (%.0f g)" % float(h_pok["fresh_g"]), failures)
+	_assert(float(h_pwet["fresh_g"]) < float(h_pok["fresh_g"]) * 0.35, "Submerged tuber rot devastated edible yield vs air-gap control (%.0fg vs %.0fg)" % [float(h_pwet["fresh_g"]), float(h_pok["fresh_g"])], failures)
+
+	holder.queue_free()
+
 
 

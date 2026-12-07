@@ -77,6 +77,67 @@ const TARGET_TISSUE_MOL_PER_KG_DRY := {
 	"Fe": 0.0045, # ~250 ppm Fe
 }
 
+# Crop library (provenance: Wheeler NASA BPC / Cornell CEA / extension CEA ranges)
+const CROP_SPECS := {
+	"lettuce": {
+		"key": "lettuce",
+		"cultivar": "Waldmann's Green Lettuce",
+		"short_name": "Lettuce",
+		"ideal_system": "NFT or DWC",
+		"ec_min": 1.0,
+		"ec_max": 1.5,
+		"ph_min": 5.5,
+		"ph_max": 6.2,
+		"ppfd_min": 200.0,
+		"ppfd_max": 350.0,
+		"footprint_m2": 0.05338,
+		"sla_m2_kg": 48.0,
+		"rue_kg_mol": 0.00074,
+		"turgor_water": 18.5,
+		"init_dry_kg": 0.000048,
+		"uses_plug": true,
+		"notes": "Fast ~28-day butterhead crop. Thrives in 110mm NFT channels or DWC. Watch low VPD / stagnant airflow (Ca tipburn) and high pH (>6.3 Fe lockout).",
+	},
+	"tomato": {
+		"key": "tomato",
+		"cultivar": "Red Robin Dwarf Tomato",
+		"short_name": "Dwarf Tomato",
+		"ideal_system": "DWC Bucket (clogs narrow NFT)",
+		"ec_min": 1.5,
+		"ec_max": 2.4,
+		"ph_min": 5.6,
+		"ph_max": 6.3,
+		"ppfd_min": 300.0,
+		"ppfd_max": 520.0,
+		"footprint_m2": 0.115,
+		"sla_m2_kg": 28.0,
+		"rue_kg_mol": 0.00095,
+		"turgor_water": 10.5,
+		"init_dry_kg": 0.00018,
+		"uses_plug": true,
+		"notes": "Compact determinate cherry tomato (~50-60 days). Heavy K/Ca demand and big root ball — thrives in aerated 20L/40L DWC; clogs narrow NFT gullies. Watch low Ca/VPD (Blossom-End Rot).",
+	},
+	"potato": {
+		"key": "potato",
+		"cultivar": "Norland Potato",
+		"short_name": "Potato",
+		"ideal_system": "Air-Gap DWC Bucket",
+		"ec_min": 1.4,
+		"ec_max": 2.2,
+		"ph_min": 5.4,
+		"ph_max": 6.0,
+		"ppfd_min": 320.0,
+		"ppfd_max": 550.0,
+		"footprint_m2": 0.140,
+		"sla_m2_kg": 24.0,
+		"rue_kg_mol": 0.00110,
+		"turgor_water": 4.2,
+		"init_dry_kg": 0.0022, # seed tuber piece (~12g fresh)
+		"uses_plug": false,
+		"notes": "Early-maturing Norland tuber crop (~55-70 days). Keep DWC waterline BELOW the upper tuber basket (<= 14 L in 20L bucket) so roots drink while tubers develop in humid air! Submerging tubers causes lenticel hypoxia & soft rot. 12-16h photoperiod maximizes tuber bulking.",
+	},
+}
+
 # Clock & time control
 var sim_hours: float = 0.0
 var paused: bool = false
@@ -130,6 +191,7 @@ var current_power_w: float = 0.0
 var total_harvest_fresh_g: float = 0.0
 var total_harvest_dry_g: float = 0.0
 var total_harvest_count: int = 0
+var harvest_by_crop: Dictionary = {"lettuce": 0.0, "tomato": 0.0, "potato": 0.0}
 var manual_readings_taken: int = 0
 var manual_ph_doses: int = 0
 
@@ -162,6 +224,7 @@ var copied_dosing_ruleset_json: String = ""
 
 # Hardware graph
 var racks: Dictionary = {}             # rack_id -> dict
+var dwc_units: Dictionary = {}         # dwc_id -> dict (20L single & 40L dual aerated DWC buckets)
 var reservoirs: Dictionary = {}        # res_id -> dict
 var channels: Dictionary = {}          # ch_id -> dict
 var lights: Dictionary = {}            # light_id -> dict
@@ -214,9 +277,10 @@ func _sync_primary_bath_alias() -> void:
 
 
 func _init_germination_bath() -> void:
-	# Seed 1 initial placeable Mini-DWC tray on the Prep Bench nursery slot
-	# (player can remove/relocate it or place additional independent trays via Build Mode [7])
-	add_germination_bath(Vector3(6.18, -1.782, -3.33), PI * 0.5, "bench", "prep_bench", -1, 2.6)
+	# Clean Prep Bench start (no pre-placed germination tray on the desk;
+	# players place independent germination trays via Build Mode [B] wherever they want).
+	germination_baths.clear()
+	germination_bath = {}
 
 
 func add_germination_bath(
@@ -333,16 +397,49 @@ func add_rack(rack_type: String, pos: Vector3, yaw: float) -> String:
 
 func add_reservoir(size_type: String, rack_id: String, pos: Vector3, yaw: float = 0.0) -> String:
 	var id := _gen_id("res")
-	var cap_l := 30.0 if size_type == "sump_30l" else 10.0
-	var pump_w := 14.0 if size_type == "sump_30l" else 9.0
-	var flow_lpm := 2.4 if size_type == "sump_30l" else 1.4
+	var is_dwc := (size_type == "dwc_20l" or size_type == "dwc_40l")
+	var cap_l := 30.0
+	var pump_w := 14.0
+	var flow_lpm := 2.4
+	var label_prefix := "30L Bench Sump"
+	var air_gap_max_l := 0.0
+	var min_root_water_l := 0.0
+	match size_type:
+		"sump_30l":
+			cap_l = 30.0
+			pump_w = 14.0
+			flow_lpm = 2.4
+			label_prefix = "30L Bench Sump"
+		"dwc_20l":
+			cap_l = 20.0
+			pump_w = 4.5
+			flow_lpm = 1.8
+			label_prefix = "20L DWC Bucket"
+			air_gap_max_l = 14.0
+			min_root_water_l = 4.0
+		"dwc_40l":
+			cap_l = 40.0
+			pump_w = 7.0
+			flow_lpm = 3.2
+			label_prefix = "40L Dual DWC Tub"
+			air_gap_max_l = 28.0
+			min_root_water_l = 8.0
+		_:
+			cap_l = 10.0
+			pump_w = 9.0
+			flow_lpm = 1.4
+			label_prefix = "10L Trial Carboy"
 	var ions := {}
 	for e in ELEMENTS:
 		ions[e] = 0.0
 	reservoirs[id] = {
 		"id": id,
 		"type": size_type,
-		"label": ("30L Bench Sump" if cap_l >= 25.0 else "10L Trial Carboy") + " #" + str(reservoirs.size() + 1),
+		"is_dwc": is_dwc,
+		"dwc_id": "",
+		"air_gap_max_l": air_gap_max_l,
+		"min_root_water_l": min_root_water_l,
+		"label": label_prefix + " #" + str(reservoirs.size() + 1),
 		"rack_id": rack_id,
 		"pos": pos,
 		"yaw": yaw,
@@ -540,6 +637,142 @@ func invalidate_ppfd_cache() -> void:
 	_ppfd_cache_dirty = true
 
 
+func add_dwc_bucket(dwc_type: String, pos: Vector3, yaw: float = 0.0) -> String:
+	## Place an aerated Deep Water Culture (DWC) bucket/tub with integrated air-stone pump,
+	## upper net-pot / potato tuber air-gap basket, and height-adjustable overhead horticultural LED.
+	var dtype := "dwc_40l" if dwc_type == "dwc_40l" else "dwc_20l"
+	var is_dual := dtype == "dwc_40l"
+	var id := _gen_id("dwc")
+	var label := ("40L Dual DWC Tub" if is_dual else "20L DWC Bucket") + " #" + str(dwc_units.size() + 1)
+
+	var res_id := add_reservoir(dtype, "", pos, yaw)
+	var r: Dictionary = reservoirs[res_id]
+	r["dwc_id"] = id
+	r["label"] = label
+
+	var ch_id := _gen_id("ch")
+	var site_cnt := 2 if is_dual else 1
+	var site_xs: Array[float] = []
+	if is_dual:
+		site_xs = [-0.21, 0.21]
+	else:
+		site_xs = [0.0]
+	var site_plants: Array[String] = []
+	for _i in range(site_cnt):
+		site_plants.append("")
+	channels[ch_id] = {
+		"id": ch_id,
+		"label": label + " Lid Sites",
+		"is_dwc": true,
+		"dwc_id": id,
+		"rack_id": id,
+		"tier_idx": 0,
+		"lane_idx": 0,
+		"lane_name": "DWC",
+		"lane_z_m": 0.0,
+		"site_pitch_m": 0.42,
+		"site_x_offsets": site_xs,
+		"reservoir_id": res_id,
+		"site_count": site_cnt,
+		"site_plants": site_plants,
+		"root_wetness": 0.0,
+		"holdup_l": 0.0,
+		"flow_lpm": 0.0,
+		"nft_clog": 0.0,
+		"cached_light_id": "",
+		"cached_site_ppfd": PackedFloat32Array(),
+	}
+
+	var led_id := _gen_id("led")
+	lights[led_id] = {
+		"id": led_id,
+		"label": label + " Overhead LED",
+		"is_dwc": true,
+		"dwc_id": id,
+		"rack_id": id,
+		"tier_idx": 0,
+		"rated_watts": 190.0 if is_dual else 110.0,
+		"bar_count": 1,
+		"bar_length_m": 0.84 if is_dual else 0.40,
+		"bar_z_offsets": [0.0],
+		"efficacy_umol_per_j": 2.65,
+		"dimmer_pct": 85.0,
+		"height_above_tray_m": 0.42,
+		"photoperiod_h": 16.0,
+		"phase_offset_h": 0.0,
+		"enabled": true,
+		"operating_h": 0.0,
+	}
+
+	dwc_units[id] = {
+		"id": id,
+		"type": dtype,
+		"label": label,
+		"pos": pos,
+		"yaw": yaw,
+		"width_m": 0.88 if is_dual else 0.44,
+		"depth_m": 0.48 if is_dual else 0.44,
+		"height_m": 1.32,
+		"capacity_l": float(r["capacity_l"]),
+		"air_gap_max_l": float(r["air_gap_max_l"]),
+		"min_root_water_l": float(r["min_root_water_l"]),
+		"site_count": site_cnt,
+		"reservoir_id": res_id,
+		"channel_id": ch_id,
+		"light_id": led_id,
+	}
+	invalidate_ppfd_cache()
+	_recompute_instant_power()
+	return id
+
+
+func remove_dwc_bucket(dwc_id: String) -> void:
+	if not dwc_units.has(dwc_id):
+		return
+	var u: Dictionary = dwc_units[dwc_id]
+	var ch_id := String(u.get("channel_id", ""))
+	var led_id := String(u.get("light_id", ""))
+	var res_id := String(u.get("reservoir_id", ""))
+	if ch_id != "":
+		remove_channel(ch_id)
+	if led_id != "":
+		remove_light(led_id)
+	if res_id != "":
+		remove_reservoir(res_id)
+	dwc_units.erase(dwc_id)
+	invalidate_ppfd_cache()
+	_recompute_instant_power()
+
+
+func get_dwc_waterline_status(res_id: String) -> Dictionary:
+	if not reservoirs.has(res_id):
+		return {"zone": "dry", "label": "Unknown", "water_l": 0.0, "air_gap_max_l": 14.0, "min_root_l": 4.0}
+	var r: Dictionary = reservoirs[res_id]
+	var wl := float(r["water_l"])
+	var cap := float(r["capacity_l"])
+	var max_gap := float(r.get("air_gap_max_l", cap * 0.70))
+	var min_root := float(r.get("min_root_water_l", cap * 0.20))
+	var zone := "air_gap_ok"
+	var lbl := "Optimal Air-Gap (roots submerged, upper tuber basket dry)"
+	if wl <= 0.15:
+		zone = "dry"
+		lbl = "Empty bucket"
+	elif wl < min_root:
+		zone = "low"
+		lbl = "Low waterline (< %.0f L — roots losing contact!)" % min_root
+	elif wl > max_gap + 0.5:
+		zone = "submerged"
+		lbl = "OVERFILLED (> %.0f L — upper basket SUBMERGED! Potato tubers will rot!)" % max_gap
+	return {
+		"zone": zone,
+		"label": lbl,
+		"water_l": wl,
+		"capacity_l": cap,
+		"air_gap_max_l": max_gap,
+		"min_root_l": min_root,
+	}
+
+
 func remove_rack(rack_id: String) -> void:
 	if not racks.has(rack_id):
 		return
@@ -619,12 +852,59 @@ func draw_utility_water(liters: float) -> float:
 	var drawn := clampf(liters, 0.0, room)
 	carboy_water_l += drawn
 	total_water_drawn_l += drawn
+	_evaluate_protocols()
 	return drawn
 
 
 func empty_carboy() -> void:
 	total_water_dumped_l += carboy_water_l
 	carboy_water_l = 0.0
+
+
+func fill_reservoir_utility(res_id: String, liters: float) -> float:
+	## Alpha ergonomic utility-line / infinite-pitcher direct fill: draws reclaimed habitat water
+	## straight into any reservoir or DWC bucket with exact water-ledger & alkalinity/ballast accounting.
+	if not reservoirs.has(res_id):
+		return 0.0
+	var r: Dictionary = reservoirs[res_id]
+	var room := maxf(0.0, float(r["capacity_l"]) - float(r["water_l"]))
+	var amount := minf(maxf(liters, 0.0), room)
+	if amount <= 1e-6:
+		return 0.0
+	total_water_drawn_l += amount
+	r["water_l"] = float(r["water_l"]) + amount
+	r["alkalinity_meq"] = float(r["alkalinity_meq"]) + amount * UTILITY_WATER_ALK_MEQ_L
+	r["dic_mol"] = float(r.get("dic_mol", 0.0)) + amount * UTILITY_WATER_DIC_MOL_L
+	r["ballast_mol"] = float(r.get("ballast_mol", 0.0)) + amount * UTILITY_WATER_BALLAST_MOL_L
+	_recompute_solution_state(r)
+	_evaluate_protocols()
+	return amount
+
+
+func drain_reservoir_water(res_id: String, liters: float) -> float:
+	## Drain a controlled volume of solution from a reservoir or DWC bucket (e.g. to lower a DWC
+	## waterline below the potato tuber air-gap line). Removes dissolved ions proportionally.
+	if not reservoirs.has(res_id):
+		return 0.0
+	var r: Dictionary = reservoirs[res_id]
+	var cur := float(r["water_l"])
+	var drained := minf(maxf(liters, 0.0), cur)
+	if drained <= 1e-6:
+		return 0.0
+	var keep_frac := clampf((cur - drained) / maxf(cur, 1e-6), 0.0, 1.0)
+	total_water_dumped_l += drained
+	r["water_l"] = maxf(0.0, cur - drained)
+	r["alkalinity_meq"] = float(r["alkalinity_meq"]) * keep_frac
+	r["nh4_mol"] = float(r.get("nh4_mol", 0.0)) * keep_frac
+	r["dic_mol"] = float(r.get("dic_mol", 0.0)) * keep_frac
+	r["ballast_mol"] = float(r.get("ballast_mol", 0.0)) * keep_frac
+	r["unmixed_a_ml"] = float(r.get("unmixed_a_ml", 0.0)) * keep_frac
+	r["unmixed_b_ml"] = float(r.get("unmixed_b_ml", 0.0)) * keep_frac
+	for e in ELEMENTS:
+		r["ions_mol"][e] = float(r["ions_mol"][e]) * keep_frac
+	_recompute_solution_state(r)
+	_evaluate_protocols()
+	return drained
 
 
 func pour_carboy_into_reservoir(res_id: String, liters: float) -> float:
@@ -804,6 +1084,7 @@ func install_peristaltic(res_id: String, installed: bool) -> void:
 		r["peristaltic_active_w"] = 0.0
 		r["peristaltic_head_active"] = [false, false, false, false]
 	_recompute_instant_power()
+	_evaluate_protocols()
 
 
 func reset_starter_dosing_rules(res_id: String) -> void:
@@ -1105,6 +1386,7 @@ func set_peristaltic_enabled(res_id: String, enabled: bool) -> void:
 		r["peristaltic_active_w"] = 0.0
 		r["peristaltic_head_active"] = [false, false, false, false]
 	_recompute_instant_power()
+	_evaluate_protocols()
 
 
 func configure_peristaltic(res_id: String, enabled: bool, target_ec: float, target_ph: float) -> void:
@@ -1119,6 +1401,7 @@ func configure_peristaltic(res_id: String, enabled: bool, target_ec: float, targ
 	if (r.get("dosing_rules", []) as Array).is_empty():
 		reset_starter_dosing_rules(res_id)
 	_recompute_instant_power()
+	_evaluate_protocols()
 
 
 func replace_peristaltic_tubes(res_id: String) -> void:
@@ -1236,7 +1519,18 @@ func set_light_params(led_id: String, enabled: bool, height_m: float, dimmer_pct
 	_evaluate_protocols()
 
 
-func seed_site(ch_id: String, site_idx: int) -> String:
+func _normalize_crop_key(crop_key: String) -> String:
+	var k := crop_key.strip_edges().to_lower()
+	if CROP_SPECS.has(k):
+		return k
+	if k.find("tomato") >= 0:
+		return "tomato"
+	if k.find("potato") >= 0:
+		return "potato"
+	return "lettuce"
+
+
+func seed_site(ch_id: String, site_idx: int, crop_key: String = "lettuce") -> String:
 	if not channels.has(ch_id):
 		return ""
 	var ch: Dictionary = channels[ch_id]
@@ -1244,26 +1538,40 @@ func seed_site(ch_id: String, site_idx: int) -> String:
 		return ""
 	if String(ch["site_plants"][site_idx]) != "":
 		return ""
+	var ck := _normalize_crop_key(crop_key)
+	var spec: Dictionary = CROP_SPECS[ck]
 	var pid := _gen_id("plt")
-	var init_dry_kg := 0.000048 # 48 mg sprouted rockwool plug (7-day nursery transplant)
+	var init_dry_kg := float(spec["init_dry_kg"])
 	var res_mol := {}
 	for e in ELEMENTS:
 		res_mol[e] = init_dry_kg * float(TARGET_TISSUE_MOL_PER_KG_DRY[e])
+	var leaf_f := 0.86 if ck == "lettuce" else (0.58 if ck == "tomato" else 0.50)
+	var root_f := 0.10 if ck == "lettuce" else (0.20 if ck == "tomato" else 0.16)
+	var stem_f := 0.04 if ck == "lettuce" else (0.22 if ck == "tomato" else 0.34)
 	plants[pid] = {
 		"id": pid,
 		"channel_id": ch_id,
 		"site_idx": site_idx,
-		"cultivar": "Waldmann's Green Lettuce",
+		"crop_key": ck,
+		"cultivar": String(spec["cultivar"]),
 		"alive": true,
 		"age_h": 0.0,
 		"gdd_c_h": 0.0,        # thermal time degree-hours above 4 C base
 		"dli_24h": 0.0,        # rolling 24h Daily Light Integral (mol/m2/d)
 		"stage": "germinating",
 		"dry_kg": init_dry_kg,
-		"leaf_frac": 0.86,
-		"root_frac": 0.10,
-		"stem_frac": 0.04,
-		"tissue_water_kg": init_dry_kg * TURGOR_WATER_PER_DRY,
+		"leaf_frac": leaf_f,
+		"root_frac": root_f,
+		"stem_frac": stem_f,
+		"tissue_water_kg": init_dry_kg * float(spec["turgor_water"]),
+		"fruit_dry_kg": 0.0,        # Dwarf tomato fruit biomass (kg dry)
+		"fruit_fresh_g": 0.0,       # Dwarf tomato edible fruit mass (g fresh)
+		"tuber_dry_kg": 0.0,        # Norland potato tuber biomass (kg dry)
+		"tuber_fresh_g": 0.0,       # Norland potato edible tuber mass (g fresh)
+		"blossom_end_rot": 0.0,     # 0..1 Tomato immobile Ca xylem fruit necrosis
+		"tuber_submersion": 0.0,    # 0..1 Potato tuber-zone waterlogging fraction
+		"tuber_rot": 0.0,           # 0..1 Potato lenticel hypertrophy & anaerobic soft rot
+		"nft_root_clog": 0.0,       # 0..1 Large fruiting/tuber root ball choking narrow 110mm NFT gully
 		"nutrients_mol": res_mol,
 		"chlorosis": 0.0,           # 0..1 combined summary (max of old/new chlorosis)
 		"old_leaf_chlorosis": 0.0,  # 0..1 mobile N uniform outer-leaf yellowing
@@ -1286,14 +1594,47 @@ func seed_site(ch_id: String, site_idx: int) -> String:
 	return pid
 
 
-func seed_all_empty(ch_id: String) -> int:
+func seed_dwc_site(dwc_id: String, site_idx: int, crop_key: String) -> Dictionary:
+	## Plant directly into a DWC bucket basket:
+	## - "potato": plants a certified Norland seed-potato eye directly into the dry upper tuber basket (no rockwool needed).
+	## - "tomato" / "lettuce": uses a rooted plug from any germination tray if available, else consumes 1 sterile rockwool plug directly.
+	if not dwc_units.has(dwc_id):
+		return {"ok": false, "reason": "DWC unit not found."}
+	var u: Dictionary = dwc_units[dwc_id]
+	var ch_id := String(u["channel_id"])
+	if not channels.has(ch_id):
+		return {"ok": false, "reason": "DWC planting collar not found."}
+	var ch: Dictionary = channels[ch_id]
+	if site_idx < 0 or site_idx >= int(ch["site_count"]):
+		return {"ok": false, "reason": "Invalid DWC site index."}
+	if String(ch["site_plants"][site_idx]) != "":
+		return {"ok": false, "reason": "DWC basket is already occupied."}
+	var ck := _normalize_crop_key(crop_key)
+	var source_note := ""
+	if ck == "potato":
+		source_note = "Planted Norland seed tuber in upper air-gap basket."
+	else:
+		# Prefer matching rooted plug from germination tray if one exists; otherwise direct-sow with a sterile rockwool plug
+		var plug := take_rooted_plug_from_bath("", ck)
+		if bool(plug.get("ok", false)):
+			source_note = "Transplanted rooted %s plug from %s." % [CROP_SPECS[ck]["short_name"], String(plug["bath_label"])]
+		else:
+			if sterile_rockwool_plugs <= 0:
+				return {"ok": false, "reason": "No sterile rockwool plugs left — open a reserve pack or autoclave used plugs."}
+			sterile_rockwool_plugs -= 1
+			source_note = "Direct-seeded %s in sterile basalt rockwool net cup." % CROP_SPECS[ck]["short_name"]
+	var pid := seed_site(ch_id, site_idx, ck)
+	return {"ok": pid != "", "plant_id": pid, "crop_key": ck, "note": source_note}
+
+
+func seed_all_empty(ch_id: String, crop_key: String = "lettuce") -> int:
 	if not channels.has(ch_id):
 		return 0
 	var ch: Dictionary = channels[ch_id]
 	var count := 0
 	for i in range(int(ch["site_count"])):
 		if String(ch["site_plants"][i]) == "":
-			if seed_site(ch_id, i) != "":
+			if seed_site(ch_id, i, crop_key) != "":
 				count += 1
 	return count
 
@@ -1308,20 +1649,48 @@ func harvest_site(ch_id: String, site_idx: int) -> Dictionary:
 	if pid == "" or not plants.has(pid):
 		return {"ok": false}
 	var p: Dictionary = plants[pid]
-	var dry_g := float(p["dry_kg"]) * 1000.0
-	var fresh_g := (float(p["dry_kg"]) + float(p["tissue_water_kg"])) * 1000.0
+	var ck := String(p.get("crop_key", "lettuce"))
 	var alive := bool(p["alive"])
-	var edible_fresh_g := fresh_g * (1.0 - float(p["damage"]) * 0.7) if alive else 0.0
+	var dry_g := float(p["dry_kg"]) * 1000.0
+	var edible_fresh_g := 0.0
+	var quality_note := ""
+	if ck == "tomato":
+		var fruit_g := float(p.get("fruit_fresh_g", 0.0))
+		var ber := float(p.get("blossom_end_rot", 0.0))
+		dry_g = float(p.get("fruit_dry_kg", 0.0)) * 1000.0
+		edible_fresh_g = fruit_g * clampf(1.0 - ber * 0.75 - float(p["damage"]) * 0.5, 0.0, 1.0) if alive else 0.0
+		if ber >= 0.25:
+			quality_note = "Blossom-End Rot cut usable tomato yield."
+	elif ck == "potato":
+		var tuber_g := float(p.get("tuber_fresh_g", 0.0))
+		var trot := float(p.get("tuber_rot", 0.0))
+		dry_g = float(p.get("tuber_dry_kg", 0.0)) * 1000.0
+		edible_fresh_g = tuber_g * clampf(1.0 - trot * 0.90 - float(p["damage"]) * 0.4, 0.0, 1.0) if alive else 0.0
+		if trot >= 0.20:
+			quality_note = "Submerged tuber soft rot severely degraded harvestable potatoes."
+	else:
+		var fresh_g := (float(p["dry_kg"]) + float(p["tissue_water_kg"])) * 1000.0
+		edible_fresh_g = fresh_g * (1.0 - float(p["damage"]) * 0.7) if alive else 0.0
 	if alive and edible_fresh_g >= 5.0:
 		total_harvest_fresh_g += edible_fresh_g
 		total_harvest_dry_g += dry_g
 		total_harvest_count += 1
+		harvest_by_crop[ck] = float(harvest_by_crop.get(ck, 0.0)) + edible_fresh_g
 	ch["site_plants"][site_idx] = ""
 	plants.erase(pid)
-	# Recover the spent rockwool plug (whether healthy harvest, dead, or Pythium-infected) for autoclaving
-	used_rockwool_plugs += 1
+	var recovered_plug := bool(CROP_SPECS.get(ck, {}).get("uses_plug", true))
+	if recovered_plug:
+		used_rockwool_plugs += 1
 	_evaluate_protocols()
-	return {"ok": true, "fresh_g": edible_fresh_g, "dry_g": dry_g, "alive": alive, "used_plug_recovered": true}
+	return {
+		"ok": true,
+		"crop_key": ck,
+		"fresh_g": edible_fresh_g,
+		"dry_g": dry_g,
+		"alive": alive,
+		"used_plug_recovered": recovered_plug,
+		"quality_note": quality_note,
+	}
 
 
 # ==============================================================================
@@ -1339,7 +1708,7 @@ func _resolve_bath(bath_id: String = "") -> Dictionary:
 	return {}
 
 
-func sow_bath_slot(slot_idx: int, bath_id: String = "") -> bool:
+func sow_bath_slot(slot_idx: int, bath_id: String = "", crop_key: String = "lettuce") -> bool:
 	var gb := _resolve_bath(bath_id)
 	if gb.is_empty() or sterile_rockwool_plugs <= 0:
 		return false
@@ -1349,16 +1718,20 @@ func sow_bath_slot(slot_idx: int, bath_id: String = "") -> bool:
 	var s: Dictionary = slots[slot_idx]
 	if String(s["state"]) != "empty":
 		return false
+	var ck := _normalize_crop_key(crop_key)
+	if ck == "potato":
+		ck = "lettuce" # Potatoes are started from seed tubers in Air-Gap DWC baskets, not 15-cell rockwool trays
 	sterile_rockwool_plugs -= 1
 	s["state"] = "dormant"
-	s["cultivar"] = "Waldmann's Green Lettuce"
+	s["crop_key"] = ck
+	s["cultivar"] = String(CROP_SPECS[ck]["cultivar"])
 	s["age_h"] = 0.0
 	s["progress_h"] = 0.0
 	s["sown_clock"] = format_clock()
 	return true
 
 
-func sow_bath_count(count: int, bath_id: String = "") -> int:
+func sow_bath_count(count: int, bath_id: String = "", crop_key: String = "lettuce") -> int:
 	## Manually load and sow N sterile rockwool plugs (1..15), clamped cleanly to both
 	## empty cells in the tray and available sterile_rockwool_plugs inventory.
 	var gb := _resolve_bath(bath_id)
@@ -1371,13 +1744,13 @@ func sow_bath_count(count: int, bath_id: String = "") -> int:
 		if sown >= target or sterile_rockwool_plugs <= 0:
 			break
 		if String((slots[i] as Dictionary).get("state", "empty")) == "empty":
-			if sow_bath_slot(i, String(gb["id"])):
+			if sow_bath_slot(i, String(gb["id"]), crop_key):
 				sown += 1
 	return sown
 
 
-func sow_all_empty_bath_slots(bath_id: String = "") -> int:
-	return sow_bath_count(15, bath_id)
+func sow_all_empty_bath_slots(bath_id: String = "", crop_key: String = "lettuce") -> int:
+	return sow_bath_count(15, bath_id, crop_key)
 
 
 func clear_bath_slot(slot_idx: int, bath_id: String = "", return_used_plug: bool = true) -> void:
@@ -1394,6 +1767,22 @@ func clear_bath_slot(slot_idx: int, bath_id: String = "", return_used_plug: bool
 	s["age_h"] = 0.0
 	s["progress_h"] = 0.0
 	s["sown_clock"] = ""
+
+
+func fill_bath_utility(liters: float, bath_id: String = "") -> float:
+	var gb := _resolve_bath(bath_id)
+	if gb.is_empty():
+		return 0.0
+	var cap := float(gb["capacity_l"])
+	var cur := float(gb["water_l"])
+	var room := maxf(0.0, cap - cur)
+	var amount := minf(maxf(liters, 0.0), room)
+	if amount <= 1e-6:
+		return 0.0
+	total_water_drawn_l += amount
+	gb["water_l"] = cur + amount
+	_evaluate_protocols()
+	return amount
 
 
 func pour_carboy_into_bath(liters: float, bath_id: String = "") -> float:
@@ -1495,7 +1884,7 @@ func find_first_bath_with_rooted() -> String:
 	return String(keys[0]) if not keys.is_empty() else ""
 
 
-func take_rooted_plug_from_bath(preferred_bath_id: String = "") -> Dictionary:
+func take_rooted_plug_from_bath(preferred_bath_id: String = "", required_crop_key: String = "") -> Dictionary:
 	var order: Array[String] = []
 	if preferred_bath_id != "" and germination_baths.has(preferred_bath_id):
 		order.append(preferred_bath_id)
@@ -1513,9 +1902,12 @@ func take_rooted_plug_from_bath(preferred_bath_id: String = "") -> Dictionary:
 			var s: Dictionary = slots[i]
 			if String(s.get("state", "empty")) == "rooted":
 				var cult := String(s.get("cultivar", "Waldmann's Green Lettuce"))
-				# Moving plug into NFT channel preserves physical plug (do not add to used_rockwool_plugs)
+				var ck := _normalize_crop_key(String(s.get("crop_key", cult)))
+				if required_crop_key != "" and ck != _normalize_crop_key(required_crop_key):
+					continue
+				# Moving plug into channel/DWC preserves physical plug (do not add to used_rockwool_plugs)
 				clear_bath_slot(i, bid, false)
-				return {"ok": true, "bath_id": bid, "bath_label": String(gb["label"]), "slot_idx": i, "cultivar": cult}
+				return {"ok": true, "bath_id": bid, "bath_label": String(gb["label"]), "slot_idx": i, "cultivar": cult, "crop_key": ck}
 	return {"ok": false}
 
 
@@ -1531,12 +1923,14 @@ func transplant_from_bath(ch_id: String, site_idx: int, preferred_bath_id: Strin
 	if not bool(plug.get("ok", false)):
 		return {
 			"ok": false,
-			"reason": "No rooted plugs ready in any placed Mini-DWC Germination Tray. Start seeds in a germination tray until white root tips emerge before loading NFT channels.",
+			"reason": "No rooted plugs ready in any placed Mini-DWC Germination Tray. Place a tray via Build Mode [B], sow seeds, and wait for white root tips before transplanting.",
 		}
-	var pid := seed_site(ch_id, site_idx)
+	var ck := String(plug.get("crop_key", "lettuce"))
+	var pid := seed_site(ch_id, site_idx, ck)
 	return {
 		"ok": pid != "",
 		"plant_id": pid,
+		"crop_key": ck,
 		"bath_id": String(plug["bath_id"]),
 		"bath_label": String(plug["bath_label"]),
 		"bath_slot_idx": int(plug["slot_idx"]),
@@ -1650,6 +2044,19 @@ func _step_germination_bath(dt_h: float) -> float:
 # ==============================================================================
 # BENCHTOP STEAM AUTOCLAVE (121 C / 15 PSI BASALT ROCKWOOL STERILIZATION)
 # ==============================================================================
+
+func fill_autoclave_utility(liters: float) -> float:
+	var cap := float(autoclave.get("water_capacity_l", AUTOCLAVE_WATER_CAPACITY_L))
+	var cur := float(autoclave.get("water_l", 0.0))
+	var room := maxf(0.0, cap - cur)
+	var amount := minf(maxf(liters, 0.0), room)
+	if amount <= 1e-6:
+		return 0.0
+	total_water_drawn_l += amount
+	autoclave["water_l"] = cur + amount
+	_evaluate_protocols()
+	return amount
+
 
 func pour_carboy_into_autoclave(liters: float) -> float:
 	var cap := float(autoclave.get("water_capacity_l", AUTOCLAVE_WATER_CAPACITY_L))
@@ -1884,8 +2291,17 @@ func describe_tank_sediment_visual(r: Dictionary) -> String:
 
 
 func describe_root_film_visual(ch: Dictionary) -> String:
+	if bool(ch.get("is_dwc", false)):
+		var res_id := String(ch.get("reservoir_id", ""))
+		if res_id != "" and reservoirs.has(res_id):
+			var st := get_dwc_waterline_status(res_id)
+			var air_on := bool(reservoirs[res_id]["pump_on"]) and not bool(reservoirs[res_id]["pump_fault"])
+			return "%s · Air-Stone %s" % [String(st["label"]), "Bubbling" if air_on else "OFF (Stagnant!)"]
+		return "DWC Bucket"
 	var wet := float(ch.get("root_wetness", 0.0))
 	var flow := float(ch.get("flow_lpm", 0.0))
+	if float(ch.get("nft_clog", 0.0)) >= 0.35:
+		return "Root-clogged gully (oversized root ball restricting NFT film!)"
 	if wet >= 0.60:
 		if flow > 0.01 and flow < 0.45:
 			return "Weak trickle (restricted flow)"
@@ -1899,17 +2315,47 @@ func describe_plant_roots_visual(p: Dictionary) -> String:
 	if not bool(p.get("alive", true)):
 		return "Collapsed, dark, withered roots"
 	var rot := float(p.get("root_rot", 0.0))
+	var base := "Healthy pearly-white fibrous roots"
 	if rot >= 0.50:
-		return "Dark brown, slimy, decaying roots (foul odor)"
-	if rot >= 0.20:
-		return "Dull tan roots, slightly slick/mucilaginous"
-	return "Healthy pearly-white fibrous roots"
+		base = "Dark brown, slimy, decaying roots (foul odor)"
+	elif rot >= 0.20:
+		base = "Dull tan roots, slightly slick/mucilaginous"
+	var ck := String(p.get("crop_key", "lettuce"))
+	if ck == "potato":
+		var trot := float(p.get("tuber_rot", 0.0))
+		var tsub := float(p.get("tuber_submersion", 0.0))
+		if trot >= 0.45:
+			return base + " · Tubers mushy dark brown (anaerobic soft rot from submersion!)"
+		if trot >= 0.15 or tsub >= 0.15:
+			return base + " · White swollen lenticels on wet tubers (WATERLINE TOO HIGH!)"
+		if float(p.get("tuber_fresh_g", 0.0)) >= 15.0:
+			return base + " · Clean reddish-tan Norland tubers forming in dry air-gap basket"
+		return base + " · White stolons extending into dark upper air-gap basket"
+	if float(p.get("nft_root_clog", 0.0)) >= 0.30:
+		return base + " · Dense woody root mat jamming narrow NFT channel!"
+	return base
 
 
 func describe_plant_stage_visual(p: Dictionary) -> String:
 	if not bool(p.get("alive", true)):
 		return "Dead / desiccated"
-	match String(p.get("stage", "germinating")):
+	var ck := String(p.get("crop_key", "lettuce"))
+	var st := String(p.get("stage", "germinating"))
+	if ck == "tomato":
+		match st:
+			"germinating": return "Tomato seedling plug"
+			"vegetative": return "Bushy dwarf tomato foliage"
+			"flowering": return "Yellow tomato blossoms open"
+			"fruiting": return "Green cherry tomatoes swelling on trusses"
+			"harvestable": return "Ripe red Red Robin tomatoes ready to pick"
+	elif ck == "potato":
+		match st:
+			"germinating": return "Sprouting seed-potato eye"
+			"vegetative": return "Leafy potato haulm establishing"
+			"tuber_initiation": return "Stolon hooking & early tuber initiation"
+			"bulking": return "Active tuber bulking in air-gap basket"
+			"harvestable": return "Mature Norland potatoes ready to harvest"
+	match st:
 		"germinating":
 			return "Sprouted seedling plug"
 		"rosette":
@@ -1935,6 +2381,8 @@ func describe_plant_foliage_visual(p: Dictionary) -> String:
 	var new_chlor := float(p.get("new_leaf_chlorosis", 0.0))
 	var tipburn := float(p.get("tipburn", 0.0))
 	var ec_claw := float(p.get("ec_claw", 0.0))
+	var ber := float(p.get("blossom_end_rot", 0.0))
+	var trot := float(p.get("tuber_rot", 0.0))
 	var damage := float(p.get("damage", 0.0))
 
 	if wilt >= 0.45:
@@ -1952,19 +2400,23 @@ func describe_plant_foliage_visual(p: Dictionary) -> String:
 	if p_purple >= 0.25:
 		cues.append("stunted dark/purplish older leaves")
 	if new_chlor >= 0.30:
-		cues.append("young inner heart leaves pale yellow between veins")
+		cues.append("young inner leaves pale yellow between veins")
 	elif new_chlor >= 0.15:
 		cues.append("young inner leaves slightly pale")
 	if tipburn >= 0.28:
 		cues.append("inner young heart leaf tips brown/black necrotic")
 	elif tipburn >= 0.12:
 		cues.append("faint browning on inner heart leaf tips")
+	if ber >= 0.22:
+		cues.append("sunken black leathery Blossom-End Rot on fruit bottoms (Ca/VPD stress)")
+	if trot >= 0.22:
+		cues.append("submerged tuber soft rot & lenticel hypertrophy below lid")
 	if ec_claw >= 0.30:
 		cues.append("dark glossy cupped/clawed leaves")
 	if damage >= 0.30:
 		cues.append("visible necrotic patches")
 	if cues.is_empty():
-		return "Crisp, upright emerald-green leaves"
+		return "Crisp, upright emerald-green foliage"
 	return ", ".join(cues).capitalize()
 
 
@@ -1975,11 +2427,21 @@ func describe_plant_short(p: Dictionary) -> String:
 		return "Wilted"
 	match String(p.get("stage", "germinating")):
 		"germinating":
-			return "Plug"
+			return "Sprout"
 		"rosette":
 			return "Rosette"
+		"vegetative":
+			return "Veg"
 		"heading":
 			return "Heading"
+		"flowering":
+			return "Flowering"
+		"fruiting":
+			return "Fruiting"
+		"tuber_initiation":
+			return "Stolons"
+		"bulking":
+			return "Bulking"
 		"harvestable":
 			return "Mature"
 		"bolting":
@@ -2420,13 +2882,18 @@ func step_hour(dt_h: float) -> void:
 		var thermal_rate := clampf(dt_h * (6.0 / maxf(vol, 3.0)), 0.0, 1.0)
 		r["temp_c"] = lerpf(float(r["temp_c"]), target_t, thermal_rate)
 
-		# Benson-Krause freshwater O2 saturation (mg/L) + Q10=2 root/microbial BOD + flow reaeration
+		# Benson-Krause freshwater O2 saturation (mg/L) + Q10=2 root/microbial BOD + flow/air-stone reaeration
 		var tc := float(r["temp_c"])
 		var sat_do := clampf(14.62 - 0.3898 * tc + 0.006969 * tc * tc - 0.00005897 * tc * tc * tc, 5.0, 12.5)
 		var root_kg := float(res_root_kg.get(res_id, 0.0))
 		var q10 := pow(2.0, (tc - 20.0) / 10.0)
 		var bod_rate := ((root_kg * 1000.0 * 2.4 + 0.06 * maxf(vol, 1.0)) * q10) / maxf(vol, 1.0)
-		var reaerate_k := (0.32 + 1.18 * clampf(flow_per_ch / 0.80, 0.0, 1.4)) if (pump_running and has_water) else 0.03
+		var is_dwc_res := bool(r.get("is_dwc", false))
+		var reaerate_k := 0.03
+		if is_dwc_res:
+			reaerate_k = 1.65 if (pump_running and has_water) else 0.035
+		else:
+			reaerate_k = (0.32 + 1.18 * clampf(flow_per_ch / 0.80, 0.0, 1.4)) if (pump_running and has_water) else 0.03
 		var do_now := float(r["do_mg_l"])
 		if has_water:
 			var eq_do := clampf(sat_do - (bod_rate / maxf(reaerate_k, 0.04)), 0.4, sat_do)
@@ -2485,15 +2952,34 @@ func step_hour(dt_h: float) -> void:
 		ch["flow_lpm"] = ch_flow
 
 		var prev_wet := float(ch["root_wetness"])
-		if has_flow:
-			# Optimal NFT film requires >= ~0.45 L/min/channel; starved flow limits equilibrium wetness
-			var target_wet := clampf(ch_flow / 0.50, 0.35, 1.0)
-			ch["root_wetness"] = lerpf(prev_wet, target_wet, clampf(dt_h * 1.5, 0.0, 1.0)) if prev_wet > target_wet else minf(target_wet, prev_wet + dt_h * 1.5)
+		var is_dwc_ch := bool(ch.get("is_dwc", false))
+		if is_dwc_ch:
+			# Deep Water Culture: roots hang directly in static/aerated bath — stays wet as long as waterline >= min_root_water_l
+			# (even if air pump fails, roots stay wet and suffer DO hypoxia instead of rapid 3.5h NFT desiccation!)
+			var dwc_vol := float(r.get("water_l", 0.0)) if not r.is_empty() else 0.0
+			var min_rl := float(r.get("min_root_water_l", 4.0)) if not r.is_empty() else 4.0
+			var target_dwc_wet := clampf(dwc_vol / maxf(min_rl, 1.0), 0.0, 1.0)
+			ch["root_wetness"] = lerpf(prev_wet, target_dwc_wet, clampf(dt_h * 1.2, 0.0, 1.0))
+			if prev_wet >= 0.55 and float(ch["root_wetness"]) < 0.55 and _channel_has_living_plants(ch):
+				_push_alert("dwc_low_water", "%s waterline dropped below hanging roots (%.1f L left)!" % [ch["label"], dwc_vol], true, ch_id)
 		else:
-			# NFT thin film has almost zero root buffer — drains & dries within ~3.5 hours!
-			ch["root_wetness"] = maxf(0.0, prev_wet - dt_h * 0.28)
-			if prev_wet >= 0.45 and float(ch["root_wetness"]) < 0.45 and _channel_has_living_plants(ch):
-				_push_alert("nft_dry_roots", "%s has no NFT flow — roots are drying rapidly!" % ch["label"], true, ch_id)
+			# Check for oversized tomato/potato root balls clogging narrow 110mm NFT gully
+			var max_clog := 0.0
+			for pid_c: String in ch["site_plants"]:
+				if pid_c != "" and plants.has(pid_c):
+					max_clog = maxf(max_clog, float(plants[pid_c].get("nft_root_clog", 0.0)))
+			ch["nft_clog"] = max_clog
+			ch_flow *= (1.0 - max_clog * 0.65)
+			ch["flow_lpm"] = ch_flow
+			if has_flow:
+				# Optimal NFT film requires >= ~0.45 L/min/channel; starved flow limits equilibrium wetness
+				var target_wet := clampf(ch_flow / 0.50, 0.35, 1.0)
+				ch["root_wetness"] = lerpf(prev_wet, target_wet, clampf(dt_h * 1.5, 0.0, 1.0)) if prev_wet > target_wet else minf(target_wet, prev_wet + dt_h * 1.5)
+			else:
+				# NFT thin film has almost zero root buffer — drains & dries within ~3.5 hours!
+				ch["root_wetness"] = maxf(0.0, prev_wet - dt_h * 0.28)
+				if prev_wet >= 0.45 and float(ch["root_wetness"]) < 0.45 and _channel_has_living_plants(ch):
+					_push_alert("nft_dry_roots", "%s has no NFT flow — roots are drying rapidly!" % ch["label"], true, ch_id)
 
 		var cached_lid := String(ch.get("cached_light_id", ""))
 		var led_on_now := (cached_lid == "") or bool(light_on_cache.get(cached_lid, false))
@@ -2700,29 +3186,57 @@ func _step_plant(p: Dictionary, ch: Dictionary, r: Dictionary, dt_h: float, ph_a
 		p["limiting_factor"] = "desiccation / root failure"
 		return
 
-	# 3. Leaf area & Beer-Lambert PAR interception
+	# 3. Leaf area & Beer-Lambert PAR interception (crop-specific canopy parameters)
+	var crop_key := String(p.get("crop_key", "lettuce"))
+	var spec: Dictionary = CROP_SPECS.get(crop_key, CROP_SPECS["lettuce"])
+	var fp_m2 := float(spec["footprint_m2"])
+	var sla_val := float(spec["sla_m2_kg"])
+	var rue_val := float(spec["rue_kg_mol"])
+	var turgor_val := float(spec["turgor_water"])
+	var is_dwc_site := bool(ch.get("is_dwc", false))
+
+	# Real-world system-mismatch failure modes:
+	# - Large tomato/potato root balls progressively clog narrow 110mm NFT gullies!
+	if not is_dwc_site and (crop_key == "tomato" or crop_key == "potato"):
+		var clog_target := clampf((float(p["dry_kg"]) - 0.004) / 0.020, 0.0, 0.85)
+		p["nft_root_clog"] = lerpf(float(p.get("nft_root_clog", 0.0)), clog_target, clampf(dt_h * 0.06, 0.0, 1.0))
+		if float(p["nft_root_clog"]) > 0.35:
+			f_root_health *= (1.0 - float(p["nft_root_clog"]) * 0.45)
+			_push_alert("nft_root_clog", "%s %s roots are clogging the narrow NFT channel — fruiting/tuber crops belong in DWC!" % [ch["label"], String(spec["short_name"])], false, ch["id"])
+	else:
+		p["nft_root_clog"] = 0.0
+
 	var dry_kg := float(p["dry_kg"])
 	var leaf_dry_kg := dry_kg * float(p["leaf_frac"]) * (1.0 - float(p["damage"]) * 0.65)
-	var leaf_area_m2 := maxf(leaf_dry_kg * SLA_M2_PER_KG_LEAF, 0.00025)
-	var lai := leaf_area_m2 / SITE_FOOTPRINT_M2
+	var leaf_area_m2 := maxf(leaf_dry_kg * sla_val, 0.00025)
+	var lai := leaf_area_m2 / fp_m2
 	var f_int := 1.0 - exp(-BEER_K * lai)
 	var par_mol_m2 := ppfd * 1.0e-6 * 3600.0 * dt_h
-	var intercepted_mol := par_mol_m2 * SITE_FOOTPRINT_M2 * f_int
+	var intercepted_mol := par_mol_m2 * fp_m2 * f_int
 
 	# 4. Smooth Michaelis-Menten / saturating light response + photoinhibition + EC osmotic modifier
 	var f_light := 1.0
 	if ppfd > 0.0:
-		# Smooth mild saturation above 320 umol/m2/s, photoinhibition above 440
-		var sat_ratio := (ppfd / (ppfd + 190.0)) / (300.0 / 490.0)
-		f_light = clampf(sat_ratio, 0.25, 1.12)
-		if ppfd > 420.0:
-			f_light *= maxf(0.60, 1.0 - (ppfd - 420.0) / 650.0)
+		if crop_key == "lettuce":
+			# Smooth mild saturation above 320 umol/m2/s, photoinhibition above 440
+			var sat_ratio := (ppfd / (ppfd + 190.0)) / (300.0 / 490.0)
+			f_light = clampf(sat_ratio, 0.25, 1.12)
+			if ppfd > 420.0:
+				f_light *= maxf(0.60, 1.0 - (ppfd - 420.0) / 650.0)
+		else:
+			# Fruiting tomatoes & bulking potatoes utilize brighter PPFD (320-550 umol/m2/s)
+			var sat_hi := (ppfd / (ppfd + 260.0)) / (400.0 / 660.0)
+			f_light = clampf(sat_hi, 0.22, 1.25)
+			if ppfd > 620.0:
+				f_light *= maxf(0.65, 1.0 - (ppfd - 620.0) / 700.0)
 
+	var ec_hi := 1.85 if crop_key == "lettuce" else (2.60 if crop_key == "tomato" else 2.40)
+	var ec_lo := 0.40 if crop_key == "lettuce" else 0.70
 	var f_ec := 1.0
-	if ec > 1.85:
-		f_ec = clampf(1.0 - (ec - 1.85) * 0.45, 0.20, 1.0)
-	elif ec < 0.40:
-		f_ec = clampf(0.35 + ec / 0.40 * 0.65, 0.35, 1.0)
+	if ec > ec_hi:
+		f_ec = clampf(1.0 - (ec - ec_hi) * 0.45, 0.20, 1.0)
+	elif ec < ec_lo:
+		f_ec = clampf(0.35 + ec / ec_lo * 0.65, 0.35, 1.0)
 
 	# 5. Active root nutrient uptake (hoisted ph_avail, conserved pools, NH4+:NO3- pH balance!)
 	var vol_l := float(r.get("water_l", 0.0)) if has_solution else 0.0
@@ -2797,12 +3311,12 @@ func _step_plant(p: Dictionary, ch: Dictionary, r: Dictionary, dt_h: float, ph_a
 	p["new_leaf_chlorosis"] = lerpf(float(p.get("new_leaf_chlorosis", 0.0)), clampf(1.0 - fe_ratio / 0.72, 0.0, 1.0), symptom_lerp)
 	p["chlorosis"] = maxf(float(p["old_leaf_chlorosis"]), float(p["new_leaf_chlorosis"]))
 	# High EC osmotic clawing
-	var ec_claw_t := clampf((ec - 1.95) / 1.0, 0.0, 1.0)
+	var ec_claw_t := clampf((ec - (ec_hi + 0.10)) / 1.0, 0.0, 1.0)
 	p["ec_claw"] = lerpf(float(p.get("ec_claw", 0.0)), ec_claw_t, symptom_lerp)
 
 	# 7. Net dry biomass growth (strictly conserved photosynthesis - growth & maintenance respiration; NO free-mass boost!)
 	var f_wilt := clampf(1.0 - float(p["wilt"]) * 0.9, 0.0, 1.0)
-	var growth_kg := intercepted_mol * BASE_RUE_KG_PER_MOL_PAR * GROWTH_RESP_EFFICIENCY * f_light * f_co2 * f_temp * f_ec * min_nut * f_wilt * f_root_health
+	var growth_kg := intercepted_mol * rue_val * GROWTH_RESP_EFFICIENCY * f_light * f_co2 * f_temp * f_ec * min_nut * f_wilt * f_root_health
 	var resp_q10 := pow(2.0, (cabin_temp_c - 22.0) / 10.0)
 	var resp_kg := dry_kg * 0.00055 * resp_q10 * dt_h
 	var net_dry := maxf(-dry_kg * 0.02, growth_kg - resp_kg)
@@ -2812,7 +3326,7 @@ func _step_plant(p: Dictionary, ch: Dictionary, r: Dictionary, dt_h: float, ph_a
 	var vpd_factor := clampf(vpd_kpa / 0.88, 0.16, 1.85)
 	var airflow_factor := clampf(0.55 + canopy_airflow_m_s * 1.25, 0.45, 1.35)
 	var transp_rate_l_per_m2_h := (0.009 + 0.088 * (ppfd / 300.0)) * vpd_factor * airflow_factor * f_wilt * f_ec * f_root_health
-	var transp_l := transp_rate_l_per_m2_h * SITE_FOOTPRINT_M2 * f_int * dt_h
+	var transp_l := transp_rate_l_per_m2_h * fp_m2 * f_int * dt_h
 	p["last_transp_l_h"] = transp_l / maxf(dt_h, 1e-6)
 
 	if has_solution and vol_l > 0.15:
@@ -2821,7 +3335,7 @@ func _step_plant(p: Dictionary, ch: Dictionary, r: Dictionary, dt_h: float, ph_a
 		total_transpired_l += actual_transp
 
 		# Tissue water matches structural growth (pulled from reservoir)
-		var target_tw := float(p["dry_kg"]) * TURGOR_WATER_PER_DRY * (1.0 - float(p["wilt"]) * 0.35)
+		var target_tw := float(p["dry_kg"]) * turgor_val * (1.0 - float(p["wilt"]) * 0.35)
 		var tw_delta := target_tw - float(p["tissue_water_kg"])
 		if tw_delta > 0.0:
 			var pulled := minf(tw_delta, maxf(0.0, float(r["water_l"]) - 0.05))
@@ -2832,7 +3346,87 @@ func _step_plant(p: Dictionary, ch: Dictionary, r: Dictionary, dt_h: float, ph_a
 	else:
 		p["tissue_water_kg"] = maxf(0.0, float(p["tissue_water_kg"]) * (1.0 - 0.06 * dt_h))
 
-	# 9. Ca Xylem Mass-Flow Tipburn (inner young heart leaves starve of Ca under low VPD / high RH / stagnant airflow!)
+	# 9. Crop-Specific Organ Partitioning & Real-World Physiological Failure Modes
+	var prev_stage := String(p["stage"])
+	if crop_key == "tomato":
+		# Dwarf Tomato: vegetative -> flowering -> fruiting -> harvestable, with Blossom-End Rot (BER)
+		if net_dry > 0.0 and (prev_stage == "fruiting" or prev_stage == "harvestable" or age_days >= 28.0):
+			var part_fruit := 0.52 if (prev_stage == "fruiting" or prev_stage == "harvestable") else 0.25
+			p["fruit_dry_kg"] = float(p.get("fruit_dry_kg", 0.0)) + net_dry * part_fruit
+		# Cherry tomato is ~93% moisture (~14.3x dry mass)
+		p["fruit_fresh_g"] = float(p.get("fruit_dry_kg", 0.0)) * 14.3 * 1000.0
+		# Blossom-End Rot (BER): Ca xylem starvation into expanding fruit under low VPD, low Ca, or high EC!
+		var ber_pressure := 0.0
+		if float(p["fruit_fresh_g"]) >= 8.0:
+			if ca_ratio < 0.72:
+				ber_pressure += (0.72 - ca_ratio) * 1.25
+			if vpd_kpa < 0.55:
+				ber_pressure += (0.55 - vpd_kpa) * 1.40
+			if ec > 2.45:
+				ber_pressure += (ec - 2.45) * 0.65
+		if ber_pressure > 0.06:
+			p["blossom_end_rot"] = minf(1.0, float(p.get("blossom_end_rot", 0.0)) + dt_h * 0.012 * ber_pressure)
+		var fg := float(p["fruit_fresh_g"])
+		if fg >= 140.0 or (fg >= 65.0 and age_days >= 46.0):
+			p["stage"] = "harvestable"
+		elif fg >= 10.0 or age_days >= 30.0:
+			p["stage"] = "fruiting"
+		elif age_days >= 18.0 or float(p["dry_kg"]) >= 0.006:
+			p["stage"] = "flowering"
+		elif age_days >= 6.0 or float(p["dry_kg"]) >= 0.0012:
+			p["stage"] = "vegetative"
+		else:
+			p["stage"] = "germinating"
+		if prev_stage != "harvestable" and String(p["stage"]) == "harvestable":
+			_push_alert("harvest_ready", "%s Red Robin dwarf tomatoes ripened (%.0f g fruit)!" % [ch["label"], fg], true, ch["id"])
+		return
+
+	if crop_key == "potato":
+		# Norland Potato: Air-Gap DWC tuberization + submersion lenticel hypertrophy / soft rot!
+		var max_gap := float(r.get("air_gap_max_l", 14.0)) if not r.is_empty() else 14.0
+		var sub := 0.0
+		if not is_dwc_site:
+			# Narrow NFT gully has no dry dark tuber air-gap!
+			sub = 0.85 if has_solution else 0.0
+		elif not r.is_empty() and float(r["water_l"]) > max_gap + 0.5:
+			sub = clampf((float(r["water_l"]) - max_gap) / 3.5, 0.0, 1.0)
+		p["tuber_submersion"] = sub
+
+		# Photoperiod tuberization response: 10..16h triggers strong stolon bulking; >18h suppresses tuber partitioning
+		var photo_tuber := 1.0
+		if photoperiod_h > 17.0:
+			photo_tuber = clampf(1.0 - (photoperiod_h - 17.0) * 0.11, 0.25, 1.0)
+		if net_dry > 0.0 and age_days >= 16.0:
+			var part_tuber := (0.64 if age_days >= 28.0 else 0.32) * photo_tuber * (1.0 - sub * 0.45)
+			p["tuber_dry_kg"] = float(p.get("tuber_dry_kg", 0.0)) + net_dry * part_tuber
+		# Potato tuber is ~79% moisture (~4.8x dry mass)
+		p["tuber_fresh_g"] = float(p.get("tuber_dry_kg", 0.0)) * 4.8 * 1000.0
+
+		# Submerged tubers suffocate -> lenticel hypertrophy & anaerobic Pectobacterium soft rot!
+		var prev_trot := float(p.get("tuber_rot", 0.0))
+		if sub > 0.05 and age_days >= 10.0:
+			var rot_step := dt_h * 0.026 * sub * (1.0 + (0.45 if float(r.get("temp_c", 22.0)) > 23.5 else 0.0))
+			p["tuber_rot"] = clampf(prev_trot + rot_step, 0.0, 1.0)
+			if prev_trot < 0.15 and float(p["tuber_rot"]) >= 0.15:
+				_push_alert("potato_tuber_rot", "%s potato tubers are submerged above the %.0f L air-gap line — lenticel hypoxia & soft rot! Drain water below %.0f L." % [ch["label"], max_gap, max_gap], true, ch["id"])
+			if float(p["tuber_rot"]) >= 0.85:
+				p["damage"] = minf(1.0, float(p["damage"]) + dt_h * 0.015)
+		var tg := float(p["tuber_fresh_g"])
+		if tg >= 320.0 or (tg >= 150.0 and age_days >= 52.0):
+			p["stage"] = "harvestable"
+		elif tg >= 35.0 or age_days >= 28.0:
+			p["stage"] = "bulking"
+		elif age_days >= 16.0:
+			p["stage"] = "tuber_initiation"
+		elif age_days >= 5.0:
+			p["stage"] = "vegetative"
+		else:
+			p["stage"] = "germinating"
+		if prev_stage != "harvestable" and String(p["stage"]) == "harvestable":
+			_push_alert("harvest_ready", "%s Norland potatoes reached harvestable size (%.0f g tubers)!" % [ch["label"], tg], true, ch["id"])
+		return
+
+	# 9B. Lettuce Ca Xylem Mass-Flow Tipburn (inner young heart leaves starve of Ca under low VPD / high RH / stagnant airflow!)
 	var tipburn_pressure := 0.0
 	var active_expansion := dry_kg >= 0.00025 and growth_kg > 0.0
 	if active_expansion:
@@ -2855,7 +3449,6 @@ func _step_plant(p: Dictionary, ch: Dictionary, r: Dictionary, dt_h: float, ph_a
 		p["tipburn"] = maxf(0.0, float(p["tipburn"]) - dt_h * 0.004)
 
 	# 10. Stage progression (realistic ~28-30 day lettuce cycle + GDD thermal/photoperiod bolting)
-	var prev_stage := String(p["stage"])
 	var fresh_g := (float(p["dry_kg"]) + float(p["tissue_water_kg"])) * 1000.0
 	var gdd := float(p.get("gdd_c_h", 0.0))
 	if gdd >= 19200.0 or age_days >= 42.0:
@@ -2910,42 +3503,74 @@ func dismiss_alert() -> void:
 
 
 # ==============================================================================
-# UNIVERSITY SPONSOR PROTOCOLS (PSEUDO-TUTORIAL)
+# TEXAS INSTITUTE FOR SCIENCE AND TECHNOLOGY (TIST) — LAB PROCEDURES (SOPs)
 # ==============================================================================
 
 func _init_protocols() -> void:
 	protocols = [
 		{
-			"id": "U-101",
-			"title": "U-101 · Baseline ½-Hoagland NFT Commissioning",
-			"sponsor": "Earth Agronomy Consortium",
+			"id": "TIST-SOP-101",
+			"title": "SOP-101 · Baseline ½-Hoagland NFT Commissioning (Lettuce)",
+			"sponsor": "Texas Institute for Science and Technology · Martian Agronomy Div.",
+			"objective": "Commission your first recirculating NFT bench on reclaimed habitat water and verify clean Waldmann's Green butterhead growth.",
+			"bench_spec": "Target EC: 1.0–1.4 dS/m  ·  Target pH: 5.5–6.1  ·  Canopy PPFD: 200–350 µmol/m²/s  ·  Mix Part A into circulating water before Part B!",
 			"steps": [
-				{"id": "draw_water", "text": "Draw water from the Lab Utility Sink (>= 10 L)", "done": false},
-				{"id": "fill_sump", "text": "Place a rack, fill its reservoir (>= 10 L) and mix Part A + B", "done": false},
-				{"id": "set_ph", "text": "Titrate solution pH into 5.5–6.1 band and start circulation pump", "done": false},
-				{"id": "seed_channel", "text": "Root plugs in Prep Bench Mini-DWC Bath & transplant >= 3 into lit NFT", "done": false},
-				{"id": "harvest_baseline", "text": "Grow & harvest baseline lettuce head (>= 80 g total fresh yield)", "done": false},
+				{"id": "draw_water", "text": "Draw >= 10 L of reclaimed utility water into a lab vessel", "done": false},
+				{"id": "fill_sump", "text": "Place an NFT rack, fill its sump (>= 10 L) and mix Part A + Part B (EC 1.0–1.4 dS/m)", "done": false},
+				{"id": "set_ph", "text": "Titrate solution pH into 5.5–6.1 band and turn circulation pump ON", "done": false},
+				{"id": "seed_channel", "text": "Place a Germination Tray [B], root >= 3 lettuce plugs & transplant into lit NFT", "done": false},
+				{"id": "harvest_baseline", "text": "Grow & weigh a baseline lettuce harvest (>= 80 g total fresh yield)", "done": false},
 			],
 			"complete": false,
 		},
 		{
-			"id": "U-102",
-			"title": "U-102 · Nitrate Alkalinization & Titration Log",
-			"sponsor": "Earth Agronomy Consortium",
+			"id": "TIST-SOP-102",
+			"title": "SOP-102 · Nitrate pH Drift & 4-Head Peristaltic Automation",
+			"sponsor": "Texas Institute for Science and Technology · Martian Agronomy Div.",
+			"objective": "Verify probe sampling discipline, counter nitrate-driven pH alkalinization with nitric acid, and commission rule-based 4-head dosing.",
+			"bench_spec": "Stagger Part B >= 5 min after Part A in your dosing rules so concentrates dilute before meeting (prevents milky CaSO₄ precipitation).",
 			"steps": [
-				{"id": "take_readings", "text": "Log >= 3 handheld pH/EC meter samples across a run", "done": false},
-				{"id": "counter_drift", "text": "Dose 0.4M HNO3 pH-Down manually to counter nitrate pH rise", "done": false},
-				{"id": "test_peristaltic", "text": "Mount & enable a 3-head Peristaltic Auto-Doser on any reservoir", "done": false},
+				{"id": "take_readings", "text": "Log >= 3 manual handheld pH/EC probe readings across a run", "done": false},
+				{"id": "counter_drift", "text": "Dose 0.4M HNO₃ pH-Down manually to counter nitrate pH rise", "done": false},
+				{"id": "test_peristaltic", "text": "Mount & enable a 4-Head Peristaltic Dosing Controller on any reservoir or DWC unit", "done": false},
 			],
 			"complete": false,
 		},
 		{
-			"id": "U-103",
-			"title": "U-103 · Parallel Split-Loop Experiment",
-			"sponsor": "Mars Food Systems Grant",
+			"id": "TIST-SOP-103",
+			"title": "SOP-103 · Parallel Split-Loop Control Trial",
+			"sponsor": "Texas Institute for Science and Technology · Martian Agronomy Div.",
+			"objective": "Operate at least two independent nutrient loops simultaneously to isolate chemistry variables and scale fresh biomass output.",
+			"bench_spec": "Each independent sump or DWC bucket tracks its own EC, pH, dissolved O₂, and pathogen load — cross-contamination stays isolated.",
 			"steps": [
-				{"id": "two_loops", "text": "Operate >= 2 independent active reservoirs with living crops", "done": false},
-				{"id": "harvest_200g", "text": "Deliver >= 250 g cumulative fresh lettuce biomass", "done": false},
+				{"id": "two_loops", "text": "Operate >= 2 independent active reservoirs / DWC buckets with living crops", "done": false},
+				{"id": "harvest_200g", "text": "Deliver >= 250 g cumulative fresh harvest across your lab", "done": false},
+			],
+			"complete": false,
+		},
+		{
+			"id": "TIST-SOP-201",
+			"title": "SOP-201 · Fruiting Trial: Red Robin Dwarf Tomato (DWC)",
+			"sponsor": "Texas Institute for Science and Technology · Martian Agronomy Div.",
+			"objective": "Validate Deep Water Culture for heavy-root fruiting crops (which clog 110mm NFT channels) while avoiding Ca Blossom-End Rot.",
+			"bench_spec": "Target EC: 1.5–2.4 dS/m  ·  pH: 5.6–6.3  ·  PPFD: 300–520 µmol/m²/s  ·  Keep Air-Stone ON & VPD >= 0.60 kPa during fruiting.",
+			"steps": [
+				{"id": "place_dwc", "text": "Place a 20L or 40L Aerated DWC Bucket [B], fill & turn Air-Stone ON", "done": false},
+				{"id": "plant_tomato", "text": "Plant Red Robin Dwarf Tomato in an aerated DWC bucket (EC >= 1.2 dS/m)", "done": false},
+				{"id": "harvest_tomato", "text": "Grow & harvest ripe Red Robin dwarf tomatoes (>= 60 g fresh fruit)", "done": false},
+			],
+			"complete": false,
+		},
+		{
+			"id": "TIST-SOP-202",
+			"title": "SOP-202 · Air-Gap Tuberization Trial: Norland Potato (DWC)",
+			"sponsor": "Texas Institute for Science and Technology · Martian Agronomy Div.",
+			"objective": "Produce clean tubers in Air-Gap DWC by keeping lower roots submerged while maintaining a dry, dark, humid upper tuber basket.",
+			"bench_spec": "CRITICAL: Hold 20L DWC waterline at 8–14 L (BELOW the 14 L amber air-gap line). Submerging tubers causes lenticel hypertrophy & soft rot! Photoperiod 12–16 h.",
+			"steps": [
+				{"id": "plant_potato", "text": "Plant a Norland seed potato in an Air-Gap DWC bucket with Air-Stone ON", "done": false},
+				{"id": "hold_air_gap", "text": "Maintain safe air-gap waterline (below 14 L mark in 20L bucket) into tuber bulking", "done": false},
+				{"id": "harvest_potato", "text": "Harvest healthy Norland potatoes (>= 150 g edible tubers)", "done": false},
 			],
 			"complete": false,
 		},
@@ -2958,13 +3583,18 @@ func _evaluate_protocols() -> void:
 	var has_seeded_lit := false
 	var has_peristaltic := false
 	var active_crop_loops := 0
+	var has_active_dwc := false
+	var has_tomato_dwc := false
+	var has_potato_dwc := false
+	var has_potato_air_gap := false
 
 	for res_id: String in reservoirs:
 		var r: Dictionary = reservoirs[res_id]
 		var wl := float(r["water_l"])
 		var ec := float(r["ec_ds_m"])
 		var ph := float(r["ph"])
-		if wl >= 9.5 and ec >= 0.95 and ec <= 1.45 and float(r["ions_mol"]["Ca"]) > 0.001 and float(r["ions_mol"]["K"]) > 0.001:
+		var is_dwc_r := bool(r.get("is_dwc", false))
+		if wl >= 9.5 and ec >= 0.95 and ec <= 1.55 and float(r["ions_mol"]["Ca"]) > 0.001 and float(r["ions_mol"]["K"]) > 0.001:
 			has_mixed = true
 		if wl >= 9.5 and ph >= 5.5 and ph <= 6.15 and bool(r["pump_on"]):
 			has_ph_pump = true
@@ -2972,19 +3602,34 @@ func _evaluate_protocols() -> void:
 			has_peristaltic = true
 		if wl >= 1.0 and bool(r["pump_on"]) and _reservoir_has_living_plants(res_id):
 			active_crop_loops += 1
+		if is_dwc_r and wl >= float(r.get("min_root_water_l", 4.0)) and bool(r["pump_on"]) and not bool(r["pump_fault"]):
+			has_active_dwc = true
 
 	for ch_id: String in channels:
 		var ch: Dictionary = channels[ch_id]
+		var is_dwc_c := bool(ch.get("is_dwc", false))
+		var res_id := String(ch["reservoir_id"])
+		var r_ch: Dictionary = reservoirs[res_id] if (res_id != "" and reservoirs.has(res_id)) else {}
 		var alive_n := 0
 		for pid: String in ch["site_plants"]:
 			if pid != "" and plants.has(pid) and bool(plants[pid]["alive"]):
+				var pl: Dictionary = plants[pid]
 				alive_n += 1
-		if alive_n >= 3:
-			var ppfd := compute_site_ppfd(ch, 2, true)
+				var ck := String(pl.get("crop_key", "lettuce"))
+				if is_dwc_c and ck == "tomato" and not r_ch.is_empty() and bool(r_ch["pump_on"]) and float(r_ch["ec_ds_m"]) >= 1.15:
+					has_tomato_dwc = true
+				if is_dwc_c and ck == "potato" and not r_ch.is_empty() and bool(r_ch["pump_on"]):
+					has_potato_dwc = true
+					var st_name := String(pl.get("stage", ""))
+					var st_wl := get_dwc_waterline_status(res_id)
+					if String(st_wl["zone"]) == "air_gap_ok" and (st_name == "tuber_initiation" or st_name == "bulking" or st_name == "harvestable"):
+						has_potato_air_gap = true
+		if alive_n >= 3 and not is_dwc_c:
+			var ppfd := compute_site_ppfd(ch, mini(2, int(ch["site_count"]) - 1), true)
 			if ppfd >= 200.0 and ppfd <= 400.0:
 				has_seeded_lit = true
 
-	# Update U-101
+	# Update TIST-SOP-101
 	var p1: Dictionary = protocols[0]
 	for st: Dictionary in p1["steps"]:
 		match st["id"]:
@@ -3001,11 +3646,11 @@ func _evaluate_protocols() -> void:
 				if has_seeded_lit:
 					st["done"] = true
 			"harvest_baseline":
-				if total_harvest_fresh_g >= 80.0:
+				if float(harvest_by_crop.get("lettuce", 0.0)) >= 80.0 or total_harvest_fresh_g >= 80.0:
 					st["done"] = true
 	p1["complete"] = _all_steps_done(p1["steps"])
 
-	# Update U-102
+	# Update TIST-SOP-102
 	var p2: Dictionary = protocols[1]
 	for st: Dictionary in p2["steps"]:
 		match st["id"]:
@@ -3020,7 +3665,7 @@ func _evaluate_protocols() -> void:
 					st["done"] = true
 	p2["complete"] = _all_steps_done(p2["steps"])
 
-	# Update U-103
+	# Update TIST-SOP-103
 	var p3: Dictionary = protocols[2]
 	for st: Dictionary in p3["steps"]:
 		match st["id"]:
@@ -3031,6 +3676,38 @@ func _evaluate_protocols() -> void:
 				if total_harvest_fresh_g >= 250.0:
 					st["done"] = true
 	p3["complete"] = _all_steps_done(p3["steps"])
+
+	# Update TIST-SOP-201 (Dwarf Tomato DWC)
+	if protocols.size() > 3:
+		var p4: Dictionary = protocols[3]
+		for st: Dictionary in p4["steps"]:
+			match st["id"]:
+				"place_dwc":
+					if has_active_dwc:
+						st["done"] = true
+				"plant_tomato":
+					if has_tomato_dwc:
+						st["done"] = true
+				"harvest_tomato":
+					if float(harvest_by_crop.get("tomato", 0.0)) >= 60.0:
+						st["done"] = true
+		p4["complete"] = _all_steps_done(p4["steps"])
+
+	# Update TIST-SOP-202 (Norland Potato Air-Gap DWC)
+	if protocols.size() > 4:
+		var p5: Dictionary = protocols[4]
+		for st: Dictionary in p5["steps"]:
+			match st["id"]:
+				"plant_potato":
+					if has_potato_dwc:
+						st["done"] = true
+				"hold_air_gap":
+					if has_potato_air_gap:
+						st["done"] = true
+				"harvest_potato":
+					if float(harvest_by_crop.get("potato", 0.0)) >= 150.0:
+						st["done"] = true
+		p5["complete"] = _all_steps_done(p5["steps"])
 
 
 func _all_steps_done(steps: Array) -> bool:

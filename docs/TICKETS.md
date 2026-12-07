@@ -29,13 +29,13 @@ Legacy Dec 2 ticket files live in `docs/tickets/` for reference; active work is 
 
 | ID | Title | Status | Notes |
 |----|-------|--------|-------|
-| H1 | **Hydroponics playability & interaction polish** | next | Awaiting director's playtest feedback list |
-| B3 | Modular NFT racks, reservoirs, 4-head peristaltic doser, germination + autoclave | done | Implemented on `main`; subject to `H1` polish |
+| H1 | **Hydroponics playability & interaction polish** | done | Desk PC, direct fills, build catalog + full-mesh ghosts, plain-English 4-head doser, TIST SOPs |
+| B3 | Modular NFT racks, reservoirs, 4-head peristaltic doser, germination + autoclave | done | Implemented on `main` |
 | N1 | **Integrate NPC branch (`110cf09`) into `main`** | todo | Tessa rig + CMU mocap + morning routine (`site_builder.gd`, `slide_door.gd` merge) |
 | N2 | Flesh out crew NPCs across H2 (4 crew) & base routines | todo | Follows `N1` |
 | B4 | Power & consumables budget accounting across lab/hab | todo | Tie into resupply pressure |
-| B6 | **Second crop: Dwarf Tomato + DWC / Dutch Bucket** | todo | Director-approved (`D-016`); teaches DWC vs NFT contrast |
-| B7 | **Third crop: Potato + Air-Gap DWC / Aeroponics / Substrate** | todo | Director-approved (`D-016`); realistic tuber-submersion rot failure mode |
+| B6 | **Second crop: Dwarf Tomato + DWC / Dutch Bucket** | done | Red Robin Dwarf Tomato, 20L/40L DWC buckets, Blossom-End Rot & NFT root clogging |
+| B7 | **Third crop: Potato + Air-Gap DWC** | done | Norland Potato, 14L/28L amber air-gap ring, tuber submersion lenticel hypoxia / soft rot |
 | C6 | Readable plant visuals across growth stages & crops | todo | Refine beyond current lettuce stand-ins |
 | D7 | Blueprints / equipment requisitions with real costs | todo | After `H1` |
 
@@ -43,7 +43,7 @@ Legacy Dec 2 ticket files live in `docs/tickets/` for reference; active work is 
 
 | ID | Title | Status | Notes |
 |----|-------|--------|-------|
-| D1 | **TIST Lab Procedures / Protocols UI** (mail & procedure sheets) | todo | Texas Institute for Science and Technology (`D-015`) |
+| D1 | **TIST Lab Procedures / Protocols UI** (Lab PC + live desk monitor) | done | Texas Institute for Science and Technology SOP-101..202 (`D-015`) |
 | D2 | Onboarding procedures & incentive structure (director-shaped) | todo | Needs director discussion on rewards + non-lab activities |
 | N3 | Casual crew NPC requests (fresh produce / galley feedback) | todo | Follows `N2` |
 | E4 | Arrival + next-shipment (~26-month) calendar note | todo | |

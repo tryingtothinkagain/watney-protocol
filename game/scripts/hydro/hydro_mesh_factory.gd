@@ -577,29 +577,167 @@ func build_prep_bench(parent: Node3D, prompt_cb: Callable, interact_cb: Callable
 	_build_nutrient_jug(root, Vector3(-0.30, top_y, -0.10), Color(0.84, 0.26, 0.16), Color(0.65, 0.14, 0.10))
 	_build_nutrient_jug(root, Vector3(-0.08, top_y, -0.10), Color(0.56, 0.28, 0.74), Color(0.40, 0.16, 0.56))
 
-	# 2. Dedicated Open Stainless Nursery Tray Landing Zone (local x in [0.06, 0.50])
-	# Placeable Mini-DWC Germination Trays snap cleanly here (or on open rack shelves / lab floor stands)
-	add_extrusion(root, Vector3(0.42, 0.004, 0.30), Vector3(0.28, top_y + 0.002, 0.04), pbr_mat("rubber", Color(0.18, 0.21, 0.24)))
+	# 2. Full-Size Lab Workstation PC (24" widescreen monitor with live SubViewport screen,
+	#    full mechanical keyboard, ergonomic mouse on mousepad, and SFF desktop tower on lower shelf)
+	var pc_x := 0.27
+	var pc_dark := pbr_mat("hdpe", Color(0.14, 0.16, 0.19))
+	var pc_bezel := pbr_mat("anodized_alu", Color(0.18, 0.21, 0.25))
+	var keycap_mat := pbr_mat("hdpe", Color(0.24, 0.27, 0.31))
+	var keycap_accent := pbr_mat("hdpe", Color(0.18, 0.48, 0.56))
+	var pad_mat := pbr_mat("rubber", Color(0.12, 0.13, 0.15))
+
+	# Monitor stand base + brushed aluminum upright neck + VESA mount
+	add_extrusion(root, Vector3(0.22, 0.012, 0.17), Vector3(pc_x, top_y + 0.006, -0.15), pc_bezel)
+	add_extrusion(root, Vector3(0.055, 0.25, 0.024), Vector3(pc_x, top_y + 0.135, -0.20), frame, Vector3(6, 0, 0))
+
+	# Monitor chassis (24" widescreen: 0.54 m wide x 0.32 m tall) tilted slightly upward (-7 deg) for easy glancing
+	var mon_pivot := Node3D.new()
+	mon_pivot.name = "LabPCMonitor"
+	mon_pivot.position = Vector3(pc_x, top_y + 0.295, -0.17)
+	mon_pivot.rotation_degrees = Vector3(-7.0, 0.0, 0.0)
+	root.add_child(mon_pivot)
+
+	var mon_w := 0.54
+	var mon_h := 0.32
+	add_extrusion(mon_pivot, Vector3(mon_w, mon_h, 0.024), Vector3(0.0, 0.0, -0.012), pc_bezel)
+	# Subtle chin bezel + green power LED on bottom-right corner
+	add_extrusion(mon_pivot, Vector3(mon_w, 0.022, 0.026), Vector3(0.0, -mon_h * 0.5 + 0.011, -0.011), pc_dark)
+	add_cyl(mon_pivot, 0.004, 0.004, 0.006, Vector3(mon_w * 0.5 - 0.026, -mon_h * 0.5 + 0.011, 0.003), emissive_mat(Color(0.22, 0.94, 0.55), 1.6), Vector3(90, 0, 0), 8)
+
+	# Live SubViewport rendering last viewed lab procedure / station directly onto the monitor!
+	var pc_vp := SubViewport.new()
+	pc_vp.name = "LabPCScreenViewport"
+	pc_vp.size = Vector2i(768, 448)
+	pc_vp.transparent_bg = false
+	pc_vp.disable_3d = true
+	pc_vp.render_target_update_mode = SubViewport.UPDATE_ONCE
+	mon_pivot.add_child(pc_vp)
+
+	var screen_bg := ColorRect.new()
+	screen_bg.color = Color(0.055, 0.085, 0.115, 1.0)
+	screen_bg.set_anchors_preset(Control.PRESET_FULL_RECT)
+	pc_vp.add_child(screen_bg)
+
+	var screen_margin := MarginContainer.new()
+	screen_margin.set_anchors_preset(Control.PRESET_FULL_RECT)
+	screen_margin.add_theme_constant_override("margin_left", 22)
+	screen_margin.add_theme_constant_override("margin_right", 22)
+	screen_margin.add_theme_constant_override("margin_top", 16)
+	screen_margin.add_theme_constant_override("margin_bottom", 14)
+	pc_vp.add_child(screen_margin)
+
+	var screen_vb := VBoxContainer.new()
+	screen_vb.add_theme_constant_override("separation", 8)
+	screen_margin.add_child(screen_vb)
+
+	var hdr_row := HBoxContainer.new()
+	screen_vb.add_child(hdr_row)
+	var pc_header_lbl := Label.new()
+	pc_header_lbl.text = "TIST · MARTIAN AGRONOMY WORKSTATION"
+	pc_header_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	pc_header_lbl.add_theme_font_size_override("font_size", 18)
+	pc_header_lbl.add_theme_color_override("font_color", Color(0.42, 0.88, 0.96))
+	hdr_row.add_child(pc_header_lbl)
+
+	var pc_badge_lbl := Label.new()
+	pc_badge_lbl.text = "LIVE"
+	pc_badge_lbl.add_theme_font_size_override("font_size", 16)
+	pc_badge_lbl.add_theme_color_override("font_color", Color(0.45, 0.96, 0.62))
+	hdr_row.add_child(pc_badge_lbl)
+
+	var sep_top := ColorRect.new()
+	sep_top.color = Color(0.22, 0.56, 0.66, 0.85)
+	sep_top.custom_minimum_size = Vector2(0, 2)
+	screen_vb.add_child(sep_top)
+
+	var pc_title_lbl := Label.new()
+	pc_title_lbl.text = "SOP-101 · Baseline 1/2-Hoagland NFT Commissioning"
+	pc_title_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	pc_title_lbl.add_theme_font_size_override("font_size", 22)
+	pc_title_lbl.add_theme_color_override("font_color", Color(0.95, 0.97, 0.98))
+	screen_vb.add_child(pc_title_lbl)
+
+	var pc_sub_lbl := Label.new()
+	pc_sub_lbl.text = "Target EC: 1.0–1.4 dS/m · Target pH: 5.5–6.1"
+	pc_sub_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	pc_sub_lbl.add_theme_font_size_override("font_size", 16)
+	pc_sub_lbl.add_theme_color_override("font_color", Color(0.94, 0.82, 0.48))
+	screen_vb.add_child(pc_sub_lbl)
+
+	var pc_body_lbl := Label.new()
+	pc_body_lbl.text = "Initializing lab telemetry..."
+	pc_body_lbl.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	pc_body_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	pc_body_lbl.add_theme_font_size_override("font_size", 17)
+	pc_body_lbl.add_theme_color_override("font_color", Color(0.84, 0.93, 0.90))
+	screen_vb.add_child(pc_body_lbl)
+
+	var pc_footer_lbl := Label.new()
+	pc_footer_lbl.text = "Click PC for full TIST SOP Console · [B] Build Mode · [Tab] Lab Ops"
+	pc_footer_lbl.add_theme_font_size_override("font_size", 14)
+	pc_footer_lbl.add_theme_color_override("font_color", Color(0.56, 0.72, 0.80))
+	screen_vb.add_child(pc_footer_lbl)
+
+	var scr_mi := MeshInstance3D.new()
+	scr_mi.name = "PCScreenQuad"
+	var qm := QuadMesh.new()
+	qm.size = Vector2(mon_w - 0.024, mon_h - 0.036)
+	scr_mi.mesh = qm
+	var scr_mat := StandardMaterial3D.new()
+	scr_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	scr_mat.albedo_texture = pc_vp.get_texture()
+	scr_mat.roughness = 0.25
+	scr_mi.material_override = scr_mat
+	scr_mi.position = Vector3(0.0, 0.008, 0.0025)
+	mon_pivot.add_child(scr_mi)
+
+	# Full-size mechanical lab keyboard (0.42 m x 0.145 m) in front of monitor
+	var kb_pos := Vector3(pc_x - 0.04, top_y + 0.011, 0.115)
+	add_extrusion(root, Vector3(0.42, 0.018, 0.145), kb_pos, pc_bezel, Vector3(5, 0, 0))
+	# Keycap clusters (main typing block, function row, arrow cluster, numpad)
+	add_extrusion(root, Vector3(0.255, 0.009, 0.018), kb_pos + Vector3(-0.072, 0.012, -0.050), keycap_mat, Vector3(5, 0, 0))
+	for kr in range(4):
+		add_extrusion(root, Vector3(0.255, 0.009, 0.017), kb_pos + Vector3(-0.072, 0.010 - float(kr) * 0.001, -0.022 + float(kr) * 0.021), keycap_mat, Vector3(5, 0, 0))
+	add_extrusion(root, Vector3(0.11, 0.009, 0.017), kb_pos + Vector3(-0.085, 0.007, 0.056), keycap_accent, Vector3(5, 0, 0)) # spacebar
+	add_extrusion(root, Vector3(0.048, 0.009, 0.038), kb_pos + Vector3(0.092, 0.008, 0.038), keycap_mat, Vector3(5, 0, 0)) # arrows
+	add_extrusion(root, Vector3(0.068, 0.009, 0.102), kb_pos + Vector3(0.162, 0.010, 0.004), keycap_mat, Vector3(5, 0, 0)) # numpad
+
+	# Desk mousepad + sculpted ergonomic lab mouse to the right of keyboard
+	var mp_pos := Vector3(pc_x + 0.255, top_y + 0.002, 0.12)
+	add_extrusion(root, Vector3(0.16, 0.004, 0.19), mp_pos, pad_mat)
+	var m_pos := mp_pos + Vector3(0.0, 0.015, 0.01)
+	add_capsule(root, 0.028, 0.088, m_pos, pc_dark, Vector3(90, 0, 0))
+	add_cyl(root, 0.006, 0.006, 0.014, m_pos + Vector3(0.0, 0.018, -0.016), keycap_accent, Vector3(0, 0, 90), 10) # scroll wheel
+
+	# Compact SFF workstation tower neatly tucked on the lower stainless shelf beneath the monitor
+	var tower_pos := Vector3(pc_x + 0.18, 0.252 + 0.145, -0.06)
+	add_extrusion(root, Vector3(0.14, 0.29, 0.34), tower_pos, pc_bezel)
+	add_extrusion(root, Vector3(0.122, 0.25, 0.006), tower_pos + Vector3(0.0, 0.0, 0.172), pc_dark)
+	add_cyl(root, 0.006, 0.006, 0.008, tower_pos + Vector3(0.04, 0.10, 0.174), emissive_mat(Color(0.24, 0.86, 0.98), 1.4), Vector3(90, 0, 0), 10)
 
 	# 3. Physical Calibration Buffer Standard Bottles (pH 7.00 green, pH 4.01 pink, EC 1.413 mS/cm cyan)
-	_build_cal_buffer_bottle(root, Vector3(0.58, top_y, 0.18), Color(0.18, 0.72, 0.36)) # pH 7.00 neutral buffer
-	_build_cal_buffer_bottle(root, Vector3(0.66, top_y, 0.18), Color(0.88, 0.26, 0.46)) # pH 4.01 acid buffer
-	_build_cal_buffer_bottle(root, Vector3(0.74, top_y, 0.18), Color(0.18, 0.70, 0.86)) # EC 1.413 mS/cm KCl standard
+	_build_cal_buffer_bottle(root, Vector3(0.68, top_y, -0.14), Color(0.18, 0.72, 0.36)) # pH 7.00 neutral buffer
+	_build_cal_buffer_bottle(root, Vector3(0.76, top_y, -0.14), Color(0.88, 0.26, 0.46)) # pH 4.01 acid buffer
+	_build_cal_buffer_bottle(root, Vector3(0.84, top_y, -0.14), Color(0.18, 0.70, 0.86)) # EC 1.413 mS/cm KCl standard
 
-	# 4. Handheld EC / pH / Temp Probe resting beside calibration bottles (unpowered off-display; manual dip tool)
-	var probe_pos := Vector3(0.78, top_y + 0.016, 0.04)
-	add_capsule(root, 0.022, 0.145, probe_pos, pbr_mat("hdpe", Color(0.18, 0.22, 0.26)), Vector3(90, 18, 0))
-	add_extrusion(root, Vector3(0.030, 0.006, 0.044), probe_pos + Vector3(0.0, 0.020, -0.008), pbr_mat("hdpe", Color(0.12, 0.16, 0.18)), Vector3(0, 18, 0))
-	add_cyl(root, 0.006, 0.006, 0.095, probe_pos + Vector3(0.034, -0.004, 0.095), steel, Vector3(90, 18, 0), 10)
+	# 4. Handheld EC / pH / Temp Probe resting beside calibration bottles (manual dip tool)
+	var probe_pos := Vector3(0.76, top_y + 0.016, 0.11)
+	add_capsule(root, 0.022, 0.145, probe_pos, pbr_mat("hdpe", Color(0.18, 0.22, 0.26)), Vector3(90, 14, 0))
+	add_extrusion(root, Vector3(0.030, 0.006, 0.044), probe_pos + Vector3(0.0, 0.020, -0.008), pbr_mat("hdpe", Color(0.12, 0.16, 0.18)), Vector3(0, 14, 0))
+	add_cyl(root, 0.006, 0.006, 0.095, probe_pos + Vector3(0.028, -0.004, 0.095), steel, Vector3(90, 14, 0), 10)
 
-	# 5. Simple Angled Sponsor Protocol Tablet on Stand
-	var tab_pos := Vector3(0.72, bench_h + 0.13, -0.15)
-	add_cyl(root, 0.052, 0.060, 0.016, Vector3(0.72, bench_h + 0.025, -0.15), frame)
-	add_cyl(root, 0.011, 0.011, 0.10, Vector3(0.72, bench_h + 0.075, -0.16), frame, Vector3(15, 0, 0))
-	add_extrusion(root, Vector3(0.26, 0.18, 0.014), tab_pos, pbr_mat("hdpe", Color(0.14, 0.16, 0.19)), Vector3(-24, -12, 0))
-	add_extrusion(root, Vector3(0.23, 0.15, 0.004), tab_pos + Vector3(0.002, 0.002, 0.008), emissive_mat(Color(0.14, 0.32, 0.42), 0.55), Vector3(-24, -12, 0))
+	# Dedicated clickable collider over the Desk PC Monitor & Keyboard (opens TIST Lab Procedures / Last Viewed!)
+	var inter_pc := HydroInteractableScript.new()
+	inter_pc.setup("lab_pc", "lab_pc", prompt_cb, interact_cb, -1, false)
+	var cs_pc := CollisionShape3D.new()
+	var bs_pc := BoxShape3D.new()
+	bs_pc.size = Vector3(0.64, 0.46, 0.56)
+	cs_pc.shape = bs_pc
+	cs_pc.position = Vector3(pc_x + 0.04, top_y + 0.23, 0.0)
+	inter_pc.add_child(cs_pc)
+	root.add_child(inter_pc)
 
-	# Interactive solid collider for the main bench (kept cleanly below any placed tray on top_y)
+	# Interactive solid collider for the main bench, stock jugs & calibration area
 	var inter := HydroInteractableScript.new()
 	inter.setup("prep_bench", "prep_bench", prompt_cb, interact_cb, -1, true)
 	var cs := CollisionShape3D.new()
@@ -608,22 +746,31 @@ func build_prep_bench(parent: Node3D, prompt_cb: Callable, interact_cb: Callable
 	cs.shape = bs
 	cs.position = Vector3(0.0, bench_h * 0.5, 0.0)
 	inter.add_child(cs)
-	# Upper collider over the left 4-jug zone (x in [-0.95, 0.04])
+	# Upper collider over the left 4-jug zone (x in [-0.95, -0.02])
 	var cs_jugs := CollisionShape3D.new()
 	var bs_jugs := BoxShape3D.new()
-	bs_jugs.size = Vector3(0.99, 0.34, bench_d)
+	bs_jugs.size = Vector3(0.93, 0.34, bench_d)
 	cs_jugs.shape = bs_jugs
-	cs_jugs.position = Vector3(-0.455, bench_h + 0.17, 0.0)
+	cs_jugs.position = Vector3(-0.485, bench_h + 0.17, 0.0)
 	inter.add_child(cs_jugs)
-	# Upper collider over the right calibration bottles + probe + tablet zone (x in [0.52, 0.94])
+	# Upper collider over the far-right calibration bottles & handheld probe zone (x in [0.62, 0.94])
 	var cs_cal := CollisionShape3D.new()
 	var bs_cal := BoxShape3D.new()
-	bs_cal.size = Vector3(0.42, 0.30, bench_d)
+	bs_cal.size = Vector3(0.32, 0.26, bench_d)
 	cs_cal.shape = bs_cal
-	cs_cal.position = Vector3(0.73, bench_h + 0.15, 0.0)
+	cs_cal.position = Vector3(0.78, bench_h + 0.13, 0.0)
 	inter.add_child(cs_cal)
 	root.add_child(inter)
-	return {"root": root}
+	return {
+		"root": root,
+		"pc_viewport": pc_vp,
+		"pc_header_lbl": pc_header_lbl,
+		"pc_badge_lbl": pc_badge_lbl,
+		"pc_title_lbl": pc_title_lbl,
+		"pc_sub_lbl": pc_sub_lbl,
+		"pc_body_lbl": pc_body_lbl,
+		"pc_footer_lbl": pc_footer_lbl,
+	}
 
 
 func build_germination_bath_visual(parent: Node3D, bath_data: Dictionary, prompt_cb: Callable, interact_cb: Callable) -> Dictionary:
@@ -1100,15 +1247,19 @@ func build_reservoir_visual(parent: Node3D, res: Dictionary, prompt_cb: Callable
 	var sg_x := 0.08 if is_sump else 0.0
 	var sg_z := (tank_r + 0.022)
 	var sg_h := tank_h * 0.74
-	add_cyl(root, 0.014, 0.014, sg_h, Vector3(sg_x, tank_h * 0.44, sg_z), glass_mat(Color(0.85, 0.95, 1.0), 0.28), Vector3.ZERO, 12)
-	add_cyl(root, 0.017, 0.017, 0.018, Vector3(sg_x, tank_h * 0.44 - sg_h * 0.5, sg_z), brass, Vector3.ZERO, 10)
-	add_cyl(root, 0.017, 0.017, 0.018, Vector3(sg_x, tank_h * 0.44 + sg_h * 0.5, sg_z), brass, Vector3.ZERO, 10)
+	var sg_tube := add_cyl(root, 0.014, 0.014, sg_h, Vector3(sg_x, tank_h * 0.44, sg_z), glass_mat(Color(0.85, 0.95, 1.0), 0.28), Vector3.ZERO, 12)
+	sg_tube.set_meta("ghost_front_meter", true)
+	var sg_cap_lo := add_cyl(root, 0.017, 0.017, 0.018, Vector3(sg_x, tank_h * 0.44 - sg_h * 0.5, sg_z), brass, Vector3.ZERO, 10)
+	sg_cap_lo.set_meta("ghost_front_meter", true)
+	var sg_cap_hi := add_cyl(root, 0.017, 0.017, 0.018, Vector3(sg_x, tank_h * 0.44 + sg_h * 0.5, sg_z), brass, Vector3.ZERO, 10)
+	sg_cap_hi.set_meta("ghost_front_meter", true)
 	for ti in range(1, 4):
 		var ty := (tank_h * 0.44 - sg_h * 0.5) + sg_h * (float(ti) / 4.0)
 		add_cyl(root, 0.016, 0.016, 0.003, Vector3(sg_x, ty, sg_z), steel, Vector3.ZERO, 12)
 
 	# Live scaling water column inside sight glass (blends crystal aqua -> milky white on A+B precipitation!)
 	var water_col := MeshInstance3D.new()
+	water_col.set_meta("ghost_front_meter", true)
 	var wcm := CylinderMesh.new()
 	wcm.top_radius = 0.010
 	wcm.bottom_radius = 0.010
@@ -1328,26 +1479,164 @@ func _populate_lettuce_rosette(p_root: Node3D) -> Dictionary:
 	var root_mat := pbr_mat("hdpe", Color(0.95, 0.95, 0.90)).duplicate() as StandardMaterial3D
 	root_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
 
+	# 1. Lettuce rosette sub-assembly
+	var lettuce_grp := Node3D.new()
+	lettuce_grp.name = "LettuceGroup"
+	p_root.add_child(lettuce_grp)
+
 	var outer_mi := MeshInstance3D.new()
 	outer_mi.mesh = _outer_whorl_mesh
 	outer_mi.material_override = outer_mat
-	p_root.add_child(outer_mi)
+	lettuce_grp.add_child(outer_mi)
 
 	var inner_mi := MeshInstance3D.new()
 	inner_mi.mesh = _inner_whorl_mesh
 	inner_mi.material_override = inner_mat
-	p_root.add_child(inner_mi)
+	lettuce_grp.add_child(inner_mi)
 
 	var tip_mi := MeshInstance3D.new()
 	tip_mi.mesh = _inner_tips_mesh
 	tip_mi.material_override = tip_mat
-	p_root.add_child(tip_mi)
+	lettuce_grp.add_child(tip_mi)
 
 	var root_mi := MeshInstance3D.new()
 	root_mi.mesh = _root_tuft_mesh
 	root_mi.material_override = root_mat
 	root_mi.position = Vector3(0.0, -0.008, 0.0)
 	p_root.add_child(root_mi)
+
+	# 2. Dwarf Tomato ("Red Robin") sub-assembly: branching stem, bushy foliage, yellow blossoms, ripening fruit trusses
+	var tomato_grp := Node3D.new()
+	tomato_grp.name = "TomatoGroup"
+	tomato_grp.visible = false
+	p_root.add_child(tomato_grp)
+
+	var stem_mat := pbr_mat("leaf", Color(0.18, 0.44, 0.16))
+	add_cyl(tomato_grp, 0.009, 0.013, 0.26, Vector3(0.0, 0.13, 0.0), stem_mat, Vector3.ZERO, 8)
+	var branch_cfgs := [
+		[Vector3(0.04, 0.11, 0.02), Vector3(0, 0, -28), 0.12],
+		[Vector3(-0.04, 0.14, -0.02), Vector3(0, 0, 26), 0.12],
+		[Vector3(0.01, 0.17, 0.04), Vector3(26, 0, 0), 0.11],
+		[Vector3(-0.01, 0.19, -0.04), Vector3(-24, 0, 0), 0.10],
+	]
+	for bcfg in branch_cfgs:
+		add_cyl(tomato_grp, 0.005, 0.007, float(bcfg[2]), bcfg[0], stem_mat, bcfg[1], 6)
+	# Layered bushy tomato compound leaf canopy using outer_mat & inner_mat so nutrient symptoms show live!
+	var canopy_pts := [
+		[Vector3(0.0, 0.26, 0.0), 0.085, inner_mat],
+		[Vector3(0.08, 0.17, 0.04), 0.078, outer_mat],
+		[Vector3(-0.08, 0.19, -0.03), 0.080, outer_mat],
+		[Vector3(0.03, 0.21, 0.08), 0.072, outer_mat],
+		[Vector3(-0.03, 0.22, -0.08), 0.074, outer_mat],
+		[Vector3(0.07, 0.13, -0.06), 0.065, outer_mat],
+		[Vector3(-0.07, 0.13, 0.06), 0.065, outer_mat],
+	]
+	for ccfg in canopy_pts:
+		var lmi := MeshInstance3D.new()
+		var sm := SphereMesh.new()
+		sm.radius = float(ccfg[1])
+		sm.height = float(ccfg[1]) * 1.35
+		sm.radial_segments = 10
+		sm.rings = 6
+		lmi.mesh = sm
+		lmi.material_override = ccfg[2]
+		lmi.position = ccfg[0]
+		tomato_grp.add_child(lmi)
+
+	# Yellow tomato star blossoms (visible from flowering onward)
+	var flower_grp := Node3D.new()
+	flower_grp.visible = false
+	tomato_grp.add_child(flower_grp)
+	var flower_mat := emissive_mat(Color(0.98, 0.86, 0.18), 0.35)
+	for fpos in [Vector3(0.08, 0.22, 0.06), Vector3(-0.08, 0.23, -0.04), Vector3(0.03, 0.27, -0.06), Vector3(-0.04, 0.20, 0.08)]:
+		add_cyl(flower_grp, 0.011, 0.004, 0.007, fpos, flower_mat, Vector3(25, 0, 20), 6)
+
+	# Ripening cherry tomato fruit clusters + Blossom-End Rot bottom caps
+	var fruit_grp := Node3D.new()
+	fruit_grp.visible = false
+	tomato_grp.add_child(fruit_grp)
+	var fruit_mat := StandardMaterial3D.new()
+	fruit_mat.albedo_color = Color(0.32, 0.70, 0.22)
+	fruit_mat.roughness = 0.22
+	var ber_mat := StandardMaterial3D.new()
+	ber_mat.albedo_color = Color(0.32, 0.70, 0.22)
+	ber_mat.roughness = 0.65
+	var fruit_offsets := [
+		Vector3(0.095, 0.145, 0.045), Vector3(0.072, 0.125, 0.072),
+		Vector3(-0.092, 0.155, -0.042), Vector3(-0.068, 0.130, -0.068),
+		Vector3(0.042, 0.165, 0.092), Vector3(-0.045, 0.165, 0.082),
+		Vector3(0.062, 0.175, -0.075), Vector3(-0.020, 0.195, -0.085),
+	]
+	for fo in fruit_offsets:
+		var fmi := MeshInstance3D.new()
+		var fsm := SphereMesh.new()
+		fsm.radius = 0.022
+		fsm.height = 0.042
+		fsm.radial_segments = 10
+		fsm.rings = 6
+		fmi.mesh = fsm
+		fmi.material_override = fruit_mat
+		fmi.position = fo
+		fruit_grp.add_child(fmi)
+		# Bottom blossom-end spot (turns dark leathery black when Blossom-End Rot occurs!)
+		add_cyl(fruit_grp, 0.011, 0.006, 0.005, fo + Vector3(0.0, -0.019, 0.0), ber_mat, Vector3.ZERO, 8)
+
+	# 3. Norland Potato sub-assembly: bushy multi-stem haulm + visible upper air-gap tuber cluster
+	var potato_grp := Node3D.new()
+	potato_grp.name = "PotatoGroup"
+	potato_grp.visible = false
+	p_root.add_child(potato_grp)
+
+	for s_off in [Vector3(-0.022, 0.14, 0.012), Vector3(0.024, 0.15, -0.014), Vector3(0.0, 0.16, 0.020)]:
+		add_cyl(potato_grp, 0.008, 0.011, 0.28, s_off, stem_mat, Vector3(s_off.z * 320.0, 0.0, -s_off.x * 320.0), 8)
+	var pot_canopy := [
+		[Vector3(0.0, 0.28, 0.0), 0.105, inner_mat],
+		[Vector3(0.10, 0.22, 0.05), 0.095, outer_mat],
+		[Vector3(-0.10, 0.22, -0.05), 0.095, outer_mat],
+		[Vector3(0.05, 0.23, -0.09), 0.090, outer_mat],
+		[Vector3(-0.05, 0.23, 0.09), 0.090, outer_mat],
+		[Vector3(0.09, 0.15, -0.07), 0.076, outer_mat],
+		[Vector3(-0.09, 0.15, 0.07), 0.076, outer_mat],
+	]
+	for pcfg in pot_canopy:
+		var pmi := MeshInstance3D.new()
+		var psm := SphereMesh.new()
+		psm.radius = float(pcfg[1])
+		psm.height = float(pcfg[1]) * 1.15
+		psm.radial_segments = 10
+		psm.rings = 6
+		pmi.mesh = psm
+		pmi.material_override = pcfg[2]
+		pmi.position = pcfg[0]
+		potato_grp.add_child(pmi)
+
+	# Visible Norland tubers tucked in the dark air-gap zone right below the net basket collar
+	var tuber_grp := Node3D.new()
+	tuber_grp.visible = false
+	tuber_grp.position = Vector3(0.0, -0.055, 0.0)
+	potato_grp.add_child(tuber_grp)
+	var tuber_mat := StandardMaterial3D.new()
+	tuber_mat.albedo_color = Color(0.68, 0.42, 0.34) # Norland rosy-red/tan skin
+	tuber_mat.roughness = 0.72
+	var tuber_cfgs := [
+		[Vector3(0.048, 0.008, 0.032), Vector3(0.036, 0.024, 0.028)],
+		[Vector3(-0.046, 0.004, 0.028), Vector3(0.034, 0.023, 0.026)],
+		[Vector3(0.028, -0.012, -0.048), Vector3(0.038, 0.025, 0.030)],
+		[Vector3(-0.034, -0.010, -0.042), Vector3(0.032, 0.022, 0.026)],
+		[Vector3(0.002, -0.022, 0.052), Vector3(0.035, 0.024, 0.028)],
+	]
+	for tcfg in tuber_cfgs:
+		var tmi := MeshInstance3D.new()
+		var tsm := SphereMesh.new()
+		tsm.radius = 1.0
+		tsm.height = 2.0
+		tsm.radial_segments = 10
+		tsm.rings = 6
+		tmi.mesh = tsm
+		tmi.scale = tcfg[1]
+		tmi.position = tcfg[0]
+		tmi.material_override = tuber_mat
+		tuber_grp.add_child(tmi)
 
 	return {
 		"outer_mat": outer_mat,
@@ -1358,6 +1647,15 @@ func _populate_lettuce_rosette(p_root: Node3D) -> Dictionary:
 		"inner_mi": inner_mi,
 		"tip_mi": tip_mi,
 		"root_mi": root_mi,
+		"lettuce_grp": lettuce_grp,
+		"tomato_grp": tomato_grp,
+		"flower_grp": flower_grp,
+		"fruit_grp": fruit_grp,
+		"fruit_mat": fruit_mat,
+		"ber_mat": ber_mat,
+		"potato_grp": potato_grp,
+		"tuber_grp": tuber_grp,
+		"tuber_mat": tuber_mat,
 	}
 
 
@@ -1366,8 +1664,10 @@ func update_plant_visual(p_root: Node3D, pvis: Dictionary, plant: Dictionary) ->
 		p_root.visible = false
 		return
 	p_root.visible = true
+	var crop_key := String(plant.get("crop_key", "lettuce"))
 	var fresh_g := (float(plant["dry_kg"]) + float(plant["tissue_water_kg"])) * 1000.0
 	var alive := bool(plant["alive"])
+	var stage := String(plant.get("stage", "germinating"))
 	var old_chlor := float(plant.get("old_leaf_chlorosis", plant.get("chlorosis", 0.0)))
 	var mg_iv := float(plant.get("mg_interveinal", 0.0))
 	var k_scorch := float(plant.get("marginal_scorch", 0.0))
@@ -1379,21 +1679,35 @@ func update_plant_visual(p_root: Node3D, pvis: Dictionary, plant: Dictionary) ->
 	var wilt := float(plant.get("wilt", 0.0))
 	var damage := float(plant.get("damage", 0.0))
 
-	# Nonlinear rosette scaling from tiny 0.9g plug -> lush ~0.22m butterhead head
-	var s := clampf(0.15 + pow(maxf(fresh_g, 0.5) / 180.0, 0.36) * 0.72, 0.15, 0.90)
+	if pvis.has("lettuce_grp"):
+		(pvis["lettuce_grp"] as Node3D).visible = (crop_key == "lettuce")
+	if pvis.has("tomato_grp"):
+		(pvis["tomato_grp"] as Node3D).visible = (crop_key == "tomato")
+	if pvis.has("potato_grp"):
+		(pvis["potato_grp"] as Node3D).visible = (crop_key == "potato")
+
+	# Nonlinear canopy scaling tailored to crop species
+	var s := 0.25
+	if crop_key == "tomato":
+		s = clampf(0.22 + pow(maxf(float(plant["dry_kg"]) * 1000.0, 0.2) / 28.0, 0.34) * 0.96, 0.22, 1.25)
+	elif crop_key == "potato":
+		s = clampf(0.24 + pow(maxf(float(plant["dry_kg"]) * 1000.0, 1.5) / 55.0, 0.35) * 1.02, 0.24, 1.32)
+	else:
+		s = clampf(0.15 + pow(maxf(fresh_g, 0.5) / 180.0, 0.36) * 0.72, 0.15, 0.90)
 	var wilt_y := 1.0 - wilt * 0.44
 	var claw_s := 1.0 - ec_claw * 0.14
 	p_root.scale = Vector3(s * claw_s, s * wilt_y, s * claw_s)
 
 	# 1. OUTER WHORL (Mobile nutrients: N uniform yellow, Mg pale yellow, K tan/brown scorch, P dark purplish!)
-	var outer_col := Color(0.24, 0.62, 0.19)
+	var base_leaf := Color(0.24, 0.62, 0.19) if crop_key == "lettuce" else (Color(0.17, 0.46, 0.17) if crop_key == "tomato" else Color(0.20, 0.52, 0.18))
+	var outer_col := base_leaf
 	outer_col = outer_col.lerp(Color(0.14, 0.38, 0.16), clampf(ec_claw * 0.75, 0.0, 1.0))
 	outer_col = outer_col.lerp(Color(0.32, 0.24, 0.40), clampf(p_purple * 0.80, 0.0, 1.0))
 	outer_col = outer_col.lerp(Color(0.78, 0.74, 0.22), clampf(maxf(old_chlor, mg_iv * 0.85) * 0.95, 0.0, 1.0))
 	outer_col = outer_col.lerp(Color(0.62, 0.40, 0.18), clampf(k_scorch * 0.85 + damage * 0.80, 0.0, 1.0))
 
 	# 2. INNER HEART (Immobile Fe: bright lemon-yellow inner heart while outer leaves stay green!)
-	var inner_col := Color(0.32, 0.72, 0.23)
+	var inner_col := base_leaf.lightened(0.14)
 	inner_col = inner_col.lerp(Color(0.16, 0.42, 0.18), clampf(ec_claw * 0.65, 0.0, 1.0))
 	inner_col = inner_col.lerp(Color(0.92, 0.88, 0.24), clampf(new_chlor * 0.95, 0.0, 1.0))
 	inner_col = inner_col.lerp(Color(0.48, 0.34, 0.18), clampf(damage * 0.80, 0.0, 1.0))
@@ -1419,11 +1733,242 @@ func update_plant_visual(p_root: Node3D, pvis: Dictionary, plant: Dictionary) ->
 	(pvis["tip_mat"] as StandardMaterial3D).albedo_color = tip_col
 	var rmat: StandardMaterial3D = pvis["root_mat"]
 	rmat.albedo_color = root_col
-	rmat.roughness = lerpf(0.75, 0.22, clampf(root_rot, 0.0, 1.0)) # slimy glossy sheen when rotted!
+	rmat.roughness = lerpf(0.75, 0.22, clampf(root_rot, 0.0, 1.0))
+
+	# Dwarf Tomato blossoms & ripening fruit + Blossom-End Rot
+	if crop_key == "tomato" and pvis.has("fruit_grp"):
+		var f_grp: Node3D = pvis["flower_grp"]
+		var fr_grp: Node3D = pvis["fruit_grp"]
+		f_grp.visible = alive and (stage == "flowering" or stage == "fruiting" or stage == "harvestable")
+		var fg := float(plant.get("fruit_fresh_g", 0.0))
+		fr_grp.visible = (stage == "fruiting" or stage == "harvestable" or fg >= 8.0)
+		var f_scale := clampf(0.45 + (fg / 150.0) * 0.70, 0.45, 1.25)
+		fr_grp.scale = Vector3.ONE * f_scale
+		var ripe_t := clampf((fg - 15.0) / 110.0, 0.0, 1.0)
+		if stage == "harvestable":
+			ripe_t = maxf(ripe_t, 0.90)
+		var fcol := Color(0.32, 0.70, 0.22).lerp(Color(0.92, 0.36, 0.10), clampf(ripe_t * 1.4, 0.0, 1.0))
+		if ripe_t > 0.55:
+			fcol = fcol.lerp(Color(0.86, 0.11, 0.09), clampf((ripe_t - 0.55) / 0.45, 0.0, 1.0))
+		var ber := float(plant.get("blossom_end_rot", 0.0))
+		(pvis["fruit_mat"] as StandardMaterial3D).albedo_color = fcol
+		(pvis["ber_mat"] as StandardMaterial3D).albedo_color = fcol.lerp(Color(0.10, 0.07, 0.05), clampf(ber * 1.35, 0.0, 1.0))
+
+	# Norland Potato visible upper-basket tubers + submerged soft rot discoloration
+	if crop_key == "potato" and pvis.has("tuber_grp"):
+		var t_grp: Node3D = pvis["tuber_grp"]
+		var tg := float(plant.get("tuber_fresh_g", 0.0))
+		t_grp.visible = (stage == "tuber_initiation" or stage == "bulking" or stage == "harvestable" or tg >= 10.0)
+		var t_scale := clampf(0.42 + (tg / 320.0) * 0.95, 0.42, 1.45)
+		t_grp.scale = Vector3.ONE * t_scale
+		var trot := float(plant.get("tuber_rot", 0.0))
+		var tsub := float(plant.get("tuber_submersion", 0.0))
+		var tcol := Color(0.70, 0.40, 0.32)
+		if tsub > 0.15 and trot < 0.25:
+			tcol = tcol.lerp(Color(0.78, 0.68, 0.58), 0.45) # pale waterlogged swollen lenticels
+		tcol = tcol.lerp(Color(0.24, 0.16, 0.10), clampf(trot * 1.15, 0.0, 1.0))
+		var tmat: StandardMaterial3D = pvis["tuber_mat"]
+		tmat.albedo_color = tcol
+		tmat.roughness = lerpf(0.72, 0.18, clampf(trot, 0.0, 1.0))
 
 	# Subtle outer splay on heavy wilt
 	var outer_mi: MeshInstance3D = pvis["outer_mi"]
 	outer_mi.scale = Vector3(1.0 + wilt * 0.18, 1.0 - wilt * 0.25, 1.0 + wilt * 0.18)
+
+
+# ==============================================================================
+# 7. AERATED DEEP WATER CULTURE (DWC) BUCKETS — 20L SINGLE & 40L DUAL TUB
+# ==============================================================================
+
+func build_dwc_bucket_visual(parent: Node3D, dwc_unit: Dictionary, res: Dictionary, ch: Dictionary, led: Dictionary, prompt_cb: Callable, interact_cb: Callable) -> Dictionary:
+	## Light-tight aerated DWC Bucket (20L) or Dual Tub (40L) with:
+	## - Front graduated water-level sight glass (+Z) featuring an AMBER MAX AIR-GAP RING at 14L/28L
+	## - Heavy recessed net-pot / potato tuber air-gap lid collar + clear tuber inspection port
+	## - Side diaphragm air-pump + airline + optional 4-head peristaltic doser bank
+	## - Integrated aluminum overhead LED gantry & height-adjustable horticultural grow bar
+	var dwc_id := String(dwc_unit["id"])
+	var is_dual := String(dwc_unit.get("type", "dwc_20l")) == "dwc_40l"
+	var root := Node3D.new()
+	root.name = "DWC_" + dwc_id
+	parent.add_child(root)
+
+	var buck_h := 0.39
+	var buck_r := 0.185
+	var tub_w := 0.78 if is_dual else 0.37
+	var tub_d := 0.40 if is_dual else 0.37
+	var dark_hdpe := pbr_mat("hdpe", Color(0.15, 0.18, 0.22)) # light-tight dark bucket prevents algae & green potatoes
+	var lid_mat := pbr_mat("hdpe", Color(0.20, 0.44, 0.50))
+	var alu := pbr_mat("anodized_alu", Color(0.72, 0.76, 0.80))
+	var steel := pbr_mat("brushed_steel", Color(0.76, 0.80, 0.84))
+	var brass := pbr_mat("brushed_steel", Color(0.84, 0.68, 0.32))
+	var rubber := pbr_mat("rubber", Color(0.14, 0.15, 0.17))
+	var amber_ring := emissive_mat(Color(0.96, 0.62, 0.12), 0.75)
+
+	# 1. Light-tight HDPE vessel + heavy lid + upper air-gap zone collar
+	if is_dual:
+		add_cyl(root, buck_r, buck_r * 0.96, buck_h, Vector3(-0.20, buck_h * 0.5, 0.0), dark_hdpe, Vector3.ZERO, 18)
+		add_cyl(root, buck_r, buck_r * 0.96, buck_h, Vector3(0.20, buck_h * 0.5, 0.0), dark_hdpe, Vector3.ZERO, 18)
+		add_extrusion(root, Vector3(0.40, buck_h, buck_r * 1.92), Vector3(0.0, buck_h * 0.5, 0.0), dark_hdpe)
+		add_extrusion(root, Vector3(0.42, 0.028, buck_r * 2.04), Vector3(0.0, buck_h + 0.010, 0.0), lid_mat)
+		add_cyl(root, buck_r * 1.04, buck_r * 1.04, 0.028, Vector3(-0.20, buck_h + 0.010, 0.0), lid_mat, Vector3.ZERO, 18)
+		add_cyl(root, buck_r * 1.04, buck_r * 1.04, 0.028, Vector3(0.20, buck_h + 0.010, 0.0), lid_mat, Vector3.ZERO, 18)
+	else:
+		add_cyl(root, buck_r, buck_r * 0.92, buck_h, Vector3(0.0, buck_h * 0.5, 0.0), dark_hdpe, Vector3.ZERO, 22)
+		# Molded reinforcement ribs + heavy flanged snap-lid
+		add_cyl(root, buck_r + 0.008, buck_r + 0.008, 0.016, Vector3(0.0, buck_h * 0.72, 0.0), pbr_mat("hdpe", Color(0.22, 0.25, 0.30)), Vector3.ZERO, 22)
+		add_cyl(root, buck_r + 0.012, buck_r + 0.012, 0.028, Vector3(0.0, buck_h + 0.010, 0.0), lid_mat, Vector3.ZERO, 22)
+
+	# 2. Front (+Z) Graduated Waterline Sight Glass + AMBER MAX AIR-GAP LINE (at 70% = 14L / 28L!)
+	var sg_x := 0.0
+	var sg_z := buck_r + 0.024
+	var sg_h := buck_h * 0.78
+	var sg_mid_y := buck_h * 0.46
+	var sg_bot_y := sg_mid_y - sg_h * 0.5
+	var sg_tube := add_cyl(root, 0.015, 0.015, sg_h, Vector3(sg_x, sg_mid_y, sg_z), glass_mat(Color(0.86, 0.96, 1.0), 0.30), Vector3.ZERO, 12)
+	sg_tube.set_meta("ghost_front_meter", true)
+	var sg_lo := add_cyl(root, 0.018, 0.018, 0.018, Vector3(sg_x, sg_bot_y, sg_z), brass, Vector3.ZERO, 10)
+	sg_lo.set_meta("ghost_front_meter", true)
+	var sg_hi := add_cyl(root, 0.018, 0.018, 0.018, Vector3(sg_x, sg_mid_y + sg_h * 0.5, sg_z), brass, Vector3.ZERO, 10)
+	sg_hi.set_meta("ghost_front_meter", true)
+	# Bright amber air-gap ceiling collar at 70% capacity (14 L on 20L bucket; 28 L on 40L tub)
+	var gap_y := sg_bot_y + (sg_h - 0.02) * 0.70 + 0.01
+	var gap_ring := add_cyl(root, 0.021, 0.021, 0.008, Vector3(sg_x, gap_y, sg_z), amber_ring, Vector3.ZERO, 14)
+	gap_ring.set_meta("ghost_front_meter", true)
+
+	var water_col := MeshInstance3D.new()
+	water_col.set_meta("ghost_front_meter", true)
+	var wcm := CylinderMesh.new()
+	wcm.top_radius = 0.0105
+	wcm.bottom_radius = 0.0105
+	wcm.height = sg_h - 0.02
+	wcm.radial_segments = 10
+	water_col.mesh = wcm
+	var water_mat := emissive_mat(Color(0.18, 0.72, 0.94), 0.38)
+	water_col.material_override = water_mat
+	water_col.position = Vector3(sg_x, sg_mid_y, sg_z)
+	root.add_child(water_col)
+
+	var sediment_mat := pbr_mat("hdpe", Color(0.96, 0.96, 0.94))
+	var sediment_col := MeshInstance3D.new()
+	var scm := CylinderMesh.new()
+	scm.top_radius = 0.0112
+	scm.bottom_radius = 0.0112
+	scm.height = (sg_h - 0.02) * 0.30
+	scm.radial_segments = 10
+	sediment_col.mesh = scm
+	sediment_col.material_override = sediment_mat
+	sediment_col.position = Vector3(sg_x, sg_bot_y + 0.02, sg_z)
+	sediment_col.visible = false
+	root.add_child(sediment_col)
+
+	# 3. External Diaphragm Air-Stone Pump (+X side) + clear airline into lid
+	var air_x := (0.44 if is_dual else 0.245)
+	add_capsule(root, 0.036, 0.105, Vector3(air_x, 0.065, 0.0), pbr_mat("anodized_alu", Color(0.20, 0.24, 0.29)), Vector3(0, 0, 90))
+	var pump_led_mat := emissive_mat(Color(0.18, 0.92, 0.45), 1.6)
+	var pump_led := add_cyl(root, 0.008, 0.008, 0.012, Vector3(air_x, 0.104, 0.018), pump_led_mat, Vector3.ZERO, 10)
+	add_curved_hose(root, [
+		Vector3(air_x - 0.02, 0.085, 0.0),
+		Vector3(air_x - 0.04, buck_h + 0.045, 0.0),
+		Vector3((0.34 if is_dual else 0.14), buck_h + 0.045, 0.0),
+		Vector3((0.32 if is_dual else 0.13), buck_h + 0.015, 0.0),
+	], 0.0045, glass_mat(Color(0.88, 0.95, 1.0), 0.55))
+
+	# 4. Optional 4-Head Peristaltic Dosing Bank (mounted on front-left side of lid rim when installed)
+	var peri_root := Node3D.new()
+	peri_root.name = "PeristalticBank"
+	peri_root.position = Vector3(-0.08 if not is_dual else -0.18, buck_h + 0.085, -buck_r + 0.02)
+	root.add_child(peri_root)
+	add_extrusion(peri_root, Vector3(0.28, 0.088, 0.062), Vector3.ZERO, pbr_mat("anodized_alu", Color(0.16, 0.19, 0.23)))
+	var head_cols := [Color(0.22, 0.68, 0.85), Color(0.90, 0.64, 0.22), Color(0.88, 0.30, 0.20), Color(0.66, 0.36, 0.86)]
+	var rotors: Array[Node3D] = []
+	for hi in range(4):
+		var hx := -0.096 + float(hi) * 0.064
+		add_cyl(peri_root, 0.025, 0.025, 0.020, Vector3(hx, 0.0, 0.036), glass_mat(Color(0.92, 0.96, 1.0), 0.32), Vector3(90, 0, 0), 14)
+		var rotor := Node3D.new()
+		rotor.position = Vector3(hx, 0.0, 0.038)
+		peri_root.add_child(rotor)
+		for ri in range(3):
+			var ang := float(ri) * TAU / 3.0
+			add_cyl(rotor, 0.006, 0.006, 0.022, Vector3(cos(ang) * 0.013, sin(ang) * 0.013, 0.0), pbr_mat("hdpe", head_cols[hi]), Vector3(90, 0, 0), 8)
+		rotors.append(rotor)
+	var peri_led_mat := emissive_mat(Color(0.22, 0.88, 0.55), 1.4)
+	add_cyl(peri_root, 0.006, 0.006, 0.010, Vector3(0.125, 0.034, 0.032), peri_led_mat, Vector3(90, 0, 0), 10)
+	peri_root.visible = bool(res.get("peristaltic_installed", false))
+
+	# 5. Recessed Upper Net-Pot / Potato Air-Gap Basket(s) + Plant Visuals + Translucent Inspection Port
+	var site_xs: Array = ch.get("site_x_offsets", [0.0])
+	var plant_nodes: Array[Node3D] = []
+	var plant_visuals: Array[Dictionary] = []
+	var site_y := buck_h + 0.026
+	for si in range(site_xs.size()):
+		var sx := float(site_xs[si])
+		# Heavy wide 6-inch net-pot / tuber basket rim + dark expanded-clay media bed + translucent air-gap ring
+		add_cyl(root, 0.092, 0.082, 0.022, Vector3(sx, site_y, 0.0), rubber, Vector3.ZERO, 18)
+		add_cyl(root, 0.078, 0.074, 0.018, Vector3(sx, site_y - 0.002, 0.0), pbr_mat("rubber", Color(0.40, 0.30, 0.24)), Vector3.ZERO, 16)
+		# Translucent inspection ring window on front of lid showing air-gap tuber zone inside!
+		add_cyl(root, 0.044, 0.044, 0.008, Vector3(sx, buck_h + 0.025, 0.115), glass_mat(Color(0.84, 0.94, 0.98), 0.35), Vector3.ZERO, 14)
+
+		var p_root := Node3D.new()
+		p_root.position = Vector3(sx, site_y + 0.008, 0.0)
+		p_root.visible = false
+		root.add_child(p_root)
+		var pvis := _populate_lettuce_rosette(p_root)
+		plant_nodes.append(p_root)
+		plant_visuals.append(pvis)
+
+	# 6. Integrated Rear Extruded Aluminum Overhead LED Stand + Adjustable LED Bar
+	var gantry_y := 1.28
+	var post_z := -buck_r - 0.025
+	var post_xs: Array[float] = []
+	if is_dual:
+		post_xs = [-0.36, 0.36]
+	else:
+		post_xs = [-0.15, 0.15]
+	for px in post_xs:
+		add_cyl(root, 0.015, 0.015, gantry_y, Vector3(px, gantry_y * 0.5, post_z), alu, Vector3.ZERO, 10)
+		add_cyl(root, 0.024, 0.026, 0.020, Vector3(px, 0.010, post_z), rubber, Vector3.ZERO, 10)
+		# Cantilever top support arm extending forward over the bucket canopy
+		add_cyl(root, 0.012, 0.012, buck_r + 0.10, Vector3(px, gantry_y - 0.02, post_z + (buck_r + 0.10) * 0.5), alu, Vector3(90, 0, 0), 8)
+	var span_x := 0.76 if is_dual else 0.34
+	add_cyl(root, 0.013, 0.013, span_x, Vector3(0.0, gantry_y - 0.02, 0.0), alu, Vector3(0, 0, 90), 8)
+
+	# Height-adjustable horticultural LED bar suspended beneath the cantilever gantry
+	var led_root := Node3D.new()
+	led_root.position = Vector3(0.0, site_y, 0.0)
+	root.add_child(led_root)
+	var led_vis := build_led_bar_visual(led_root, led, (0.98 if is_dual else 0.56), gantry_y - site_y - 0.03, prompt_cb, interact_cb)
+
+	# Unified solid collider covering bucket + air pump -> opens all-in-one DWC Bucket modal!
+	var inter := HydroInteractableScript.new()
+	inter.setup("dwc_unit", dwc_id, prompt_cb, interact_cb, -1, true)
+	var cs := CollisionShape3D.new()
+	var bs := BoxShape3D.new()
+	bs.size = Vector3(tub_w + 0.16, buck_h + 0.24, tub_d + 0.10)
+	cs.shape = bs
+	cs.position = Vector3(0.03, (buck_h + 0.20) * 0.5, 0.0)
+	inter.add_child(cs)
+	root.add_child(inter)
+
+	return {
+		"root": root,
+		"dwc_id": dwc_id,
+		"res_id": String(dwc_unit["reservoir_id"]),
+		"ch_id": String(dwc_unit["channel_id"]),
+		"led_id": String(dwc_unit["light_id"]),
+		"water_col": water_col,
+		"water_mat": water_mat,
+		"sediment_col": sediment_col,
+		"sg_base_y": sg_bot_y + 0.01,
+		"sg_max_h": sg_h - 0.02,
+		"pump_led_mat": pump_led_mat,
+		"pump_led": pump_led,
+		"peri_root": peri_root,
+		"peri_rotors": rotors,
+		"peri_led_mat": peri_led_mat,
+		"plant_nodes": plant_nodes,
+		"plant_visuals": plant_visuals,
+		"led_vis": led_vis,
+	}
 
 
 # ==============================================================================

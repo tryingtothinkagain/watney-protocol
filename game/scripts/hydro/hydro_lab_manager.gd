@@ -23,20 +23,26 @@ var mars_clock: Node = null
 var _hardware_root: Node3D = null
 var _hose_root: Node3D = null
 var _rack_nodes: Dictionary = {}   # rack_id -> Node3D
+var _dwc_nodes: Dictionary = {}    # dwc_id -> Node3D
 var _res_visuals: Dictionary = {}  # res_id -> dict
 var _ch_visuals: Dictionary = {}   # ch_id -> dict
 var _led_visuals: Dictionary = {}  # led_id -> dict
 var _bath_visuals: Dictionary = {} # bath_id -> visuals dict (multiple placeable trays!)
 var _autoclave_visuals: Dictionary = {} # Benchtop steam autoclave visuals
+var _pc_visuals: Dictionary = {}   # Full-size 24" Lab Workstation PC live screen visuals
+var _last_pc_signature: String = ""
 var _bubble_phase: float = 0.0
 
 # Free-form Build Mode state
 var build_mode: bool = false
-var build_tool: int = 1 # 1=2-Tier Rack, 2=1-Tier Bench, 3=10L Carboy, 4=Add Channel, 5=Add LED, 6=Add Peristaltic, 7=Mini-DWC Tray, 9=Remove
+var build_tool: int = 1 # 1=2-Tier Rack, 2=1-Tier Bench, 3=10L Carboy, 4=+Channel, 5=+LED, 6=+Peristaltic, 7=Germination Tray, 8=20L DWC Bucket, 10=40L Dual DWC Tub, 9=Remove
 var build_yaw: float = 0.0
 var build_snap: bool = true
 var _ghost_node: Node3D = null
+var _ghost_content: Node3D = null
+var _ghost_built_key: String = ""
 var _ghost_mat: StandardMaterial3D = null
+var _ghost_meter_mat: StandardMaterial3D = null
 var _ghost_valid: bool = false
 var _ghost_world_pos: Vector3 = Vector3.ZERO
 var _ghost_target_id: String = ""
@@ -74,12 +80,20 @@ func _ready() -> void:
 	add_child(hud)
 	hud.setup(sim)
 	hud.set_time_callbacks(bunk_skip_synced, set_world_clock_rate, set_world_clock_paused)
-	hud.build_mode_requested.connect(func(active: bool): set_build_mode(active))
+	hud.build_mode_requested.connect(func(active: bool):
+		if active:
+			hud.open_build_catalog()
+		else:
+			set_build_mode(false)
+	)
+	hud.build_tool_selected.connect(func(tool_id: int): start_build_tool(tool_id))
 	hud.rebuild_visuals_requested.connect(func(): rebuild_all_hardware_visuals())
+	hud.station_viewed.connect(func(_k: String, _tid: String, _aux: int, _sop: int): _sync_pc_screen(true))
 
 	_try_auto_bind_mars_clock()
 	if mars_clock == null:
 		call_deferred("_try_auto_bind_mars_clock")
+	_sync_pc_screen(true)
 	print("HydroLabManager ready in H2 Player Lab + Utility Water Tap.")
 
 
@@ -203,9 +217,9 @@ func _build_fixed_lab_stations() -> void:
 	sink.position = Vector3(7.35, FLOOR_Y, -5.084)
 	sink.rotation_degrees = Vector3.ZERO
 
-	# 2. Agronomist Prep Bench against the West wall of H2 Player Lab (4 stock jugs, calibration buffers, handheld probe, protocol tablet, open nursery tray slot)
-	var bench_info := factory.build_prep_bench(self, _get_prompt, _on_interact)
-	var bench: Node3D = bench_info["root"]
+	# 2. Agronomist Prep Bench against the West wall of H2 Player Lab (4 stock jugs, full-size 24" PC workstation, calibration buffers, handheld probe)
+	_pc_visuals = factory.build_prep_bench(self, _get_prompt, _on_interact)
+	var bench: Node3D = _pc_visuals["root"]
 	bench.position = Vector3(6.14, FLOOR_Y, -3.05)
 	bench.rotation_degrees = Vector3(0.0, 90.0, 0.0)
 
@@ -229,6 +243,7 @@ func rebuild_all_hardware_visuals() -> void:
 	for c in _hose_root.get_children():
 		c.queue_free()
 	_rack_nodes.clear()
+	_dwc_nodes.clear()
 	_res_visuals.clear()
 	_ch_visuals.clear()
 	_led_visuals.clear()
@@ -242,9 +257,28 @@ func rebuild_all_hardware_visuals() -> void:
 		rnode.rotation.y = float(rk["yaw"])
 		_rack_nodes[rack_id] = rnode
 
-	# 2. Build Reservoirs (either mounted on their rack's sump deck or standalone on the floor)
+	# 1B. Build Aerated DWC Buckets & Dual DWC Tubs (registering their backing reservoir, sites & overhead LED!)
+	for dwc_id: String in sim.dwc_units:
+		var u: Dictionary = sim.dwc_units[dwc_id]
+		var rid := String(u["reservoir_id"])
+		var cid := String(u["channel_id"])
+		var lid := String(u["light_id"])
+		if not sim.reservoirs.has(rid) or not sim.channels.has(cid) or not sim.lights.has(lid):
+			continue
+		var dvis := factory.build_dwc_bucket_visual(_hardware_root, u, sim.reservoirs[rid], sim.channels[cid], sim.lights[lid], _get_prompt, _on_interact)
+		var droot: Node3D = dvis["root"]
+		droot.position = u["pos"]
+		droot.rotation.y = float(u["yaw"])
+		_dwc_nodes[dwc_id] = droot
+		_res_visuals[rid] = dvis
+		_ch_visuals[cid] = dvis
+		_led_visuals[lid] = dvis["led_vis"]
+
+	# 2. Build Reservoirs (either mounted on their rack's sump deck or standalone on the floor; skip DWC-backed ones)
 	for res_id: String in sim.reservoirs:
 		var r: Dictionary = sim.reservoirs[res_id]
+		if bool(r.get("is_dwc", false)):
+			continue
 		var rid := String(r["rack_id"])
 		var parent_node: Node3D = _rack_nodes[rid] if (rid != "" and _rack_nodes.has(rid)) else _hardware_root
 		var vis := factory.build_reservoir_visual(parent_node, r, _get_prompt, _on_interact)
@@ -256,9 +290,11 @@ func rebuild_all_hardware_visuals() -> void:
 			vroot.rotation.y = float(r["yaw"])
 		_res_visuals[res_id] = vis
 
-	# 3. Build NFT Channels on Rack Tiers (3 parallel lanes per shelf: Rear, Center, Front)
+	# 3. Build NFT Channels on Rack Tiers (3 parallel lanes per shelf: Rear, Center, Front; skip DWC sites)
 	for ch_id: String in sim.channels:
 		var ch: Dictionary = sim.channels[ch_id]
+		if bool(ch.get("is_dwc", false)):
+			continue
 		var rid := String(ch["rack_id"])
 		if not _rack_nodes.has(rid) or not sim.racks.has(rid):
 			continue
@@ -269,9 +305,11 @@ func rebuild_all_hardware_visuals() -> void:
 		vroot.position = Vector3(0.0, float(rk["tier_heights"][ti]), float(ch.get("lane_z_m", 0.0)))
 		_ch_visuals[ch_id] = vis
 
-	# 4. Build Height-Adjustable LED Bars on Rack Tiers
+	# 4. Build Height-Adjustable LED Bars on Rack Tiers (skip DWC-integrated overhead LEDs)
 	for led_id: String in sim.lights:
 		var l: Dictionary = sim.lights[led_id]
+		if bool(l.get("is_dwc", false)):
+			continue
 		var rid := String(l["rack_id"])
 		if not _rack_nodes.has(rid) or not sim.racks.has(rid):
 			continue
@@ -652,6 +690,36 @@ func _sync_all_visuals(dt: float) -> void:
 		lmat_ac.emission = ac_col
 		lmat_ac.emission_energy_multiplier = ac_en
 
+	# 6. Sync Live 24" Desk PC Screen (re-renders SubViewport only when text changes!)
+	_sync_pc_screen(false)
+
+
+func _sync_pc_screen(force: bool = false) -> void:
+	if _pc_visuals.is_empty() or hud == null or sim == null:
+		return
+	var snap: Dictionary = hud.get_last_viewed_summary()
+	if snap.is_empty():
+		return
+	var sig := "%s|%s|%s|%s|%s" % [
+		String(snap.get("header", "")),
+		String(snap.get("badge", "")),
+		String(snap.get("title", "")),
+		String(snap.get("subtitle", "")),
+		String(snap.get("body", "")),
+	]
+	if not force and sig == _last_pc_signature:
+		return
+	_last_pc_signature = sig
+	(_pc_visuals["pc_header_lbl"] as Label).text = String(snap.get("header", ""))
+	(_pc_visuals["pc_badge_lbl"] as Label).text = String(snap.get("badge", ""))
+	(_pc_visuals["pc_title_lbl"] as Label).text = String(snap.get("title", ""))
+	(_pc_visuals["pc_sub_lbl"] as Label).text = String(snap.get("subtitle", ""))
+	(_pc_visuals["pc_body_lbl"] as Label).text = String(snap.get("body", ""))
+	(_pc_visuals["pc_footer_lbl"] as Label).text = String(snap.get("footer", ""))
+	var vp: SubViewport = _pc_visuals["pc_viewport"]
+	if vp != null:
+		vp.render_target_update_mode = SubViewport.UPDATE_ONCE
+
 
 # ==============================================================================
 # FIRST-PERSON PROMPTS & INTERACTIONS (OBSERVABLE PHYSICAL CUES ONLY)
@@ -660,7 +728,20 @@ func _sync_all_visuals(dt: float) -> void:
 func _get_prompt(kind: String, target_id: String, aux_index: int) -> String:
 	match kind:
 		"water_tap":
-			return "[Click / F] Lab Stainless Utility Sink  (Carboy: %.1f / %.0f L)" % [sim.carboy_water_l, sim.carboy_capacity_l]
+			return "[Click / F] Lab Stainless Utility Sink  (Utility Water Drawn: %.1f L)" % sim.total_water_drawn_l
+		"lab_pc":
+			return "[Click / F] Lab Workstation PC  (TIST Lab Procedures & Live Screen)"
+		"dwc_unit":
+			if sim.dwc_units.has(target_id):
+				var u: Dictionary = sim.dwc_units[target_id]
+				var rid := String(u["reservoir_id"])
+				var r: Dictionary = sim.reservoirs.get(rid, {})
+				var air_txt := "Air ON" if bool(r.get("pump_on", false)) else "Air OFF"
+				var wl_st := sim.get_dwc_waterline_status(rid)
+				var ztag := " · OVERFILLED!" if String(wl_st["zone"]) == "submerged" else ""
+				return "[Click / F] %s  (%.1f / %.0f L%s · %s)" % [
+					String(u["label"]), float(r.get("water_l", 0.0)), float(u["capacity_l"]), ztag, air_txt
+				]
 		"germination_bath":
 			if sim.germination_baths.has(target_id):
 				var gb: Dictionary = sim.germination_baths[target_id]
@@ -672,7 +753,7 @@ func _get_prompt(kind: String, target_id: String, aux_index: int) -> String:
 				sim.describe_autoclave_state(), float(sim.autoclave.get("temp_c", 23.0)), float(sim.autoclave.get("pressure_psi", 0.0))
 			]
 		"prep_bench":
-			return "[Click / F] Agronomist Prep Bench  (4 Stock Jugs, %d Sterile Plugs, Buffers & Protocols)" % sim.sterile_rockwool_plugs
+			return "[Click / F] Agronomist Prep Bench  (4 Stock Jugs, %d Sterile Plugs & Calibration Buffers)" % sim.sterile_rockwool_plugs
 		"reservoir":
 			if sim.reservoirs.has(target_id):
 				var r: Dictionary = sim.reservoirs[target_id]
@@ -717,7 +798,15 @@ func set_build_mode(active: bool) -> void:
 	build_mode = active
 	if _ghost_node != null:
 		_ghost_node.visible = active
+		if active:
+			_ensure_ghost_mesh(build_tool, "floor")
 	_update_build_bar_text()
+
+
+func start_build_tool(tool_id: int) -> void:
+	build_tool = tool_id
+	_ghost_built_key = ""
+	set_build_mode(true)
 
 
 func _build_ghost_preview() -> void:
@@ -726,45 +815,137 @@ func _build_ghost_preview() -> void:
 	_ghost_node.visible = false
 	add_child(_ghost_node)
 
+	_ghost_content = Node3D.new()
+	_ghost_content.name = "GhostContent"
+	_ghost_node.add_child(_ghost_content)
+
 	_ghost_mat = StandardMaterial3D.new()
-	_ghost_mat.albedo_color = Color(0.25, 0.95, 0.55, 0.38)
+	_ghost_mat.albedo_color = Color(0.24, 0.95, 0.56, 0.36)
 	_ghost_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 	_ghost_mat.emission_enabled = true
-	_ghost_mat.emission = Color(0.25, 0.95, 0.55)
-	_ghost_mat.emission_energy_multiplier = 0.6
+	_ghost_mat.emission = Color(0.22, 0.92, 0.54)
+	_ghost_mat.emission_energy_multiplier = 0.55
+	_ghost_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
 
-	var mi := MeshInstance3D.new()
-	mi.name = "GhostMesh"
-	var bm := BoxMesh.new()
-	bm.size = Vector3(1.50, 2.08, 0.65)
-	mi.mesh = bm
-	mi.material_override = _ghost_mat
-	mi.position = Vector3(0.0, 1.04, 0.0)
-	_ghost_node.add_child(mi)
+	# Highlighted front-meter material (makes the bench sump / DWC sight-glass water meter side unmistakable!)
+	_ghost_meter_mat = StandardMaterial3D.new()
+	_ghost_meter_mat.albedo_color = Color(0.32, 0.92, 1.0, 0.78)
+	_ghost_meter_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	_ghost_meter_mat.emission_enabled = true
+	_ghost_meter_mat.emission = Color(0.32, 0.92, 1.0)
+	_ghost_meter_mat.emission_energy_multiplier = 1.65
+
+
+func _ghostify_subtree(node: Node) -> void:
+	## Recursively strip physics colliders/lights from a real hardware mesh preview
+	## and apply translucent holographic ghost materials (highlighting front water meters!).
+	var children := node.get_children()
+	for child in children:
+		if child is CollisionObject3D or child is Light3D or child is SubViewport:
+			child.queue_free()
+			continue
+		if child is Node3D and not (child as Node3D).visible:
+			child.queue_free()
+			continue
+		if child is MeshInstance3D:
+			var mi := child as MeshInstance3D
+			mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			if mi.has_meta("ghost_front_meter") and bool(mi.get_meta("ghost_front_meter")):
+				mi.material_override = _ghost_meter_mat
+			else:
+				mi.material_override = _ghost_mat
+		_ghostify_subtree(child)
+
+
+func _ensure_ghost_mesh(tool_id: int, mount_kind: String = "floor") -> void:
+	if _ghost_content == null:
+		return
+	var key := "%d:%s" % [tool_id, mount_kind]
+	if key == _ghost_built_key:
+		return
+	_ghost_built_key = key
+	for c in _ghost_content.get_children():
+		_ghost_content.remove_child(c)
+		c.queue_free()
+
+	var dummy_cb := func(_a = null, _b = null, _c = null): return ""
+	match tool_id:
+		1:
+			# Full 2-Tier NFT Rack + 30L Bench Sump (with front water sight-glass highlighted!) + Tier 1 channels & LED
+			var rk := {"id": "ghost_rk", "width_m": 1.50, "depth_m": 0.76, "height_m": 2.08, "tier_heights": [0.76, 1.44]}
+			var rnode := factory.build_rack_visual(_ghost_content, rk, dummy_cb, dummy_cb)
+			var rvis := factory.build_reservoir_visual(rnode, {"id": "ghost_res", "capacity_l": 30.0, "rack_id": "ghost_rk", "peristaltic_installed": false}, dummy_cb, dummy_cb)
+			(rvis["root"] as Node3D).position = Vector3(-0.08, 0.125, 0.0)
+			for li in range(3):
+				var ch_d := {"id": "ghost_ch_%d" % li, "site_count": 5, "site_x_offsets": sim.compute_hex_site_offsets(1.36, li)}
+				var cvis := factory.build_channel_visual(rnode, ch_d, 1.50, dummy_cb, dummy_cb)
+				(cvis["root"] as Node3D).position = Vector3(0.0, 0.76, sim.get_lane_z_offset(li))
+			var lvis := factory.build_led_bar_visual(rnode, {"id": "ghost_led", "bar_length_m": 1.34, "bar_z_offsets": [-0.165, 0.165]}, 1.50, 0.62, dummy_cb, dummy_cb)
+			(lvis["root"] as Node3D).position = Vector3(0.0, 0.76, 0.0)
+			(lvis["bar_node"] as Node3D).position.y = 0.34
+		2:
+			# Full 1-Tier Trial Bench + 10L Carboy + Tier 1 channels & LED
+			var rk := {"id": "ghost_rk", "width_m": 1.30, "depth_m": 0.76, "height_m": 1.56, "tier_heights": [0.84]}
+			var rnode := factory.build_rack_visual(_ghost_content, rk, dummy_cb, dummy_cb)
+			var rvis := factory.build_reservoir_visual(rnode, {"id": "ghost_res", "capacity_l": 10.0, "rack_id": "ghost_rk", "peristaltic_installed": false}, dummy_cb, dummy_cb)
+			(rvis["root"] as Node3D).position = Vector3(-0.08, 0.125, 0.0)
+			for li in range(3):
+				var ch_d := {"id": "ghost_ch_%d" % li, "site_count": 4, "site_x_offsets": sim.compute_hex_site_offsets(1.16, li)}
+				var cvis := factory.build_channel_visual(rnode, ch_d, 1.30, dummy_cb, dummy_cb)
+				(cvis["root"] as Node3D).position = Vector3(0.0, 0.84, sim.get_lane_z_offset(li))
+			var lvis := factory.build_led_bar_visual(rnode, {"id": "ghost_led", "bar_length_m": 1.14, "bar_z_offsets": [-0.165, 0.165]}, 1.30, 0.67, dummy_cb, dummy_cb)
+			(lvis["root"] as Node3D).position = Vector3(0.0, 0.84, 0.0)
+			(lvis["bar_node"] as Node3D).position.y = 0.34
+		3:
+			factory.build_reservoir_visual(_ghost_content, {"id": "ghost_res", "capacity_l": 10.0, "rack_id": "", "peristaltic_installed": false}, dummy_cb, dummy_cb)
+		7:
+			var mk := "rack_tier" if mount_kind == "rack_tier" else "floor"
+			factory.build_germination_bath_visual(_ghost_content, {"id": "ghost_bath", "mount_kind": mk}, dummy_cb, dummy_cb)
+		8:
+			var du := {"id": "ghost_dwc", "type": "dwc_20l", "reservoir_id": "gr", "channel_id": "gc", "light_id": "gl"}
+			var dr := {"id": "gr", "capacity_l": 20.0, "peristaltic_installed": false}
+			var dc := {"id": "gc", "site_x_offsets": [0.0]}
+			var dl := {"id": "gl", "bar_length_m": 0.40, "bar_z_offsets": [0.0]}
+			var dvis := factory.build_dwc_bucket_visual(_ghost_content, du, dr, dc, dl, dummy_cb, dummy_cb)
+			((dvis["led_vis"] as Dictionary)["bar_node"] as Node3D).position.y = 0.42
+		10:
+			var du := {"id": "ghost_dwc40", "type": "dwc_40l", "reservoir_id": "gr", "channel_id": "gc", "light_id": "gl"}
+			var dr := {"id": "gr", "capacity_l": 40.0, "peristaltic_installed": false}
+			var dc := {"id": "gc", "site_x_offsets": [-0.21, 0.21]}
+			var dl := {"id": "gl", "bar_length_m": 0.84, "bar_z_offsets": [0.0]}
+			var dvis := factory.build_dwc_bucket_visual(_ghost_content, du, dr, dc, dl, dummy_cb, dummy_cb)
+			((dvis["led_vis"] as Dictionary)["bar_node"] as Node3D).position.y = 0.42
+	_ghostify_subtree(_ghost_content)
 
 
 func _update_build_bar_text() -> void:
 	var names := {
-		1: "1: 2-Tier NFT Rack + 30L Sump",
-		2: "2: 1-Tier Trial Bench + 10L Carboy",
-		3: "3: Standalone 10L Carboy Loop",
-		4: "4: Mount NFT Channel (aim at Rack)",
-		5: "5: Hang LED Bar (aim at Rack)",
-		6: "6: Bolt 4-Head Peristaltic Doser (aim at Reservoir)",
-		7: "7: Mini-DWC Germination Tray (Bench / Open Rack Tier / Floor Stand)",
-		9: "X: Remove Module (aim at Hardware)",
+		1: "2-Tier NFT Rack + 30L Sump (Bright Cyan = Front Water Meter)",
+		2: "1-Tier NFT Bench + 10L Carboy (Bright Cyan = Front Water Meter)",
+		3: "Standalone 10L Carboy Loop",
+		4: "Mount NFT Channel (Aim at Rack)",
+		5: "Hang Dual Linear LED Rig (Aim at Rack)",
+		6: "Bolt 4-Head Peristaltic Doser (Aim at Reservoir / DWC)",
+		7: "15-Cell Mini-DWC Germination Tray (Open Rack Tier or Floor Stand)",
+		8: "20L Aerated DWC Bucket + Overhead LED (Tomato / Air-Gap Potato)",
+		10: "40L Dual-Site DWC Tub + Overhead LED (Tomato / Air-Gap Potato)",
+		9: "Remove / Decommission Hardware (Aim at Module)",
 	}
 	var snap_txt := "SNAP 0.1m" if build_snap else "FREE-FORM"
-	hud.set_build_bar(build_mode, "BUILD MODE [%s]  ·  Selected: %s\n[1] 2-Tier Rack  [2] 1-Tier Bench  [3] 10L Carboy  [4] +Channel  [5] +LED  [6] +Peristaltic  [7] +Germination Tray  [X] Remove  |  [R] Rotate  [G] Snap  [Click] Place  [B] Exit" % [
+	hud.set_build_bar(build_mode, "PLACING [%s]: %s\n[Left-Click] Place Continuous  ·  [R] Rotate 90°  ·  [G] Snap  ·  [Right-Click / Esc / B] Exit Build Mode" % [
 		snap_txt, names.get(build_tool, "")
 	])
 
 
 func handle_build_key(keycode: int) -> bool:
 	if keycode == KEY_B:
+		if build_mode:
+			set_build_mode(false)
+			return true
 		if is_modal_open():
 			hud.close_modal()
-		set_build_mode(not build_mode)
+		else:
+			hud.open_build_catalog()
 		return true
 	if keycode == KEY_TAB:
 		if build_mode:
@@ -782,14 +963,6 @@ func handle_build_key(keycode: int) -> bool:
 		return false
 
 	match keycode:
-		KEY_1: build_tool = 1; _update_build_bar_text(); return true
-		KEY_2: build_tool = 2; _update_build_bar_text(); return true
-		KEY_3: build_tool = 3; _update_build_bar_text(); return true
-		KEY_4: build_tool = 4; _update_build_bar_text(); return true
-		KEY_5: build_tool = 5; _update_build_bar_text(); return true
-		KEY_6: build_tool = 6; _update_build_bar_text(); return true
-		KEY_7: build_tool = 7; _update_build_bar_text(); return true
-		KEY_X: build_tool = 9; _update_build_bar_text(); return true
 		KEY_R: build_yaw = wrapf(build_yaw + PI * 0.5, -PI, PI); return true
 		KEY_G: build_snap = not build_snap; _update_build_bar_text(); return true
 		KEY_ESCAPE: set_build_mode(false); return true
@@ -856,6 +1029,14 @@ func _floor_pos_clear_for_footprint(hit_p: Vector3, half_x: float, half_z: float
 			var bp: Vector3 = gb["pos"]
 			if absf(hit_p.x - bp.x) < (half_x + 0.25) and absf(hit_p.z - bp.z) < (half_z + 0.21):
 				return false
+	for did: String in sim.dwc_units:
+		var du: Dictionary = sim.dwc_units[did]
+		var dp: Vector3 = du["pos"]
+		var dswap := absf(sin(float(du["yaw"]))) > 0.5
+		var dhx := (float(du["depth_m"]) if dswap else float(du["width_m"])) * 0.5 + 0.05
+		var dhz := (float(du["width_m"]) if dswap else float(du["depth_m"])) * 0.5 + 0.05
+		if absf(hit_p.x - dp.x) < (half_x + dhx) and absf(hit_p.z - dp.z) < (half_z + dhz):
+			return false
 	return true
 
 
@@ -868,9 +1049,8 @@ func _update_build_ghost() -> void:
 	_ghost_valid = false
 	_ghost_target_id = ""
 
-	# Tool 7: Placeable Mini-DWC Germination Tray (Bench slot -> Open Rack Tier -> Lab Floor Stand)
+	# Tool 7: Placeable Mini-DWC Germination Tray (Open Rack Tier or Lab Floor Stand; desk stays clean for PC!)
 	if build_tool == 7:
-		var mi := _ghost_node.get_node("GhostMesh") as MeshInstance3D
 		var space := get_world_3d().direct_space_state
 		var q := PhysicsRayQueryParameters3D.create(origin, origin + fwd * 4.5, 2)
 		var hit := space.intersect_ray(q)
@@ -878,28 +1058,10 @@ func _update_build_ghost() -> void:
 			var col: Object = hit.get("collider", null)
 			if col is HydroInteractableScript:
 				var hi := col as HydroInteractableScript
-				if hi.kind == "prep_bench":
-					var free := _is_bench_tray_slot_free()
-					_ghost_bath_mount_kind = "bench"
-					_ghost_bath_parent_id = "prep_bench"
-					_ghost_bath_tier_idx = -1
-					_ghost_world_pos = Vector3(6.18, FLOOR_Y + 0.898, -3.33)
-					_ghost_bath_yaw = PI * 0.5
-					var bsz := Vector3(0.40, 0.26, 0.30)
-					(mi.mesh as BoxMesh).size = bsz
-					mi.position = Vector3(0.0, bsz.y * 0.5, 0.0)
-					_ghost_node.position = _ghost_world_pos
-					_ghost_node.rotation.y = _ghost_bath_yaw
-					_ghost_node.visible = true
-					_ghost_valid = free
-					_set_ghost_color(_ghost_valid)
-					return
-				elif hi.kind == "rack" and _rack_nodes.has(hi.target_id):
+				if hi.kind == "rack" and _rack_nodes.has(hi.target_id):
 					var slot := _find_open_rack_tray_slot(hi.target_id)
 					var rnode: Node3D = _rack_nodes[hi.target_id]
-					var bsz := Vector3(0.40, 0.26, 0.30)
-					(mi.mesh as BoxMesh).size = bsz
-					mi.position = Vector3(0.0, bsz.y * 0.5, 0.0)
+					_ensure_ghost_mesh(7, "rack_tier")
 					if not slot.is_empty():
 						var lp: Vector3 = slot["local_pos"]
 						_ghost_bath_mount_kind = "rack_tier"
@@ -932,9 +1094,8 @@ func _update_build_ghost() -> void:
 			hit_f.x = snappedf(hit_f.x, 0.10)
 			hit_f.z = snappedf(hit_f.z, 0.10)
 		hit_f.y = FLOOR_Y
+		_ensure_ghost_mesh(7, "floor")
 		var fsz := Vector3(0.46, 0.98, 0.36)
-		(mi.mesh as BoxMesh).size = fsz
-		mi.position = Vector3(0.0, fsz.y * 0.5, 0.0)
 		_ghost_bath_mount_kind = "floor"
 		_ghost_bath_parent_id = ""
 		_ghost_bath_tier_idx = -1
@@ -950,8 +1111,8 @@ func _update_build_ghost() -> void:
 		_set_ghost_color(_ghost_valid)
 		return
 
-	# Floor-placed modules (1, 2, 3)
-	if build_tool in [1, 2, 3]:
+	# Floor-placed modules (1=2-Tier Rack, 2=1-Tier Bench, 3=10L Carboy, 8=20L DWC Bucket, 10=40L Dual DWC Tub)
+	if build_tool in [1, 2, 3, 8, 10]:
 		if fwd.y >= -0.04:
 			_ghost_node.visible = false
 			return
@@ -967,13 +1128,12 @@ func _update_build_ghost() -> void:
 		_ghost_world_pos = hit_p
 
 		var sz := Vector3(1.50, 2.08, 0.76)
-		if build_tool == 2:
-			sz = Vector3(1.30, 1.56, 0.76)
-		elif build_tool == 3:
-			sz = Vector3(0.42, 0.44, 0.42)
-		var mi := _ghost_node.get_node("GhostMesh") as MeshInstance3D
-		(mi.mesh as BoxMesh).size = sz
-		mi.position = Vector3(0.0, sz.y * 0.5, 0.0)
+		match build_tool:
+			2: sz = Vector3(1.30, 1.56, 0.76)
+			3: sz = Vector3(0.42, 0.44, 0.42)
+			8: sz = Vector3(0.48, 1.32, 0.46)
+			10: sz = Vector3(0.90, 1.32, 0.50)
+		_ensure_ghost_mesh(build_tool, "floor")
 		_ghost_node.position = hit_p
 		_ghost_node.rotation.y = build_yaw
 		_ghost_node.visible = true
@@ -1000,15 +1160,22 @@ func _update_build_ghost() -> void:
 				elif build_tool == 6 and hi.kind == "reservoir":
 					_ghost_target_id = hi.target_id
 					_ghost_valid = true
-				elif build_tool == 9 and hi.kind in ["rack", "reservoir", "site", "light", "germination_bath"]:
+				elif build_tool == 6 and hi.kind == "dwc_unit" and sim.dwc_units.has(hi.target_id):
+					_ghost_target_id = String(sim.dwc_units[hi.target_id]["reservoir_id"])
+					_ghost_valid = true
+				elif build_tool == 9 and hi.kind in ["rack", "reservoir", "dwc_unit", "site", "light", "germination_bath"]:
 					_ghost_target_id = hi.kind + ":" + hi.target_id
 					_ghost_valid = true
 
 
 func _set_ghost_color(ok: bool) -> void:
-	var c := Color(0.24, 0.95, 0.55, 0.36) if ok else Color(0.95, 0.25, 0.20, 0.38)
+	var c := Color(0.24, 0.95, 0.56, 0.34) if ok else Color(0.95, 0.25, 0.20, 0.36)
 	_ghost_mat.albedo_color = c
 	_ghost_mat.emission = Color(c.r, c.g, c.b)
+	if _ghost_meter_mat != null:
+		var mc := Color(0.28, 0.94, 1.0, 0.82) if ok else Color(1.0, 0.52, 0.28, 0.82)
+		_ghost_meter_mat.albedo_color = mc
+		_ghost_meter_mat.emission = Color(mc.r, mc.g, mc.b)
 
 
 func try_build_action() -> bool:
@@ -1059,12 +1226,21 @@ func try_build_action() -> bool:
 			sim.add_germination_bath(_ghost_world_pos, _ghost_bath_yaw, _ghost_bath_mount_kind, _ghost_bath_parent_id, _ghost_bath_tier_idx, 0.0)
 			rebuild_all_hardware_visuals()
 			return true
+		8:
+			sim.add_dwc_bucket("dwc_20l", _ghost_world_pos, build_yaw)
+			rebuild_all_hardware_visuals()
+			return true
+		10:
+			sim.add_dwc_bucket("dwc_40l", _ghost_world_pos, build_yaw)
+			rebuild_all_hardware_visuals()
+			return true
 		9:
 			var parts := _ghost_target_id.split(":")
 			if parts.size() == 2:
 				match parts[0]:
 					"rack": sim.remove_rack(parts[1])
 					"reservoir": sim.remove_reservoir(parts[1])
+					"dwc_unit": sim.remove_dwc_bucket(parts[1])
 					"site": sim.remove_channel(parts[1])
 					"light": sim.remove_light(parts[1])
 					"germination_bath": sim.remove_germination_bath(parts[1])

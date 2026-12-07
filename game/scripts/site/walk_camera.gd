@@ -332,10 +332,13 @@ func _unhandled_input(event: InputEvent) -> void:
 				return
 			return
 		if _is_modal_open():
+			var h: Object = _hydro_mgr.get("hud")
 			if event.keycode == KEY_ESCAPE or event.keycode == KEY_TAB:
-				var h: Object = _hydro_mgr.get("hud")
 				if h != null and h.has_method("close_modal"):
 					h.call("close_modal")
+				return
+			if event.keycode == KEY_B and h != null and h.has_method("is_build_catalog_open") and bool(h.call("is_build_catalog_open")):
+				h.call("close_modal")
 				return
 			return
 
@@ -382,6 +385,15 @@ func _unhandled_input(event: InputEvent) -> void:
 				_apply_crouch()
 			KEY_F:
 				_try_interact()
+	elif event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_RIGHT:
+		if _is_modal_open():
+			var h_r: Object = _hydro_mgr.get("hud") if _hydro_mgr != null else null
+			if h_r != null and h_r.has_method("is_build_catalog_open") and bool(h_r.call("is_build_catalog_open")):
+				h_r.call("close_modal")
+			return
+		if _hydro_mgr != null and bool(_hydro_mgr.get("build_mode")):
+			_hydro_mgr.call("set_build_mode", false)
+			return
 	elif event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_LEFT:
 		if _is_modal_open():
 			return
