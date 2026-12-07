@@ -12,6 +12,14 @@ const DEFAULT_SOL_LENGTH_MINUTES: float = 1477.0 # 24h 37m = 88620 game seconds 
 const DEFAULT_TIME_SCALE_MIN_PER_SEC: float = 3.3 # 66% of 5.0 -> 3.3 in-game min/s (~7.46 real min/sol)
 const DEFAULT_START_MINUTES: float = 540.0 # Sol 1, 09:00 crisp Martian morning
 const SKY_PANORAMA_PATH: String = "res://assets/sky/eso_milky_way_4k.jpg" # ESO / S. Brunier (CC BY 4.0)
+const SKY_CUBEMAP_FACE_PATHS: Array[String] = [
+	"res://assets/sky/cubemap/px.jpg", # +X (Galactic Center l=0, b=0)
+	"res://assets/sky/cubemap/nx.jpg", # -X (Galactic Anticenter l=180, b=0)
+	"res://assets/sky/cubemap/py.jpg", # +Y (North Galactic Pole b=+90)
+	"res://assets/sky/cubemap/ny.jpg", # -Y (South Galactic Pole b=-90)
+	"res://assets/sky/cubemap/pz.jpg", # +Z (Cygnus l=+90, b=0)
+	"res://assets/sky/cubemap/nz.jpg", # -Z (Vela l=-90, b=0)
+]
 
 # Astronomical & Ephemeris Constants (IAU 2015 / Allison & McEwen 2000 / NASA Mars24 / JPL)
 const ARRIVAL_JD_UTC_DEFAULT: float = 2465409.5 # 2037-12-17 00:00:00 UTC
@@ -106,6 +114,7 @@ var _sky_fill_se: DirectionalLight3D = null
 var _sky_fill_wsw: DirectionalLight3D = null
 var _sky_mat: ShaderMaterial = null
 var _env: Environment = null
+var _starfield_cubemap: Cubemap = null
 var _clock_label: Label = null
 var _date_label: Label = null
 var _phase_label: Label = null
@@ -192,9 +201,64 @@ func setup(
 	_update_hud(true)
 
 
+func _load_cubemap_face_image(res_path: String) -> Image:
+	var img: Image = null
+	# Direct file load works cleanly in both editor and headless CLI without needing .import caches
+	var abs_path := ProjectSettings.globalize_path(res_path)
+	if FileAccess.file_exists(abs_path):
+		var raw := Image.new()
+		if raw.load(abs_path) == OK:
+			img = raw
+	# Fallback to ResourceLoader for exported .pck builds
+	if img == null and ResourceLoader.exists(res_path):
+		var loaded := ResourceLoader.load(res_path)
+		if loaded is Texture2D:
+			img = (loaded as Texture2D).get_image()
+	if img == null or img.is_empty():
+		return null
+	if img.is_compressed():
+		img.decompress()
+	if img.get_format() != Image.FORMAT_RGB8:
+		img.convert(Image.FORMAT_RGB8)
+	if not img.has_mipmaps():
+		img.generate_mipmaps()
+	return img
+
+
 func _load_starfield_texture() -> void:
 	if _sky_mat == null:
 		return
+
+	# 1. Preferred: Great-Circle EWA 6-face Galactic Cubemap (zero polar distortion, zero seam)
+	var faces: Array[Image] = []
+	var face_w := -1
+	var face_h := -1
+	var faces_ok := true
+	for path in SKY_CUBEMAP_FACE_PATHS:
+		var img := _load_cubemap_face_image(path)
+		if img == null:
+			faces_ok = false
+			break
+		if face_w < 0:
+			face_w = img.get_width()
+			face_h = img.get_height()
+		elif img.get_width() != face_w or img.get_height() != face_h:
+			faces_ok = false
+			break
+		faces.append(img)
+
+	if faces_ok and faces.size() == 6:
+		var cm := Cubemap.new()
+		if cm.create_from_images(faces) == OK:
+			_starfield_cubemap = cm
+			_sky_mat.set_shader_parameter("starfield_cube", cm)
+			_sky_mat.set_shader_parameter("has_starfield_cube", true)
+			_sky_mat.set_shader_parameter("has_starfield_tex", false)
+			return
+
+	_sky_mat.set_shader_parameter("has_starfield_cube", false)
+
+	# 2. Fallback: 4K equirectangular ESO panorama
 	var tex: Texture2D = null
 	if ResourceLoader.exists(SKY_PANORAMA_PATH):
 		var loaded := ResourceLoader.load(SKY_PANORAMA_PATH)

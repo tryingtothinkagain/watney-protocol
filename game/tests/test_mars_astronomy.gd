@@ -410,6 +410,7 @@ func _test_sky_to_galactic_orthonormal_and_shader_binding(failures: Array[String
 	# Verify all required shader parameters bound cleanly on ShaderMaterial
 	var bound_basis: Variant = sky_mat.get_shader_parameter("sky_to_galactic")
 	_assert(bound_basis is Basis and absf((bound_basis as Basis).determinant() - 1.0) < 1e-4, "sky_to_galactic Basis bound cleanly to mars_sky.gdshader", failures)
+	_assert(bool(sky_mat.get_shader_parameter("has_starfield_cube")) and sky_mat.get_shader_parameter("starfield_cube") is Cubemap, "6-face Galactic Cubemap bound cleanly to mars_sky.gdshader", failures)
 	_assert(sky_mat.get_shader_parameter("earth_dir") is Vector3, "earth_dir bound to mars_sky.gdshader", failures)
 	_assert(sky_mat.get_shader_parameter("phobos_dir") is Vector3, "phobos_dir bound to mars_sky.gdshader", failures)
 	_assert(sky_mat.get_shader_parameter("deimos_dir") is Vector3, "deimos_dir bound to mars_sky.gdshader", failures)

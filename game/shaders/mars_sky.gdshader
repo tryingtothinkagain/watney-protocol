@@ -1,10 +1,13 @@
 shader_type sky;
 
 // Physically inspired Martian sky over the 24h 37m sol and full 668.6-sol Martian year:
-// dusty butterscotch midday -> Martian Mie blue-glow twilight -> pole-pinch-free 4K ESO Milky Way
-// (ESO / S. Brunier, CC BY 4.0) oriented via MarsClock's orthonormal sky_to_galactic matrix,
-// plus astronomically accurate Earth, Phobos (with crater shading, phase & Mars shadow eclipse), and Deimos.
+// dusty butterscotch midday -> Martian Mie blue-glow twilight -> seamless Great-Circle EWA 6-face
+// Galactic Cubemap baked from the 4K ESO Milky Way (ESO / S. Brunier, CC BY 4.0) oriented via
+// MarsClock's orthonormal sky_to_galactic matrix, plus astronomically accurate Earth, Phobos
+// (with crater shading, phase & Mars shadow eclipse), and Deimos.
 
+uniform samplerCube starfield_cube : source_color, filter_linear_mipmap;
+uniform bool has_starfield_cube = false;
 uniform sampler2D starfield_tex : source_color, filter_linear_mipmap, repeat_enable;
 uniform bool has_starfield_tex = false;
 
@@ -39,66 +42,6 @@ uniform float phobos_eclipse : hint_range(0.0, 1.0) = 0.0;
 uniform vec3 deimos_dir = vec3(0.0, -1.0, 0.0);
 uniform float deimos_ang_rad = 0.00038;
 uniform float deimos_eclipse : hint_range(0.0, 1.0) = 0.0;
-
-float hash21(vec2 p) {
-	p = fract(p * vec2(234.34, 435.345));
-	p += dot(p, p + 34.23);
-	return fract(p.x * p.y);
-}
-
-vec2 hash22(vec2 p) {
-	vec3 p3 = fract(vec3(p.xyx) * vec3(0.1031, 0.1030, 0.0973));
-	p3 += dot(p3, p3.yzx + 33.33);
-	return fract((p3.xx + p3.yz) * p3.zy);
-}
-
-// Isotropic, pole-free procedural deep-space starfield on the Galactic North/South polar caps
-// (eliminates equirectangular texture stretch & radial star-pinch vortex near |b| -> 90 deg)
-vec3 sample_galactic_pole_cap(vec3 gdir) {
-	float hemi_seed = gdir.y >= 0.0 ? 17.3 : 91.7;
-	// Gnomonic tangent-plane coordinates centered on Galactic Pole: strictly isotropic at |gdir.y| -> 1
-	vec2 p = gdir.xz / max(abs(gdir.y), 0.5);
-	vec3 bg = vec3(0.011, 0.012, 0.016);
-	vec3 stars = vec3(0.0);
-
-	// Layer 1: sparse brighter field stars
-	{
-		float scale = 58.0;
-		vec2 gp = p * scale;
-		vec2 cell = floor(gp);
-		vec2 f = fract(gp);
-		float h = hash21(cell + hemi_seed);
-		if (h > 0.895) {
-			vec2 jitter = 0.18 + 0.64 * hash22(cell + hemi_seed * 1.7);
-			float d = length(f - jitter);
-			float mag = pow((h - 0.895) / 0.105, 2.4);
-			float core = exp(-d * d * 46.0) * (0.20 + 0.95 * mag);
-			float tint_h = hash21(cell * 1.9 + hemi_seed);
-			vec3 scol = mix(vec3(0.76, 0.85, 1.0), vec3(1.0, 0.88, 0.72), tint_h);
-			stars += scol * core;
-		}
-	}
-
-	// Layer 2: fine faint background stars
-	{
-		float scale = 148.0;
-		vec2 gp = p * scale;
-		vec2 cell = floor(gp);
-		vec2 f = fract(gp);
-		float h = hash21(cell + hemi_seed + 41.2);
-		if (h > 0.84) {
-			vec2 jitter = 0.16 + 0.68 * hash22(cell + hemi_seed * 2.3 + 9.1);
-			float d = length(f - jitter);
-			float mag = pow((h - 0.84) / 0.16, 2.1);
-			float core = exp(-d * d * 52.0) * (0.08 + 0.42 * mag);
-			float tint_h = hash21(cell * 2.7 + hemi_seed);
-			vec3 scol = mix(vec3(0.80, 0.86, 0.98), vec3(0.98, 0.90, 0.80), tint_h);
-			stars += scol * core;
-		}
-	}
-
-	return bg + stars;
-}
 
 float crater_relief(vec2 uv, vec2 center, float radius, vec2 light_2d) {
 	vec2 d = (uv - center) / max(radius, 0.01);
@@ -137,46 +80,36 @@ void sky() {
 		col += sun_disc_color * sun_disc * 4.0;
 
 		// 1. Real 4K Galactic Milky Way night skybox via exact orthonormal sky_to_galactic matrix
-		//    with analytic seam-free derivatives & pole-cap crossfade (zero vertical seam, zero pole pinch!)
+		//    sampled from a seamless Great-Circle EWA 6-face Cubemap (zero pole pinch, zero u=0/1 seam,
+		//    strictly isotropic hardware mipmaps across the entire celestial sphere!)
 		if (star_visibility > 0.001) {
 			float horizon_fade = smoothstep(0.005, 0.14, dir.y);
 			vec3 gdir = normalize(sky_to_galactic * dir);
 
-			vec3 star_rgb;
-			float pole_blend = smoothstep(0.86, 0.965, abs(gdir.y));
-			if (has_starfield_tex && pole_blend < 0.999) {
-				// ESO Milky Way panorama: Galactic Center (l=0) at u=0.5, l=+90 (Cygnus) at u=0.25, b=+90 at v=0
+			vec3 star_rgb = vec3(0.0);
+			if (has_starfield_cube) {
+				star_rgb = texture(starfield_cube, gdir).rgb;
+			} else if (has_starfield_tex) {
+				// Graceful fallback to 4K equirectangular panorama if cubemap faces are unavailable
 				float gx_safe = (abs(gdir.x) < 1e-6 && abs(gdir.z) < 1e-6) ? 1e-6 : gdir.x;
 				float u = fract(0.5 - atan(gdir.z, gx_safe) / TAU);
 				float v = clamp(0.5 - asin(clamp(gdir.y, -1.0, 1.0)) / PI, 0.002, 0.998);
 				vec2 uv = vec2(u, v);
 
-				// Analytic derivatives from continuous 3D gdir -> zero seam at u=0/1 & bounded near poles
 				vec3 dg_dx = dFdx(gdir);
 				vec3 dg_dy = dFdy(gdir);
 				float r2 = max(gdir.x * gdir.x + gdir.z * gdir.z, 0.008);
 				float r = sqrt(r2);
-				vec2 duv_dx = vec2(
+				vec2 duv_dx = clamp(vec2(
 					(gdir.z * dg_dx.x - gdir.x * dg_dx.z) / (TAU * r2),
 					-dg_dx.y / (PI * r)
-				);
-				vec2 duv_dy = vec2(
+				), vec2(-0.06), vec2(0.06));
+				vec2 duv_dy = clamp(vec2(
 					(gdir.z * dg_dy.x - gdir.x * dg_dy.z) / (TAU * r2),
 					-dg_dy.y / (PI * r)
-				);
-				duv_dx = clamp(duv_dx, vec2(-0.06), vec2(0.06));
-				duv_dy = clamp(duv_dy, vec2(-0.06), vec2(0.06));
+				), vec2(-0.06), vec2(0.06));
 
-				vec3 pano_rgb = textureGrad(starfield_tex, uv, duv_dx, duv_dy).rgb;
-				// Smoothly replace the stretched/pinched polar edges (|b| > 60..75 deg) with crisp isotropic 3D cap
-				if (pole_blend > 0.001) {
-					vec3 cap_rgb = sample_galactic_pole_cap(gdir);
-					star_rgb = mix(pano_rgb, cap_rgb, pole_blend);
-				} else {
-					star_rgb = pano_rgb;
-				}
-			} else {
-				star_rgb = sample_galactic_pole_cap(gdir);
+				star_rgb = textureGrad(starfield_tex, uv, duv_dx, duv_dy).rgb;
 			}
 
 			// Lift crisp astronomical dynamic range for thin Martian CO2 atmosphere
