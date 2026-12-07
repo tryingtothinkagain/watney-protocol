@@ -53,6 +53,7 @@ const TUNNEL_R_OUT := 1.50
 const TUNNEL_Y_C := -1.66
 const TUNNEL_DOOR_W := 1.00
 const TUNNEL_DOOR_H := 2.10
+const TUNNEL_TRIGGER_INSET := 0.38 ## Tight doorframe inset (capsule r=0.35 m -> trips ~3 cm past doorframe, stays OFF in basement spine)
 const SPINE_FLOOR_COL := Color(0.38, 0.37, 0.36)
 
 ## All H2-class print walls union into one CSG per hab so the player sees no seams
@@ -72,6 +73,7 @@ var _bullnose_keys: Dictionary = {}
 var _stair_bounces: Array[Dictionary] = []
 var _ambient_zones: Array[Dictionary] = []
 var _cur_hab_doors: Dictionary = {}
+var _hab_doors: Dictionary = {}
 var _last_day_t: float = -1.0
 var mars_clock: Node = null
 var _mars_ground_mat: ShaderMaterial = null
@@ -83,8 +85,8 @@ func _ready() -> void:
 	_build_hab_instance("H2 PLAYER", 0.0, true, true)
 	_build_hab_instance("H3", HAB_SPACING_X, true, false)
 	var ox := H2_X1 + WALL_T # outer E/W shell offset from hab center (11.30 m)
-	_build_tunnel(-HAB_SPACING_X + ox, -ox, "Tunnel_H1_H2", "← H1  ·  TUNNEL  ·  H2 →")
-	_build_tunnel(ox, HAB_SPACING_X - ox, "Tunnel_H2_H3", "← H2  ·  TUNNEL  ·  H3 →")
+	_build_tunnel(-HAB_SPACING_X + ox, -ox, "Tunnel_H1_H2", "← H1  ·  TUNNEL  ·  H2 →", "H1", "H2_PLAYER")
+	_build_tunnel(ox, HAB_SPACING_X - ox, "Tunnel_H2_H3", "← H2  ·  TUNNEL  ·  H3 →", "H2_PLAYER", "H3")
 	var hydro_mgr: Node3D = HydroLabManagerScript.new()
 	add_child(hydro_mgr)
 	_build_hud_hint()
@@ -4250,7 +4252,7 @@ func _cut_csg_tunnel_portals(has_west_tunnel: bool, has_east_tunnel: bool) -> vo
 		cut_e.material = mat
 		_print_csg.add_child(cut_e)
 
-func _build_tunnel(x0: float, x1: float, tunnel_name: String, label_text: String) -> void:
+func _build_tunnel(x0: float, x1: float, tunnel_name: String, label_text: String, west_hab: String = "", east_hab: String = "") -> void:
 	## Subterranean circular tunnel with a flat concrete floor and prefabbed Martian concrete brick walls
 	var root := Node3D.new()
 	root.name = tunnel_name
@@ -4330,14 +4332,51 @@ func _build_tunnel(x0: float, x1: float, tunnel_name: String, label_text: String
 	var tunnel_warm := Color(1.0, 0.92, 0.80)
 	var fx_tw := _ceiling_panel_fixture(root, Vector3(lerpf(x0, x1, 0.30), crown_y, 0.0), Vector2(1.05, 0.24), 1.05, 7.5, tunnel_warm)
 	var fx_te := _ceiling_panel_fixture(root, Vector3(lerpf(x0, x1, 0.70), crown_y, 0.0), Vector2(1.05, 0.24), 1.05, 7.5, tunnel_warm)
-	var amb_tunnel := _add_ambient_probe(root, "Amb_" + tunnel_name, x0, x1, y_floor - 0.06, crown_y + 0.08, -1.25, 1.25, tunnel_warm)
+	var base_tw_e: float = (fx_tw["light"] as Light3D).light_energy
+	var base_te_e: float = (fx_te["light"] as Light3D).light_energy
+	# Bounded strictly inside tunnel outer shell faces [x0, x1] and buried barrel crown (<= -0.325 m vs Martian
+	# surface at -0.02 m) so ambient light never bleeds to the surface or into adjacent hab walls.
+	var amb_tunnel := _add_ambient_probe(root, "Amb_" + tunnel_name, x0, x1, y_floor - 0.06, crown_y + 0.06, -1.25, 1.25, tunnel_warm)
+	var z_tunnel := _register_ambient_zone(
+		[amb_tunnel],
+		[
+			[fx_tw["light"], 1.0, base_tw_e],
+			[fx_te["light"], 1.0, base_te_e],
+		],
+		0.24,
+		1.0,
+		true,
+		tunnel_name,
+		"tunnel"
+	)
+	const TUNNEL_SPILL := 0.50
+	if not west_hab.is_empty():
+		var z_west := get_ambient_zone(west_hab, "basement_spine")
+		var d_west: Node = (_hab_doors.get(west_hab, {}) as Dictionary).get("tunnel_e", null)
+		if not z_west.is_empty() and d_west != null:
+			_add_spill_link(z_tunnel, z_west, d_west, "slide", TUNNEL_SPILL)
+			if d_west.has_signal("openness_changed"):
+				var cb := Callable(self, "_on_door_openness_changed")
+				if not d_west.is_connected("openness_changed", cb):
+					d_west.connect("openness_changed", cb)
+	if not east_hab.is_empty():
+		var z_east := get_ambient_zone(east_hab, "basement_spine")
+		var d_east: Node = (_hab_doors.get(east_hab, {}) as Dictionary).get("tunnel_w", null)
+		if not z_east.is_empty() and d_east != null:
+			_add_spill_link(z_tunnel, z_east, d_east, "slide", TUNNEL_SPILL)
+			if d_east.has_signal("openness_changed"):
+				var cb := Callable(self, "_on_door_openness_changed")
+				if not d_east.is_connected("openness_changed", cb):
+					d_east.connect("openness_changed", cb)
+
 	var motion: Node3D = TunnelMotionLightScript.new()
 	motion.name = "TunnelMotionLight"
 	root.add_child(motion)
-	# Inset 1.25 m past each tunnel shell entrance so walking past the basement end wall does not false-trigger;
-	# stepping ~1-2 paces inside (capsule r=0.35 m) activates lights and auto-offs after 5.5 s empty.
-	const TRIGGER_INSET := 1.25
-	motion.call("setup", x0 + TRIGGER_INSET, x1 - TRIGGER_INSET, y_floor, crown_y, 1.20, [fx_tw, fx_te], amb_tunnel, 0.24)
+	# Tight doorframe inset (0.38 m vs player capsule r=0.35 m): stays strictly OFF while walking in the
+	# basement spine or standing at the threshold, and ignites immediately (~3 cm) past the doorframe.
+	motion.call("setup", x0 + TUNNEL_TRIGGER_INSET, x1 - TUNNEL_TRIGGER_INSET, y_floor, crown_y, 1.20, [fx_tw, fx_te], null, 0.24)
+	motion.connect("state_changed", Callable(self, "_on_tunnel_motion_changed"))
+	_update_ambient_zones()
 	_batch_static_boxes(root)
 
 func _batch_static_boxes(container: Node3D) -> void:
@@ -4750,6 +4789,7 @@ func _build_interior_lights(hab_root: Node3D) -> void:
 			var cb := Callable(self, "_on_door_openness_changed")
 			if not (door_node as Node).is_connected("openness_changed", cb):
 				(door_node as Node).connect("openness_changed", cb)
+	_hab_doors[hab_tag] = _cur_hab_doors.duplicate()
 
 	_update_stair_bounce()
 	_update_ambient_zones()
@@ -4864,6 +4904,9 @@ func _on_mars_time_changed(_sol: int, _minutes: float) -> void:
 func _on_door_openness_changed(_open_t: float = 0.0) -> void:
 	_update_ambient_zones()
 
+func _on_tunnel_motion_changed(_is_lit: bool = false, _level: float = 0.0) -> void:
+	_update_ambient_zones()
+
 func _get_link_openness(link: Dictionary) -> float:
 	var side: String = str(link.get("door_side", "slide"))
 	if side == "open":
@@ -4895,7 +4938,10 @@ func _update_ambient_zones() -> void:
 			var w: float = float(pair[1])
 			max_w += w
 			if l != null and l.visible and l.light_energy > 0.001:
-				sum_w += w
+				if pair.size() >= 3 and float(pair[2]) > 0.001:
+					sum_w += w * clampf(l.light_energy / float(pair[2]), 0.0, 1.0)
+				else:
+					sum_w += w
 		var frac := clampf(sum_w / maxf(0.001, max_w), 0.0, 1.0)
 		var own_e := float(zone["max_energy"]) * pow(frac, float(zone["curve"])) if frac > 0.001 else 0.0
 		zone["own_energy"] = own_e

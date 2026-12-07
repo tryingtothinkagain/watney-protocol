@@ -579,6 +579,11 @@ func build_prep_bench(parent: Node3D, prompt_cb: Callable, interact_cb: Callable
 
 	# 2. Full-Size Lab Workstation PC (24" widescreen monitor with live SubViewport screen,
 	#    full mechanical keyboard, ergonomic mouse on mousepad, and SFF desktop tower on lower shelf)
+	#    Grouped under its own LabPCWorkstation root so hover glow & floating tag target ONLY the PC.
+	var pc_root := Node3D.new()
+	pc_root.name = "LabPCWorkstation"
+	root.add_child(pc_root)
+
 	var pc_x := 0.27
 	var pc_dark := pbr_mat("hdpe", Color(0.14, 0.16, 0.19))
 	var pc_bezel := pbr_mat("anodized_alu", Color(0.18, 0.21, 0.25))
@@ -587,15 +592,15 @@ func build_prep_bench(parent: Node3D, prompt_cb: Callable, interact_cb: Callable
 	var pad_mat := pbr_mat("rubber", Color(0.12, 0.13, 0.15))
 
 	# Monitor stand base + brushed aluminum upright neck + VESA mount
-	add_extrusion(root, Vector3(0.22, 0.012, 0.17), Vector3(pc_x, top_y + 0.006, -0.15), pc_bezel)
-	add_extrusion(root, Vector3(0.055, 0.25, 0.024), Vector3(pc_x, top_y + 0.135, -0.20), frame, Vector3(6, 0, 0))
+	add_extrusion(pc_root, Vector3(0.22, 0.012, 0.17), Vector3(pc_x, top_y + 0.006, -0.15), pc_bezel)
+	add_extrusion(pc_root, Vector3(0.055, 0.25, 0.024), Vector3(pc_x, top_y + 0.135, -0.20), frame, Vector3(6, 0, 0))
 
 	# Monitor chassis (24" widescreen: 0.54 m wide x 0.32 m tall) tilted slightly upward (-7 deg) for easy glancing
 	var mon_pivot := Node3D.new()
 	mon_pivot.name = "LabPCMonitor"
 	mon_pivot.position = Vector3(pc_x, top_y + 0.295, -0.17)
 	mon_pivot.rotation_degrees = Vector3(-7.0, 0.0, 0.0)
-	root.add_child(mon_pivot)
+	pc_root.add_child(mon_pivot)
 
 	var mon_w := 0.54
 	var mon_h := 0.32
@@ -604,78 +609,84 @@ func build_prep_bench(parent: Node3D, prompt_cb: Callable, interact_cb: Callable
 	add_extrusion(mon_pivot, Vector3(mon_w, 0.022, 0.026), Vector3(0.0, -mon_h * 0.5 + 0.011, -0.011), pc_dark)
 	add_cyl(mon_pivot, 0.004, 0.004, 0.006, Vector3(mon_w * 0.5 - 0.026, -mon_h * 0.5 + 0.011, 0.003), emissive_mat(Color(0.22, 0.94, 0.55), 1.6), Vector3(90, 0, 0), 8)
 
-	# Live SubViewport rendering last viewed lab procedure / station directly onto the monitor!
+	# Live SubViewport rendering exact active Lab PC OS tab & content 1:1 onto the 24" desk monitor
 	var pc_vp := SubViewport.new()
 	pc_vp.name = "LabPCScreenViewport"
-	pc_vp.size = Vector2i(768, 448)
+	pc_vp.size = Vector2i(1024, 600)
 	pc_vp.transparent_bg = false
 	pc_vp.disable_3d = true
 	pc_vp.render_target_update_mode = SubViewport.UPDATE_ONCE
 	mon_pivot.add_child(pc_vp)
 
 	var screen_bg := ColorRect.new()
-	screen_bg.color = Color(0.055, 0.085, 0.115, 1.0)
+	screen_bg.color = Color(0.045, 0.072, 0.102, 1.0)
 	screen_bg.set_anchors_preset(Control.PRESET_FULL_RECT)
 	pc_vp.add_child(screen_bg)
 
 	var screen_margin := MarginContainer.new()
 	screen_margin.set_anchors_preset(Control.PRESET_FULL_RECT)
-	screen_margin.add_theme_constant_override("margin_left", 22)
-	screen_margin.add_theme_constant_override("margin_right", 22)
-	screen_margin.add_theme_constant_override("margin_top", 16)
-	screen_margin.add_theme_constant_override("margin_bottom", 14)
+	screen_margin.add_theme_constant_override("margin_left", 28)
+	screen_margin.add_theme_constant_override("margin_right", 28)
+	screen_margin.add_theme_constant_override("margin_top", 18)
+	screen_margin.add_theme_constant_override("margin_bottom", 16)
 	pc_vp.add_child(screen_margin)
 
 	var screen_vb := VBoxContainer.new()
-	screen_vb.add_theme_constant_override("separation", 8)
+	screen_vb.add_theme_constant_override("separation", 10)
 	screen_margin.add_child(screen_vb)
 
 	var hdr_row := HBoxContainer.new()
 	screen_vb.add_child(hdr_row)
 	var pc_header_lbl := Label.new()
-	pc_header_lbl.text = "TIST · MARTIAN AGRONOMY WORKSTATION"
+	pc_header_lbl.text = "TIST · MARTIAN AGRONOMY WORKSTATION OS"
 	pc_header_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	pc_header_lbl.add_theme_font_size_override("font_size", 18)
+	pc_header_lbl.add_theme_font_size_override("font_size", 22)
 	pc_header_lbl.add_theme_color_override("font_color", Color(0.42, 0.88, 0.96))
 	hdr_row.add_child(pc_header_lbl)
 
 	var pc_badge_lbl := Label.new()
-	pc_badge_lbl.text = "LIVE"
-	pc_badge_lbl.add_theme_font_size_override("font_size", 16)
+	pc_badge_lbl.text = "SOP-101 · ACTIVE"
+	pc_badge_lbl.add_theme_font_size_override("font_size", 20)
 	pc_badge_lbl.add_theme_color_override("font_color", Color(0.45, 0.96, 0.62))
 	hdr_row.add_child(pc_badge_lbl)
 
+	var pc_tabs_lbl := Label.new()
+	pc_tabs_lbl.text = "[▸ TIST Procedures]   Lab Inventory   Utilities & Telemetry   Crop Reference   Lab Ops"
+	pc_tabs_lbl.add_theme_font_size_override("font_size", 17)
+	pc_tabs_lbl.add_theme_color_override("font_color", Color(0.72, 0.88, 0.94))
+	screen_vb.add_child(pc_tabs_lbl)
+
 	var sep_top := ColorRect.new()
-	sep_top.color = Color(0.22, 0.56, 0.66, 0.85)
+	sep_top.color = Color(0.24, 0.62, 0.74, 0.88)
 	sep_top.custom_minimum_size = Vector2(0, 2)
 	screen_vb.add_child(sep_top)
 
 	var pc_title_lbl := Label.new()
-	pc_title_lbl.text = "SOP-101 · Baseline 1/2-Hoagland NFT Commissioning"
+	pc_title_lbl.text = "SOP-101 · Baseline ½-Hoagland NFT Commissioning (Lettuce)"
 	pc_title_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	pc_title_lbl.add_theme_font_size_override("font_size", 22)
-	pc_title_lbl.add_theme_color_override("font_color", Color(0.95, 0.97, 0.98))
+	pc_title_lbl.add_theme_font_size_override("font_size", 26)
+	pc_title_lbl.add_theme_color_override("font_color", Color(0.96, 0.98, 0.99))
 	screen_vb.add_child(pc_title_lbl)
 
 	var pc_sub_lbl := Label.new()
 	pc_sub_lbl.text = "Target EC: 1.0–1.4 dS/m · Target pH: 5.5–6.1"
 	pc_sub_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	pc_sub_lbl.add_theme_font_size_override("font_size", 16)
-	pc_sub_lbl.add_theme_color_override("font_color", Color(0.94, 0.82, 0.48))
+	pc_sub_lbl.add_theme_font_size_override("font_size", 19)
+	pc_sub_lbl.add_theme_color_override("font_color", Color(0.96, 0.84, 0.48))
 	screen_vb.add_child(pc_sub_lbl)
 
 	var pc_body_lbl := Label.new()
-	pc_body_lbl.text = "Initializing lab telemetry..."
+	pc_body_lbl.text = "Initializing lab workstation..."
 	pc_body_lbl.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	pc_body_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	pc_body_lbl.add_theme_font_size_override("font_size", 17)
-	pc_body_lbl.add_theme_color_override("font_color", Color(0.84, 0.93, 0.90))
+	pc_body_lbl.add_theme_font_size_override("font_size", 20)
+	pc_body_lbl.add_theme_color_override("font_color", Color(0.86, 0.94, 0.92))
 	screen_vb.add_child(pc_body_lbl)
 
 	var pc_footer_lbl := Label.new()
-	pc_footer_lbl.text = "Click PC for full TIST SOP Console · [B] Build Mode · [Tab] Lab Ops"
-	pc_footer_lbl.add_theme_font_size_override("font_size", 14)
-	pc_footer_lbl.add_theme_color_override("font_color", Color(0.56, 0.72, 0.80))
+	pc_footer_lbl.text = "Click PC for Full-Screen Workstation OS · [B] Build Menu · [Tab] Lab Ops"
+	pc_footer_lbl.add_theme_font_size_override("font_size", 16)
+	pc_footer_lbl.add_theme_color_override("font_color", Color(0.56, 0.74, 0.84))
 	screen_vb.add_child(pc_footer_lbl)
 
 	var scr_mi := MeshInstance3D.new()
@@ -693,27 +704,27 @@ func build_prep_bench(parent: Node3D, prompt_cb: Callable, interact_cb: Callable
 
 	# Full-size mechanical lab keyboard (0.42 m x 0.145 m) in front of monitor
 	var kb_pos := Vector3(pc_x - 0.04, top_y + 0.011, 0.115)
-	add_extrusion(root, Vector3(0.42, 0.018, 0.145), kb_pos, pc_bezel, Vector3(5, 0, 0))
+	add_extrusion(pc_root, Vector3(0.42, 0.018, 0.145), kb_pos, pc_bezel, Vector3(5, 0, 0))
 	# Keycap clusters (main typing block, function row, arrow cluster, numpad)
-	add_extrusion(root, Vector3(0.255, 0.009, 0.018), kb_pos + Vector3(-0.072, 0.012, -0.050), keycap_mat, Vector3(5, 0, 0))
+	add_extrusion(pc_root, Vector3(0.255, 0.009, 0.018), kb_pos + Vector3(-0.072, 0.012, -0.050), keycap_mat, Vector3(5, 0, 0))
 	for kr in range(4):
-		add_extrusion(root, Vector3(0.255, 0.009, 0.017), kb_pos + Vector3(-0.072, 0.010 - float(kr) * 0.001, -0.022 + float(kr) * 0.021), keycap_mat, Vector3(5, 0, 0))
-	add_extrusion(root, Vector3(0.11, 0.009, 0.017), kb_pos + Vector3(-0.085, 0.007, 0.056), keycap_accent, Vector3(5, 0, 0)) # spacebar
-	add_extrusion(root, Vector3(0.048, 0.009, 0.038), kb_pos + Vector3(0.092, 0.008, 0.038), keycap_mat, Vector3(5, 0, 0)) # arrows
-	add_extrusion(root, Vector3(0.068, 0.009, 0.102), kb_pos + Vector3(0.162, 0.010, 0.004), keycap_mat, Vector3(5, 0, 0)) # numpad
+		add_extrusion(pc_root, Vector3(0.255, 0.009, 0.017), kb_pos + Vector3(-0.072, 0.010 - float(kr) * 0.001, -0.022 + float(kr) * 0.021), keycap_mat, Vector3(5, 0, 0))
+	add_extrusion(pc_root, Vector3(0.11, 0.009, 0.017), kb_pos + Vector3(-0.085, 0.007, 0.056), keycap_accent, Vector3(5, 0, 0)) # spacebar
+	add_extrusion(pc_root, Vector3(0.048, 0.009, 0.038), kb_pos + Vector3(0.092, 0.008, 0.038), keycap_mat, Vector3(5, 0, 0)) # arrows
+	add_extrusion(pc_root, Vector3(0.068, 0.009, 0.102), kb_pos + Vector3(0.162, 0.010, 0.004), keycap_mat, Vector3(5, 0, 0)) # numpad
 
 	# Desk mousepad + sculpted ergonomic lab mouse to the right of keyboard
 	var mp_pos := Vector3(pc_x + 0.255, top_y + 0.002, 0.12)
-	add_extrusion(root, Vector3(0.16, 0.004, 0.19), mp_pos, pad_mat)
+	add_extrusion(pc_root, Vector3(0.16, 0.004, 0.19), mp_pos, pad_mat)
 	var m_pos := mp_pos + Vector3(0.0, 0.015, 0.01)
-	add_capsule(root, 0.028, 0.088, m_pos, pc_dark, Vector3(90, 0, 0))
-	add_cyl(root, 0.006, 0.006, 0.014, m_pos + Vector3(0.0, 0.018, -0.016), keycap_accent, Vector3(0, 0, 90), 10) # scroll wheel
+	add_capsule(pc_root, 0.028, 0.088, m_pos, pc_dark, Vector3(90, 0, 0))
+	add_cyl(pc_root, 0.006, 0.006, 0.014, m_pos + Vector3(0.0, 0.018, -0.016), keycap_accent, Vector3(0, 0, 90), 10) # scroll wheel
 
 	# Compact SFF workstation tower neatly tucked on the lower stainless shelf beneath the monitor
 	var tower_pos := Vector3(pc_x + 0.18, 0.252 + 0.145, -0.06)
-	add_extrusion(root, Vector3(0.14, 0.29, 0.34), tower_pos, pc_bezel)
-	add_extrusion(root, Vector3(0.122, 0.25, 0.006), tower_pos + Vector3(0.0, 0.0, 0.172), pc_dark)
-	add_cyl(root, 0.006, 0.006, 0.008, tower_pos + Vector3(0.04, 0.10, 0.174), emissive_mat(Color(0.24, 0.86, 0.98), 1.4), Vector3(90, 0, 0), 10)
+	add_extrusion(pc_root, Vector3(0.14, 0.29, 0.34), tower_pos, pc_bezel)
+	add_extrusion(pc_root, Vector3(0.122, 0.25, 0.006), tower_pos + Vector3(0.0, 0.0, 0.172), pc_dark)
+	add_cyl(pc_root, 0.006, 0.006, 0.008, tower_pos + Vector3(0.04, 0.10, 0.174), emissive_mat(Color(0.24, 0.86, 0.98), 1.4), Vector3(90, 0, 0), 10)
 
 	# 3. Physical Calibration Buffer Standard Bottles (pH 7.00 green, pH 4.01 pink, EC 1.413 mS/cm cyan)
 	_build_cal_buffer_bottle(root, Vector3(0.68, top_y, -0.14), Color(0.18, 0.72, 0.36)) # pH 7.00 neutral buffer
@@ -726,7 +737,7 @@ func build_prep_bench(parent: Node3D, prompt_cb: Callable, interact_cb: Callable
 	add_extrusion(root, Vector3(0.030, 0.006, 0.044), probe_pos + Vector3(0.0, 0.020, -0.008), pbr_mat("hdpe", Color(0.12, 0.16, 0.18)), Vector3(0, 14, 0))
 	add_cyl(root, 0.006, 0.006, 0.095, probe_pos + Vector3(0.028, -0.004, 0.095), steel, Vector3(90, 14, 0), 10)
 
-	# Dedicated clickable collider over the Desk PC Monitor & Keyboard (opens TIST Lab Procedures / Last Viewed!)
+	# Dedicated clickable collider over the Desk PC Monitor & Keyboard (opens Full-Screen Workstation OS)
 	var inter_pc := HydroInteractableScript.new()
 	inter_pc.setup("lab_pc", "lab_pc", prompt_cb, interact_cb, -1, false)
 	var cs_pc := CollisionShape3D.new()
@@ -735,7 +746,7 @@ func build_prep_bench(parent: Node3D, prompt_cb: Callable, interact_cb: Callable
 	cs_pc.shape = bs_pc
 	cs_pc.position = Vector3(pc_x + 0.04, top_y + 0.23, 0.0)
 	inter_pc.add_child(cs_pc)
-	root.add_child(inter_pc)
+	pc_root.add_child(inter_pc)
 
 	# Interactive solid collider for the main bench, stock jugs & calibration area
 	var inter := HydroInteractableScript.new()
@@ -766,6 +777,7 @@ func build_prep_bench(parent: Node3D, prompt_cb: Callable, interact_cb: Callable
 		"pc_viewport": pc_vp,
 		"pc_header_lbl": pc_header_lbl,
 		"pc_badge_lbl": pc_badge_lbl,
+		"pc_tabs_lbl": pc_tabs_lbl,
 		"pc_title_lbl": pc_title_lbl,
 		"pc_sub_lbl": pc_sub_lbl,
 		"pc_body_lbl": pc_body_lbl,
@@ -1190,14 +1202,29 @@ func build_rack_visual(parent: Node3D, rack: Dictionary, prompt_cb: Callable, in
 	# Slotted sump deck plate at y = 0.11
 	add_extrusion(root, Vector3(w - 0.08, 0.020, d - 0.08), Vector3(0.0, 0.11, 0.0), pbr_mat("brushed_steel", Color(0.42, 0.45, 0.48)))
 
-	# Solid player collider + rack-frame interactable (for build-mode targeting & rack overview)
+	# Split solid physics collision (layer 1) from raycast interactable (layer 2) so the
+	# sump bay (y = 0.125..0.55) remains completely unobstructed for direct reservoir aiming/clicking!
+	var solid_body := StaticBody3D.new()
+	solid_body.name = "RackSolidCollider"
+	solid_body.collision_layer = 1
+	solid_body.collision_mask = 0
+	var cs_solid := CollisionShape3D.new()
+	var bs_solid := BoxShape3D.new()
+	bs_solid.size = Vector3(w, h, d)
+	cs_solid.shape = bs_solid
+	cs_solid.position = Vector3(0.0, h * 0.5, 0.0)
+	solid_body.add_child(cs_solid)
+	root.add_child(solid_body)
+
 	var inter := HydroInteractableScript.new()
-	inter.setup("rack", String(rack["id"]), prompt_cb, interact_cb, -1, true)
+	inter.setup("rack", String(rack["id"]), prompt_cb, interact_cb, -1, false)
 	var cs := CollisionShape3D.new()
 	var bs := BoxShape3D.new()
-	bs.size = Vector3(w, h, d)
+	var inter_y0 := 0.62
+	var inter_h := maxf(0.30, h - inter_y0)
+	bs.size = Vector3(w, inter_h, d)
 	cs.shape = bs
-	cs.position = Vector3(0.0, h * 0.5, 0.0)
+	cs.position = Vector3(0.0, inter_y0 + inter_h * 0.5, 0.0)
 	inter.add_child(cs)
 	root.add_child(inter)
 	return root

@@ -34,6 +34,9 @@ var _hovered_target: Object = null
 var _reticle: ColorRect = null
 var _prompt_label: Label = null
 var _prompt_box: PanelContainer = null
+var _hover_glow_mat: StandardMaterial3D = null
+var _glow_target: Object = null
+var _glow_meshes: Array[MeshInstance3D] = []
 var _hydro_mgr: Node = null
 
 var _sens_scale: float = DEFAULT_SENS_SCALE
@@ -84,7 +87,9 @@ func _on_hydro_modal_changed(is_open: bool) -> void:
 	if is_open:
 		_captured = false
 		Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
-		_prompt_box.visible = false
+		_clear_hover_glow()
+		if _prompt_box != null:
+			_prompt_box.visible = false
 	else:
 		_captured = true
 		Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
@@ -146,6 +151,7 @@ func set_settings_open(open: bool) -> void:
 	if open:
 		_captured = false
 		Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+		_clear_hover_glow()
 		if _prompt_box != null:
 			_prompt_box.visible = false
 	else:
@@ -304,24 +310,45 @@ func _build_interact_hud() -> void:
 	_reticle.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	layer.add_child(_reticle)
 
+	# Floating screen-space name pill projected above hovered clickable objects (zero center-screen box clutter)
 	_prompt_box = PanelContainer.new()
-	_prompt_box.anchor_left = 0.5
-	_prompt_box.anchor_top = 0.5
-	_prompt_box.anchor_right = 0.5
-	_prompt_box.anchor_bottom = 0.5
-	_prompt_box.offset_left = -260
-	_prompt_box.offset_top = 18
-	_prompt_box.offset_right = 260
-	_prompt_box.offset_bottom = 50
+	_prompt_box.name = "FloatingHoverTag"
+	_prompt_box.anchor_left = 0.0
+	_prompt_box.anchor_top = 0.0
+	_prompt_box.anchor_right = 0.0
+	_prompt_box.anchor_bottom = 0.0
 	_prompt_box.visible = false
 	_prompt_box.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var pill_sb := StyleBoxFlat.new()
+	pill_sb.bg_color = Color(0.05, 0.075, 0.105, 0.86)
+	pill_sb.border_color = Color(0.45, 0.82, 0.94, 0.58)
+	pill_sb.set_border_width_all(1)
+	pill_sb.set_corner_radius_all(10)
+	pill_sb.content_margin_left = 12
+	pill_sb.content_margin_right = 12
+	pill_sb.content_margin_top = 4
+	pill_sb.content_margin_bottom = 4
+	_prompt_box.add_theme_stylebox_override("panel", pill_sb)
 	layer.add_child(_prompt_box)
 
 	_prompt_label = Label.new()
 	_prompt_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_prompt_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-	_prompt_label.add_theme_font_size_override("font_size", 14)
+	_prompt_label.add_theme_font_size_override("font_size", 13)
+	_prompt_label.add_theme_color_override("font_color", Color(0.96, 0.98, 1.0))
+	_prompt_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_prompt_box.add_child(_prompt_label)
+
+	# Subtle translucent cyan-white ghost overlay material for hovered clickable meshes
+	_hover_glow_mat = StandardMaterial3D.new()
+	_hover_glow_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	_hover_glow_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	_hover_glow_mat.albedo_color = Color(0.76, 0.95, 1.0, 0.16)
+	_hover_glow_mat.emission_enabled = true
+	_hover_glow_mat.emission = Color(0.55, 0.90, 1.0)
+	_hover_glow_mat.emission_energy_multiplier = 0.55
+	_hover_glow_mat.cull_mode = BaseMaterial3D.CULL_BACK
+	_hover_glow_mat.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
 
 
 func _unhandled_input(event: InputEvent) -> void:
@@ -392,7 +419,10 @@ func _unhandled_input(event: InputEvent) -> void:
 				h_r.call("close_modal")
 			return
 		if _hydro_mgr != null and bool(_hydro_mgr.get("build_mode")):
-			_hydro_mgr.call("set_build_mode", false)
+			if _hydro_mgr.has_method("return_to_build_catalog"):
+				_hydro_mgr.call("return_to_build_catalog")
+			else:
+				_hydro_mgr.call("set_build_mode", false)
 			return
 	elif event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_LEFT:
 		if _is_modal_open():
@@ -418,14 +448,116 @@ func _try_interact() -> void:
 		_hovered_target.call("interact")
 	elif _hovered_target.has_method("toggle"):
 		_hovered_target.call("toggle")
-		if _prompt_label != null and _hovered_target.has_method("get_prompt"):
-			_prompt_label.text = _hovered_target.call("get_prompt")
+
+
+func _is_light_switch(obj: Object) -> bool:
+	if obj == null:
+		return false
+	if "switch_name" in obj:
+		return true
+	var scr: Variant = obj.get_script()
+	if scr is Script and String((scr as Script).resource_path).ends_with("light_switch.gd"):
+		return true
+	if obj is Node and String((obj as Node).name).to_lower().find("lightswitch") >= 0:
+		return true
+	return false
+
+
+func _clean_hover_name(raw: String) -> String:
+	var s := raw.strip_edges()
+	for pref in ["[Click / F] ", "[Click/F] ", "[F] "]:
+		if s.begins_with(pref):
+			s = s.substr(pref.length()).strip_edges()
+	return s
+
+
+func _resolve_hover_root(col: Object) -> Node3D:
+	if col == null or not (col is Node3D):
+		return null
+	var n := col as Node3D
+	if _is_light_switch(col):
+		return n
+	var scr: Variant = col.get_script()
+	if scr is Script and String((scr as Script).resource_path).ends_with("airlock_button.gd"):
+		return n
+	if "kind" in col:
+		var p := n.get_parent()
+		if p is Node3D:
+			var pname := String(p.name)
+			if not (pname in ["HydroHardware", "HydroLabManager", "Site", "World", "Main", "H2_PLAYER"]):
+				return p as Node3D
+	return n
+
+
+func _collect_hover_meshes(node: Node, root_node: Node, out: Array[MeshInstance3D]) -> void:
+	if node != root_node:
+		var nname := String(node.name)
+		if nname == "LabPCWorkstation" or nname.begins_with("Res_") or nname.begins_with("Ch_") or nname.begins_with("LED_") or nname.begins_with("MiniDWCGerminationBath_") or nname.begins_with("DWC_"):
+			return
+	if node is MeshInstance3D:
+		var mi := node as MeshInstance3D
+		if mi.is_visible_in_tree() and mi.name != "PCScreenQuad":
+			var aabb := mi.get_aabb()
+			if aabb.size.length() <= 6.5:
+				out.append(mi)
+	for c in node.get_children():
+		_collect_hover_meshes(c, root_node, out)
+
+
+func _clear_hover_glow() -> void:
+	for mi in _glow_meshes:
+		if is_instance_valid(mi):
+			mi.material_overlay = null
+	_glow_meshes.clear()
+	_glow_target = null
+
+
+func _apply_hover_glow(target: Object) -> void:
+	if target == _glow_target:
+		return
+	_clear_hover_glow()
+	if target == null or _hover_glow_mat == null:
+		return
+	var glow_root := _resolve_hover_root(target)
+	if glow_root == null:
+		return
+	_glow_target = target
+	_collect_hover_meshes(glow_root, glow_root, _glow_meshes)
+	for mi in _glow_meshes:
+		mi.material_overlay = _hover_glow_mat
+
+
+func _compute_hover_world_top(target: Object, fallback_pos: Vector3) -> Vector3:
+	var has_bounds := false
+	var min_p := Vector3(INF, INF, INF)
+	var max_p := Vector3(-INF, -INF, -INF)
+	for mi in _glow_meshes:
+		if not is_instance_valid(mi) or not mi.is_inside_tree():
+			continue
+		var aabb := mi.get_aabb()
+		if aabb.size.length_squared() < 1e-8:
+			continue
+		var xf := mi.global_transform
+		for xi in [0.0, 1.0]:
+			for yi in [0.0, 1.0]:
+				for zi in [0.0, 1.0]:
+					var corner := xf * (aabb.position + Vector3(aabb.size.x * xi, aabb.size.y * yi, aabb.size.z * zi))
+					min_p = min_p.min(corner)
+					max_p = max_p.max(corner)
+					has_bounds = true
+	if has_bounds:
+		return Vector3((min_p.x + max_p.x) * 0.5, max_p.y + 0.08, (min_p.z + max_p.z) * 0.5)
+	if target is Node3D and (target as Node3D).is_inside_tree():
+		return (target as Node3D).global_position + Vector3(0.0, 0.22, 0.0)
+	return fallback_pos + Vector3(0.0, 0.16, 0.0)
 
 
 func _update_interact_hover() -> void:
 	if _is_modal_open() or (_hydro_mgr != null and bool(_hydro_mgr.get("build_mode"))):
 		_hovered_target = null
-		_prompt_box.visible = false
+		_clear_hover_glow()
+		if _prompt_box != null:
+			_prompt_box.visible = false
 		_reticle.color = Color(0.40, 0.95, 0.65, 0.85) if (_hydro_mgr != null and bool(_hydro_mgr.get("build_mode"))) else Color(1.0, 1.0, 1.0, 0.35)
 		return
 
@@ -435,14 +567,39 @@ func _update_interact_hover() -> void:
 	var q := PhysicsRayQueryParameters3D.create(origin, origin + forward * INTERACT_RANGE, 2)
 	var hit := space.intersect_ray(q)
 	var found: Object = null
+	var hit_pos := origin + forward * 1.5
 	if not hit.is_empty():
 		var col: Object = hit.get("collider", null)
+		hit_pos = hit.get("position", hit_pos)
 		if col != null and (col.has_method("interact") or col.has_method("toggle")):
 			found = col
 	_hovered_target = found
+	_apply_hover_glow(_hovered_target)
+
 	if _hovered_target != null:
 		_reticle.color = Color(0.55, 1.0, 0.65, 0.95)
-		_prompt_label.text = _hovered_target.call("get_prompt")
+		# Light switches get the faint ghost glow ONLY — NO floating name tag!
+		if _is_light_switch(_hovered_target):
+			_prompt_box.visible = false
+			return
+		var raw_name := String(_hovered_target.call("get_prompt")) if _hovered_target.has_method("get_prompt") else ""
+		var clean_name := _clean_hover_name(raw_name)
+		if clean_name == "":
+			_prompt_box.visible = false
+			return
+		_prompt_label.text = clean_name
+		var world_top := _compute_hover_world_top(_hovered_target, hit_pos)
+		if _camera.is_position_behind(world_top):
+			_prompt_box.visible = false
+			return
+		var screen_pt := _camera.unproject_position(world_top)
+		var vp_sz := get_viewport().get_visible_rect().size
+		_prompt_box.reset_size()
+		var box_sz := _prompt_box.get_combined_minimum_size()
+		var margin := 16.0
+		var px := clampf(screen_pt.x - box_sz.x * 0.5, margin, maxf(margin, vp_sz.x - box_sz.x - margin))
+		var py := clampf(screen_pt.y - box_sz.y - 8.0, margin, maxf(margin, vp_sz.y - box_sz.y - margin))
+		_prompt_box.position = Vector2(px, py)
 		_prompt_box.visible = true
 	else:
 		_reticle.color = Color(1.0, 1.0, 1.0, 0.45)

@@ -33,6 +33,7 @@ func _init() -> void:
 	_test_steam_autoclave_cycle_and_attrition_yield(failures)
 	_test_peristaltic_ruleset_copy_paste(failures)
 	_test_hydro_playability_dwc_crops_build_and_pc(failures)
+	_test_wave2_pc_os_build_ux_nomagic_and_sops(failures)
 
 	if failures.is_empty():
 		print("PASS: all HydroSim verification checks succeeded.")
@@ -810,16 +811,19 @@ func _test_rule_based_peristaltic_controller(failures: Array[String]) -> void:
 	sim_ph.step_hour(0.015)
 	var rp: Dictionary = sim_ph.reservoirs[res_p]
 	_assert(bool(rp["peristaltic_head_active"][2]) and float(rp["peristaltic_dosed_ph_ml"]) > 3.5, "pH > 6.00 rule fired pH-Down (Head 2) cleanly", failures)
-	# Push pH acidic (< 5.0) and advance past cooldown -> pH < 5.50 rule fires pH-Up (Head 3)!
+	# Push pH acidic (< 5.0): at 15 min (0.25h) default 30-min poll cadence has NOT polled yet; at 30 min (0.50h) it fires Head 3!
 	sim_ph.dose_reservoir_from_jug(res_p, "ph_down", 15.0)
 	var ph_low := float(rp["ph"])
+	var ph_up_before := float(rp["peristaltic_dosed_ph_up_ml"])
 	sim_ph.step_hour(0.25)
-	_assert(bool(rp["peristaltic_head_active"][3]) and float(rp["peristaltic_dosed_ph_up_ml"]) > 3.5 and float(rp["ph"]) > ph_low, "pH < 5.50 rule fired pH-Up (Head 3) and raised pH (%.2f -> %.2f)" % [ph_low, float(rp["ph"])], failures)
+	_assert(absf(float(rp["peristaltic_dosed_ph_up_ml"]) - ph_up_before) < 0.01, "Default 30-min probe poll cadence holds off dosing at 15 min", failures)
+	sim_ph.step_hour(0.30)
+	_assert(bool(rp["peristaltic_head_active"][3]) and float(rp["peristaltic_dosed_ph_up_ml"]) > 3.5 and float(rp["ph"]) > ph_low, "pH < 5.50 rule fired pH-Up (Head 3) after 30-min poll cadence and raised pH (%.2f -> %.2f)" % [ph_low, float(rp["ph"])], failures)
 
 	# Dry jug keeps that head rotor stopped
 	sim_ph.jugs["ph_up"]["remaining_ml"] = 0.0
 	sim_ph.dose_reservoir_from_jug(res_p, "ph_down", 15.0)
-	sim_ph.step_hour(0.25)
+	sim_ph.step_hour(0.55)
 	_assert(not bool(rp["peristaltic_head_active"][3]), "Dry pH-Up jug keeps Head 3 rotor stopped", failures)
 
 	# Uncalibrated inline pH probe drift (+0.85 pH): tank is ACTUALLY pH ~5.85 (safe!), but drifted inline probe reads ~6.70 -> misfires pH-Down!
@@ -837,12 +841,12 @@ func _test_rule_based_peristaltic_controller(failures: Array[String]) -> void:
 	var ph_before_drift := float(rp["ph"])
 	var dosed_before_drift := float(rp["peristaltic_dosed_ph_ml"])
 	rp["inline_ph_drift"] = 0.85
-	sim_ph.step_hour(0.25)
+	sim_ph.step_hour(0.55)
 	_assert(float(rp["peristaltic_dosed_ph_ml"]) > dosed_before_drift + 2.0 and float(rp["ph"]) < ph_before_drift - 0.15, "Drifted inline probe (+0.85 pH) falsely fired pH-Down on a healthy tank (%.2f -> %.2f)" % [ph_before_drift, float(rp["ph"])], failures)
 	# Calibrating inline probes stops the false trigger!
 	sim_ph.calibrate_inline_probes(res_p)
 	var dosed_after_cal := float(rp["peristaltic_dosed_ph_ml"])
-	sim_ph.step_hour(0.25)
+	sim_ph.step_hour(0.55)
 	_assert(absf(float(rp["peristaltic_dosed_ph_ml"]) - dosed_after_cal) < 0.01, "Calibrating inline probes stopped false pH-Down misfires", failures)
 
 
@@ -1585,12 +1589,12 @@ func _test_hydro_playability_dwc_crops_build_and_pc(failures: Array[String]) -> 
 			peri_done = bool(st["done"])
 	_assert(peri_done, "Enabling 4-head peristaltic controller immediately completes SOP-102 step", failures)
 
-	# 5. Plain-English 4-head dosing automation labels in HUD + live PC mirror update
+	# 5. Plain-English 4-head dosing automation labels in HUD + 1:1 PC OS desk monitor stays on active PC tab
 	hud.open_station("reservoir", res)
 	var res_txt := _modal_all_text(hud._modal_body)
 	_assert(res_txt.find("Nutrient EC") >= 0 and res_txt.find("Wait ") >= 0, "Reservoir modal shows plain-English 4-head dosing rule labels", failures)
-	var pc_after_res := String((mgr._pc_visuals["pc_title_lbl"] as Label).text)
-	_assert(pc_after_res.find("30L Bench Sump") >= 0, "Desk PC screen automatically mirrored last viewed Reservoir ('%s')" % pc_after_res, failures)
+	var pc_still_sop := String((mgr._pc_visuals["pc_title_lbl"] as Label).text)
+	_assert(pc_still_sop.find("SOP-101") >= 0, "Desk PC screen preserves active PC OS view when inspecting reservoir ('%s')" % pc_still_sop, failures)
 	hud.close_modal()
 
 	# 6. Build Catalog popup (KEY_B), continuous placement & full-object translucent ghost (with front water meter tag!)
@@ -1698,6 +1702,227 @@ func _test_hydro_playability_dwc_crops_build_and_pc(failures: Array[String]) -> 
 	_assert(float(h_tom["fresh_g"]) >= 60.0 and bool(sim_crop.protocols[3]["complete"]), "Harvesting DWC Dwarf Tomato completed TIST-SOP-201 (%.0f g)" % float(h_tom["fresh_g"]), failures)
 	_assert(float(h_pok["fresh_g"]) >= 150.0 and bool(sim_crop.protocols[4]["complete"]), "Harvesting Air-Gap Norland Potato completed TIST-SOP-202 (%.0f g)" % float(h_pok["fresh_g"]), failures)
 	_assert(float(h_pwet["fresh_g"]) < float(h_pok["fresh_g"]) * 0.35, "Submerged tuber rot devastated edible yield vs air-gap control (%.0fg vs %.0fg)" % [float(h_pwet["fresh_g"]), float(h_pok["fresh_g"])], failures)
+
+	holder.queue_free()
+
+
+func _collect_spinboxes(node: Node, out: Array[SpinBox]) -> void:
+	if node is SpinBox:
+		out.append(node as SpinBox)
+	for c in node.get_children():
+		_collect_spinboxes(c, out)
+
+
+func _test_wave2_pc_os_build_ux_nomagic_and_sops(failures: Array[String]) -> void:
+	print("[Test 26] Wave 2: 30-min poll, Utility telemetry, 5-tab PC OS + 1:1 monitor, separated Prep/Autoclave, Landscape Build Menu, Tool 6 Rack fix, Corners, No-Magic DWC & SOP gates...")
+	var holder := Node.new()
+	root.add_child(holder)
+	var mgr := HydroLabManagerScript.new()
+	holder.add_child(mgr)
+	if mgr.sim == null:
+		mgr._ready()
+	var sim = mgr.sim
+	var hud = mgr.hud
+
+	# 1. Peristaltic poll interval default (30 min) + set_peristaltic_poll_interval + unclipped SpinBoxes
+	var rk: String = sim.add_rack("rack_2tier", Vector3(9.4, mgr.FLOOR_Y, -3.2), 0.0)
+	var res: String = sim.add_reservoir("sump_30l", rk, Vector3.ZERO)
+	sim.add_tier_channels(rk, 0, res)
+	sim.add_light(rk, 0, 220.0, 2)
+	mgr.rebuild_all_hardware_visuals()
+	_assert(absf(float(sim.reservoirs[res]["peristaltic_poll_interval_min"]) - 30.0) < 0.01, "Peristaltic default poll interval is 30 min", failures)
+	sim.install_peristaltic(res, true)
+	sim.set_peristaltic_poll_interval(res, 15.0)
+	_assert(absf(float(sim.reservoirs[res]["peristaltic_poll_interval_min"]) - 15.0) < 0.01, "set_peristaltic_poll_interval updates poll interval to 15 min", failures)
+
+	hud.open_station("reservoir", res)
+	var spins: Array[SpinBox] = []
+	_collect_spinboxes(hud._modal_body, spins)
+	var has_clipped_prefix := false
+	var poll_spin_found := false
+	for sb in spins:
+		if sb.prefix.length() > 0:
+			has_clipped_prefix = true
+		if String(sb.name) == "ProbePollSpinBox":
+			poll_spin_found = true
+			sb.set_value_no_signal(45.0)
+			sb.value_changed.emit(45.0)
+	_assert(not has_clipped_prefix, "Reservoir peristaltic SpinBoxes have zero long prefix clipping", failures)
+	_assert(poll_spin_found and absf(float(sim.reservoirs[res]["peristaltic_poll_interval_min"]) - 45.0) < 0.01, "ProbePollSpinBox wired cleanly to set_peristaltic_poll_interval (found=%s, val=%.1f, spins=%d)" % [str(poll_spin_found), float(sim.reservoirs[res]["peristaltic_poll_interval_min"]), spins.size()], failures)
+	var res_modal_txt := _modal_all_text(hud._modal_body)
+	_assert(res_modal_txt.find(">=") < 0 and res_modal_txt.find("<=") < 0, "Reservoir modal has zero '>=' or '<=' in player text", failures)
+
+	# 2. Utility consumption report rates & rolling windows (1h/24h/7d/30d)
+	sim.fill_reservoir_utility(res, 20.0)
+	sim.set_pump_on(res, true)
+	for _h in range(25):
+		sim.step_hour(1.0)
+	var rep: Dictionary = sim.get_utility_consumption_report()
+	_assert(float(rep["current_power_w"]) > 10.0 and float(rep["average_power_w"]) > 10.0, "Utility report computes live & duty-average power draw (%.1fW / %.1fW)" % [float(rep["current_power_w"]), float(rep["average_power_w"])], failures)
+	_assert(float(rep["projected_kwh_per_day"]) > 0.2 and float(rep["projected_kwh_per_month"]) > 5.0, "Utility report projects kWh/day (%.2f) and kWh/mo (%.1f)" % [float(rep["projected_kwh_per_day"]), float(rep["projected_kwh_per_month"])], failures)
+	_assert(float(rep["energy_24h"]) > 0.1 and float(rep["energy_total"]) >= float(rep["energy_24h"]) - 0.001, "Utility report tracks rolling 24h & total kWh (24h=%.2f, total=%.2f)" % [float(rep["energy_24h"]), float(rep["energy_total"])], failures)
+	_assert(absf(float(rep["water_total"]) - 20.0) < 0.01 and float(rep["water_7d"]) >= 19.9, "Utility report tracks rolling water drawn (total=%.1f L, 7d=%.1f L)" % [float(rep["water_total"]), float(rep["water_7d"])], failures)
+
+	# 3. Full-Screen Lab PC Monitor OS (5 tabs) + 1:1 24" Desk Monitor Mirror
+	hud.open_station("lab_pc", "lab_pc")
+	_assert(hud._modal_bg.anchor_left <= 0.05 and hud._modal_bg.anchor_right >= 0.95 and hud._modal_bg.anchor_top <= 0.05 and hud._modal_bg.anchor_bottom >= 0.95, "Lab PC opens in full-screen workstation monitor frame (~94% screen)", failures)
+	var sops_txt := _modal_all_text(hud._modal_body)
+	_assert(sops_txt.find("Bench Walkthrough Notes") >= 0 and sops_txt.find(">=") < 0, "Lab PC TIST Procedures tab renders walkthrough notes with zero '>='", failures)
+
+	hud.set_pc_tab("inventory")
+	var inv_txt := _modal_all_text(hud._modal_body)
+	var mon_inv := String((mgr._pc_visuals["pc_title_lbl"] as Label).text)
+	_assert(inv_txt.find("4-Jug Nutrient") >= 0 and inv_txt.find("Basalt Rockwool") >= 0 and mon_inv.find("Lab Inventory") >= 0, "Lab PC Inventory tab renders & mirrors 1:1 to 3D desk monitor ('%s')" % mon_inv, failures)
+
+	hud.set_pc_tab("utilities")
+	var util_txt := _modal_all_text(hud._modal_body)
+	var mon_util := String((mgr._pc_visuals["pc_title_lbl"] as Label).text)
+	_assert(util_txt.find("Electricity") >= 0 and util_txt.find("Projected Consumption") >= 0 and util_txt.find("Reclaimed Habitat Water") >= 0 and mon_util.find("Utilities") >= 0, "Lab PC Utilities tab renders electricity/water & mirrors 1:1 to 3D desk monitor ('%s')" % mon_util, failures)
+
+	hud.set_pc_tab("reference")
+	hud.set_pc_ref_crop("potato")
+	var ref_txt := _modal_all_text(hud._modal_body)
+	var mon_ref := String((mgr._pc_visuals["pc_title_lbl"] as Label).text)
+	_assert(ref_txt.find("Norland Potato") >= 0 and ref_txt.find("Solanum tuberosum") >= 0 and ref_txt.find("Failure Modes") >= 0 and mon_ref.find("Norland Potato") >= 0, "Lab PC Crop Reference tab shows Norland Potato datasheet & mirrors 1:1 to 3D desk monitor ('%s')" % mon_ref, failures)
+
+	hud.set_pc_tab("ops")
+	var ops_txt := _modal_all_text(hud._modal_body)
+	var mon_ops := String((mgr._pc_visuals["pc_title_lbl"] as Label).text)
+	_assert(ops_txt.find("World Clock Sync") >= 0 and ops_txt.find("H2 Lab HVAC") >= 0 and mon_ops.find("Lab Operations") >= 0, "Lab PC Ops tab shows clock/HVAC controls & mirrors 1:1 to 3D desk monitor ('%s')" % mon_ops, failures)
+
+	# 4. Physical separation: Prep Bench has NO Lab PC / Autoclave / SOP shortcuts; Autoclave & Tray separated too
+	hud.open_station("prep_bench", "prep_bench")
+	_assert(hud._modal_bg.anchor_left > 0.9, "Non-PC station restores right-side station inspector layout", failures)
+	var prep_txt := _modal_all_text(hud._modal_body)
+	_assert(prep_txt.find("Open Lab PC") < 0 and prep_txt.find("Open Steam Autoclave") < 0 and prep_txt.find("TIST Lab Procedures") < 0, "Prep Bench cleanly separates Lab PC, Autoclave & TIST SOPs", failures)
+	_assert(prep_txt.find("4-Jug Stock Inventory") >= 0 and prep_txt.find("Probe Calibration Standards") >= 0, "Prep Bench retains physical jugs, rockwool & probe calibration", failures)
+
+	hud.open_station("autoclave", "autoclave")
+	var ac_txt := _modal_all_text(hud._modal_body)
+	_assert(ac_txt.find("Open Prep Bench") < 0 and ac_txt.find("Lab Control") < 0, "Autoclave modal stays focused on itself without cross-station shortcuts", failures)
+
+	var bath_id: String = sim.add_germination_bath(Vector3(6.10, mgr.FLOOR_Y, -1.30), 0.0, "floor", "", -1, 2.6)
+	hud.open_station("germination_bath", bath_id)
+	var bath_txt := _modal_all_text(hud._modal_body)
+	_assert(bath_txt.find("Open Steam Autoclave") < 0, "Germination Tray modal removes Open Steam Autoclave shortcut", failures)
+	hud.close_modal()
+
+	# 5. Landscape Thumbnail Build Catalog + Right-Click return + Esc complete exit
+	mgr.handle_build_key(KEY_B)
+	_assert(hud.is_build_catalog_open(), "[B] opens Landscape Build Catalog", failures)
+	var cat_w: float = float(hud._modal_bg.offset_right) - float(hud._modal_bg.offset_left)
+	var cat_h: float = float(hud._modal_bg.offset_bottom) - float(hud._modal_bg.offset_top)
+	_assert(cat_w > cat_h and cat_w >= 800.0, "Build Catalog uses centered landscape layout (%.0fx%.0f)" % [cat_w, cat_h], failures)
+	var cat_btns: Array[Button] = []
+	_collect_buttons(hud._modal_body, cat_btns)
+	var icon_cards := 0
+	for cb in cat_btns:
+		if cb.icon != null and cb.tooltip_text != "":
+			icon_cards += 1
+	_assert(icon_cards >= 10, "Build Catalog renders %d procedural thumbnail cards with hover tooltips" % icon_cards, failures)
+
+	var card_6: Button = _find_btn(cat_btns, "4-Head Doser")
+	_assert(card_6 != null, "Build Catalog exposes 4-Head Doser card button", failures)
+	if card_6 != null:
+		card_6.pressed.emit()
+	_assert(mgr.build_mode and mgr.build_tool == 6 and not hud.is_build_catalog_open(), "Selecting card enters placement mode & closes Build Catalog", failures)
+	mgr.return_to_build_catalog()
+	_assert(not mgr.build_mode and hud.is_build_catalog_open(), "Right-Click while placing exits placement & immediately reopens Build Catalog", failures)
+	hud.build_tool_selected.emit(6)
+	mgr.handle_build_key(KEY_ESCAPE)
+	_assert(not mgr.build_mode and not hud.is_build_catalog_open(), "Escape while placing exits build system completely without reopening catalog", failures)
+
+	# 6. Tool 6 (Bolt 4-Head Peristaltic) works targeting BOTH Rack AND Sump + Rack collider split
+	sim.install_peristaltic(res, false)
+	mgr.start_build_tool(6)
+	var hit_rack: Dictionary = mgr.resolve_targeted_build_hit("rack", rk)
+	_assert(bool(hit_rack["ok"]) and String(hit_rack["target_id"]) == res and String(hit_rack["label"]).find("30L Bench Sump") >= 0, "Tool 6 targeting Rack resolves its 30L Bench Sump cleanly ('%s')" % String(hit_rack["label"]), failures)
+	mgr._ghost_valid = bool(hit_rack["ok"])
+	mgr._ghost_target_id = String(hit_rack["target_id"])
+	_assert(mgr.try_build_action() and bool(sim.reservoirs[res]["peristaltic_installed"]), "Tool 6 bolts 4-Head Doser onto Rack Sump via Rack target", failures)
+	var hit_already: Dictionary = mgr.resolve_targeted_build_hit("reservoir", res)
+	_assert(not bool(hit_already["ok"]) and String(hit_already["reason"]).find("already") >= 0, "Tool 6 reports clear reason when doser is already mounted", failures)
+	mgr.set_build_mode(false)
+
+	# Verify rack interactable layer-2 box starts above sump bay (y >= 0.62)
+	var rnode: Node3D = mgr._rack_nodes[rk]
+	var rack_inter_y_bot := 999.0
+	for child in rnode.get_children():
+		if "kind" in child and String(child.get("kind")) == "rack":
+			for sub in child.get_children():
+				if sub is CollisionShape3D and sub.shape is BoxShape3D:
+					rack_inter_y_bot = sub.position.y - (sub.shape as BoxShape3D).size.y * 0.5
+	_assert(rack_inter_y_bot >= 0.60, "Rack layer-2 interactable box sits above sump bay (y_bot=%.2f >= 0.60)" % rack_inter_y_bot, failures)
+
+	# 7. Corner floor placement works in open corners + explicit _ghost_block_reason on obstacles
+	sim.remove_germination_bath(bath_id)
+	var nw_ok: Dictionary = mgr._floor_pos_clear_for_footprint(Vector3(6.10, mgr.FLOOR_Y, -1.30), 0.23, 0.18)
+	var ne_ok: Dictionary = mgr._floor_pos_clear_for_footprint(Vector3(10.60, mgr.FLOOR_Y, -1.30), 0.23, 0.18)
+	var se_ok: Dictionary = mgr._floor_pos_clear_for_footprint(Vector3(10.60, mgr.FLOOR_Y, -4.75), 0.23, 0.18)
+	_assert(bool(nw_ok["ok"]) and bool(ne_ok["ok"]) and bool(se_ok["ok"]), "Open lab corners (NW, NE, SE) cleanly allow 0.46x0.36m tray stand placement", failures)
+	var bench_blk: Dictionary = mgr._floor_pos_clear_for_footprint(Vector3(6.15, mgr.FLOOR_Y, -3.00), 0.23, 0.18)
+	var door_blk: Dictionary = mgr._floor_pos_clear_for_footprint(Vector3(8.36, mgr.FLOOR_Y, -1.30), 0.23, 0.18)
+	_assert(not bool(bench_blk["ok"]) and String(bench_blk["reason"]).find("Prep Bench") >= 0, "Prep Bench overlap reports explicit block reason ('%s')" % String(bench_blk["reason"]), failures)
+	_assert(not bool(door_blk["ok"]) and String(door_blk["reason"]).find("Doorway") >= 0, "Lab Doorway overlap reports explicit block reason ('%s')" % String(door_blk["reason"]), failures)
+
+	# 8. Strict No-Magic DWC UI + concise hover prompts (zero '[Click / F]', zero 'OVERFILLED', zero 'rot', zero '>=')
+	var dwc_id: String = sim.add_dwc_bucket("dwc_20l", Vector3(8.5, mgr.FLOOR_Y, -3.5), 0.0)
+	var dwc_res := String(sim.dwc_units[dwc_id]["reservoir_id"])
+	sim.fill_reservoir_utility(dwc_res, 19.0) # physically above 14 L upper rim
+	var dwc_prompt := mgr._get_prompt("dwc_unit", dwc_id, -1)
+	_assert(dwc_prompt.find("[Click / F]") < 0 and dwc_prompt.find("OVERFILLED") < 0 and dwc_prompt == String(sim.dwc_units[dwc_id]["label"]), "Hover prompt returns clean concise name without [Click / F] or magic warnings ('%s')" % dwc_prompt, failures)
+	hud.open_station("dwc_unit", dwc_id)
+	var dwc_txt := _modal_all_text(hud._modal_body)
+	var dwc_lower := dwc_txt.to_lower()
+	_assert(dwc_lower.find("overfilled") < 0 and dwc_lower.find("rot") < 0 and dwc_lower.find("keep water") < 0 and dwc_txt.find("<=") < 0 and dwc_txt.find(">=") < 0, "DWC Bucket modal contains zero magic warnings ('OVERFILLED'/'rot'/'keep water') or '>='/'<='", failures)
+	_assert(dwc_txt.find("Waterline above 14 L upper basket rim") >= 0, "DWC Bucket modal displays neutral physical waterline description", failures)
+	hud.close_modal()
+
+	# Zero '>=' in ANY SOP title/objective/bench_spec/walkthrough_notes/steps
+	var any_ascii_ge := false
+	for sop: Dictionary in sim.protocols:
+		for fld in ["title", "objective", "bench_spec", "walkthrough_notes"]:
+			if String(sop.get(fld, "")).find(">=") >= 0:
+				any_ascii_ge = true
+		for st: Dictionary in sop["steps"]:
+			if String(st.get("text", "")).find(">=") >= 0:
+				any_ascii_ge = true
+	_assert(not any_ascii_ge, "Zero '>=' anywhere in TIST SOP texts", failures)
+
+	# 9. Stricter SOP verification gates: SOP-101 Step 4 (full NFT), SOP-102 Step 1 (3 readings >25h apart), SOP-103 Step 1 (handheld cal)
+	var sim_sop = HydroSimScript.new()
+	var rk_s: String = sim_sop.add_rack("rack_2tier", Vector3.ZERO, 0.0)
+	var res_s: String = sim_sop.add_reservoir("sump_30l", rk_s, Vector3.ZERO)
+	var ch_s: String = sim_sop.add_channel(rk_s, 0, res_s, 5)
+	sim_sop.add_light(rk_s, 0, 220.0, 2)
+	sim_sop.fill_reservoir_utility(res_s, 20.0)
+	sim_sop.set_pump_on(res_s, true)
+
+	# SOP-101 Step 4: partial channel (4/5 sites) MUST NOT pass; full channel (5/5 sites) MUST pass!
+	for si in range(4):
+		sim_sop.seed_site(ch_s, si)
+	_assert(not bool(sim_sop.protocols[0]["steps"][3]["done"]), "SOP-101 Step 4 stays PENDING when NFT channel is only partially planted (4/5)", failures)
+	sim_sop.seed_site(ch_s, 4)
+	_assert(bool(sim_sop.protocols[0]["steps"][3]["done"]), "SOP-101 Step 4 passes once EVERY site on a lit NFT channel is planted (5/5)", failures)
+
+	# SOP-102 Step 1: 3 rapid readings (1h apart) MUST NOT pass; 3 readings spaced >25h apart MUST pass!
+	sim_sop.record_handheld_reading(res_s)
+	sim_sop.step_hour(1.0)
+	sim_sop.record_handheld_reading(res_s)
+	sim_sop.step_hour(1.0)
+	sim_sop.record_handheld_reading(res_s)
+	_assert(sim_sop.get_distinct_day_readings_count() == 1 and not bool(sim_sop.protocols[1]["steps"][0]["done"]), "SOP-102 Step 1 rejects 3 same-day readings (distinct=%d)" % sim_sop.get_distinct_day_readings_count(), failures)
+	sim_sop.step_hour(26.0)
+	sim_sop.record_handheld_reading(res_s)
+	_assert(sim_sop.get_distinct_day_readings_count() == 2 and not bool(sim_sop.protocols[1]["steps"][0]["done"]), "SOP-102 Step 1 counts 2nd distinct day reading (>25h apart)", failures)
+	sim_sop.step_hour(26.0)
+	sim_sop.record_handheld_reading(res_s)
+	_assert(sim_sop.get_distinct_day_readings_count() == 3 and bool(sim_sop.protocols[1]["steps"][0]["done"]), "SOP-102 Step 1 passes after 3 readings spaced >25h apart", failures)
+
+	# SOP-103 Step 1: requires handheld probe calibration!
+	_assert(not bool(sim_sop.protocols[2]["steps"][0]["done"]), "SOP-103 Step 1 stays PENDING before handheld probe calibration", failures)
+	sim_sop.calibrate_handheld_probe()
+	_assert(sim_sop.handheld_calibrations_done >= 1 and bool(sim_sop.protocols[2]["steps"][0]["done"]), "SOP-103 Step 1 passes after handheld probe calibration", failures)
 
 	holder.queue_free()
 

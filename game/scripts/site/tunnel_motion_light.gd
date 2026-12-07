@@ -1,13 +1,15 @@
 extends Node3D
 ## Switchless motion-activated lighting controller for underground inter-hab tunnels.
-## Starts OFF; turns ON once a player/NPC CharacterBody3D steps ~1-2 paces inside the inset
-## trigger zone, stays ON while occupied, and fades OFF automatically after EMPTY_OFF_DELAY.
+## Starts OFF; ignites immediately the instant a player/NPC CharacterBody3D crosses past
+## the tunnel doorframe (staying strictly OFF in the basement spine), ramps snappily to full
+## brightness, stays ON while occupied, and fades OFF smoothly after EMPTY_OFF_DELAY.
 ## Disables physics processing whenever steadily dark/empty or steadily lit/occupied (zero idle CPU).
 
 signal state_changed(is_lit: bool, level: float)
 
 const EMPTY_OFF_DELAY := 5.5
-const FADE_ON_SECONDS := 0.22
+const FADE_ON_SECONDS := 0.20
+const INITIAL_IGNITION_LEVEL := 0.15
 const FADE_OFF_SECONDS := 0.55
 
 var _trigger_x0: float = 0.0
@@ -106,6 +108,10 @@ func _on_body_entered(body: Node3D) -> void:
 		_occupants.append(body)
 	_empty_timer = 0.0
 	_target_on = true
+	if _level < INITIAL_IGNITION_LEVEL:
+		_level = INITIAL_IGNITION_LEVEL
+		_apply_level()
+		state_changed.emit(_level > 0.001, _level)
 	set_physics_process(true)
 
 

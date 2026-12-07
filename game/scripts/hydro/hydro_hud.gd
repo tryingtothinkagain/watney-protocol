@@ -40,6 +40,9 @@ var _bath_crop_key: String = "lettuce"
 var _bath_note: String = ""
 var _dwc_note: String = ""
 var _selected_sop_idx: int = 0
+var _pc_tab: String = "sops" # sops | inventory | utilities | reference | ops
+var _pc_ref_crop: String = "lettuce" # lettuce | tomato | potato
+var _build_icon_cache: Dictionary = {}
 var _last_viewed: Dictionary = {"kind": "lab_pc", "target_id": "lab_pc", "aux_idx": -1, "sop_idx": 0}
 var _autoclave_note: String = ""
 var _prep_note: String = ""
@@ -92,6 +95,63 @@ func is_build_catalog_open() -> bool:
 	return _modal_open and _modal_kind == "build_catalog"
 
 
+func set_pc_tab(tab_key: String) -> void:
+	if not (tab_key in ["sops", "inventory", "utilities", "reference", "ops"]):
+		return
+	_pc_tab = tab_key
+	station_viewed.emit("lab_pc", _pc_tab, -1, _selected_sop_idx)
+	if _modal_open and _modal_kind == "lab_pc":
+		_rebuild_modal_contents()
+
+
+func set_pc_ref_crop(crop_key: String) -> void:
+	var ck := crop_key.strip_edges().to_lower()
+	if not (ck in ["lettuce", "tomato", "potato"]):
+		return
+	_pc_ref_crop = ck
+	station_viewed.emit("lab_pc", "reference", -1, _selected_sop_idx)
+	if _modal_open and _modal_kind == "lab_pc" and _pc_tab == "reference":
+		_rebuild_modal_contents()
+
+
+func _apply_modal_layout(kind: String) -> void:
+	if _modal_bg == null:
+		return
+	if kind == "lab_pc":
+		# Full-screen scientific workstation OS monitor frame (~94% of screen)
+		_modal_bg.anchor_left = 0.03
+		_modal_bg.anchor_top = 0.03
+		_modal_bg.anchor_right = 0.97
+		_modal_bg.anchor_bottom = 0.97
+		_modal_bg.offset_left = 0
+		_modal_bg.offset_top = 0
+		_modal_bg.offset_right = 0
+		_modal_bg.offset_bottom = 0
+		_modal_bg.add_theme_stylebox_override("panel", _make_panel_style(Color(0.042, 0.068, 0.098, 0.97), Color(0.32, 0.78, 0.90)))
+	elif kind == "build_catalog":
+		# Centered landscape thumbnail catalog popup (~940 x 510)
+		_modal_bg.anchor_left = 0.5
+		_modal_bg.anchor_top = 0.5
+		_modal_bg.anchor_right = 0.5
+		_modal_bg.anchor_bottom = 0.5
+		_modal_bg.offset_left = -470
+		_modal_bg.offset_top = -255
+		_modal_bg.offset_right = 470
+		_modal_bg.offset_bottom = 255
+		_modal_bg.add_theme_stylebox_override("panel", _make_panel_style(Color(0.052, 0.082, 0.105, 0.96), Color(0.34, 0.84, 0.64)))
+	else:
+		# Standard right-side station inspector panel
+		_modal_bg.anchor_left = 1.0
+		_modal_bg.anchor_right = 1.0
+		_modal_bg.anchor_top = 0.0
+		_modal_bg.anchor_bottom = 1.0
+		_modal_bg.offset_left = -560
+		_modal_bg.offset_right = -18
+		_modal_bg.offset_top = 18
+		_modal_bg.offset_bottom = -18
+		_modal_bg.add_theme_stylebox_override("panel", _make_panel_style(Color(0.06, 0.08, 0.11, 0.94), Color(0.36, 0.68, 0.80)))
+
+
 func navigate_to_station(kind: String, target_id: String = "", aux_idx: int = -1) -> void:
 	var was_open := _modal_open
 	if was_open and not (kind == _modal_kind and target_id == _modal_target_id and aux_idx == _modal_aux_idx):
@@ -126,6 +186,7 @@ func _open_modal_state(kind: String, target_id: String, aux_idx: int, emit_open:
 	_ruleset_clip_note = ""
 	_ruleset_clip_ok = true
 	_modal_open = true
+	_apply_modal_layout(kind)
 	_modal_bg.visible = true
 	if kind != "build_catalog":
 		_last_viewed = {
@@ -380,152 +441,132 @@ func refresh_status() -> void:
 		_carboy_bar.value = sim.carboy_water_l
 
 
-func get_last_viewed_summary() -> Dictionary:
-	## Build a clean, high-contrast snapshot of the last viewed lab procedure or station
-	## for live rendering onto the full-size 24" desk PC monitor.
+func _format_pc_tabs_strip() -> String:
+	var tabs := [
+		["sops", "TIST Procedures"],
+		["inventory", "Lab Inventory"],
+		["utilities", "Utilities & Telemetry"],
+		["reference", "Crop Reference"],
+		["ops", "Lab Ops"],
+	]
+	var parts: PackedStringArray = []
+	for t in tabs:
+		if String(t[0]) == _pc_tab:
+			parts.append("[▸ %s]" % String(t[1]))
+		else:
+			parts.append("  %s  " % String(t[1]))
+	return "  ".join(parts)
+
+
+func get_pc_screen_state() -> Dictionary:
+	## 1:1 mirror of the active Lab PC OS tab & content for live rendering onto the 24" desk monitor.
 	if sim == null:
 		return {}
-	var k := String(_last_viewed.get("kind", "lab_pc"))
-	var tid := String(_last_viewed.get("target_id", ""))
-	var aux := int(_last_viewed.get("aux_idx", -1))
-	var header := "TIST · MARTIAN AGRONOMY WORKSTATION"
-	var badge := sim.format_clock()
-	var footer := "[Click PC] TIST Procedures Console  ·  [B] Build Catalog  ·  [Tab] Lab Ops"
+	var header := "TIST · MARTIAN AGRONOMY WORKSTATION OS"
+	var tabs_strip := _format_pc_tabs_strip()
+	var clock_str := sim.format_clock()
+	var footer := "Click PC for Full-Screen Workstation OS  ·  [B] Build Menu  ·  [Tab] Lab Ops"
 
-	if k == "reservoir" and sim.reservoirs.has(tid):
-		var r: Dictionary = sim.reservoirs[tid]
-		var meter := "Unmeasured (dip probe)"
-		if bool(r.get("has_manual_reading", false)):
-			meter = "Last Probe (%s): EC %.2f dS/m · pH %.2f · %.1f C" % [
-				String(r["last_measured_clock"]), float(r["last_measured_ec"]), float(r["last_measured_ph"]), float(r["last_measured_temp"])
-			]
-		var peri := "Not mounted"
-		if bool(r["peristaltic_installed"]):
-			peri = "4-Head Doser: %s (%d rules)" % [
-				"ENABLED" if bool(r["peristaltic_enabled"]) else "STANDBY",
-				(r.get("dosing_rules", []) as Array).size()
-			]
+	if _pc_tab == "inventory":
+		var nft_ch_n := 0
+		for cid: String in sim.channels:
+			if not bool(sim.channels[cid].get("is_dwc", false)):
+				nft_ch_n += 1
+		var res_n := 0
+		for rid: String in sim.reservoirs:
+			if not bool(sim.reservoirs[rid].get("is_dwc", false)):
+				res_n += 1
+		var j_a: Dictionary = sim.jugs["part_a"]
+		var j_b: Dictionary = sim.jugs["part_b"]
+		var j_dn: Dictionary = sim.jugs["ph_down"]
+		var j_up: Dictionary = sim.jugs["ph_up"]
+		var body_inv := "Stock Jugs: Part A %.0f mL · Part B %.0f mL · pH-Down %.0f mL · pH-Up %.0f mL\nRockwool: %d Sterile · %d Used · %d Reserve Packs (%d reclaimed)\nHardware: %d Racks · %d NFT Channels · %d Reservoirs · %d DWC Units · %d Trays · %d LEDs\nHarvest Totals: Lettuce %.0f g · Dwarf Tomato %.0f g · Norland Potato %.0f g" % [
+			float(j_a["remaining_ml"]), float(j_b["remaining_ml"]), float(j_dn["remaining_ml"]), float(j_up["remaining_ml"]),
+			sim.sterile_rockwool_plugs, sim.used_rockwool_plugs, sim.rockwool_reserve_packs, sim.total_plugs_autoclaved,
+			sim.racks.size(), nft_ch_n, res_n, sim.dwc_units.size(), sim.germination_baths.size(), sim.lights.size(),
+			float(sim.harvest_by_crop.get("lettuce", 0.0)),
+			float(sim.harvest_by_crop.get("tomato", 0.0)),
+			float(sim.harvest_by_crop.get("potato", 0.0)),
+		]
 		return {
 			"header": header,
-			"badge": badge,
-			"title": String(r["label"]),
-			"subtitle": "Volume: %.1f / %.0f L (%s) · Pump: %s" % [
-				float(r["water_l"]), float(r["capacity_l"]), sim.describe_water_level_visual(r),
-				"FAULT" if bool(r["pump_fault"]) else ("ON" if bool(r["pump_on"]) else "OFF")
-			],
-			"body": "%s\nClarity: %s\n%s\nPower Draw: %.1f W total lab" % [
-				meter, sim.describe_water_clarity_visual(r), peri, sim.current_power_w
-			],
+			"badge": "INVENTORY · " + clock_str,
+			"tabs": tabs_strip,
+			"title": "Lab Inventory & Harvest Ledger",
+			"subtitle": "Active Living Crops: %d  ·  Total Harvested: %.1f g (%d weighed)" % [sim.plants.size(), sim.total_harvest_fresh_g, sim.total_harvest_count],
+			"body": body_inv,
 			"footer": footer,
 		}
 
-	if k == "dwc_unit" and sim.dwc_units.has(tid):
-		var u: Dictionary = sim.dwc_units[tid]
-		var r: Dictionary = sim.reservoirs.get(String(u["reservoir_id"]), {})
-		var ch: Dictionary = sim.channels.get(String(u["channel_id"]), {})
-		var wl_st := sim.get_dwc_waterline_status(String(u["reservoir_id"]))
-		var crop_lines: PackedStringArray = []
-		if not ch.is_empty():
-			for si in range(int(ch["site_count"])):
-				var pid := String(ch["site_plants"][si])
-				if pid != "" and sim.plants.has(pid):
-					var p: Dictionary = sim.plants[pid]
-					crop_lines.append("Basket #%d: %s — %s" % [si + 1, String(p["cultivar"]), sim.describe_plant_stage_visual(p)])
-				else:
-					crop_lines.append("Basket #%d: Empty (ready for Tomato / Potato / Lettuce)" % (si + 1))
+	if _pc_tab == "utilities":
+		var u: Dictionary = sim.get_utility_consumption_report()
+		var body_u := "POWER: Instant %.1f W  ·  24h Duty Avg %.1f W\nProjected: %.3f kWh/hr  ·  %.2f kWh/day  ·  %.1f kWh/wk  ·  %.1f kWh/mo\nEnergy Used: 1h %.2f · 24h %.2f · 7d %.2f · 30d %.2f · Total %.2f kWh\nWATER Drawn: 1h %.1f · 24h %.1f · 7d %.1f · 30d %.1f · Total %.1f L\nTranspired: %.2f L  ·  Drained/Flushed: %.2f L" % [
+			float(u["current_power_w"]), float(u["average_power_w"]),
+			float(u["projected_kwh_per_hour"]), float(u["projected_kwh_per_day"]),
+			float(u["projected_kwh_per_week"]), float(u["projected_kwh_per_month"]),
+			float(u["energy_1h"]), float(u["energy_24h"]), float(u["energy_7d"]), float(u["energy_30d"]), float(u["energy_total"]),
+			float(u["water_1h"]), float(u["water_24h"]), float(u["water_7d"]), float(u["water_30d"]), float(u["water_total"]),
+			float(u["transpired_total_l"]), float(u["dumped_total_l"]),
+		]
 		return {
 			"header": header,
-			"badge": badge,
-			"title": String(u["label"]),
-			"subtitle": "Waterline: %.1f / %.0f L (Air-Gap Max %.0f L) · %s" % [
-				float(r.get("water_l", 0.0)), float(u["capacity_l"]), float(u["air_gap_max_l"]), String(wl_st["zone"]).to_upper()
-			],
-			"body": "%s\nAir-Stone: %s\n%s" % [
-				String(wl_st["label"]),
-				"ON" if bool(r.get("pump_on", false)) else "OFF",
-				"\n".join(crop_lines),
-			],
+			"badge": "UTILITIES · " + clock_str,
+			"tabs": tabs_strip,
+			"title": "Utilities & Consumption Telemetry",
+			"subtitle": "Runtime: %.1f h  ·  Breaker: %.1f W  ·  Water Ledger: %.1f L" % [float(u["elapsed_hours"]), float(u["current_power_w"]), float(u["water_total"])],
+			"body": body_u,
 			"footer": footer,
 		}
 
-	if k == "site" and sim.channels.has(tid):
-		var ch: Dictionary = sim.channels[tid]
-		var sidx := clampi(aux, 0, int(ch["site_count"]) - 1)
-		var pid := String(ch["site_plants"][sidx])
-		var body_t := "Empty site — transplant a rooted plug from a Germination Tray."
-		if pid != "" and sim.plants.has(pid):
-			var p: Dictionary = sim.plants[pid]
-			body_t = "Cultivar: %s\nStage: %s\nFoliage: %s\nRoots: %s" % [
-				String(p["cultivar"]), sim.describe_plant_stage_visual(p),
-				sim.describe_plant_foliage_visual(p), sim.describe_plant_roots_visual(p)
-			]
+	if _pc_tab == "reference":
+		var ref: Dictionary = sim.get_crop_reference(_pc_ref_crop)
+		var sub_ref := "EC %.1f–%.1f dS/m  ·  pH %.1f–%.1f  ·  PPFD %.0f–%.0f µmol/m²/s  ·  Photoperiod %.0f–%.0f h" % [
+			float(ref["ec_min"]), float(ref["ec_max"]),
+			float(ref["ph_min"]), float(ref["ph_max"]),
+			float(ref["ppfd_min"]), float(ref["ppfd_max"]),
+			float(ref["photoperiod_min_h"]), float(ref["photoperiod_max_h"]),
+		]
+		var body_ref := "VPD: %.2f–%.2f kPa  ·  Temp: %.0f–%.0f °C  ·  Cycle: %d–%d days\nExpected Yield: %s\nHardware: %s\nProfile: %s" % [
+			float(ref["vpd_min_kpa"]), float(ref["vpd_max_kpa"]),
+			float(ref["temp_min_c"]), float(ref["temp_max_c"]),
+			int(ref["cycle_days_min"]), int(ref["cycle_days_max"]),
+			String(ref["expected_yield_g"]),
+			String(ref["recommended_hardware"]),
+			String(ref["notes"]),
+		]
 		return {
 			"header": header,
-			"badge": badge,
-			"title": "%s · Site #%d" % [String(ch["label"]), sidx + 1],
-			"subtitle": "Root Film: %s" % sim.describe_root_film_visual(ch),
-			"body": body_t,
+			"badge": "REFERENCE · " + String(ref["short_name"]).to_upper(),
+			"tabs": tabs_strip,
+			"title": "Crop Reference · %s (%s)" % [String(ref["cultivar"]), String(ref["scientific_name"])],
+			"subtitle": sub_ref,
+			"body": body_ref,
 			"footer": footer,
 		}
 
-	if k == "germination_bath" and sim.germination_baths.has(tid):
-		var gb: Dictionary = sim.germination_baths[tid]
-		var cnts := sim.count_bath_stages(tid)
+	if _pc_tab == "ops":
+		var body_ops := "Clock Status: %s  (%s)\nH2 Lab HVAC: %.1f °C  ·  RH %.0f%%  ·  VPD %.2f kPa\nCanopy Airflow: %.2f m/s  ·  Cabin CO₂: %.0f ppm\nActive Breaker Draw: %.1f W  ·  Cumulative Energy: %.2f kWh" % [
+			clock_str, _format_speed_badge(),
+			sim.cabin_temp_c, sim.cabin_rh * 100.0, sim.compute_vpd_kpa(),
+			sim.canopy_airflow_m_s, sim.cabin_co2_ppm,
+			sim.current_power_w, sim.total_energy_kwh,
+		]
 		return {
 			"header": header,
-			"badge": badge,
-			"title": String(gb["label"]),
-			"subtitle": "Level: %s · Air: %s · Light: %s" % [
-				sim.describe_bath_water_visual(tid),
-				"ON" if bool(gb.get("aerator_on", false)) else "OFF",
-				"ON" if bool(gb.get("light_on", false)) else "OFF"
-			],
-			"body": "Rooted (Ready): %d · Sprouting: %d · Dormant: %d · Empty: %d\nSterile Rockwool Plugs Ready: %d  ·  Used: %d" % [
-				int(cnts["rooted"]), int(cnts["sprouting"]), int(cnts["dormant"]), int(cnts["empty"]),
-				sim.sterile_rockwool_plugs, sim.used_rockwool_plugs
-			],
-			"footer": footer,
-		}
-
-	if k == "autoclave":
-		var ac: Dictionary = sim.autoclave
-		return {
-			"header": header,
-			"badge": badge,
-			"title": "Benchtop Steam Autoclave (121 C / 15 psi)",
-			"subtitle": "Phase: %s · %.1f C · %.1f psi" % [
-				sim.describe_autoclave_state(), float(ac.get("temp_c", 23.0)), float(ac.get("pressure_psi", 0.0))
-			],
-			"body": "Loaded Plugs: %d / %d · Boiler Water: %.2f / %.1f L\nSterile Ready: %d · Used Bin: %d" % [
-				int(ac.get("loaded_plugs", 0)), HydroSimScript.AUTOCLAVE_CAPACITY,
-				float(ac.get("water_l", 0.0)), float(ac.get("water_capacity_l", 2.0)),
-				sim.sterile_rockwool_plugs, sim.used_rockwool_plugs
-			],
-			"footer": footer,
-		}
-
-	if k == "lab_control":
-		return {
-			"header": header,
-			"badge": badge,
-			"title": "Lab Operations · Climate & Ledgers",
-			"subtitle": "Temp %.1f C · RH %.0f%% · VPD %.2f kPa · CO2 %.0f ppm" % [
+			"badge": "LAB OPS · " + _format_speed_badge(),
+			"tabs": tabs_strip,
+			"title": "Lab Operations · MarsClock & H2 HVAC",
+			"subtitle": "Temp %.1f °C · RH %.0f%% · VPD %.2f kPa · CO₂ %.0f ppm" % [
 				sim.cabin_temp_c, sim.cabin_rh * 100.0, sim.compute_vpd_kpa(), sim.cabin_co2_ppm
 			],
-			"body": "Power Draw: %.1f W (%.2f kWh) · Water Drawn: %.1f L\nHarvest Totals — Lettuce: %.0fg · Tomato: %.0fg · Potato: %.0fg\nActive Loops: %d Reservoirs / %d DWC Buckets" % [
-				sim.current_power_w, sim.total_energy_kwh, sim.total_water_drawn_l,
-				float(sim.harvest_by_crop.get("lettuce", 0.0)),
-				float(sim.harvest_by_crop.get("tomato", 0.0)),
-				float(sim.harvest_by_crop.get("potato", 0.0)),
-				sim.reservoirs.size(), sim.dwc_units.size()
-			],
+			"body": body_ops,
 			"footer": footer,
 		}
 
-	# Default / lab_pc / prep_bench -> Active TIST Standard Operating Procedure sheet!
+	# Default tab: "sops" -> Active TIST Standard Operating Procedure sheet!
 	var idx := clampi(_selected_sop_idx, 0, maxi(0, sim.protocols.size() - 1))
 	if sim.protocols.is_empty():
-		return {"header": header, "badge": badge, "title": "TIST Lab Workstation", "subtitle": "", "body": "Ready.", "footer": footer}
+		return {"header": header, "badge": clock_str, "tabs": tabs_strip, "title": "TIST Lab Workstation", "subtitle": "", "body": "Ready.", "footer": footer}
 	var sop: Dictionary = sim.protocols[idx]
 	var lines: PackedStringArray = []
 	var step_num := 1
@@ -536,11 +577,16 @@ func get_last_viewed_summary() -> Dictionary:
 	return {
 		"header": header,
 		"badge": "COMPLETE" if bool(sop["complete"]) else ("%s · ACTIVE" % String(sop["id"])),
+		"tabs": tabs_strip,
 		"title": String(sop["title"]),
 		"subtitle": String(sop.get("bench_spec", "")),
 		"body": "\n".join(lines),
 		"footer": footer,
 	}
+
+
+func get_last_viewed_summary() -> Dictionary:
+	return get_pc_screen_state()
 
 
 func _format_reservoir_summary(rr: Dictionary) -> String:
@@ -564,28 +610,29 @@ func _clear_modal_body() -> void:
 		c.queue_free()
 
 
-func _add_section(title: String) -> void:
+func _add_section(title: String, parent: Control = null) -> Label:
 	var l := Label.new()
 	l.text = title
 	l.add_theme_font_size_override("font_size", 14)
 	l.add_theme_color_override("font_color", Color(0.58, 0.86, 0.96))
-	_modal_body.add_child(l)
+	(parent if parent != null else _modal_body).add_child(l)
+	return l
 
 
-func _add_info(text: String, col: Color = Color(0.86, 0.90, 0.92)) -> Label:
+func _add_info(text: String, col: Color = Color(0.86, 0.90, 0.92), parent: Control = null) -> Label:
 	var l := Label.new()
 	l.text = text
 	l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	l.add_theme_font_size_override("font_size", 13)
 	l.add_theme_color_override("font_color", col)
-	_modal_body.add_child(l)
+	(parent if parent != null else _modal_body).add_child(l)
 	return l
 
 
-func _add_btn_row(items: Array) -> Array[Button]:
+func _add_btn_row(items: Array, parent: Control = null) -> Array[Button]:
 	var h := HBoxContainer.new()
 	h.add_theme_constant_override("separation", 6)
-	_modal_body.add_child(h)
+	(parent if parent != null else _modal_body).add_child(h)
 	var btns: Array[Button] = []
 	for item in items:
 		var b := Button.new()
@@ -628,71 +675,364 @@ func _rebuild_modal_contents() -> void:
 			_build_lab_control_modal()
 
 
+# ==============================================================================
+# PROCEDURAL HARDWARE THUMBNAIL GENERATOR & LANDSCAPE BUILD MENU
+# ==============================================================================
+
+func _img_fill_rect(img: Image, x0: int, y0: int, w: int, h: int, col: Color) -> void:
+	var iw := img.get_width()
+	var ih := img.get_height()
+	for y in range(maxi(0, y0), mini(ih, y0 + h)):
+		for x in range(maxi(0, x0), mini(iw, x0 + w)):
+			if col.a >= 0.99:
+				img.set_pixel(x, y, col)
+			else:
+				img.set_pixel(x, y, img.get_pixel(x, y).blend(col))
+
+
+func _img_stroke_rect(img: Image, x0: int, y0: int, w: int, h: int, col: Color, t: int = 1) -> void:
+	_img_fill_rect(img, x0, y0, w, t, col)
+	_img_fill_rect(img, x0, y0 + h - t, w, t, col)
+	_img_fill_rect(img, x0, y0, t, h, col)
+	_img_fill_rect(img, x0 + w - t, y0, t, h, col)
+
+
+func _img_fill_circle(img: Image, cx: int, cy: int, r: int, col: Color) -> void:
+	var iw := img.get_width()
+	var ih := img.get_height()
+	var r2 := r * r
+	for y in range(maxi(0, cy - r), mini(ih, cy + r + 1)):
+		var dy := y - cy
+		for x in range(maxi(0, cx - r), mini(iw, cx + r + 1)):
+			var dx := x - cx
+			if dx * dx + dy * dy <= r2:
+				if col.a >= 0.99:
+					img.set_pixel(x, y, col)
+				else:
+					img.set_pixel(x, y, img.get_pixel(x, y).blend(col))
+
+
+func _img_draw_thick_line(img: Image, x0: int, y0: int, x1: int, y1: int, r: int, col: Color) -> void:
+	var steps := maxi(absi(x1 - x0), absi(y1 - y0))
+	if steps == 0:
+		_img_fill_circle(img, x0, y0, r, col)
+		return
+	for i in range(steps + 1):
+		var t := float(i) / float(steps)
+		var px := int(round(lerpf(float(x0), float(x1), t)))
+		var py := int(round(lerpf(float(y0), float(y1), t)))
+		_img_fill_circle(img, px, py, r, col)
+
+
+func _get_build_icon(tool_id: int) -> ImageTexture:
+	if _build_icon_cache.has(tool_id):
+		return _build_icon_cache[tool_id]
+	var w := 96
+	var h := 72
+	var img := Image.create(w, h, false, Image.FORMAT_RGBA8)
+	img.fill(Color(0.075, 0.115, 0.145, 1.0))
+	# Subtle technical blueprint grid
+	var grid_col := Color(0.14, 0.22, 0.28, 0.55)
+	for gx in range(16, w, 16):
+		_img_fill_rect(img, gx, 0, 1, h, grid_col)
+	for gy in range(16, h, 16):
+		_img_fill_rect(img, 0, gy, w, 1, grid_col)
+	_img_stroke_rect(img, 0, 0, w, h, Color(0.26, 0.48, 0.58, 0.75), 1)
+
+	var alu := Color(0.76, 0.82, 0.88)
+	var steel := Color(0.55, 0.62, 0.68)
+	var pvc := Color(0.92, 0.95, 0.96)
+	var water := Color(0.24, 0.78, 0.96)
+	var led_warm := Color(1.0, 0.90, 0.66)
+	var led_cone := Color(1.0, 0.92, 0.70, 0.18)
+	var leaf := Color(0.32, 0.80, 0.34)
+	var dark_tank := Color(0.22, 0.27, 0.33)
+	var teal_lid := Color(0.20, 0.54, 0.64)
+	var amber := Color(0.96, 0.68, 0.18)
+
+	match tool_id:
+		1:
+			# 2-Tier NFT Rack + 30L Bench Sump
+			_img_fill_rect(img, 18, 8, 4, 56, alu)
+			_img_fill_rect(img, 74, 8, 4, 56, alu)
+			_img_fill_rect(img, 18, 9, 60, 3, alu)
+			# Upper Tier 2 shelf + LED glow
+			_img_fill_rect(img, 24, 15, 48, 3, led_warm)
+			_img_fill_rect(img, 24, 18, 48, 8, led_cone)
+			_img_fill_rect(img, 21, 27, 54, 5, pvc)
+			# Lower Tier 1 shelf + LED glow + sprouts
+			_img_fill_rect(img, 24, 34, 48, 3, led_warm)
+			_img_fill_rect(img, 24, 37, 48, 7, led_cone)
+			_img_fill_rect(img, 21, 45, 54, 5, pvc)
+			for lx in [29, 41, 53, 65]:
+				_img_fill_circle(img, lx, 43, 3, leaf)
+			# 30L Bench Sump underneath with cyan water meter
+			_img_fill_rect(img, 18, 61, 60, 3, steel)
+			_img_fill_rect(img, 27, 51, 34, 11, dark_tank)
+			_img_fill_rect(img, 26, 50, 36, 3, teal_lid)
+			_img_fill_rect(img, 48, 53, 4, 8, water)
+		2:
+			# 1-Tier NFT Trial Bench + 10L Carboy
+			_img_fill_rect(img, 20, 14, 4, 50, alu)
+			_img_fill_rect(img, 72, 14, 4, 50, alu)
+			_img_fill_rect(img, 20, 15, 56, 3, alu)
+			_img_fill_rect(img, 26, 22, 44, 3, led_warm)
+			_img_fill_rect(img, 26, 25, 44, 10, led_cone)
+			_img_fill_rect(img, 23, 38, 50, 5, pvc)
+			for lx in [31, 43, 55, 65]:
+				_img_fill_circle(img, lx, 36, 3, leaf)
+			# 10L Cream Carboy below
+			_img_fill_rect(img, 20, 61, 56, 3, steel)
+			_img_fill_rect(img, 36, 48, 18, 13, Color(0.88, 0.87, 0.82))
+			_img_fill_rect(img, 41, 45, 8, 4, teal_lid)
+			_img_fill_rect(img, 44, 51, 3, 9, water)
+		3:
+			# Standalone 10L Carboy Loop + External Mag-Drive Pump
+			_img_fill_rect(img, 26, 24, 28, 36, Color(0.88, 0.87, 0.82))
+			_img_fill_rect(img, 31, 18, 18, 7, Color(0.84, 0.83, 0.78))
+			_img_fill_rect(img, 34, 13, 12, 6, teal_lid)
+			_img_fill_rect(img, 38, 28, 5, 28, water)
+			_img_stroke_rect(img, 37, 27, 7, 30, steel, 1)
+			# Side circulation pump
+			_img_fill_rect(img, 58, 46, 16, 12, dark_tank)
+			_img_fill_circle(img, 66, 48, 2, Color(0.24, 0.96, 0.50))
+			_img_fill_rect(img, 54, 51, 5, 3, steel)
+		8:
+			# 20L Aerated DWC Bucket + Overhead LED
+			_img_fill_rect(img, 30, 10, 3, 54, alu)
+			_img_fill_rect(img, 63, 10, 3, 54, alu)
+			_img_fill_rect(img, 30, 10, 36, 3, alu)
+			_img_fill_rect(img, 34, 16, 28, 3, led_warm)
+			_img_fill_rect(img, 34, 19, 28, 14, led_cone)
+			# Dark bucket + teal lid + upper basket plant + amber rim mark
+			_img_fill_rect(img, 34, 38, 28, 25, dark_tank)
+			_img_fill_rect(img, 32, 35, 32, 4, teal_lid)
+			_img_fill_rect(img, 46, 40, 4, 20, water)
+			_img_fill_rect(img, 44, 46, 8, 2, amber)
+			_img_fill_circle(img, 48, 31, 5, leaf)
+			_img_fill_circle(img, 43, 33, 3, leaf)
+			_img_fill_circle(img, 53, 33, 3, leaf)
+		10:
+			# 40L Dual-Site DWC Tub + Wide Overhead LED
+			_img_fill_rect(img, 16, 10, 3, 54, alu)
+			_img_fill_rect(img, 77, 10, 3, 54, alu)
+			_img_fill_rect(img, 16, 10, 64, 3, alu)
+			_img_fill_rect(img, 20, 16, 56, 3, led_warm)
+			_img_fill_rect(img, 20, 19, 56, 14, led_cone)
+			# Wide dark dual tub + 2 plants + amber sight-glass ring
+			_img_fill_rect(img, 20, 38, 56, 25, dark_tank)
+			_img_fill_rect(img, 18, 35, 60, 4, teal_lid)
+			_img_fill_rect(img, 46, 40, 4, 20, water)
+			_img_fill_rect(img, 44, 46, 8, 2, amber)
+			for px in [33, 63]:
+				_img_fill_circle(img, px, 31, 5, leaf)
+				_img_fill_circle(img, px - 5, 33, 3, leaf)
+				_img_fill_circle(img, px + 5, 33, 3, leaf)
+		7:
+			# 15-Cell Mini-DWC Germination Tray on folding stand
+			_img_fill_rect(img, 24, 40, 3, 24, steel)
+			_img_fill_rect(img, 69, 40, 3, 24, steel)
+			_img_fill_rect(img, 24, 54, 48, 2, steel)
+			# Translucent water bath tub + propagation LED bar
+			_img_fill_rect(img, 22, 31, 52, 11, Color(0.24, 0.62, 0.80))
+			_img_stroke_rect(img, 22, 31, 52, 11, Color(0.75, 0.90, 0.96), 1)
+			_img_fill_rect(img, 24, 30, 48, 3, dark_tank)
+			for sx in [29, 38, 47, 56, 65]:
+				_img_fill_circle(img, sx, 28, 2, leaf)
+			_img_fill_rect(img, 24, 16, 2, 15, alu)
+			_img_fill_rect(img, 70, 16, 2, 15, alu)
+			_img_fill_rect(img, 22, 15, 52, 3, led_warm)
+			_img_fill_rect(img, 24, 18, 48, 10, led_cone)
+		4:
+			# 110mm NFT Grow Channel
+			_img_fill_rect(img, 10, 34, 76, 12, pvc)
+			_img_fill_rect(img, 8, 33, 5, 14, dark_tank)
+			_img_fill_rect(img, 83, 33, 5, 14, dark_tank)
+			for sx in [20, 34, 48, 62, 76]:
+				_img_fill_rect(img, sx - 4, 31, 8, 4, Color(0.16, 0.18, 0.21))
+				_img_fill_circle(img, sx, 27, 4, leaf)
+			_img_fill_rect(img, 12, 46, 5, 10, steel)
+			_img_fill_rect(img, 79, 46, 4, 8, water)
+		5:
+			# Dual Linear LED Grow-Light Rig
+			_img_fill_rect(img, 24, 8, 2, 18, steel)
+			_img_fill_rect(img, 70, 8, 2, 18, steel)
+			_img_fill_rect(img, 38, 18, 20, 7, dark_tank)
+			_img_fill_circle(img, 54, 21, 2, Color(0.24, 0.96, 0.50))
+			_img_fill_rect(img, 14, 26, 68, 5, alu)
+			_img_fill_rect(img, 16, 31, 64, 4, led_warm)
+			_img_fill_rect(img, 18, 35, 60, 26, led_cone)
+		6:
+			# 4-Head Peristaltic Dosing Controller
+			_img_fill_rect(img, 12, 18, 72, 26, dark_tank)
+			_img_stroke_rect(img, 12, 18, 72, 26, alu, 2)
+			var hcols := [
+				Color(0.20, 0.76, 0.92),
+				Color(0.95, 0.70, 0.22),
+				Color(0.92, 0.30, 0.22),
+				Color(0.68, 0.38, 0.88),
+			]
+			for hi in range(4):
+				var cx := 24 + hi * 16
+				_img_fill_circle(img, cx, 31, 6, Color(0.75, 0.84, 0.90))
+				_img_fill_circle(img, cx, 31, 4, hcols[hi])
+				_img_fill_rect(img, cx - 1, 38, 3, 24, hcols[hi])
+			_img_fill_circle(img, 78, 22, 2, Color(0.24, 0.96, 0.52))
+		9:
+			# Remove / Decommission Hardware (Red X)
+			var red := Color(0.94, 0.30, 0.26)
+			_img_stroke_rect(img, 14, 10, 68, 52, Color(0.70, 0.26, 0.24, 0.70), 2)
+			_img_draw_thick_line(img, 28, 18, 68, 54, 3, red)
+			_img_draw_thick_line(img, 68, 18, 28, 54, 3, red)
+
+	var tex := ImageTexture.create_from_image(img)
+	_build_icon_cache[tool_id] = tex
+	return tex
+
+
 func _build_catalog_modal() -> void:
-	_modal_title.text = "Build Mode Catalog — Select Hardware to Place"
-	_add_info("Choose any module below to enter continuous placement mode.\nLeft-Click places as many copies as you need · [R] Rotate 90° · [G] Grid Snap · [Esc / B / Right-Click] Exit.", Color(0.76, 0.94, 0.86))
+	_modal_title.text = "Build Mode Catalog — Select Hardware"
 
 	var pick := func(tool_id: int):
 		close_modal()
 		build_tool_selected.emit(tool_id)
 
-	var add_cat_item := func(title: String, desc: String, tool_id: int):
+	var default_hint := "Hover any module for specs · Left-Click places · [R] Rotate 90° · [G] Snap · [Right-Click] Return Here · [Esc] Exit"
+	var hover_bar := _add_info(default_hint, Color(0.76, 0.94, 0.86))
+
+	var grid := GridContainer.new()
+	grid.columns = 5
+	grid.add_theme_constant_override("h_separation", 10)
+	grid.add_theme_constant_override("v_separation", 10)
+	grid.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_modal_body.add_child(grid)
+
+	var card_style := _make_panel_style(Color(0.08, 0.12, 0.16, 0.92), Color(0.28, 0.52, 0.62, 0.72))
+	var card_hover := _make_panel_style(Color(0.11, 0.18, 0.22, 0.98), Color(0.42, 0.90, 0.72, 0.95))
+	var card_pressed := _make_panel_style(Color(0.14, 0.24, 0.26, 0.98), Color(0.54, 0.98, 0.80, 1.0))
+
+	var catalog_items := [
+		["2-Tier NFT Rack", "1.50×0.76 m · 3 hex NFT channels + 220W LED on Tier 1 + 30L bench sump (front sight-glass).", 1],
+		["1-Tier NFT Bench", "1.30×0.76 m · Compact single-shelf NFT bench + 10L carboy loop.", 2],
+		["10L Carboy Loop", "Standalone 10L secondary reservoir for split A/B chemistry trials.", 3],
+		["20L DWC Bucket", "1 upper basket + air-stone pump + 110W overhead LED · 14 L upper rim line.", 8],
+		["40L Dual DWC Tub", "2 upper baskets + dual air-stones + 190W overhead LED · 28 L upper rim line.", 10],
+		["Germination Tray", "15-cell aerated Mini-DWC tray · Snaps to open rack tiers or deploys its own floor stand.", 7],
+		["NFT Channel", "Aim at Rack · Mounts the next open 110 mm NFT gully lane on a rack tier.", 4],
+		["Dual LED Rig", "Aim at Rack · Hangs a 220W height-adjustable linear LED rig on the next unlit tier.", 5],
+		["4-Head Doser", "Aim at Rack, Sump, or DWC · Bolts on a programmable 4-head peristaltic dosing controller.", 6],
+		["Remove Module", "Aim at Hardware · Decommissions racks, DWC units, reservoirs, channels, LEDs, or trays.", 9],
+	]
+
+	for item in catalog_items:
+		var short_name := String(item[0])
+		var desc := String(item[1])
+		var tid := int(item[2])
 		var btn := Button.new()
-		btn.text = title
-		btn.alignment = HORIZONTAL_ALIGNMENT_LEFT
+		btn.name = "BuildCard_%d" % tid
+		btn.text = short_name
+		btn.icon = _get_build_icon(tid)
+		btn.icon_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		btn.vertical_icon_alignment = VERTICAL_ALIGNMENT_TOP
+		btn.tooltip_text = desc
+		btn.custom_minimum_size = Vector2(166, 128)
+		btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		btn.focus_mode = Control.FOCUS_NONE
-		btn.pressed.connect(func(): pick.call(tool_id))
-		_modal_body.add_child(btn)
-		_add_info("  " + desc, Color(0.74, 0.80, 0.85))
+		btn.add_theme_font_size_override("font_size", 13)
+		btn.add_theme_color_override("font_color", Color(0.92, 0.96, 0.98))
+		btn.add_theme_stylebox_override("normal", card_style)
+		btn.add_theme_stylebox_override("hover", card_hover)
+		btn.add_theme_stylebox_override("pressed", card_pressed)
+		btn.pressed.connect(func(): pick.call(tid))
+		btn.mouse_entered.connect(func():
+			hover_bar.text = "%s — %s" % [short_name, desc]
+			hover_bar.add_theme_color_override("font_color", Color(0.96, 0.92, 0.62))
+		)
+		btn.mouse_exited.connect(func():
+			hover_bar.text = default_hint
+			hover_bar.add_theme_color_override("font_color", Color(0.76, 0.94, 0.86))
+		)
+		grid.add_child(btn)
 
-	_modal_body.add_child(HSeparator.new())
-	_add_section("NFT Racks & Reservoirs (Leafy Greens / Lettuce)")
-	add_cat_item.call("2-Tier NFT Rack + 30L Bench Sump", "1.50×0.76 m · 3 hex NFT channels + LED on Tier 1 + 30L sump (water sight-glass faces front).", 1)
-	add_cat_item.call("1-Tier NFT Trial Bench + 10L Carboy", "1.30×0.76 m · Compact single-shelf NFT bench + 10L carboy loop.", 2)
-	add_cat_item.call("Standalone 10L Carboy Loop", "Independent secondary reservoir for split A/B chemistry trials.", 3)
 
-	_modal_body.add_child(HSeparator.new())
-	_add_section("Deep Water Culture — DWC (Dwarf Tomato & Air-Gap Potato)")
-	add_cat_item.call("20L Aerated DWC Bucket + Overhead LED", "1 plant basket + air-stone pump + 110W LED · 14 L amber air-gap ceiling for Norland Potatoes & Red Robin Tomatoes.", 8)
-	add_cat_item.call("40L Dual-Site DWC Tub + Overhead LED", "2 plant baskets + dual air-stones + 190W LED · 28 L air-gap ceiling & big EC/pH thermal buffer.", 10)
+# ==============================================================================
+# FULL-SCREEN LAB WORKSTATION PC OS (5 TABS + 1:1 DESK MONITOR MIRROR)
+# ==============================================================================
 
-	_modal_body.add_child(HSeparator.new())
-	_add_section("Propagation & Nursery")
-	add_cat_item.call("15-Cell Mini-DWC Germination Tray", "Root Lettuce or Dwarf Tomato rockwool plugs · Snaps to open rack tiers or deploys its own floor stand.", 7)
-
-	_modal_body.add_child(HSeparator.new())
-	_add_section("Attach Upgrades (Aim at Existing Hardware)")
-	add_cat_item.call("Mount NFT Channel  (Aim at Rack)", "Adds the next open 110mm NFT gully lane on a rack tier.", 4)
-	add_cat_item.call("Hang Dual Linear LED Rig  (Aim at Rack)", "Adds a 220W adjustable LED rig to the next unlit rack tier.", 5)
-	add_cat_item.call("Bolt 4-Head Peristaltic Doser  (Aim at Reservoir / DWC)", "Mounts a programmable 4-head rule-based dosing controller.", 6)
-
-	_modal_body.add_child(HSeparator.new())
-	_add_section("Decommission")
-	add_cat_item.call("Remove / Decommission Hardware  (Aim at Module)", "Removes racks, DWC buckets, reservoirs, channels, LEDs, or germination trays.", 9)
+func _make_pc_card(parent: Control, bg: Color = Color(0.065, 0.10, 0.135, 0.92), border: Color = Color(0.24, 0.50, 0.62, 0.70)) -> VBoxContainer:
+	var pc := PanelContainer.new()
+	pc.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	pc.add_theme_stylebox_override("panel", _make_panel_style(bg, border))
+	parent.add_child(pc)
+	var vb := VBoxContainer.new()
+	vb.add_theme_constant_override("separation", 6)
+	pc.add_child(vb)
+	return vb
 
 
 func _build_lab_pc_modal() -> void:
-	_modal_title.text = "TIST · Standard Operating Procedures (Lab PC)"
-	_add_info("Texas Institute for Science and Technology — Martian Agronomy Division\nWhichever SOP sheet you view here stays live on your 24\" desk monitor so you can glance down while working.", Color(0.72, 0.90, 0.96))
+	_modal_title.text = "TIST · Martian Agronomy Workstation OS"
 
-	# SOP Selector Tab Row
-	var tab_btns: Array[Button] = []
+	# Top 5-Tab Workstation OS Navigation Bar
+	var os_tabs := [
+		["sops", "TIST Procedures"],
+		["inventory", "Lab Inventory"],
+		["utilities", "Utilities & Telemetry"],
+		["reference", "Crop Reference"],
+		["ops", "Lab Ops"],
+	]
 	var tab_row := HBoxContainer.new()
-	tab_row.add_theme_constant_override("separation", 4)
+	tab_row.add_theme_constant_override("separation", 6)
 	_modal_body.add_child(tab_row)
+
+	var active_tab_style := _make_panel_style(Color(0.12, 0.30, 0.38, 0.98), Color(0.45, 0.92, 0.98, 1.0))
+	var idle_tab_style := _make_panel_style(Color(0.07, 0.11, 0.15, 0.92), Color(0.24, 0.44, 0.54, 0.72))
+	for t in os_tabs:
+		var tkey := String(t[0])
+		var tname := String(t[1])
+		var b := Button.new()
+		b.text = ("▸ " + tname) if tkey == _pc_tab else tname
+		b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		b.focus_mode = Control.FOCUS_NONE
+		b.add_theme_font_size_override("font_size", 14)
+		b.add_theme_stylebox_override("normal", active_tab_style if tkey == _pc_tab else idle_tab_style)
+		b.pressed.connect(func(): set_pc_tab(tkey))
+		tab_row.add_child(b)
+
+	_modal_body.add_child(HSeparator.new())
+
+	match _pc_tab:
+		"inventory":
+			_build_pc_tab_inventory()
+		"utilities":
+			_build_pc_tab_utilities()
+		"reference":
+			_build_pc_tab_reference()
+		"ops":
+			_build_pc_tab_ops()
+		_:
+			_build_pc_tab_sops()
+
+
+func _build_pc_tab_sops() -> void:
+	_add_info("Texas Institute for Science and Technology — Martian Agronomy Division  ·  Active tab & SOP stay live 1:1 on your 24\" desk monitor.", Color(0.70, 0.88, 0.95))
+
+	# SOP Selector Strip (SOP-101 .. SOP-202)
+	var tab_btns: Array[Button] = []
+	var sop_row := HBoxContainer.new()
+	sop_row.add_theme_constant_override("separation", 6)
+	_modal_body.add_child(sop_row)
 	for pi in range(sim.protocols.size()):
-		var p: Dictionary = sim.protocols[pi]
 		var b := Button.new()
 		b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		b.focus_mode = Control.FOCUS_NONE
 		var target_pi := pi
 		b.pressed.connect(func():
 			_selected_sop_idx = target_pi
-			_last_viewed = {"kind": "lab_pc", "target_id": "lab_pc", "aux_idx": -1, "sop_idx": _selected_sop_idx}
-			station_viewed.emit("lab_pc", "lab_pc", -1, _selected_sop_idx)
+			station_viewed.emit("lab_pc", "sops", -1, _selected_sop_idx)
 			_rebuild_modal_contents()
 		)
-		tab_row.add_child(b)
+		sop_row.add_child(b)
 		tab_btns.append(b)
 
 	var idx := clampi(_selected_sop_idx, 0, maxi(0, sim.protocols.size() - 1))
@@ -700,23 +1040,28 @@ func _build_lab_pc_modal() -> void:
 		return
 	var sop: Dictionary = sim.protocols[idx]
 
-	_modal_body.add_child(HSeparator.new())
-	var doc_hdr := _add_info("", Color(0.58, 0.94, 0.98))
-	var obj_lbl := _add_info("", Color(0.90, 0.92, 0.94))
-	var spec_lbl := _add_info("", Color(0.96, 0.84, 0.48))
+	var hdr_card := _make_pc_card(_modal_body)
+	var doc_hdr := _add_info("", Color(0.58, 0.94, 0.98), hdr_card)
+	doc_hdr.add_theme_font_size_override("font_size", 15)
+	var obj_lbl := _add_info("", Color(0.90, 0.93, 0.95), hdr_card)
+	var spec_lbl := _add_info("", Color(0.96, 0.84, 0.48), hdr_card)
 
-	_modal_body.add_child(HSeparator.new())
-	_add_section("Procedure Verification Checklist")
+	var split := HBoxContainer.new()
+	split.add_theme_constant_override("separation", 12)
+	split.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_modal_body.add_child(split)
+
+	# Left column: Numbered Procedure Verification Checklist
+	var left_card := _make_pc_card(split)
+	_add_section("Procedure Verification Checklist", left_card)
 	var step_lbls: Array[Label] = []
 	for _st in sop["steps"]:
-		step_lbls.append(_add_info(""))
+		step_lbls.append(_add_info("", Color(0.86, 0.90, 0.92), left_card))
 
-	_modal_body.add_child(HSeparator.new())
-	_add_btn_row([
-		["Open Build Catalog [B]", func(): open_build_catalog()],
-		["Prep Bench & Jugs", func(): navigate_to_station("prep_bench", "prep_bench")],
-		["Lab Ops & Clock [Tab]", func(): navigate_to_station("lab_control", "lab_control")],
-	])
+	# Right column: Walkthrough Notes Box
+	var right_card := _make_pc_card(split, Color(0.055, 0.095, 0.12, 0.95), Color(0.32, 0.68, 0.62, 0.72))
+	_add_section("Bench Walkthrough Notes", right_card)
+	var notes_lbl := _add_info("", Color(0.84, 0.94, 0.90), right_card)
 
 	var update_fn := func():
 		for ti in range(tab_btns.size()):
@@ -731,6 +1076,7 @@ func _build_lab_pc_modal() -> void:
 		doc_hdr.add_theme_color_override("font_color", Color(0.46, 0.96, 0.64) if bool(cur_sop["complete"]) else Color(0.58, 0.94, 0.98))
 		obj_lbl.text = "Objective: " + String(cur_sop.get("objective", ""))
 		spec_lbl.text = "Bench Parameters: " + String(cur_sop.get("bench_spec", ""))
+		notes_lbl.text = String(cur_sop.get("walkthrough_notes", ""))
 		for si in range(cur_sop["steps"].size()):
 			var st: Dictionary = cur_sop["steps"][si]
 			var sl := step_lbls[si]
@@ -738,6 +1084,283 @@ func _build_lab_pc_modal() -> void:
 			sl.text = "%s  Step %d: %s" % [tag, si + 1, String(st["text"])]
 			sl.add_theme_color_override("font_color", Color(0.56, 0.94, 0.66) if bool(st["done"]) else Color(0.84, 0.87, 0.90))
 
+	_modal_refresh_fn = update_fn
+	update_fn.call()
+
+
+func _build_pc_tab_inventory() -> void:
+	var cols := HBoxContainer.new()
+	cols.add_theme_constant_override("separation", 12)
+	cols.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_modal_body.add_child(cols)
+
+	var left_col := VBoxContainer.new()
+	left_col.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	left_col.add_theme_constant_override("separation", 10)
+	cols.add_child(left_col)
+
+	var right_col := VBoxContainer.new()
+	right_col.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	right_col.add_theme_constant_override("separation", 10)
+	cols.add_child(right_col)
+
+	# Stock Jugs Card
+	var jug_card := _make_pc_card(left_col)
+	_add_section("4-Jug Nutrient & pH Stock Inventory", jug_card)
+	var jug_lbls: Dictionary = {}
+	for jk in ["part_a", "part_b", "ph_down", "ph_up"]:
+		jug_lbls[jk] = _add_info("", Color(0.92, 0.90, 0.78), jug_card)
+
+	# Basalt Rockwool Card
+	var rw_card := _make_pc_card(left_col)
+	_add_section("Basalt Rockwool Substrate Inventory", rw_card)
+	var rw_lbl := _add_info("", Color(0.76, 0.94, 0.82), rw_card)
+
+	# Deployed Hardware Card
+	var hw_card := _make_pc_card(right_col)
+	_add_section("Deployed Modular Hardware Inventory", hw_card)
+	var hw_lbl := _add_info("", Color(0.76, 0.90, 0.98), hw_card)
+
+	# Harvest Totals by Crop Card
+	var harv_card := _make_pc_card(right_col)
+	_add_section("Weighed Harvest Ledger (By Crop)", harv_card)
+	var harv_lbl := _add_info("", Color(0.62, 0.96, 0.72), harv_card)
+
+	var update_fn := func():
+		for jk: String in jug_lbls:
+			var j: Dictionary = sim.jugs[jk]
+			(jug_lbls[jk] as Label).text = "• %s: %.0f / %.0f mL remaining  (%.0f mL dosed)" % [
+				String(j["name"]), float(j["remaining_ml"]), float(j["capacity_ml"]), float(j["dosed_ml"])
+			]
+		rw_lbl.text = "Sterile Plugs Ready: %d\nUsed Plugs (Awaiting Autoclave): %d\nSealed Reserve Packs: %d packs (%d plugs)\nLifetime Autoclave Reclaimed: %d plugs  ·  Fiber Attrition Discarded: %d" % [
+			sim.sterile_rockwool_plugs,
+			sim.used_rockwool_plugs,
+			sim.rockwool_reserve_packs,
+			sim.rockwool_reserve_packs * HydroSimScript.ROCKWOOL_PACK_SIZE,
+			sim.total_plugs_autoclaved,
+			sim.total_plugs_discarded_attrition,
+		]
+		var nft_chs := 0
+		for cid: String in sim.channels:
+			if not bool(sim.channels[cid].get("is_dwc", false)):
+				nft_chs += 1
+		var res_non_dwc := 0
+		for rid: String in sim.reservoirs:
+			if not bool(sim.reservoirs[rid].get("is_dwc", false)):
+				res_non_dwc += 1
+		hw_lbl.text = "NFT Racks & Trial Benches: %d\n110 mm NFT Channels: %d\nStandalone / Rack Reservoirs: %d\nAerated DWC Vessels (20L/40L): %d\nMini-DWC Germination Trays: %d\nHorticultural LED Grow Rigs: %d\nActive Living Plants: %d" % [
+			sim.racks.size(), nft_chs, res_non_dwc, sim.dwc_units.size(),
+			sim.germination_baths.size(), sim.lights.size(), sim.plants.size()
+		]
+		harv_lbl.text = "Total Weighed Harvest: %.1f g fresh  (%d harvests · %.1f g dry)\n• Waldmann's Green Lettuce: %.1f g\n• Red Robin Dwarf Tomato: %.1f g\n• Norland Potato: %.1f g" % [
+			sim.total_harvest_fresh_g, sim.total_harvest_count, sim.total_harvest_dry_g,
+			float(sim.harvest_by_crop.get("lettuce", 0.0)),
+			float(sim.harvest_by_crop.get("tomato", 0.0)),
+			float(sim.harvest_by_crop.get("potato", 0.0)),
+		]
+
+	_modal_refresh_fn = update_fn
+	update_fn.call()
+
+
+func _build_pc_tab_utilities() -> void:
+	var cols := HBoxContainer.new()
+	cols.add_theme_constant_override("separation", 14)
+	cols.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_modal_body.add_child(cols)
+
+	# Left Card: Electricity & Power Breaker
+	var elec_card := _make_pc_card(cols, Color(0.06, 0.095, 0.135, 0.95), Color(0.86, 0.72, 0.34, 0.75))
+	_add_section("Electricity & Habitat Breaker Telemetry", elec_card)
+	var elec_inst := _add_info("", Color(1.0, 0.90, 0.56), elec_card)
+	elec_card.add_child(HSeparator.new())
+	var elec_proj := _add_info("", Color(0.86, 0.93, 0.98), elec_card)
+	elec_card.add_child(HSeparator.new())
+	var elec_actual := _add_info("", Color(0.76, 0.94, 0.84), elec_card)
+
+	# Right Card: Reclaimed Habitat Water
+	var water_card := _make_pc_card(cols, Color(0.06, 0.10, 0.14, 0.95), Color(0.30, 0.76, 0.94, 0.78))
+	_add_section("Reclaimed Habitat Water Telemetry", water_card)
+	var water_actual := _add_info("", Color(0.62, 0.90, 1.0), water_card)
+	water_card.add_child(HSeparator.new())
+	var water_balance := _add_info("", Color(0.82, 0.94, 0.92), water_card)
+
+	var update_fn := func():
+		var rep: Dictionary = sim.get_utility_consumption_report()
+		elec_inst.text = "Instant Breaker Draw: %.1f W\n24h Duty-Cycle Average: %.1f W  (Elapsed Runtime: %.1f h)" % [
+			float(rep["current_power_w"]), float(rep["average_power_w"]), float(rep["elapsed_hours"])
+		]
+		elec_proj.text = "Projected Consumption Rates:\n• Per Hour: %.3f kWh/hr\n• Per Day (24h): %.2f kWh/day\n• Per Week (7d): %.2f kWh/wk\n• Per Month (30d): %.1f kWh/mo" % [
+			float(rep["projected_kwh_per_hour"]),
+			float(rep["projected_kwh_per_day"]),
+			float(rep["projected_kwh_per_week"]),
+			float(rep["projected_kwh_per_month"]),
+		]
+		elec_actual.text = "Actual Energy Consumed:\n• Last 1 Hour: %.3f kWh\n• Last 24 Hours: %.2f kWh\n• Last 7 Days: %.2f kWh\n• Last 30 Days: %.2f kWh\n• All-Time Total: %.2f kWh" % [
+			float(rep["energy_1h"]), float(rep["energy_24h"]),
+			float(rep["energy_7d"]), float(rep["energy_30d"]), float(rep["energy_total"]),
+		]
+		water_actual.text = "Actual Utility Water Drawn:\n• Last 1 Hour: %.2f L\n• Last 24 Hours: %.2f L\n• Last 7 Days: %.2f L\n• Last 30 Days: %.2f L\n• All-Time Drawn: %.2f L" % [
+			float(rep["water_1h"]), float(rep["water_24h"]),
+			float(rep["water_7d"]), float(rep["water_30d"]), float(rep["water_total"]),
+		]
+		water_balance.text = "Hydroponic Water Mass Balance:\n• Plant Transpiration Total: %.2f L\n• Drained / Flushed Total: %.2f L" % [
+			float(rep["transpired_total_l"]), float(rep["dumped_total_l"])
+		]
+
+	_modal_refresh_fn = update_fn
+	update_fn.call()
+
+
+func _build_pc_tab_reference() -> void:
+	var refs: Array[Dictionary] = sim.get_all_crop_references()
+	var sub_row := HBoxContainer.new()
+	sub_row.add_theme_constant_override("separation", 8)
+	_modal_body.add_child(sub_row)
+
+	var active_sub := _make_panel_style(Color(0.12, 0.32, 0.24, 0.96), Color(0.42, 0.94, 0.68, 1.0))
+	var idle_sub := _make_panel_style(Color(0.07, 0.11, 0.14, 0.92), Color(0.24, 0.44, 0.54, 0.70))
+	for r in refs:
+		var ck := String(r["key"])
+		var b := Button.new()
+		b.text = ("▸ " if ck == _pc_ref_crop else "") + String(r["cultivar"])
+		b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		b.focus_mode = Control.FOCUS_NONE
+		b.add_theme_stylebox_override("normal", active_sub if ck == _pc_ref_crop else idle_sub)
+		b.pressed.connect(func(): set_pc_ref_crop(ck))
+		sub_row.add_child(b)
+
+	var ref: Dictionary = sim.get_crop_reference(_pc_ref_crop)
+
+	var hdr := _make_pc_card(_modal_body)
+	var title_l := _add_info("%s  (%s)  —  Ideal System: %s" % [
+		String(ref["cultivar"]), String(ref["scientific_name"]), String(ref["ideal_system"])
+	], Color(0.56, 0.96, 0.74), hdr)
+	title_l.add_theme_font_size_override("font_size", 15)
+
+	var cols := HBoxContainer.new()
+	cols.add_theme_constant_override("separation", 12)
+	cols.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_modal_body.add_child(cols)
+
+	# Left column: Environmental & Chemistry Specs + Propagation + Recommended Hardware
+	var left_v := VBoxContainer.new()
+	left_v.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	left_v.add_theme_constant_override("separation", 10)
+	cols.add_child(left_v)
+
+	var env_card := _make_pc_card(left_v)
+	_add_section("Target Environmental & Solution Ranges", env_card)
+	_add_info("• Nutrient EC: %.1f–%.1f dS/m\n• Solution pH: %.1f–%.1f\n• Canopy PPFD: %.0f–%.0f µmol/m²/s\n• Photoperiod: %.0f–%.0f h/day (Recommended: %.0f h)\n• Cabin VPD: %.2f–%.2f kPa\n• Cabin Temperature: %.0f–%.0f °C\n• Crop Cycle Duration: %d–%d days\n• Expected Edible Yield: %s" % [
+		float(ref["ec_min"]), float(ref["ec_max"]),
+		float(ref["ph_min"]), float(ref["ph_max"]),
+		float(ref["ppfd_min"]), float(ref["ppfd_max"]),
+		float(ref["photoperiod_min_h"]), float(ref["photoperiod_max_h"]), float(ref["photoperiod_rec_h"]),
+		float(ref["vpd_min_kpa"]), float(ref["vpd_max_kpa"]),
+		float(ref["temp_min_c"]), float(ref["temp_max_c"]),
+		int(ref["cycle_days_min"]), int(ref["cycle_days_max"]),
+		String(ref["expected_yield_g"]),
+	], Color(0.92, 0.94, 0.96), env_card)
+
+	var hw_card := _make_pc_card(left_v)
+	_add_section("Propagation & Recommended Hardware", hw_card)
+	_add_info("Propagation: " + String(ref["propagation"]), Color(0.84, 0.92, 0.96), hw_card)
+	_add_info("Hardware: " + String(ref["recommended_hardware"]), Color(0.96, 0.86, 0.56), hw_card)
+
+	# Right column: Stage Timeline + Nutrient Uptake Profile + Failure Modes
+	var right_v := VBoxContainer.new()
+	right_v.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	right_v.add_theme_constant_override("separation", 10)
+	cols.add_child(right_v)
+
+	var stage_card := _make_pc_card(right_v)
+	_add_section("Growth Stage Timeline", stage_card)
+	var st_lines: PackedStringArray = []
+	for s_line in ref.get("stage_timeline", []):
+		st_lines.append("• " + String(s_line))
+	_add_info("\n".join(st_lines), Color(0.84, 0.95, 0.88), stage_card)
+
+	var nut_card := _make_pc_card(right_v)
+	_add_section("Nutrient Uptake & Solution Chemistry Profile", nut_card)
+	_add_info(String(ref["nutrient_profile"]), Color(0.88, 0.92, 0.95), nut_card)
+
+	var fail_card := _make_pc_card(right_v, Color(0.09, 0.075, 0.085, 0.94), Color(0.82, 0.44, 0.36, 0.72))
+	_add_section("Real-World Physiological Failure Modes", fail_card)
+	var fm_lines: PackedStringArray = []
+	for fm in ref.get("failure_modes", []):
+		fm_lines.append("• " + String(fm))
+	_add_info("\n".join(fm_lines), Color(0.96, 0.82, 0.76), fail_card)
+
+
+func _build_pc_tab_ops() -> void:
+	var cols := HBoxContainer.new()
+	cols.add_theme_constant_override("separation", 14)
+	cols.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_modal_body.add_child(cols)
+
+	var refresh_holder: Array[Callable] = [Callable()]
+	var do_refresh := func():
+		refresh_status()
+		if refresh_holder[0].is_valid():
+			refresh_holder[0].call()
+
+	# Left Card: MarsClock & Bunk Skip
+	var time_card := _make_pc_card(cols)
+	_add_section("World Clock Sync (MarsClock · 24h 37m Sol)", time_card)
+	var clock_info := _add_info("", Color(0.75, 0.94, 1.0), time_card)
+	if sim.mars_clock_linked:
+		_add_btn_row([
+			["Pause", func(): _do_set_clock_paused(true); do_refresh.call()],
+			["Live (3.3m/s)", func(): _do_set_clock_rate_min_per_sec(3.3); do_refresh.call()],
+			["Fast (20m/s)", func(): _do_set_clock_rate_min_per_sec(20.0); do_refresh.call()],
+			["Turbo (80m/s)", func(): _do_set_clock_rate_min_per_sec(80.0); do_refresh.call()],
+		], time_card)
+	else:
+		_add_btn_row([
+			["Pause", func(): _do_set_clock_paused(true); do_refresh.call()],
+			["1x", func(): sim.paused = false; sim.time_scale = 1.0; do_refresh.call()],
+			["60x", func(): sim.paused = false; sim.time_scale = 60.0; do_refresh.call()],
+			["600x", func(): sim.paused = false; sim.time_scale = 600.0; do_refresh.call()],
+			["3600x", func(): sim.paused = false; sim.time_scale = 3600.0; do_refresh.call()],
+		], time_card)
+
+	time_card.add_child(HSeparator.new())
+	_add_section("Bunk Time-Skip (Syncs MarsClock)", time_card)
+	_add_btn_row([
+		["+6 Hours", func(): _do_bunk_skip(6.0); do_refresh.call()],
+		["+24 Hours", func(): _do_bunk_skip(24.0); do_refresh.call()],
+		["+3 Days", func(): _do_bunk_skip(72.0); do_refresh.call()],
+		["+7 Days", func(): _do_bunk_skip(168.0); do_refresh.call()],
+	], time_card)
+
+	# Right Card: H2 Lab HVAC & Canopy Airflow
+	var hvac_card := _make_pc_card(cols)
+	_add_section("H2 Lab HVAC & Canopy Airflow", hvac_card)
+	var climate_lbl := _add_info("", Color(0.76, 0.92, 0.96), hvac_card)
+	_add_slider("Cabin Temp (°C)", 16.0, 32.0, 0.5, sim.cabin_temp_c, func(v: float):
+		sim.set_cabin_climate(v, sim.cabin_rh, sim.cabin_co2_ppm, sim.canopy_airflow_m_s)
+		do_refresh.call()
+	, hvac_card)
+	_add_slider("Relative Humidity (%)", 30.0, 95.0, 1.0, sim.cabin_rh * 100.0, func(v: float):
+		sim.set_cabin_climate(sim.cabin_temp_c, v / 100.0, sim.cabin_co2_ppm, sim.canopy_airflow_m_s)
+		do_refresh.call()
+	, hvac_card)
+	_add_slider("Canopy Airflow Fan (m/s)", 0.05, 0.80, 0.05, sim.canopy_airflow_m_s, func(v: float):
+		sim.set_cabin_climate(sim.cabin_temp_c, sim.cabin_rh, sim.cabin_co2_ppm, v)
+		do_refresh.call()
+	, hvac_card)
+	_add_slider("Cabin CO₂ (ppm)", 400.0, 1600.0, 50.0, sim.cabin_co2_ppm, func(v: float):
+		sim.set_cabin_climate(sim.cabin_temp_c, sim.cabin_rh, v, sim.canopy_airflow_m_s)
+		do_refresh.call()
+	, hvac_card)
+
+	var update_fn := func():
+		clock_info.text = "%s  |  Status: %s" % [sim.format_clock(), _format_speed_badge()]
+		climate_lbl.text = "Temp: %.1f °C · RH: %.0f%% · VPD: %.2f kPa · Airflow: %.2f m/s · CO₂: %.0f ppm" % [
+			sim.cabin_temp_c, sim.cabin_rh * 100.0, sim.compute_vpd_kpa(), sim.canopy_airflow_m_s, sim.cabin_co2_ppm
+		]
+
+	refresh_holder[0] = update_fn
 	_modal_refresh_fn = update_fn
 	update_fn.call()
 
@@ -762,10 +1385,10 @@ func _build_dwc_unit_modal() -> void:
 		if refresh_holder[0].is_valid():
 			refresh_holder[0].call()
 
-	# 1. Waterline & Potato Air-Gap Control (Direct Alpha Utility Fill + Controlled Drain)
-	_add_section("1 · Waterline & Air-Gap Level (Amber Ring = %.0f L Max Air-Gap)" % gap_max)
+	# 1. Physical Water Level & Upper Basket Rim (Strict No-Magic — neutral physical cues only)
+	_add_section("1 · Vessel Water Level (Upper Basket Rim = %.0f L)" % gap_max)
 	var wl_lbl := _add_info("", Color(0.58, 0.88, 1.0))
-	var fill_air_gap_cb := func():
+	var fill_rim_cb := func():
 		var cur_w := float(sim.reservoirs[res_id]["water_l"])
 		if cur_w < opt_gap:
 			sim.fill_reservoir_utility(res_id, opt_gap - cur_w)
@@ -775,7 +1398,7 @@ func _build_dwc_unit_modal() -> void:
 	_add_btn_row([
 		["+2 L", func(): sim.fill_reservoir_utility(res_id, 2.0); do_refresh.call()],
 		["+5 L", func(): sim.fill_reservoir_utility(res_id, 5.0); do_refresh.call()],
-		["Fill Air-Gap (%.0f L)" % opt_gap, fill_air_gap_cb],
+		["Fill Below Rim (%.0f L)" % opt_gap, fill_rim_cb],
 		["Fill Full (%.0f L)" % cap_l, func(): sim.fill_reservoir_utility(res_id, cap_l); do_refresh.call()],
 	])
 	_add_btn_row([
@@ -784,7 +1407,7 @@ func _build_dwc_unit_modal() -> void:
 		["Flush & Scrub Bucket", func(): sim.dump_reservoir(res_id); do_refresh.call()],
 	])
 
-	# 2. Planting Baskets & Crop Inspection (Dwarf Tomato, Air-Gap Potato, or Lettuce)
+	# 2. Planting Baskets & Visual Crop Inspection
 	_modal_body.add_child(HSeparator.new())
 	_add_section("2 · Upper Baskets — Plant & Inspect Crops")
 	var ch: Dictionary = sim.channels[ch_id]
@@ -863,36 +1486,28 @@ func _build_dwc_unit_modal() -> void:
 			return
 		var cur_r: Dictionary = sim.reservoirs[res_id]
 		var wl_st := sim.get_dwc_waterline_status(res_id)
-		wl_lbl.text = "Volume: %.1f / %.0f L  |  Status: %s\nClarity: %s  ·  Sediment: %s" % [
+		wl_lbl.text = "Volume: %.1f / %.0f L  ·  %s\nClarity: %s  ·  Sediment: %s" % [
 			float(cur_r["water_l"]), cap_l, String(wl_st["label"]),
 			sim.describe_water_clarity_visual(cur_r), sim.describe_tank_sediment_visual(cur_r)
 		]
 		var z := String(wl_st["zone"])
-		if z == "submerged":
-			wl_lbl.add_theme_color_override("font_color", Color(0.98, 0.42, 0.34))
-		elif z == "low" or z == "dry":
-			wl_lbl.add_theme_color_override("font_color", Color(0.98, 0.78, 0.36))
+		if z == "low" or z == "dry":
+			wl_lbl.add_theme_color_override("font_color", Color(0.94, 0.82, 0.46))
 		else:
-			wl_lbl.add_theme_color_override("font_color", Color(0.56, 0.94, 0.76))
+			wl_lbl.add_theme_color_override("font_color", Color(0.58, 0.88, 1.0))
 
 		var cur_ch: Dictionary = sim.channels[ch_id]
 		for si in range(site_cnt):
 			var pid := String(cur_ch["site_plants"][si])
 			if pid == "" or not sim.plants.has(pid):
-				site_lbls[si].text = "Basket #%d: Empty — choose a crop below (Tomato: EC 1.5–2.4 · Potato: keep water <= %.0f L!)" % [si + 1, gap_max]
+				site_lbls[si].text = "Basket #%d: Empty — select a crop to plant below." % (si + 1)
 				site_lbls[si].add_theme_color_override("font_color", Color(0.84, 0.88, 0.90))
 				site_plant_rows[si].visible = true
 				site_harvest_btns[si].visible = false
 			else:
 				var p: Dictionary = sim.plants[pid]
-				var extra := ""
-				var ck := String(p.get("crop_key", "lettuce"))
-				if ck == "tomato":
-					extra = "\nFruit Set: %.0f g  ·  Blossom-End Rot: %.0f%%" % [float(p.get("fruit_fresh_g", 0.0)), float(p.get("blossom_end_rot", 0.0)) * 100.0]
-				elif ck == "potato":
-					extra = "\nAir-Gap Tubers: %.0f g  ·  Submersion Rot: %.0f%%" % [float(p.get("tuber_fresh_g", 0.0)), float(p.get("tuber_rot", 0.0)) * 100.0]
-				site_lbls[si].text = "Basket #%d — %s\nStage: %s%s\nFoliage: %s\nRoots/Zone: %s" % [
-					si + 1, String(p["cultivar"]), sim.describe_plant_stage_visual(p), extra,
+				site_lbls[si].text = "Basket #%d — %s\nVisual Stage: %s\nFoliage: %s\nRoots / Upper Basket: %s" % [
+					si + 1, String(p["cultivar"]), sim.describe_plant_stage_visual(p),
 					sim.describe_plant_foliage_visual(p), sim.describe_plant_roots_visual(p)
 				]
 				site_lbls[si].add_theme_color_override("font_color", Color(0.66, 0.96, 0.72) if bool(p["alive"]) else Color(0.95, 0.42, 0.35))
@@ -905,11 +1520,11 @@ func _build_dwc_unit_modal() -> void:
 		var faulted := bool(cur_r["pump_fault"])
 		var air_on := bool(cur_r["pump_on"]) and not faulted
 		air_lbl.text = "Air-Stone Aerator: %s (%.1f W)  ·  4-Head Doser: %s" % [
-			"FAULTED" if faulted else ("BUBBLING" if air_on else "OFF (Risk of hypoxia!)"),
+			"FAULTED" if faulted else ("BUBBLING" if air_on else "OFF"),
 			float(cur_r["pump_watts"]),
 			("ENABLED" if bool(cur_r["peristaltic_enabled"]) else "STANDBY") if bool(cur_r["peristaltic_installed"]) else "Not Mounted"
 		]
-		air_lbl.add_theme_color_override("font_color", Color(0.55, 0.96, 0.65) if air_on else Color(0.96, 0.66, 0.34))
+		air_lbl.add_theme_color_override("font_color", Color(0.55, 0.96, 0.65) if air_on else Color(0.86, 0.88, 0.90))
 		air_btn.text = "Repair Air Pump" if faulted else ("Turn Air-Stone OFF" if air_on else "Turn Air-Stone ON")
 
 		if bool(cur_r.get("has_manual_reading", false)):
@@ -1066,6 +1681,31 @@ func _build_reservoir_modal() -> void:
 		])
 		peri_toggle_btn = peri_btns[0]
 
+		# Probe Check Interval (default 30 min) so solutions mix cleanly between doses
+		var poll_row := HBoxContainer.new()
+		poll_row.add_theme_constant_override("separation", 8)
+		_modal_body.add_child(poll_row)
+		var poll_lbl := Label.new()
+		poll_lbl.text = "Probe Check Interval (min):"
+		poll_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		poll_lbl.add_theme_font_size_override("font_size", 13)
+		poll_lbl.add_theme_color_override("font_color", Color(0.84, 0.90, 0.94))
+		poll_row.add_child(poll_lbl)
+		var poll_spin := SpinBox.new()
+		poll_spin.name = "ProbePollSpinBox"
+		poll_spin.min_value = 5.0
+		poll_spin.max_value = 180.0
+		poll_spin.step = 5.0
+		poll_spin.suffix = " min"
+		poll_spin.value = float(r.get("peristaltic_poll_interval_min", 30.0))
+		poll_spin.custom_minimum_size = Vector2(118, 0)
+		poll_spin.tooltip_text = "How often the controller samples inline EC/pH probes (default 30 min) so solutions mix thoroughly between doses."
+		poll_spin.value_changed.connect(func(val: float):
+			sim.set_peristaltic_poll_interval(_modal_target_id, val)
+			do_refresh.call()
+		)
+		poll_row.add_child(poll_spin)
+
 		# Inline controller probe calibration against bench buffer standards
 		var check_inline_cb := func():
 			var chk := sim.check_inline_probes_in_buffers(_modal_target_id)
@@ -1126,7 +1766,7 @@ func _build_reservoir_modal() -> void:
 		ruleset_clip_lbl = _add_info("", Color(0.62, 0.94, 0.74))
 
 		# Configured Trigger -> Action Rules
-		_add_info("Configured Trigger → Action Rules (stagger Part B >= 5 min after Part A to avoid A+B precipitation):", Color(0.84, 0.88, 0.92))
+		_add_info("Configured Trigger → Action Rules (stagger Part B ≥ 5 min after Part A to avoid A+B precipitation):", Color(0.84, 0.88, 0.92))
 		var rules: Array = r.get("dosing_rules", [])
 		if rules.is_empty():
 			_add_info("No rules configured yet — add a trigger rule below.", Color(0.78, 0.76, 0.68))
@@ -1231,7 +1871,7 @@ func _build_reservoir_modal() -> void:
 			thr_spin.suffix = " pH" if sel_i == 1 else " dS/m"
 		)
 
-		# Row 2: Plain-English Pump Action ("THEN Pump <Head> · Dose Volume")
+		# Row 2: Plain-English Pump Action ("THEN Pump <Head>")
 		var row_act := HBoxContainer.new()
 		row_act.add_theme_constant_override("separation", 6)
 		_modal_body.add_child(row_act)
@@ -1252,24 +1892,40 @@ func _build_reservoir_modal() -> void:
 		ch_opt.focus_mode = Control.FOCUS_NONE
 		row_act.add_child(ch_opt)
 
+		# Row 3: Unclipped 3-Column Numeric Inputs (Labels above SpinBoxes — NEVER long SpinBox.prefix!)
+		var row2 := HBoxContainer.new()
+		row2.add_theme_constant_override("separation", 8)
+		_modal_body.add_child(row2)
+
+		var col_dose := VBoxContainer.new()
+		col_dose.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		col_dose.add_theme_constant_override("separation", 2)
+		row2.add_child(col_dose)
+		var dose_lbl := Label.new()
+		dose_lbl.text = "Dose Size (mL)"
+		dose_lbl.add_theme_font_size_override("font_size", 12)
+		dose_lbl.add_theme_color_override("font_color", Color(0.82, 0.88, 0.92))
+		col_dose.add_child(dose_lbl)
 		var dose_spin := SpinBox.new()
-		dose_spin.prefix = "Volume: "
 		dose_spin.suffix = " mL"
 		dose_spin.min_value = 0.5
 		dose_spin.max_value = 200.0
 		dose_spin.step = 0.5
 		dose_spin.value = float(editing_rule.get("dose_ml", 15.0))
 		dose_spin.tooltip_text = "How many milliliters of concentrate this pump head injects per trigger."
-		dose_spin.custom_minimum_size = Vector2(150, 0)
-		row_act.add_child(dose_spin)
+		dose_spin.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		col_dose.add_child(dose_spin)
 
-		# Row 3: Plain-English Safety Timers (Wait Between Doses & Stagger Delay)
-		var row2 := HBoxContainer.new()
-		row2.add_theme_constant_override("separation", 6)
-		_modal_body.add_child(row2)
-
+		var col_cd := VBoxContainer.new()
+		col_cd.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		col_cd.add_theme_constant_override("separation", 2)
+		row2.add_child(col_cd)
+		var cd_lbl := Label.new()
+		cd_lbl.text = "Wait Between Doses (min)"
+		cd_lbl.add_theme_font_size_override("font_size", 12)
+		cd_lbl.add_theme_color_override("font_color", Color(0.82, 0.88, 0.92))
+		col_cd.add_child(cd_lbl)
 		var cd_spin := SpinBox.new()
-		cd_spin.prefix = "Wait Between Doses: "
 		cd_spin.suffix = " min"
 		cd_spin.min_value = 0.0
 		cd_spin.max_value = 240.0
@@ -1277,18 +1933,26 @@ func _build_reservoir_modal() -> void:
 		cd_spin.value = float(editing_rule.get("cooldown_min", 20.0))
 		cd_spin.tooltip_text = "Minimum mixing cooldown before this rule can fire again (prevents overshooting EC/pH)."
 		cd_spin.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		row2.add_child(cd_spin)
+		col_cd.add_child(cd_spin)
 
+		var col_delay := VBoxContainer.new()
+		col_delay.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		col_delay.add_theme_constant_override("separation", 2)
+		row2.add_child(col_delay)
+		var delay_lbl := Label.new()
+		delay_lbl.text = "Stagger Delay (min)"
+		delay_lbl.add_theme_font_size_override("font_size", 12)
+		delay_lbl.add_theme_color_override("font_color", Color(0.82, 0.88, 0.92))
+		col_delay.add_child(delay_lbl)
 		var delay_spin := SpinBox.new()
-		delay_spin.prefix = "Stagger Delay: "
 		delay_spin.suffix = " min"
 		delay_spin.min_value = 0.0
 		delay_spin.max_value = 60.0
 		delay_spin.step = 1.0
 		delay_spin.value = float(editing_rule.get("delay_min", 0.0))
-		delay_spin.tooltip_text = "Wait time after trigger before pumping. Set Part B >= 5 min after Part A so concentrates dilute before meeting!"
+		delay_spin.tooltip_text = "Wait time after trigger before pumping. Set Part B ≥ 5 min after Part A so concentrates dilute before meeting!"
 		delay_spin.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		row2.add_child(delay_spin)
+		col_delay.add_child(delay_spin)
 
 		var save_rule_cb := func():
 			var m_str := "ph" if metric_opt.selected == 1 else "ec"
@@ -1358,8 +2022,8 @@ func _build_reservoir_modal() -> void:
 			for rr_c: Dictionary in cur_rules:
 				if bool(rr_c.get("enabled", true)):
 					active_n += 1
-			peri_lbl.text = "Installed · %d/%d Rules Active · Tubing Wear: %.1f%% · Inline Cal: %s" % [
-				active_n, cur_rules.size(), float(cur["peristaltic_tube_wear"]), String(cur.get("inline_last_cal_clock", "Factory Cal"))
+			peri_lbl.text = "Installed · %d/%d Rules Active · Poll: %.0f min · Tubing Wear: %.1f%% · Inline Cal: %s" % [
+				active_n, cur_rules.size(), float(cur.get("peristaltic_poll_interval_min", 30.0)), float(cur["peristaltic_tube_wear"]), String(cur.get("inline_last_cal_clock", "Factory Cal"))
 			]
 			if peri_toggle_btn != null:
 				peri_toggle_btn.text = "Disable Controller" if bool(cur["peristaltic_enabled"]) else "Enable Controller"
@@ -1648,27 +2312,21 @@ func _build_light_modal() -> void:
 
 
 func _build_prep_bench_modal() -> void:
-	_modal_title.text = "Agronomist Prep Bench & Sponsor Protocols"
+	_modal_title.text = "Agronomist Prep Bench"
 	_prep_note = ""
 
-	# Placed Mini-DWC Germination Trays quick navigation
+	# Placed Mini-DWC Germination Trays summary (physical items only — Lab PC & Autoclave are separate physical stations)
 	var tray_keys := sim.germination_baths.keys()
 	tray_keys.sort()
 	var tray_btns: Dictionary = {}
-	if tray_keys.is_empty():
-		_add_info("No Mini-DWC Germination Trays placed yet — open Build Catalog [B] to place one on an open rack tier or floor stand.", Color(0.84, 0.80, 0.68))
-	else:
+	if not tray_keys.is_empty():
 		_add_section("Placed Mini-DWC Germination Trays (%d)" % tray_keys.size())
 		for bid_v in tray_keys:
 			var bid := String(bid_v)
 			var target_bid := bid
 			tray_btns[bid] = _add_btn_row([["", func(): navigate_to_station("germination_bath", target_bid)]])[0]
+		_modal_body.add_child(HSeparator.new())
 
-	_add_btn_row([
-		["Open Lab PC · TIST Lab Procedures", func(): navigate_to_station("lab_pc", "lab_pc")],
-	])
-
-	_modal_body.add_child(HSeparator.new())
 	_add_section("Basalt Rockwool Plug Inventory & Reserve Packs")
 	var plug_lbl := _add_info("", Color(0.76, 0.94, 0.80))
 	var prep_note_lbl := _add_info("", Color(0.98, 0.84, 0.52))
@@ -1682,7 +2340,6 @@ func _build_prep_bench_modal() -> void:
 		_refresh_modal_in_place()
 	_add_btn_row([
 		["Open Fresh 30-Plug Pack from Reserve", restock_cb],
-		["Open Steam Autoclave", func(): navigate_to_station("autoclave", "autoclave")],
 	])
 
 	_modal_body.add_child(HSeparator.new())
@@ -1703,16 +2360,6 @@ func _build_prep_bench_modal() -> void:
 		["2-Point Calibrate Handheld Probe", func(): sim.calibrate_handheld_probe(); refresh_status(); _refresh_modal_in_place()],
 	])
 
-	_modal_body.add_child(HSeparator.new())
-	_add_section("TIST Lab Procedures Summary (Click Lab PC for Full SOP Sheets)")
-	var proto_blocks: Array = []
-	for p: Dictionary in sim.protocols:
-		var title_l := _add_info("", Color(0.75, 0.92, 1.0))
-		var step_ls: Array[Label] = []
-		for _st in p["steps"]:
-			step_ls.append(_add_info(""))
-		proto_blocks.append({"title": title_l, "steps": step_ls})
-
 	var update_fn := func():
 		for bid: String in tray_btns:
 			if sim.germination_baths.has(bid):
@@ -1722,10 +2369,9 @@ func _build_prep_bench_modal() -> void:
 					String(gb["label"]), String(gb.get("mount_kind", "bench")).replace("_", " ").capitalize(),
 					int(c["rooted"]), int(c["sprouting"]), int(c["empty"])
 				]
-		plug_lbl.text = "Sterile Rockwool Plugs Ready: %d  ·  Used Plugs (For Autoclave): %d\nBulk Agronomy Reserves: %d sealed packs (%d plugs)  ·  Autoclave: %s" % [
+		plug_lbl.text = "Sterile Rockwool Plugs Ready: %d  ·  Used Plugs Bin: %d\nBulk Agronomy Reserves: %d sealed packs (%d plugs)" % [
 			sim.sterile_rockwool_plugs, sim.used_rockwool_plugs,
 			sim.rockwool_reserve_packs, sim.rockwool_reserve_packs * HydroSimScript.ROCKWOOL_PACK_SIZE,
-			sim.describe_autoclave_state(),
 		]
 		prep_note_lbl.visible = _prep_note != ""
 		prep_note_lbl.text = _prep_note
@@ -1743,19 +2389,6 @@ func _build_prep_bench_modal() -> void:
 				last_cal, String(snap["clock"]),
 				float(snap["ph_700_read"]), float(snap["ph_401_read"]), float(snap["ec_1413_read"])
 			]
-		for pi in range(sim.protocols.size()):
-			var p: Dictionary = sim.protocols[pi]
-			var blk: Dictionary = proto_blocks[pi]
-			var badge := " [COMPLETE]" if bool(p["complete"]) else ""
-			var tl: Label = blk["title"]
-			tl.text = String(p["title"]) + badge
-			tl.add_theme_color_override("font_color", Color(0.52, 0.96, 0.68) if bool(p["complete"]) else Color(0.75, 0.92, 1.0))
-			var sls: Array = blk["steps"]
-			for si in range(p["steps"].size()):
-				var st: Dictionary = p["steps"][si]
-				var sl: Label = sls[si]
-				sl.text = ("  [✓] " if bool(st["done"]) else "  [ ] ") + String(st["text"])
-				sl.add_theme_color_override("font_color", Color(0.68, 0.88, 0.72) if bool(st["done"]) else Color(0.82, 0.84, 0.86))
 
 	_modal_refresh_fn = update_fn
 	update_fn.call()
@@ -1878,10 +2511,6 @@ func _build_germination_bath_modal() -> void:
 		["Sow +7", func(): do_sow_n.call(7)],
 		["Sow +14 (1 Shelf)", func(): do_sow_n.call(14)],
 		["Fill Empty", func(): do_sow_n.call(15)],
-	])
-	_add_btn_row([
-		["Open Steam Autoclave", func(): navigate_to_station("autoclave", "autoclave")],
-		["Open Prep Bench", func(): navigate_to_station("prep_bench", "prep_bench")],
 	])
 
 	var cell_btns: Array[Button] = []
@@ -2039,12 +2668,6 @@ func _build_autoclave_modal() -> void:
 	var start_btn: Button = cycle_btns[0]
 	var unload_btn: Button = cycle_btns[1]
 	var note_lbl := _add_info("", Color(0.98, 0.84, 0.50))
-
-	_modal_body.add_child(HSeparator.new())
-	_add_btn_row([
-		["Open Prep Bench & Reserve Packs", func(): navigate_to_station("prep_bench", "prep_bench")],
-		["Lab Control & Clock", func(): navigate_to_station("lab_control", "lab_control")],
-	])
 
 	var update_fn := func():
 		var ac: Dictionary = sim.autoclave
@@ -2319,10 +2942,10 @@ func _build_lab_control_modal() -> void:
 	update_fn.call()
 
 
-func _add_slider(label_text: String, min_v: float, max_v: float, step_v: float, cur_v: float, on_change: Callable) -> void:
+func _add_slider(label_text: String, min_v: float, max_v: float, step_v: float, cur_v: float, on_change: Callable, parent: Control = null) -> void:
 	var box := VBoxContainer.new()
 	box.add_theme_constant_override("separation", 2)
-	_modal_body.add_child(box)
+	(parent if parent != null else _modal_body).add_child(box)
 
 	var lbl := Label.new()
 	lbl.text = "%s: %.2f" % [label_text, cur_v]

@@ -2,8 +2,11 @@ extends SceneTree
 ## Verifies across H1, H2, H3, Tunnel_H1_H2, and Tunnel_H2_H3:
 ## 1. Doorway ambient light spill for enclosed small rooms (0 closed, proportional half-open,
 ##    ~50% fully open, tracks neighbor switches + Mars daylight for airlock, clamped for multi-door).
-## 2. Switchless motion-activated underground tunnels (zero manual switches, default OFF,
-##    no false trigger outside entrance/threshold, activates ~1-2 paces inside, auto-off after empty).
+## 2. Underground tunnel fractional ambient light spill from adjacent H1/H2/H3 basement spines
+##    (bounded probe, 0 closed/dark, proportional & ~50% open, clamped when both ends open).
+## 3. Switchless motion-activated underground tunnels (zero manual switches, default OFF,
+##    no false trigger in basement spine/threshold, immediate doorframe activation + snappy ~0.20s ramp,
+##    own motion ambient contribution without bleed, smooth auto-off after empty).
 
 var _failures := 0
 
@@ -41,6 +44,7 @@ func _run() -> void:
 		await physics_frame
 
 	_test_doorway_ambient_spill(scene)
+	_test_tunnel_ambient_spill(scene)
 	await _test_tunnel_motion_lights(scene, player)
 
 	if _failures == 0:
@@ -192,12 +196,110 @@ func _test_doorway_ambient_spill(sb: Node) -> void:
 		sb.call("_update_ambient_zones")
 
 
+func _test_tunnel_ambient_spill(sb: Node) -> void:
+	print("[Test 2] Underground tunnel fractional ambient light spill (Tunnel_H1_H2 & Tunnel_H2_H3)...")
+	var tunnel_specs := [
+		["Tunnel_H1_H2", "H1", "H2_PLAYER"],
+		["Tunnel_H2_H3", "H2_PLAYER", "H3"],
+	]
+	for spec: Array in tunnel_specs:
+		var tname: String = spec[0]
+		var west_hab: String = spec[1]
+		var east_hab: String = spec[2]
+
+		var z_tun: Dictionary = sb.call("get_ambient_zone", tname, "tunnel")
+		_assert(not z_tun.is_empty() and bool(z_tun.get("is_small_room", false)), "%s.tunnel registered as enclosed ambient zone" % tname)
+		if z_tun.is_empty():
+			continue
+
+		var rp: ReflectionProbe = z_tun["probes"][0] as ReflectionProbe
+		_assert(rp != null, "%s has bounded ReflectionProbe" % tname)
+		if rp != null:
+			var top_y := rp.global_position.y + rp.size.y * 0.5
+			_assert(top_y < -0.15, "%s ambient probe stays buried beneath Martian surface (top_y=%.3f < -0.15)" % [tname, top_y])
+
+		var links: Array = z_tun["spill_links"]
+		_assert(links.size() == 2, "%s has 2 basement-spine spill links (got %d)" % [tname, links.size()])
+		if links.size() < 2:
+			continue
+
+		var d_west: Node = links[0]["door"] as Node
+		var d_east: Node = links[1]["door"] as Node
+		var z_west: Dictionary = sb.call("get_ambient_zone", west_hab, "basement_spine")
+		var z_east: Dictionary = sb.call("get_ambient_zone", east_hab, "basement_spine")
+		_assert(d_west != null and d_east != null, "%s linked to both west (%s) and east (%s) tunnel doors" % [tname, west_hab, east_hab])
+
+		# Closed doors + motion OFF -> 0.0 spill
+		d_west.call("set_openness", 0.0)
+		d_east.call("set_openness", 0.0)
+		sb.call("_update_ambient_zones")
+		var west_e: float = float(z_west["effective_energy"])
+		var east_e: float = float(z_east["effective_energy"])
+		_assert(west_e > 0.15 and east_e > 0.15, "%s adjacent basement spines active (W=%.3f, E=%.3f)" % [tname, west_e, east_e])
+		_assert(
+			is_equal_approx(rp.ambient_color_energy, 0.0),
+			"%s gets 0.0 ambient with both bulkhead doors closed & motion OFF (got %.4f)" % [tname, rp.ambient_color_energy]
+		)
+
+		# West door half-open -> proportional (~25% of west basement spine)
+		d_west.call("set_openness", 0.5)
+		var exp_half := west_e * 0.50 * 0.5
+		_assert(
+			absf(rp.ambient_color_energy - exp_half) < 0.002,
+			"%s west door half-open gets proportional spill (expected %.4f, got %.4f)" % [tname, exp_half, rp.ambient_color_energy]
+		)
+
+		# West door fully open -> ~50% of west basement spine
+		d_west.call("set_openness", 1.0)
+		var exp_west := west_e * 0.50
+		_assert(
+			absf(rp.ambient_color_energy - exp_west) < 0.002 and rp.ambient_color_energy > 0.05,
+			"%s west door open gets fractional %s spine spill (expected %.4f, got %.4f)" % [tname, west_hab, exp_west, rp.ambient_color_energy]
+		)
+
+		# West basement spine dark while west door open -> spill drops to 0.0
+		_set_zone_lights(z_west, false)
+		sb.call("_update_ambient_zones")
+		_assert(
+			is_equal_approx(rp.ambient_color_energy, 0.0),
+			"%s spill drops to 0.0 when open %s basement spine goes dark (got %.4f)" % [tname, west_hab, rp.ambient_color_energy]
+		)
+		_set_zone_lights(z_west, true)
+		d_west.call("set_openness", 0.0)
+		sb.call("_update_ambient_zones")
+
+		# East door fully open -> ~50% of east basement spine
+		d_east.call("set_openness", 1.0)
+		var exp_east := east_e * 0.50
+		_assert(
+			absf(rp.ambient_color_energy - exp_east) < 0.002 and rp.ambient_color_energy > 0.05,
+			"%s east door open gets fractional %s spine spill (expected %.4f, got %.4f)" % [tname, east_hab, exp_east, rp.ambient_color_energy]
+		)
+
+		# Both doors open simultaneously -> clamped cleanly to <= 50% of brightest neighbor
+		d_west.call("set_openness", 1.0)
+		var max_both := maxf(west_e, east_e) * 0.50 + 0.002
+		_assert(
+			rp.ambient_color_energy <= max_both and rp.ambient_color_energy > 0.05,
+			"%s dual-door spill clamped cleanly (%.4f <= %.4f)" % [tname, rp.ambient_color_energy, max_both]
+		)
+
+		# Restore doors closed
+		d_west.call("set_openness", 0.0)
+		d_east.call("set_openness", 0.0)
+		sb.call("_update_ambient_zones")
+		_assert(is_equal_approx(rp.ambient_color_energy, 0.0), "%s returns to 0.0 after closing both doors" % tname)
+
+
 func _test_tunnel_motion_lights(sb: Node, player: CharacterBody3D) -> void:
-	print("[Test 2] Switchless motion-activated underground tunnels (Tunnel_H1_H2 & Tunnel_H2_H3)...")
+	print("[Test 3] Switchless snappy motion-activated underground tunnels (Tunnel_H1_H2 & Tunnel_H2_H3)...")
 	# Verify ZERO manual tunnel light switches exist anywhere in the scene
 	var tunnel_switches: Array[Node] = []
 	_collect_tunnel_switches(sb, tunnel_switches)
 	_assert(tunnel_switches.is_empty(), "Zero manual tunnel light switches exist anywhere (found %d)" % tunnel_switches.size())
+
+	var trigger_inset: float = float(sb.get("TUNNEL_TRIGGER_INSET"))
+	_assert(trigger_inset > 0.35 and trigger_inset <= 0.45, "TUNNEL_TRIGGER_INSET is tightly fitted just past doorframe (%.2f m)" % trigger_inset)
 
 	for tname: String in ["Tunnel_H1_H2", "Tunnel_H2_H3"]:
 		var tnode := sb.get_node_or_null(tname) as Node3D
@@ -208,39 +310,49 @@ func _test_tunnel_motion_lights(sb: Node, player: CharacterBody3D) -> void:
 		_assert(motion != null, "%s has TunnelMotionLight controller" % tname)
 		if motion == null:
 			continue
+		var z_tun: Dictionary = sb.call("get_ambient_zone", tname, "tunnel")
+		var tun_rp: ReflectionProbe = z_tun["probes"][0] as ReflectionProbe if not z_tun.is_empty() else null
 
 		var trig: Vector2 = motion.call("get_trigger_x_range")
-		var x0 := trig.x - 1.25 # tunnel west outer shell face
-		var x1 := trig.y + 1.25 # tunnel east outer shell face
+		var x0 := trig.x - trigger_inset # tunnel west outer shell face (doorframe tunnel edge)
+		var x1 := trig.y + trigger_inset # tunnel east outer shell face (doorframe tunnel edge)
 
-		# 2a. Default OFF at startup + zero idle physics processing
+		# 3a. Default OFF at startup + zero idle physics processing
 		_assert(
 			not bool(motion.call("is_lit")) and is_equal_approx(float(motion.call("get_level")), 0.0) and not motion.is_physics_processing(),
 			"%s defaults strictly OFF and idle at startup" % tname
 		)
 
-		# 2b. Standing outside basement end wall & right at threshold does NOT false-trigger
-		for test_x: float in [x0 - 0.65, x0 - 0.15, x1 + 0.15, x1 + 0.65]:
+		# 3b. Standing outside in basement spine or right at doorframe threshold does NOT false-trigger
+		for test_x: float in [x0 - 0.65, x0 - 0.30, x0 - 0.15, x1 + 0.15, x1 + 0.30, x1 + 0.65]:
 			player.global_position = Vector3(test_x, -2.65, 0.0)
 			for _i in range(4):
 				await physics_frame
 			_assert(
 				not bool(motion.call("is_lit")) and int(motion.call("get_occupant_count")) == 0,
-				"%s stays OFF when player is outside/threshold (x=%.2f)" % [tname, test_x]
+				"%s stays OFF in basement spine / before crossing doorframe (x=%.2f)" % [tname, test_x]
 			)
 
-		# 2c. Stepping ~1-2 paces inside west entrance activates lights cleanly
-		player.global_position = Vector3(x0 + 1.15, -2.65, 0.0)
-		for _i in range(4):
+		# 3c. Passing right through the west doorframe activates IMMEDIATELY and ramps snappily (<= 0.25s)
+		player.global_position = Vector3(x0 + 0.12, -2.65, 0.0)
+		for _i in range(2):
 			await physics_frame
-		_assert(int(motion.call("get_occupant_count")) == 1, "%s detects player ~1-2 paces inside west entrance (x=%.2f)" % [tname, x0 + 1.15])
-		_step_motion(motion, 0.4)
+		_assert(
+			int(motion.call("get_occupant_count")) == 1 and bool(motion.call("is_lit")) and float(motion.call("get_level")) > 0.05,
+			"%s ignites immediately upon passing west doorframe (x=%.2f, level=%.3f)" % [tname, x0 + 0.12, float(motion.call("get_level"))]
+		)
+		_step_motion(motion, 0.25)
 		_assert(
 			bool(motion.call("is_lit")) and float(motion.call("get_level")) >= 0.99 and not motion.is_physics_processing(),
-			"%s turns fully ON & sleeps while occupied (level=%.3f)" % [tname, float(motion.call("get_level"))]
+			"%s ramps snappily to full ON within 0.25s & sleeps while occupied (level=%.3f)" % [tname, float(motion.call("get_level"))]
 		)
+		if tun_rp != null:
+			_assert(
+				absf(tun_rp.ambient_color_energy - 0.24) < 0.005,
+				"%s active motion lights drive tunnel own ambient energy to ~0.24 (got %.4f)" % [tname, tun_rp.ambient_color_energy]
+			)
 
-		# 2d. Leaving tunnel holds lights ON for timeout, then auto-OFFs cleanly
+		# 3d. Leaving tunnel holds lights ON for timeout, then auto-OFFs cleanly
 		player.global_position = Vector3(0.0, 20.0, 0.0)
 		for _i in range(4):
 			await physics_frame
@@ -255,15 +367,30 @@ func _test_tunnel_motion_lights(sb: Node, player: CharacterBody3D) -> void:
 			not bool(motion.call("is_lit")) and is_equal_approx(float(motion.call("get_level")), 0.0) and not motion.is_physics_processing(),
 			"%s auto-OFFs completely & sleeps after empty timeout (level=%.3f)" % [tname, float(motion.call("get_level"))]
 		)
+		if tun_rp != null:
+			# Close both tunnel doors explicitly (west proximity door opened when player crossed doorframe)
+			for link: Dictionary in z_tun["spill_links"]:
+				var d: Node = link["door"] as Node
+				if d != null:
+					d.call("set_openness", 0.0)
+			sb.call("_update_ambient_zones")
+			_assert(
+				is_equal_approx(tun_rp.ambient_color_energy, 0.0),
+				"%s ambient returns to 0.0 after motion auto-OFF with doors closed (got %.4f)" % [tname, tun_rp.ambient_color_energy]
+			)
 
-		# 2e. Also verify east entrance (~1-2 paces inside) activates cleanly
-		player.global_position = Vector3(x1 - 1.15, -2.65, 0.0)
-		for _i in range(4):
+		# 3e. Also verify east doorframe activates immediately and ramps snappily
+		player.global_position = Vector3(x1 - 0.12, -2.65, 0.0)
+		for _i in range(2):
 			await physics_frame
-		_step_motion(motion, 0.4)
+		_assert(
+			int(motion.call("get_occupant_count")) == 1 and bool(motion.call("is_lit")),
+			"%s ignites immediately upon passing east doorframe (x=%.2f)" % [tname, x1 - 0.12]
+		)
+		_step_motion(motion, 0.25)
 		_assert(
 			bool(motion.call("is_lit")) and float(motion.call("get_level")) >= 0.99,
-			"%s activates cleanly ~1-2 paces inside east entrance (x=%.2f)" % [tname, x1 - 1.15]
+			"%s ramps snappily to full ON from east doorframe (level=%.3f)" % [tname, float(motion.call("get_level"))]
 		)
 		player.global_position = Vector3(0.0, 20.0, 0.0)
 		for _i in range(4):

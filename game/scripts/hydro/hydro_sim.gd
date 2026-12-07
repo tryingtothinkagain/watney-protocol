@@ -77,11 +77,12 @@ const TARGET_TISSUE_MOL_PER_KG_DRY := {
 	"Fe": 0.0045, # ~250 ppm Fe
 }
 
-# Crop library (provenance: Wheeler NASA BPC / Cornell CEA / extension CEA ranges)
+# Crop library & agronomic reference manual (provenance: Wheeler NASA BPC / Cornell CEA / extension CEA ranges)
 const CROP_SPECS := {
 	"lettuce": {
 		"key": "lettuce",
 		"cultivar": "Waldmann's Green Lettuce",
+		"scientific_name": "Lactuca sativa",
 		"short_name": "Lettuce",
 		"ideal_system": "NFT or DWC",
 		"ec_min": 1.0,
@@ -90,53 +91,145 @@ const CROP_SPECS := {
 		"ph_max": 6.2,
 		"ppfd_min": 200.0,
 		"ppfd_max": 350.0,
+		"photoperiod_min_h": 14.0,
+		"photoperiod_max_h": 16.0,
+		"photoperiod_rec_h": 16.0,
+		"vpd_min_kpa": 0.65,
+		"vpd_max_kpa": 1.10,
+		"temp_min_c": 18.0,
+		"temp_max_c": 24.0,
+		"cycle_days_min": 26,
+		"cycle_days_max": 30,
+		"expected_yield_g": "110–220 g fresh butterhead per site",
 		"footprint_m2": 0.05338,
 		"sla_m2_kg": 48.0,
 		"rue_kg_mol": 0.00074,
 		"turgor_water": 18.5,
 		"init_dry_kg": 0.000048,
 		"uses_plug": true,
-		"notes": "Fast ~28-day butterhead crop. Thrives in 110mm NFT channels or DWC. Watch low VPD / stagnant airflow (Ca tipburn) and high pH (>6.3 Fe lockout).",
+		"propagation": "Sow sterile basalt rockwool plugs in a lit, aerated Mini-DWC Germination Tray (~72 h / 3 days to white root tips), then transplant into NFT channels or DWC.",
+		"stage_timeline": [
+			"Day 0–3: Germination & radicle rooting in Mini-DWC tray",
+			"Day 5–14: Young leaf rosette expansion (steady vegetative N & Ca uptake)",
+			"Day 15–25: Butterhead heading & inner heart expansion (peak Ca tipburn sensitivity)",
+			"Day 26–30: Harvestable butterhead (110+ g); >38–42 days or >25 °C triggers bolting",
+		],
+		"nutrient_profile": "Balanced vegetative ½-strength Hoagland (EC 1.0–1.4 dS/m). Strong nitrate (NO₃⁻) and calcium (Ca²⁺) uptake during rosette-to-heading expansion. Part A supplies ~8% NH₄⁺ (briefly acidifying), after which dominant NO₃⁻ uptake releases OH⁻/HCO₃⁻ and causes steady upward pH drift. Keep pH ≤ 6.2 to prevent Fe-EDTA lockout in young inner leaves.",
+		"recommended_hardware": "110 mm 3-lane hex-packed NFT Rack (20–30 L sump, ≥ 0.45 L/min per channel) or aerated DWC bucket. Linear twin-bar LED at 0.30–0.40 m height for uniform 200–350 µmol/m²/s PPFD.",
+		"failure_modes": [
+			"Ca Tipburn (brown/black inner heart leaf tips): caused by low VPD (< 0.55 kPa / high RH), stagnant canopy airflow (< 0.20 m/s), or excessive DLI (> 20.5 mol/m²/d) starving inner leaves of xylem-borne Ca.",
+			"Fe-EDTA Lockout (pale yellow young inner leaves): develops above pH 6.3 as chelated iron hydrolyzes out of solution.",
+			"NFT Pump-Off Desiccation: thin film dries within ~3.5 hours without circulation, causing rapid wilt and necrosis.",
+			"Pythium Root Rot (tan/brown slimy roots & mid-day wilt in wet channels): colonizes warm (> 24.5 °C) or hypoxic (< 5.2 mg/L DO) shared sumps.",
+			"Premature Bolting: sustained cabin temp > 25 °C or photoperiod > 18 h accelerates thermal time into bitter flower stalks.",
+		],
+		"notes": "Fast ~26–30 day butterhead crop. Thrives in 110 mm NFT channels or DWC. Watch low VPD / stagnant airflow (Ca tipburn) and high pH (> 6.3 Fe lockout).",
 	},
 	"tomato": {
 		"key": "tomato",
 		"cultivar": "Red Robin Dwarf Tomato",
+		"scientific_name": "Solanum lycopersicum",
 		"short_name": "Dwarf Tomato",
-		"ideal_system": "DWC Bucket (clogs narrow NFT)",
+		"ideal_system": "Aerated 20L/40L DWC Vessel (clogs narrow NFT)",
 		"ec_min": 1.5,
 		"ec_max": 2.4,
 		"ph_min": 5.6,
 		"ph_max": 6.3,
 		"ppfd_min": 300.0,
 		"ppfd_max": 520.0,
+		"photoperiod_min_h": 14.0,
+		"photoperiod_max_h": 18.0,
+		"photoperiod_rec_h": 16.0,
+		"vpd_min_kpa": 0.70,
+		"vpd_max_kpa": 1.20,
+		"temp_min_c": 20.0,
+		"temp_max_c": 26.0,
+		"cycle_days_min": 48,
+		"cycle_days_max": 56,
+		"expected_yield_g": "120–260 g ripe cherry fruit per plant",
 		"footprint_m2": 0.115,
 		"sla_m2_kg": 28.0,
 		"rue_kg_mol": 0.00095,
 		"turgor_water": 10.5,
 		"init_dry_kg": 0.00018,
 		"uses_plug": true,
-		"notes": "Compact determinate cherry tomato (~50-60 days). Heavy K/Ca demand and big root ball — thrives in aerated 20L/40L DWC; clogs narrow NFT gullies. Watch low Ca/VPD (Blossom-End Rot).",
+		"propagation": "Transplant a rooted tomato plug from a Mini-DWC Germination Tray, or direct-seed a sterile basalt rockwool net cup into an aerated 20L/40L DWC vessel.",
+		"stage_timeline": [
+			"Day 0–6: Seedling plug establishment in aerated DWC",
+			"Day 6–18: Compact bushy vegetative canopy (EC 1.4–1.8 dS/m)",
+			"Day 18–30: Yellow blossom flowering & fruit set (step EC up to 1.8–2.2 dS/m)",
+			"Day 30–46: Green cherry tomato truss expansion (peak K & Ca xylem demand)",
+			"Day 48–56: Ripe red Red Robin cherry tomatoes ready to harvest",
+		],
+		"nutrient_profile": "High-demand fruiting profile (EC 1.5–2.4 dS/m). Early vegetative phase prioritizes N and Ca for stem/leaf structure; flowering and fruiting trigger a major surge in K (fruit sugar/turgor) and Ca (cell wall integrity). Heavy NO₃⁻ uptake drives steady alkaline pH climb — monitor and titrate with 0.4M HNO₃ or commission a staggered 4-Head Peristaltic controller.",
+		"recommended_hardware": "20L Single DWC Bucket or 40L Dual DWC Tub with Air-Stone pump ON continuously and overhead LED set to 300–520 µmol/m²/s PPFD. Do NOT plant in 110 mm NFT channels.",
+		"failure_modes": [
+			"NFT Gully Root Clogging: dense woody fruiting root balls choke narrow 110 mm NFT channels, starving downstream flow and oxygen.",
+			"Blossom-End Rot (dark leathery sunken patches on fruit bottoms): immobile Ca²⁺ xylem starvation into expanding fruit triggered by low VPD (< 0.55 kPa), Ca depletion, or osmotic stress (EC > 2.45 dS/m).",
+			"Air-Stone Hypoxia & Pythium: turning off DWC aeration drops dissolved O₂ sharply under heavy root respiration, triggering root browning and mid-day wilt.",
+		],
+		"notes": "Compact determinate cherry tomato (~48–56 days). Heavy K/Ca demand and large root ball — thrives in aerated 20L/40L DWC; clogs narrow NFT gullies. Watch low Ca/VPD (Blossom-End Rot).",
 	},
 	"potato": {
 		"key": "potato",
 		"cultivar": "Norland Potato",
+		"scientific_name": "Solanum tuberosum",
 		"short_name": "Potato",
-		"ideal_system": "Air-Gap DWC Bucket",
+		"ideal_system": "Air-Gap 20L/40L DWC Vessel",
 		"ec_min": 1.4,
 		"ec_max": 2.2,
 		"ph_min": 5.4,
 		"ph_max": 6.0,
 		"ppfd_min": 320.0,
 		"ppfd_max": 550.0,
+		"photoperiod_min_h": 12.0,
+		"photoperiod_max_h": 16.0,
+		"photoperiod_rec_h": 14.0,
+		"vpd_min_kpa": 0.65,
+		"vpd_max_kpa": 1.15,
+		"temp_min_c": 18.0,
+		"temp_max_c": 23.0,
+		"cycle_days_min": 52,
+		"cycle_days_max": 65,
+		"expected_yield_g": "180–400 g clean Norland tubers per plant",
 		"footprint_m2": 0.140,
 		"sla_m2_kg": 24.0,
 		"rue_kg_mol": 0.00110,
 		"turgor_water": 4.2,
 		"init_dry_kg": 0.0022, # seed tuber piece (~12g fresh)
 		"uses_plug": false,
-		"notes": "Early-maturing Norland tuber crop (~55-70 days). Keep DWC waterline BELOW the upper tuber basket (<= 14 L in 20L bucket) so roots drink while tubers develop in humid air! Submerging tubers causes lenticel hypoxia & soft rot. 12-16h photoperiod maximizes tuber bulking.",
+		"propagation": "Plant a certified Norland seed-potato eye directly into the dry, dark upper basket of an Air-Gap DWC vessel (no rockwool plug required).",
+		"stage_timeline": [
+			"Day 0–5: Seed-potato eye sprouting in dark upper basket",
+			"Day 5–16: Leafy haulm growth & lower root extension into aerated solution",
+			"Day 16–28: Stolon hooking & early tuber initiation (hold 12–16 h photoperiod)",
+			"Day 28–52: Active tuber bulking in humid air gap (peak K & P starch partitioning)",
+			"Day 52–65: Mature reddish-tan Norland tubers ready to harvest",
+		],
+		"nutrient_profile": "Moderate-to-high EC (1.4–2.2 dS/m) with slightly acidic pH (5.4–6.0). Vegetative haulm builds canopy on N/Ca; stolon initiation (~Day 16) and tuber bulking (~Day 28+) heavily draw K and P for starch synthesis. NO₃⁻ uptake drives upward pH drift over multi-week runs; periodic flush or balanced dosing prevents NaCl ballast buildup.",
+		"recommended_hardware": "Air-Gap 20L DWC Bucket (keep waterline at 8–13.5 L, strictly below the 14 L upper basket rim) or 40L Dual DWC Tub (keep below the 28 L basket rim) with Air-Stone ON continuously and 12–16 h LED photoperiod.",
+		"failure_modes": [
+			"Submerged Tuber Lenticel Hypoxia & Soft Rot: filling above the 14 L rim (20L bucket) or 28 L rim (40L tub) drowns developing tubers, producing swollen white bumps on tuber skin followed by mushy dark brown anaerobic decay.",
+			"Long-Day Tuber Suppression: photoperiods above 17 h shift assimilate into leafy haulm at the expense of tuber bulking.",
+			"NFT Gully Mismatch: narrow 110 mm NFT channels lack a dark air-gap tuber chamber and quickly clog with dense root/stolon mats.",
+		],
+		"notes": "Early-maturing Norland tuber crop (~52–65 days). Keep DWC waterline below the upper basket rim (below 14 L in 20L bucket, below 28 L in 40L tub) so lower roots drink while tubers develop in humid air. 12–16 h photoperiod maximizes tuber bulking.",
 	},
 }
+
+
+func get_crop_reference(crop_key: String) -> Dictionary:
+	## Return a deep-copied agronomic reference sheet for the Lab PC Reference Manual.
+	var ck := _normalize_crop_key(crop_key)
+	return (CROP_SPECS[ck] as Dictionary).duplicate(true)
+
+
+func get_all_crop_references() -> Array[Dictionary]:
+	## Return all crop reference sheets in canonical curriculum order (Lettuce, Tomato, Potato).
+	var out: Array[Dictionary] = []
+	for ck in ["lettuce", "tomato", "potato"]:
+		out.append((CROP_SPECS[ck] as Dictionary).duplicate(true))
+	return out
 
 # Clock & time control
 var sim_hours: float = 0.0
@@ -183,6 +276,8 @@ var handheld_probe: Dictionary = {
 var _ppfd_cache_dirty: bool = true
 
 # Ledgers (mass, water, power, harvest)
+const UTILITY_HISTORY_MAX_HOURS := 720.0 # 30-day rolling hourly utility ledger
+var _utility_history: Array[Dictionary] = [] # [{h: float, water_l: float, energy_kwh: float}]
 var total_water_drawn_l: float = 0.0
 var total_water_dumped_l: float = 0.0
 var total_transpired_l: float = 0.0
@@ -193,7 +288,9 @@ var total_harvest_dry_g: float = 0.0
 var total_harvest_count: int = 0
 var harvest_by_crop: Dictionary = {"lettuce": 0.0, "tomato": 0.0, "potato": 0.0}
 var manual_readings_taken: int = 0
+var manual_reading_times_h: Array[float] = []
 var manual_ph_doses: int = 0
+var handheld_calibrations_done: int = 0
 
 # Rockwool plug consumable & Benchtop Steam Autoclave constants
 const ROCKWOOL_PACK_SIZE := 30
@@ -471,6 +568,8 @@ func add_reservoir(size_type: String, rack_id: String, pos: Vector3, yaw: float 
 		"pump_fault": false,
 		"peristaltic_installed": false,
 		"peristaltic_enabled": false,
+		"peristaltic_poll_interval_min": 30.0,
+		"peristaltic_last_poll_h": -999.0,
 		"peristaltic_target_ec": 1.20,
 		"peristaltic_target_ph": 5.80,
 		"peristaltic_tube_wear": 0.0, # 0..100 %
@@ -753,16 +852,16 @@ func get_dwc_waterline_status(res_id: String) -> Dictionary:
 	var max_gap := float(r.get("air_gap_max_l", cap * 0.70))
 	var min_root := float(r.get("min_root_water_l", cap * 0.20))
 	var zone := "air_gap_ok"
-	var lbl := "Optimal Air-Gap (roots submerged, upper tuber basket dry)"
+	var lbl := "Waterline below %.0f L upper basket rim (air gap open)" % max_gap
 	if wl <= 0.15:
 		zone = "dry"
-		lbl = "Empty bucket"
+		lbl = "Empty vessel"
 	elif wl < min_root:
 		zone = "low"
-		lbl = "Low waterline (< %.0f L — roots losing contact!)" % min_root
+		lbl = "Low level (below %.0f L lower root zone)" % min_root
 	elif wl > max_gap + 0.5:
 		zone = "submerged"
-		lbl = "OVERFILLED (> %.0f L — upper basket SUBMERGED! Potato tubers will rot!)" % max_gap
+		lbl = "Waterline above %.0f L upper basket rim (upper basket submerged)" % max_gap
 	return {
 		"zone": zone,
 		"label": lbl,
@@ -852,6 +951,8 @@ func draw_utility_water(liters: float) -> float:
 	var drawn := clampf(liters, 0.0, room)
 	carboy_water_l += drawn
 	total_water_drawn_l += drawn
+	if drawn > 0.0:
+		_record_utility_sample(drawn, 0.0)
 	_evaluate_protocols()
 	return drawn
 
@@ -872,6 +973,7 @@ func fill_reservoir_utility(res_id: String, liters: float) -> float:
 	if amount <= 1e-6:
 		return 0.0
 	total_water_drawn_l += amount
+	_record_utility_sample(amount, 0.0)
 	r["water_l"] = float(r["water_l"]) + amount
 	r["alkalinity_meq"] = float(r["alkalinity_meq"]) + amount * UTILITY_WATER_ALK_MEQ_L
 	r["dic_mol"] = float(r.get("dic_mol", 0.0)) + amount * UTILITY_WATER_DIC_MOL_L
@@ -1375,13 +1477,22 @@ func paste_dosing_ruleset_from_sources(res_id: String, external_clipboard_text: 
 	return {"ok": false, "reason": "No copied dosing ruleset in clipboard.", "count": 0, "source": ""}
 
 
+func set_peristaltic_poll_interval(res_id: String, minutes: float) -> void:
+	if not reservoirs.has(res_id):
+		return
+	reservoirs[res_id]["peristaltic_poll_interval_min"] = clampf(minutes, 5.0, 180.0)
+
+
 func set_peristaltic_enabled(res_id: String, enabled: bool) -> void:
 	if not reservoirs.has(res_id):
 		return
 	var r: Dictionary = reservoirs[res_id]
 	if not bool(r["peristaltic_installed"]):
 		return
+	var was_enabled := bool(r["peristaltic_enabled"])
 	r["peristaltic_enabled"] = enabled
+	if enabled and not was_enabled:
+		r["peristaltic_last_poll_h"] = -999.0
 	if not enabled:
 		r["peristaltic_active_w"] = 0.0
 		r["peristaltic_head_active"] = [false, false, false, false]
@@ -1395,7 +1506,10 @@ func configure_peristaltic(res_id: String, enabled: bool, target_ec: float, targ
 	var r: Dictionary = reservoirs[res_id]
 	if not bool(r["peristaltic_installed"]):
 		return
+	var was_enabled := bool(r["peristaltic_enabled"])
 	r["peristaltic_enabled"] = enabled
+	if enabled and not was_enabled:
+		r["peristaltic_last_poll_h"] = -999.0
 	r["peristaltic_target_ec"] = clampf(target_ec, 0.4, 2.4)
 	r["peristaltic_target_ph"] = clampf(target_ph, 4.8, 7.0)
 	if (r.get("dosing_rules", []) as Array).is_empty():
@@ -1450,6 +1564,8 @@ func calibrate_handheld_probe() -> Dictionary:
 	handheld_probe["dips_since_cal"] = 0
 	handheld_probe["hours_since_cal"] = 0.0
 	handheld_probe["last_calibrated_clock"] = format_clock()
+	handheld_calibrations_done += 1
+	_evaluate_protocols()
 	return check_handheld_probe_in_buffers()
 
 
@@ -1780,6 +1896,7 @@ func fill_bath_utility(liters: float, bath_id: String = "") -> float:
 	if amount <= 1e-6:
 		return 0.0
 	total_water_drawn_l += amount
+	_record_utility_sample(amount, 0.0)
 	gb["water_l"] = cur + amount
 	_evaluate_protocols()
 	return amount
@@ -1821,6 +1938,7 @@ func record_bath_handheld_reading(bath_id: String = "") -> Dictionary:
 	if gb.is_empty():
 		return {}
 	manual_readings_taken += 1
+	manual_reading_times_h.append(sim_hours)
 	handheld_probe["dips_since_cal"] = int(handheld_probe.get("dips_since_cal", 0)) + 1
 	var ts_clock := format_clock()
 	gb["has_manual_reading"] = true
@@ -2053,6 +2171,7 @@ func fill_autoclave_utility(liters: float) -> float:
 	if amount <= 1e-6:
 		return 0.0
 	total_water_drawn_l += amount
+	_record_utility_sample(amount, 0.0)
 	autoclave["water_l"] = cur + amount
 	_evaluate_protocols()
 	return amount
@@ -2209,10 +2328,26 @@ func _step_autoclave(dt_h: float) -> float:
 	return AUTOCLAVE_VENT_WATTS
 
 
+func get_distinct_day_readings_count() -> int:
+	## Greedily count handheld probe samples spaced strictly more than 25.0 sim hours apart.
+	## The first logged reading always counts as Day 1.
+	if manual_reading_times_h.is_empty():
+		return 0
+	var count := 0
+	var last_counted_t := -1.0e9
+	for t_v in manual_reading_times_h:
+		var t := float(t_v)
+		if count == 0 or (t - last_counted_t) > 25.0:
+			count += 1
+			last_counted_t = t
+	return count
+
+
 func record_handheld_reading(res_id: String) -> Dictionary:
 	if not reservoirs.has(res_id):
 		return {}
 	manual_readings_taken += 1
+	manual_reading_times_h.append(sim_hours)
 	var r: Dictionary = reservoirs[res_id]
 	handheld_probe["dips_since_cal"] = int(handheld_probe.get("dips_since_cal", 0)) + 1
 	# Dipping into cloudy/precipitated or high-EC tanks accelerates subtle probe junction fouling
@@ -2296,12 +2431,12 @@ func describe_root_film_visual(ch: Dictionary) -> String:
 		if res_id != "" and reservoirs.has(res_id):
 			var st := get_dwc_waterline_status(res_id)
 			var air_on := bool(reservoirs[res_id]["pump_on"]) and not bool(reservoirs[res_id]["pump_fault"])
-			return "%s · Air-Stone %s" % [String(st["label"]), "Bubbling" if air_on else "OFF (Stagnant!)"]
-		return "DWC Bucket"
+			return "%s · Air-Stone %s" % [String(st["label"]), "Bubbling" if air_on else "OFF (still water)"]
+		return "DWC Vessel"
 	var wet := float(ch.get("root_wetness", 0.0))
 	var flow := float(ch.get("flow_lpm", 0.0))
 	if float(ch.get("nft_clog", 0.0)) >= 0.35:
-		return "Root-clogged gully (oversized root ball restricting NFT film!)"
+		return "Dense root mass obstructing channel flow"
 	if wet >= 0.60:
 		if flow > 0.01 and flow < 0.45:
 			return "Weak trickle (restricted flow)"
@@ -2325,14 +2460,14 @@ func describe_plant_roots_visual(p: Dictionary) -> String:
 		var trot := float(p.get("tuber_rot", 0.0))
 		var tsub := float(p.get("tuber_submersion", 0.0))
 		if trot >= 0.45:
-			return base + " · Tubers mushy dark brown (anaerobic soft rot from submersion!)"
+			return base + " · Soft, dark brown mushy tubers with wet surface decay"
 		if trot >= 0.15 or tsub >= 0.15:
-			return base + " · White swollen lenticels on wet tubers (WATERLINE TOO HIGH!)"
+			return base + " · Wet tubers with swollen white bumps on tuber skin"
 		if float(p.get("tuber_fresh_g", 0.0)) >= 15.0:
-			return base + " · Clean reddish-tan Norland tubers forming in dry air-gap basket"
-		return base + " · White stolons extending into dark upper air-gap basket"
+			return base + " · Firm reddish-tan tubers developing in upper basket"
+		return base + " · White stolons extending across upper basket"
 	if float(p.get("nft_root_clog", 0.0)) >= 0.30:
-		return base + " · Dense woody root mat jamming narrow NFT channel!"
+		return base + " · Dense root mat tightly filling channel width"
 	return base
 
 
@@ -2408,9 +2543,9 @@ func describe_plant_foliage_visual(p: Dictionary) -> String:
 	elif tipburn >= 0.12:
 		cues.append("faint browning on inner heart leaf tips")
 	if ber >= 0.22:
-		cues.append("sunken black leathery Blossom-End Rot on fruit bottoms (Ca/VPD stress)")
+		cues.append("sunken dark leathery patches on blossom ends of fruit")
 	if trot >= 0.22:
-		cues.append("submerged tuber soft rot & lenticel hypertrophy below lid")
+		cues.append("dull flagging foliage with sour odor near basket lid")
 	if ec_claw >= 0.30:
 		cues.append("dark glossy cupped/clawed leaves")
 	if damage >= 0.30:
@@ -2697,6 +2832,113 @@ func _recompute_instant_power() -> void:
 			w += float(gb.get("light_watts", 12.0))
 	w += float(autoclave.get("active_watts", 0.0))
 	current_power_w = w
+
+
+func _record_utility_sample(water_l: float, energy_kwh: float, sample_h: float = -1.0) -> void:
+	if water_l <= 0.0 and energy_kwh <= 0.0:
+		return
+	var ts := sim_hours if sample_h < 0.0 else maxf(0.0, sample_h)
+	var bucket_h := floorf(ts)
+	if not _utility_history.is_empty():
+		var last: Dictionary = _utility_history[_utility_history.size() - 1]
+		if absf(float(last["h"]) - bucket_h) < 0.01:
+			last["water_l"] = float(last["water_l"]) + water_l
+			last["energy_kwh"] = float(last["energy_kwh"]) + energy_kwh
+		elif bucket_h > float(last["h"]):
+			_utility_history.append({"h": bucket_h, "water_l": water_l, "energy_kwh": energy_kwh})
+		else:
+			var merged := false
+			for i in range(_utility_history.size() - 1, -1, -1):
+				var entry: Dictionary = _utility_history[i]
+				if absf(float(entry["h"]) - bucket_h) < 0.01:
+					entry["water_l"] = float(entry["water_l"]) + water_l
+					entry["energy_kwh"] = float(entry["energy_kwh"]) + energy_kwh
+					merged = true
+					break
+			if not merged:
+				_utility_history.append({"h": bucket_h, "water_l": water_l, "energy_kwh": energy_kwh})
+	else:
+		_utility_history.append({"h": bucket_h, "water_l": water_l, "energy_kwh": energy_kwh})
+
+	_prune_utility_history()
+
+
+func _prune_utility_history() -> void:
+	var cutoff := sim_hours - UTILITY_HISTORY_MAX_HOURS
+	while not _utility_history.is_empty() and (float(_utility_history[0]["h"]) + 1.0) < cutoff:
+		_utility_history.remove_at(0)
+
+
+func _sum_utility_window(window_h: float) -> Dictionary:
+	var w_sum := 0.0
+	var e_sum := 0.0
+	var win_start := sim_hours - window_h
+	for entry: Dictionary in _utility_history:
+		var b0 := float(entry["h"])
+		var b1 := b0 + 1.0
+		if b1 <= win_start:
+			continue
+		var frac := 1.0
+		if b0 < win_start:
+			frac = clampf(b1 - win_start, 0.0, 1.0)
+		w_sum += float(entry["water_l"]) * frac
+		e_sum += float(entry["energy_kwh"]) * frac
+	return {"water_l": w_sum, "energy_kwh": e_sum}
+
+
+func _compute_duty_average_power_w() -> float:
+	## 24-hour duty-cycle average steady electrical load (accounts for LED photoperiod schedules).
+	var w := 0.0
+	for led_id: String in lights:
+		var l: Dictionary = lights[led_id]
+		if bool(l["enabled"]) and float(l["dimmer_pct"]) > 0.1:
+			var duty := clampf(float(l["photoperiod_h"]) / 24.0, 0.0, 1.0)
+			w += float(l["rated_watts"]) * (float(l["dimmer_pct"]) / 100.0) * duty
+	for res_id: String in reservoirs:
+		var r: Dictionary = reservoirs[res_id]
+		if bool(r["pump_on"]) and not bool(r["pump_fault"]):
+			w += float(r["pump_watts"])
+		if bool(r["peristaltic_installed"]):
+			w += 3.5
+	for bid: String in germination_baths:
+		var gb: Dictionary = germination_baths[bid]
+		if bool(gb.get("aerator_on", false)):
+			w += float(gb.get("aerator_watts", 2.5))
+		if bool(gb.get("light_on", false)):
+			w += float(gb.get("light_watts", 12.0))
+	return w
+
+
+func get_utility_consumption_report() -> Dictionary:
+	## Rolling Water (L) & Electricity (W / kWh) consumption telemetry across 1h, 24h, 7d, 30d & All-Time.
+	_recompute_instant_power()
+	_prune_utility_history()
+	var avg_w := _compute_duty_average_power_w()
+	var s_1h := _sum_utility_window(1.0)
+	var s_24h := _sum_utility_window(24.0)
+	var s_7d := _sum_utility_window(168.0)
+	var s_30d := _sum_utility_window(720.0)
+	return {
+		"current_power_w": current_power_w,
+		"average_power_w": avg_w,
+		"projected_kwh_per_hour": avg_w / 1000.0,
+		"projected_kwh_per_day": (avg_w * 24.0) / 1000.0,
+		"projected_kwh_per_week": (avg_w * 168.0) / 1000.0,
+		"projected_kwh_per_month": (avg_w * 720.0) / 1000.0,
+		"water_1h": float(s_1h["water_l"]),
+		"water_24h": float(s_24h["water_l"]),
+		"water_7d": float(s_7d["water_l"]),
+		"water_30d": float(s_30d["water_l"]),
+		"water_total": total_water_drawn_l,
+		"energy_1h": float(s_1h["energy_kwh"]),
+		"energy_24h": float(s_24h["energy_kwh"]),
+		"energy_7d": float(s_7d["energy_kwh"]),
+		"energy_30d": float(s_30d["energy_kwh"]),
+		"energy_total": total_energy_kwh,
+		"transpired_total_l": total_transpired_l,
+		"dumped_total_l": total_water_dumped_l,
+		"elapsed_hours": sim_hours,
+	}
 
 
 # ==============================================================================
@@ -3008,14 +3250,20 @@ func step_hour(dt_h: float) -> void:
 			elif float(r["ph"]) >= 6.85 or float(r["ph"]) <= 4.75:
 				_push_alert("ph_critical", "%s pH drifted out of safe band (pH %.2f)!" % [r["label"], float(r["ph"])], true, res_id)
 
+	var step_kwh := (step_w * dt_h) / 1000.0
 	current_power_w = step_w
-	total_energy_kwh += (step_w * dt_h) / 1000.0
+	total_energy_kwh += step_kwh
+	if step_kwh > 0.0:
+		_record_utility_sample(0.0, step_kwh, maxf(0.0, sim_hours - dt_h * 0.5))
+	else:
+		_prune_utility_history()
 	_evaluate_protocols()
 
 
 func _run_peristaltic_step(r: Dictionary, dt_h: float, pump_running: bool) -> bool:
-	## Explicit rule-based action-trigger peristaltic dosing controller.
-	## Reads the reservoir's inline EC/pH probes (including calibration drift!) and fires each
+	## Explicit rule-based action-trigger peristaltic dosing controller with configurable probe polling cadence.
+	## Reads the reservoir's inline EC/pH probes (including calibration drift!) on each poll interval
+	## (default 30 min) or while any enabled rule is finishing an active stagger delay, and fires each
 	## enabled user-configured IF <metric> <op> <threshold> THEN DOSE <channel> <mL> rule,
 	## respecting per-rule cooldowns, stagger/mixing delays, dry jugs, and tubing wear.
 	var dosed := false
@@ -3032,6 +3280,19 @@ func _run_peristaltic_step(r: Dictionary, dt_h: float, pump_running: bool) -> bo
 	if rules.is_empty():
 		return false
 
+	var poll_interval_min := clampf(float(r.get("peristaltic_poll_interval_min", 30.0)), 5.0, 180.0)
+	var last_poll_h := float(r.get("peristaltic_last_poll_h", -999.0))
+	var poll_due := (sim_hours - last_poll_h) * 60.0 >= poll_interval_min - 0.01
+	var has_pending := false
+	for rule_chk: Dictionary in rules:
+		if bool(rule_chk.get("enabled", true)) and float(rule_chk.get("pending_since_h", -1.0)) >= 0.0:
+			has_pending = true
+			break
+	if not poll_due and not has_pending:
+		return false
+	if poll_due:
+		r["peristaltic_last_poll_h"] = sim_hours
+
 	# Silicone tubing wear gradually degrades delivery efficiency (1.0 -> 0.65 before 100% rupture)
 	var wear_eff := lerpf(1.0, 0.65, clampf(wear / 100.0, 0.0, 1.0))
 	# Evaluate rules against the controller's inline probes (which drift if not calibrated!)
@@ -3041,6 +3302,8 @@ func _run_peristaltic_step(r: Dictionary, dt_h: float, pump_running: bool) -> bo
 	for rule: Dictionary in rules:
 		if not bool(rule.get("enabled", true)):
 			rule["pending_since_h"] = -1.0
+			continue
+		if not poll_due and float(rule.get("pending_since_h", -1.0)) < 0.0:
 			continue
 		var metric := String(rule.get("metric", "ec"))
 		var op := String(rule.get("op", "<"))
@@ -3512,39 +3775,43 @@ func _init_protocols() -> void:
 			"id": "TIST-SOP-101",
 			"title": "SOP-101 · Baseline ½-Hoagland NFT Commissioning (Lettuce)",
 			"sponsor": "Texas Institute for Science and Technology · Martian Agronomy Div.",
-			"objective": "Commission your first recirculating NFT bench on reclaimed habitat water and verify clean Waldmann's Green butterhead growth.",
-			"bench_spec": "Target EC: 1.0–1.4 dS/m  ·  Target pH: 5.5–6.1  ·  Canopy PPFD: 200–350 µmol/m²/s  ·  Mix Part A into circulating water before Part B!",
+			"objective": "Commission your first recirculating NFT bench on reclaimed habitat water and grow a full channel of Waldmann's Green butterhead lettuce to harvest.",
+			"bench_spec": "Target EC: 1.0–1.4 dS/m  ·  Target pH: 5.5–6.1  ·  Canopy PPFD: 200–350 µmol/m²/s  ·  Photoperiod: 16 h  ·  Cycle: ~26–30 days",
+			"walkthrough_notes": "1. Open Build Mode [B] and place a 2-Tier or 1-Tier NFT Rack plus a Mini-DWC Germination Tray.\n2. Fill the germination tray (~2.6 L), turn its aerator & light ON, and sow lettuce plugs (wait ~3 days / 72 h for white root tips).\n3. Fill the rack sump (at least 10 L; 20–30 L buffers pH better), turn the circulation pump ON, dose Part A (10 mL/L), let water circulate for several minutes, then dose equal Part B (10 mL/L) to reach EC 1.0–1.4 dS/m cleanly.\n4. Dip your handheld probe and titrate with 0.4M HNO₃ pH-Down until pH sits between 5.5 and 6.1.\n5. Transplant rooted plugs to fill EVERY site on an entire lit NFT channel (verify LED height/dimmer gives 200–350 µmol/m²/s).\n6. Keep sump water, EC (1.0–1.4 dS/m), and pH (5.5–6.1) maintained across ~26–30 days (use bunk time-skip in Lab Ops [Tab]; Rosette ~Day 5, Heading ~Day 15, Harvestable ~Day 26–30), then harvest and weigh at least 80 g.",
 			"steps": [
-				{"id": "draw_water", "text": "Draw >= 10 L of reclaimed utility water into a lab vessel", "done": false},
-				{"id": "fill_sump", "text": "Place an NFT rack, fill its sump (>= 10 L) and mix Part A + Part B (EC 1.0–1.4 dS/m)", "done": false},
-				{"id": "set_ph", "text": "Titrate solution pH into 5.5–6.1 band and turn circulation pump ON", "done": false},
-				{"id": "seed_channel", "text": "Place a Germination Tray [B], root >= 3 lettuce plugs & transplant into lit NFT", "done": false},
-				{"id": "harvest_baseline", "text": "Grow & weigh a baseline lettuce harvest (>= 80 g total fresh yield)", "done": false},
+				{"id": "draw_water", "text": "Draw at least 10 L of reclaimed habitat utility water into your sump or lab vessels", "done": false},
+				{"id": "fill_sump", "text": "Place a 2-Tier or 1-Tier NFT Rack [B], fill its sump (at least 10 L), turn pump ON, dose Part A, circulate to mix, then dose equal Part B (EC 1.0–1.4 dS/m)", "done": false},
+				{"id": "set_ph", "text": "Dip your handheld probe and titrate with 0.4M HNO₃ pH-Down until pH sits between 5.5 and 6.1 with circulation pump ON", "done": false},
+				{"id": "seed_channel", "text": "Place a Mini-DWC Germination Tray [B] (~2.6 L, aerator & light ON), root lettuce plugs (~3 days), and transplant to fill every site on an entire lit NFT channel (200–400 µmol/m²/s)", "done": false},
+				{"id": "harvest_baseline", "text": "Maintain water, EC (1.0–1.4 dS/m), and pH (5.5–6.1) for ~26–30 days, then harvest and weigh at least 80 g of mature lettuce", "done": false},
 			],
 			"complete": false,
 		},
 		{
 			"id": "TIST-SOP-102",
-			"title": "SOP-102 · Nitrate pH Drift & 4-Head Peristaltic Automation",
+			"title": "SOP-102 · Nitrate Alkalinization, Probe Discipline & 4-Head Automation",
 			"sponsor": "Texas Institute for Science and Technology · Martian Agronomy Div.",
-			"objective": "Verify probe sampling discipline, counter nitrate-driven pH alkalinization with nitric acid, and commission rule-based 4-head dosing.",
-			"bench_spec": "Stagger Part B >= 5 min after Part A in your dosing rules so concentrates dilute before meeting (prevents milky CaSO₄ precipitation).",
+			"objective": "Establish multi-day handheld sampling discipline, counter nitrate-driven pH climb with nitric acid, and commission staggered 4-head peristaltic automation.",
+			"bench_spec": "Default Probe Poll Cadence: 30 min  ·  Stagger Part B at least 5 min after Part A (prevents milky CaSO₄ precipitation)  ·  Sample across 3 separate days (> 25 h apart).",
+			"walkthrough_notes": "1. Dip your handheld probe into a reservoir or bath on 3 separate days of a run — each counted sample must be spaced strictly more than 25 sim hours apart so you observe real multi-day drift.\n2. As plants absorb nitrate (NO₃⁻), roots release OH⁻/HCO₃⁻ and push pH upward; manually dose 0.4M HNO₃ pH-Down to restore pH 5.5–6.1.\n3. Open any reservoir or DWC console, mount the 4-Head Peristaltic Dosing Controller, verify Part B has a stagger delay of at least 5 min after Part A (starter template uses 6 min), and enable automation. The controller samples inline probes every 30 min (configurable) and executes pending staggered doses cleanly.",
 			"steps": [
-				{"id": "take_readings", "text": "Log >= 3 manual handheld pH/EC probe readings across a run", "done": false},
-				{"id": "counter_drift", "text": "Dose 0.4M HNO₃ pH-Down manually to counter nitrate pH rise", "done": false},
-				{"id": "test_peristaltic", "text": "Mount & enable a 4-Head Peristaltic Dosing Controller on any reservoir or DWC unit", "done": false},
+				{"id": "take_readings", "text": "Log manual handheld pH/EC probe readings across 3 separate days of a run (each > 25 hours apart)", "done": false},
+				{"id": "counter_drift", "text": "Observe nitrate-driven pH climb and manually dose 0.4M HNO₃ pH-Down to restore pH 5.5–6.1", "done": false},
+				{"id": "test_peristaltic", "text": "Mount and enable a 4-Head Peristaltic Dosing Controller on any reservoir or DWC unit (stagger Part B at least 5 min after Part A)", "done": false},
 			],
 			"complete": false,
 		},
 		{
 			"id": "TIST-SOP-103",
-			"title": "SOP-103 · Parallel Split-Loop Control Trial",
+			"title": "SOP-103 · Sensor Calibration & Parallel Split-Loop Control",
 			"sponsor": "Texas Institute for Science and Technology · Martian Agronomy Div.",
-			"objective": "Operate at least two independent nutrient loops simultaneously to isolate chemistry variables and scale fresh biomass output.",
-			"bench_spec": "Each independent sump or DWC bucket tracks its own EC, pH, dissolved O₂, and pathogen load — cross-contamination stays isolated.",
+			"objective": "Verify and zero handheld probe calibration drift against Prep Bench buffer standards, then operate at least two isolated nutrient loops simultaneously.",
+			"bench_spec": "Prep Bench Buffer Standards: pH 7.00 / 4.01 & EC 1.413 mS/cm  ·  Independent sumps/DWC vessels isolate chemistry, dissolved O₂, and root-rot outbreaks.",
+			"walkthrough_notes": "1. Both handheld and inline EC/pH probes drift over multi-week runs (faster in cloudy or warm tanks). Inspect the Prep Bench Calibration station, verify probe readings in the pH 7.00, pH 4.01, and EC 1.413 buffer standards, and run a 2-point handheld calibration.\n2. Commission at least 2 independent active reservoirs or DWC vessels with pumps/air-stones ON and living crops simultaneously so a single failure cannot contaminate the entire lab.\n3. Keep both loops topped off, balanced, and calibrated across their growth cycles until cumulative weighed harvest reaches at least 250 g.",
 			"steps": [
-				{"id": "two_loops", "text": "Operate >= 2 independent active reservoirs / DWC buckets with living crops", "done": false},
-				{"id": "harvest_200g", "text": "Deliver >= 250 g cumulative fresh harvest across your lab", "done": false},
+				{"id": "cal_probe", "text": "Verify probe accuracy against the Prep Bench buffer standards (pH 7.00 / 4.01 & EC 1.413) and run a 2-point handheld calibration", "done": false},
+				{"id": "two_loops", "text": "Operate at least 2 independent active reservoirs or DWC units with living crops simultaneously (isolates chemistry & pathogens)", "done": false},
+				{"id": "harvest_200g", "text": "Maintain both loops across their growth cycles and deliver at least 250 g cumulative fresh harvest", "done": false},
 			],
 			"complete": false,
 		},
@@ -3552,12 +3819,13 @@ func _init_protocols() -> void:
 			"id": "TIST-SOP-201",
 			"title": "SOP-201 · Fruiting Trial: Red Robin Dwarf Tomato (DWC)",
 			"sponsor": "Texas Institute for Science and Technology · Martian Agronomy Div.",
-			"objective": "Validate Deep Water Culture for heavy-root fruiting crops (which clog 110mm NFT channels) while avoiding Ca Blossom-End Rot.",
-			"bench_spec": "Target EC: 1.5–2.4 dS/m  ·  pH: 5.6–6.3  ·  PPFD: 300–520 µmol/m²/s  ·  Keep Air-Stone ON & VPD >= 0.60 kPa during fruiting.",
+			"objective": "Grow ripe Red Robin dwarf cherry tomatoes in aerated Deep Water Culture (preventing NFT channel clogging) while maintaining xylem calcium transport.",
+			"bench_spec": "Target EC: 1.5–2.4 dS/m  ·  pH: 5.6–6.3  ·  PPFD: 300–520 µmol/m²/s  ·  Air-Stone ON  ·  VPD ≥ 0.60 kPa  ·  Cycle: ~48–55 days",
+			"walkthrough_notes": "1. Open Build Mode [B], place a 20L or 40L Aerated DWC unit, fill with 12–16 L (20L bucket) or 24–32 L (40L tub), and turn its Air-Stone ON immediately.\n2. Mix Part A first (14–16 mL/L), circulate to dilute, then add equal Part B to reach EC 1.5–2.4 dS/m; titrate pH to 5.6–6.3 with 0.4M HNO₃. Verify overhead LED delivers 300–520 µmol/m²/s PPFD (16 h photoperiod).\n3. Plant Red Robin Dwarf Tomato into the DWC basket. Maintain VPD ≥ 0.60 kPa and plentiful Ca during fruiting to prevent dark leathery Blossom-End Rot.\n4. Timeline milestones: Vegetative ~Day 6, Yellow Blossoms ~Day 18–20, Green Fruit Trusses ~Day 30–34, Ripe Red Tomatoes ~Day 48–55. Keep water topped off and harvest at least 60 g ripe fruit.",
 			"steps": [
-				{"id": "place_dwc", "text": "Place a 20L or 40L Aerated DWC Bucket [B], fill & turn Air-Stone ON", "done": false},
-				{"id": "plant_tomato", "text": "Plant Red Robin Dwarf Tomato in an aerated DWC bucket (EC >= 1.2 dS/m)", "done": false},
-				{"id": "harvest_tomato", "text": "Grow & harvest ripe Red Robin dwarf tomatoes (>= 60 g fresh fruit)", "done": false},
+				{"id": "place_dwc", "text": "Place a 20L or 40L Aerated DWC unit [B], fill water above the lower root zone, and turn its Air-Stone ON", "done": false},
+				{"id": "plant_tomato", "text": "Mix EC 1.5–2.4 dS/m & pH 5.6–6.3 (PPFD 300–520 µmol/m²/s) and plant Red Robin Dwarf Tomato in the aerated DWC vessel (EC at least 1.2 dS/m)", "done": false},
+				{"id": "harvest_tomato", "text": "Maintain aeration, EC, and VPD ≥ 0.60 kPa (~48–55 days; flowering ~Day 18–20, fruiting ~Day 30–34), then harvest at least 60 g ripe fruit", "done": false},
 			],
 			"complete": false,
 		},
@@ -3565,12 +3833,13 @@ func _init_protocols() -> void:
 			"id": "TIST-SOP-202",
 			"title": "SOP-202 · Air-Gap Tuberization Trial: Norland Potato (DWC)",
 			"sponsor": "Texas Institute for Science and Technology · Martian Agronomy Div.",
-			"objective": "Produce clean tubers in Air-Gap DWC by keeping lower roots submerged while maintaining a dry, dark, humid upper tuber basket.",
-			"bench_spec": "CRITICAL: Hold 20L DWC waterline at 8–14 L (BELOW the 14 L amber air-gap line). Submerging tubers causes lenticel hypertrophy & soft rot! Photoperiod 12–16 h.",
+			"objective": "Produce firm, clean Norland tubers in Air-Gap DWC by keeping lower roots submerged in aerated solution while holding the upper tuber basket in humid air.",
+			"bench_spec": "20L DWC Waterline: 8–13.5 L (below 14 L amber basket rim; below 28 L in 40L tub)  ·  EC: 1.4–2.2 dS/m  ·  pH: 5.4–6.0  ·  Photoperiod: 12–16 h  ·  Cycle: ~52–65 days",
+			"walkthrough_notes": "1. Open Build Mode [B] and place a 20L (or 40L) Aerated DWC unit. Fill strictly BELOW the upper basket rim (8–13.5 L in a 20L bucket; 16–27 L in a 40L tub) so lower fibrous roots drink while the upper tuber basket stays dry and humid.\n2. Turn Air-Stone ON, mix Part A then Part B to EC 1.4–2.2 dS/m, titrate pH to 5.4–6.0, and set LED to 320–550 µmol/m²/s PPFD on a 12–16 h photoperiod (> 17 h suppresses tuber bulking).\n3. Plant a Norland seed potato eye in the upper basket. Never top off above the 14 L (20L) or 28 L (40L) rim — submerging tubers triggers swollen white bumps and soft rot.\n4. Timeline milestones: Leafy Haulm ~Day 5–16, Stolon Initiation ~Day 16–18, Tuber Bulking ~Day 28+, Mature Tubers ~Day 52–65. Harvest at least 150 g healthy tubers.",
 			"steps": [
-				{"id": "plant_potato", "text": "Plant a Norland seed potato in an Air-Gap DWC bucket with Air-Stone ON", "done": false},
-				{"id": "hold_air_gap", "text": "Maintain safe air-gap waterline (below 14 L mark in 20L bucket) into tuber bulking", "done": false},
-				{"id": "harvest_potato", "text": "Harvest healthy Norland potatoes (>= 150 g edible tubers)", "done": false},
+				{"id": "plant_potato", "text": "Fill a 20L DWC bucket to 8–13.5 L (below 14 L rim), turn Air-Stone ON, mix EC 1.4–2.2 dS/m & pH 5.4–6.0, set 12–16 h photoperiod, and plant a Norland seed potato", "done": false},
+				{"id": "hold_air_gap", "text": "Keep waterline strictly below the 14 L basket rim (28 L in 40L tub) through stolon initiation (~Day 16–18) and tuber bulking (~Day 28+)", "done": false},
+				{"id": "harvest_potato", "text": "Maintain air-gap waterline and nutrients (~52–65 days), then harvest at least 150 g healthy Norland tubers", "done": false},
 			],
 			"complete": false,
 		},
@@ -3624,8 +3893,9 @@ func _evaluate_protocols() -> void:
 					var st_wl := get_dwc_waterline_status(res_id)
 					if String(st_wl["zone"]) == "air_gap_ok" and (st_name == "tuber_initiation" or st_name == "bulking" or st_name == "harvestable"):
 						has_potato_air_gap = true
-		if alive_n >= 3 and not is_dwc_c:
-			var ppfd := compute_site_ppfd(ch, mini(2, int(ch["site_count"]) - 1), true)
+		var total_sites := int(ch["site_count"])
+		if not is_dwc_c and total_sites > 0 and alive_n == total_sites:
+			var ppfd := compute_site_ppfd(ch, mini(2, total_sites - 1), true)
 			if ppfd >= 200.0 and ppfd <= 400.0:
 				has_seeded_lit = true
 
@@ -3652,10 +3922,11 @@ func _evaluate_protocols() -> void:
 
 	# Update TIST-SOP-102
 	var p2: Dictionary = protocols[1]
+	var distinct_day_readings := get_distinct_day_readings_count()
 	for st: Dictionary in p2["steps"]:
 		match st["id"]:
 			"take_readings":
-				if manual_readings_taken >= 3:
+				if distinct_day_readings >= 3:
 					st["done"] = true
 			"counter_drift":
 				if manual_ph_doses >= 1:
@@ -3669,6 +3940,9 @@ func _evaluate_protocols() -> void:
 	var p3: Dictionary = protocols[2]
 	for st: Dictionary in p3["steps"]:
 		match st["id"]:
+			"cal_probe":
+				if handheld_calibrations_done >= 1:
+					st["done"] = true
 			"two_loops":
 				if active_crop_loops >= 2:
 					st["done"] = true

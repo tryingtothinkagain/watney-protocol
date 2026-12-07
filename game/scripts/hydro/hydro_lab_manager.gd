@@ -9,11 +9,12 @@ const HydroInteractableScript := preload("res://scripts/hydro/hydro_interactable
 
 const FLOOR_Y := -2.68 # H2 basement floor top (BASEMENT_Y + FLOOR_T * 0.5)
 
-# H2 Player Lab clear interior bounds (keep small wall clearance for comfortable walking)
-const LAB_X0 := 5.85
-const LAB_X1 := 10.85
-const LAB_Z0 := -4.95
-const LAB_Z1 := -1.10
+# H2 Player Lab accurate inner wall bounds (with small 0.14 m corner fillet clearance only at actual corners)
+const LAB_X0 := 5.78
+const LAB_X1 := 10.94
+const LAB_Z0 := -5.04
+const LAB_Z1 := -1.04
+const LAB_CORNER_CHAMFER := 0.14
 
 var sim: HydroSimScript = null
 var factory: HydroMeshFactoryScript = null
@@ -44,6 +45,9 @@ var _ghost_built_key: String = ""
 var _ghost_mat: StandardMaterial3D = null
 var _ghost_meter_mat: StandardMaterial3D = null
 var _ghost_valid: bool = false
+var _ghost_block_reason: String = ""
+var _ghost_target_label: String = ""
+var _last_build_bar_text: String = ""
 var _ghost_world_pos: Vector3 = Vector3.ZERO
 var _ghost_target_id: String = ""
 var _ghost_bath_mount_kind: String = "floor"
@@ -697,12 +701,13 @@ func _sync_all_visuals(dt: float) -> void:
 func _sync_pc_screen(force: bool = false) -> void:
 	if _pc_visuals.is_empty() or hud == null or sim == null:
 		return
-	var snap: Dictionary = hud.get_last_viewed_summary()
+	var snap: Dictionary = hud.get_pc_screen_state() if hud.has_method("get_pc_screen_state") else hud.get_last_viewed_summary()
 	if snap.is_empty():
 		return
-	var sig := "%s|%s|%s|%s|%s" % [
+	var sig := "%s|%s|%s|%s|%s|%s" % [
 		String(snap.get("header", "")),
 		String(snap.get("badge", "")),
+		String(snap.get("tabs", "")),
 		String(snap.get("title", "")),
 		String(snap.get("subtitle", "")),
 		String(snap.get("body", "")),
@@ -712,6 +717,8 @@ func _sync_pc_screen(force: bool = false) -> void:
 	_last_pc_signature = sig
 	(_pc_visuals["pc_header_lbl"] as Label).text = String(snap.get("header", ""))
 	(_pc_visuals["pc_badge_lbl"] as Label).text = String(snap.get("badge", ""))
+	if _pc_visuals.has("pc_tabs_lbl") and _pc_visuals["pc_tabs_lbl"] != null:
+		(_pc_visuals["pc_tabs_lbl"] as Label).text = String(snap.get("tabs", ""))
 	(_pc_visuals["pc_title_lbl"] as Label).text = String(snap.get("title", ""))
 	(_pc_visuals["pc_sub_lbl"] as Label).text = String(snap.get("subtitle", ""))
 	(_pc_visuals["pc_body_lbl"] as Label).text = String(snap.get("body", ""))
@@ -722,66 +729,38 @@ func _sync_pc_screen(force: bool = false) -> void:
 
 
 # ==============================================================================
-# FIRST-PERSON PROMPTS & INTERACTIONS (OBSERVABLE PHYSICAL CUES ONLY)
+# FIRST-PERSON PROMPTS & INTERACTIONS (CONCISE OBJECT NAMES · ZERO MAGIC)
 # ==============================================================================
 
 func _get_prompt(kind: String, target_id: String, aux_index: int) -> String:
 	match kind:
 		"water_tap":
-			return "[Click / F] Lab Stainless Utility Sink  (Utility Water Drawn: %.1f L)" % sim.total_water_drawn_l
+			return "Lab Utility Sink"
 		"lab_pc":
-			return "[Click / F] Lab Workstation PC  (TIST Lab Procedures & Live Screen)"
+			return "Lab Workstation PC"
 		"dwc_unit":
 			if sim.dwc_units.has(target_id):
-				var u: Dictionary = sim.dwc_units[target_id]
-				var rid := String(u["reservoir_id"])
-				var r: Dictionary = sim.reservoirs.get(rid, {})
-				var air_txt := "Air ON" if bool(r.get("pump_on", false)) else "Air OFF"
-				var wl_st := sim.get_dwc_waterline_status(rid)
-				var ztag := " · OVERFILLED!" if String(wl_st["zone"]) == "submerged" else ""
-				return "[Click / F] %s  (%.1f / %.0f L%s · %s)" % [
-					String(u["label"]), float(r.get("water_l", 0.0)), float(u["capacity_l"]), ztag, air_txt
-				]
+				return String(sim.dwc_units[target_id]["label"])
 		"germination_bath":
 			if sim.germination_baths.has(target_id):
-				var gb: Dictionary = sim.germination_baths[target_id]
-				var c := sim.count_bath_stages(target_id)
-				var air_txt := "Bubbling" if bool(gb.get("aerator_on", false)) else "Aerator OFF"
-				return "[Click / F] %s  (%s · %d Rooted · %d Sprouting)" % [String(gb["label"]), air_txt, int(c["rooted"]), int(c["sprouting"])]
+				return String(sim.germination_baths[target_id]["label"])
 		"autoclave":
-			return "[Click / F] Benchtop Steam Autoclave  (%s · %.0f °C · %.1f psi)" % [
-				sim.describe_autoclave_state(), float(sim.autoclave.get("temp_c", 23.0)), float(sim.autoclave.get("pressure_psi", 0.0))
-			]
+			return "Benchtop Steam Autoclave"
 		"prep_bench":
-			return "[Click / F] Agronomist Prep Bench  (4 Stock Jugs, %d Sterile Plugs & Calibration Buffers)" % sim.sterile_rockwool_plugs
+			return "Agronomist Prep Bench"
 		"reservoir":
 			if sim.reservoirs.has(target_id):
-				var r: Dictionary = sim.reservoirs[target_id]
-				var p_txt := "FAULT" if bool(r["pump_fault"]) else ("ON" if bool(r["pump_on"]) else "OFF")
-				var clar := " · Milky/Cloudy" if float(r.get("turbidity", 0.0)) >= 0.15 else ""
-				return "[Click / F] %s  (Sight glass: %s%s · Pump %s)" % [
-					r["label"], sim.describe_water_level_visual(r), clar, p_txt
-				]
+				return String(sim.reservoirs[target_id]["label"])
 		"site":
 			if sim.channels.has(target_id):
-				var ch: Dictionary = sim.channels[target_id]
-				var pid := String(ch["site_plants"][aux_index])
-				if pid != "" and sim.plants.has(pid):
-					var p: Dictionary = sim.plants[pid]
-					return "[Click / F] %s · Site #%d: %s (%s)" % [
-						ch["label"], aux_index + 1, sim.describe_plant_short(p), sim.describe_plant_foliage_visual(p)
-					]
-				return "[Click / F] %s · Site #%d: Empty Net Cup" % [ch["label"], aux_index + 1]
+				return "%s · Site #%d" % [String(sim.channels[target_id]["label"]), aux_index + 1]
 		"light":
 			if sim.lights.has(target_id):
-				var l: Dictionary = sim.lights[target_id]
-				return "[Click / F] %s  (%s · %.0f%% · %.2fm)" % [
-					l["label"], ("ON" if bool(l["enabled"]) else "OFF"), float(l["dimmer_pct"]), float(l["height_above_tray_m"])
-				]
+				return String(sim.lights[target_id]["label"])
 		"rack":
 			if sim.racks.has(target_id):
-				return "[Click / F] %s (Manage Tiers & Channels)" % sim.racks[target_id]["label"]
-	return "[Click / F] Inspect"
+				return String(sim.racks[target_id]["label"])
+	return "Inspect"
 
 
 func _on_interact(kind: String, target_id: String, aux_index: int) -> void:
@@ -796,16 +775,32 @@ func _on_interact(kind: String, target_id: String, aux_index: int) -> void:
 
 func set_build_mode(active: bool) -> void:
 	build_mode = active
+	if not active:
+		_ghost_valid = false
+		_ghost_block_reason = ""
+		_ghost_target_label = ""
+		_ghost_target_id = ""
 	if _ghost_node != null:
 		_ghost_node.visible = active
 		if active:
 			_ensure_ghost_mesh(build_tool, "floor")
+	_last_build_bar_text = ""
 	_update_build_bar_text()
 
 
+func return_to_build_catalog() -> void:
+	set_build_mode(false)
+	if hud != null:
+		hud.open_build_catalog()
+
+
 func start_build_tool(tool_id: int) -> void:
+	if hud != null and hud.is_build_catalog_open():
+		hud.close_modal()
 	build_tool = tool_id
 	_ghost_built_key = ""
+	_ghost_block_reason = ""
+	_ghost_target_label = ""
 	set_build_mode(true)
 
 
@@ -925,16 +920,22 @@ func _update_build_bar_text() -> void:
 		3: "Standalone 10L Carboy Loop",
 		4: "Mount NFT Channel (Aim at Rack)",
 		5: "Hang Dual Linear LED Rig (Aim at Rack)",
-		6: "Bolt 4-Head Peristaltic Doser (Aim at Reservoir / DWC)",
+		6: "Bolt 4-Head Peristaltic Doser (Aim at Rack, Sump, or DWC)",
 		7: "15-Cell Mini-DWC Germination Tray (Open Rack Tier or Floor Stand)",
-		8: "20L Aerated DWC Bucket + Overhead LED (Tomato / Air-Gap Potato)",
-		10: "40L Dual-Site DWC Tub + Overhead LED (Tomato / Air-Gap Potato)",
+		8: "20L Aerated DWC Bucket + Overhead LED",
+		10: "40L Dual-Site DWC Tub + Overhead LED",
 		9: "Remove / Decommission Hardware (Aim at Module)",
 	}
 	var snap_txt := "SNAP 0.1m" if build_snap else "FREE-FORM"
-	hud.set_build_bar(build_mode, "PLACING [%s]: %s\n[Left-Click] Place Continuous  ·  [R] Rotate 90°  ·  [G] Snap  ·  [Right-Click / Esc / B] Exit Build Mode" % [
-		snap_txt, names.get(build_tool, "")
-	])
+	var line1 := "PLACING [%s]: %s" % [snap_txt, names.get(build_tool, "")]
+	if not _ghost_valid and _ghost_block_reason != "":
+		line1 += "   |   BLOCKED: %s" % _ghost_block_reason
+	elif _ghost_valid and _ghost_target_label != "":
+		line1 += "   |   %s" % _ghost_target_label
+	var txt := "%s\n[Left-Click] Place  ·  [R] Rotate 90°  ·  [G] Snap  ·  [Right-Click] Build Menu  ·  [Esc / B] Exit" % line1
+	if txt != _last_build_bar_text or not build_mode:
+		_last_build_bar_text = txt
+		hud.set_build_bar(build_mode, txt)
 
 
 func handle_build_key(keycode: int) -> bool:
@@ -1007,37 +1008,119 @@ func _find_open_rack_tray_slot(rack_id: String) -> Dictionary:
 	return {}
 
 
-func _floor_pos_clear_for_footprint(hit_p: Vector3, half_x: float, half_z: float) -> bool:
-	var in_lab := (hit_p.x - half_x >= LAB_X0 + 0.55) and (hit_p.x + half_x <= LAB_X1) and (hit_p.z - half_z >= LAB_Z0) and (hit_p.z + half_z <= LAB_Z1)
-	var blocks_door := absf(hit_p.x - 8.36) < (0.65 + half_x) and (hit_p.z + half_z > -1.75)
-	var blocks_sink := absf(hit_p.x - 7.35) < (0.42 + half_x) and (hit_p.z - half_z < -4.38)
-	var blocks_autoclave := absf(hit_p.x - 6.30) < (0.34 + half_x) and absf(hit_p.z - (-4.82)) < (0.32 + half_z)
-	if not in_lab or blocks_door or blocks_sink or blocks_autoclave:
-		return false
-	# Keep clear of existing floor-placed racks and floor-stand germination trays
+func _boxes_overlap(ax0: float, ax1: float, az0: float, az1: float, bx0: float, bx1: float, bz0: float, bz1: float) -> bool:
+	return ax0 < bx1 and ax1 > bx0 and az0 < bz1 and az1 > bz0
+
+
+func _floor_pos_clear_for_footprint(hit_p: Vector3, half_x: float, half_z: float) -> Dictionary:
+	var x0 := hit_p.x - half_x
+	var x1 := hit_p.x + half_x
+	var z0 := hit_p.z - half_z
+	var z1 := hit_p.z + half_z
+
+	if x0 < LAB_X0:
+		return {"ok": false, "reason": "Too close to West lab wall"}
+	if x1 > LAB_X1:
+		return {"ok": false, "reason": "Too close to East lab wall"}
+	if z0 < LAB_Z0:
+		return {"ok": false, "reason": "Too close to South lab wall"}
+	if z1 > LAB_Z1:
+		return {"ok": false, "reason": "Too close to North lab wall"}
+
+	# Small 0.14 m corner chamfer clearance ONLY at the 4 actual wall corners
+	if (x0 - LAB_X0) + (z0 - LAB_Z0) < LAB_CORNER_CHAMFER:
+		return {"ok": false, "reason": "Clips SW wall corner"}
+	if (LAB_X1 - x1) + (z0 - LAB_Z0) < LAB_CORNER_CHAMFER:
+		return {"ok": false, "reason": "Clips SE wall corner"}
+	if (x0 - LAB_X0) + (LAB_Z1 - z1) < LAB_CORNER_CHAMFER:
+		return {"ok": false, "reason": "Clips NW wall corner"}
+	if (LAB_X1 - x1) + (LAB_Z1 - z1) < LAB_CORNER_CHAMFER:
+		return {"ok": false, "reason": "Clips NE wall corner"}
+
+	# Exact fixed station footprints
+	if _boxes_overlap(x0, x1, z0, z1, 5.76, 6.52, -4.02, -2.08):
+		return {"ok": false, "reason": "Overlaps Agronomist Prep Bench"}
+	if _boxes_overlap(x0, x1, z0, z1, 6.96, 7.74, -5.10, -4.48):
+		return {"ok": false, "reason": "Overlaps Lab Utility Sink"}
+	if _boxes_overlap(x0, x1, z0, z1, 5.96, 6.64, -5.10, -4.48):
+		return {"ok": false, "reason": "Overlaps Steam Autoclave"}
+	if _boxes_overlap(x0, x1, z0, z1, 7.78, 8.94, -1.72, -0.90):
+		return {"ok": false, "reason": "Blocks Lab Doorway clearance"}
+
+	# Existing floor-placed hardware footprints
 	for rid: String in sim.racks:
 		var rk: Dictionary = sim.racks[rid]
 		var rp: Vector3 = rk["pos"]
 		var rswap := absf(sin(float(rk["yaw"]))) > 0.5
-		var rhx := (float(rk["depth_m"]) if rswap else float(rk["width_m"])) * 0.5 + 0.05
-		var rhz := (float(rk["width_m"]) if rswap else float(rk["depth_m"])) * 0.5 + 0.05
-		if absf(hit_p.x - rp.x) < (half_x + rhx) and absf(hit_p.z - rp.z) < (half_z + rhz):
-			return false
-	for bid: String in sim.germination_baths:
-		var gb: Dictionary = sim.germination_baths[bid]
-		if String(gb.get("mount_kind", "")) == "floor":
-			var bp: Vector3 = gb["pos"]
-			if absf(hit_p.x - bp.x) < (half_x + 0.25) and absf(hit_p.z - bp.z) < (half_z + 0.21):
-				return false
+		var rhx := (float(rk["depth_m"]) if rswap else float(rk["width_m"])) * 0.5 + 0.04
+		var rhz := (float(rk["width_m"]) if rswap else float(rk["depth_m"])) * 0.5 + 0.04
+		if _boxes_overlap(x0, x1, z0, z1, rp.x - rhx, rp.x + rhx, rp.z - rhz, rp.z + rhz):
+			return {"ok": false, "reason": "Overlaps %s" % String(rk["label"])}
 	for did: String in sim.dwc_units:
 		var du: Dictionary = sim.dwc_units[did]
 		var dp: Vector3 = du["pos"]
 		var dswap := absf(sin(float(du["yaw"]))) > 0.5
-		var dhx := (float(du["depth_m"]) if dswap else float(du["width_m"])) * 0.5 + 0.05
-		var dhz := (float(du["width_m"]) if dswap else float(du["depth_m"])) * 0.5 + 0.05
-		if absf(hit_p.x - dp.x) < (half_x + dhx) and absf(hit_p.z - dp.z) < (half_z + dhz):
-			return false
-	return true
+		var dhx := (float(du["depth_m"]) if dswap else float(du["width_m"])) * 0.5 + 0.04
+		var dhz := (float(du["width_m"]) if dswap else float(du["depth_m"])) * 0.5 + 0.04
+		if _boxes_overlap(x0, x1, z0, z1, dp.x - dhx, dp.x + dhx, dp.z - dhz, dp.z + dhz):
+			return {"ok": false, "reason": "Overlaps %s" % String(du["label"])}
+	for bid: String in sim.germination_baths:
+		var gb: Dictionary = sim.germination_baths[bid]
+		if String(gb.get("mount_kind", "")) == "floor":
+			var bp: Vector3 = gb["pos"]
+			var bswap := absf(sin(float(gb.get("yaw", 0.0)))) > 0.5
+			var bhx := (0.18 if bswap else 0.23) + 0.03
+			var bhz := (0.23 if bswap else 0.18) + 0.03
+			if _boxes_overlap(x0, x1, z0, z1, bp.x - bhx, bp.x + bhx, bp.z - bhz, bp.z + bhz):
+				return {"ok": false, "reason": "Overlaps %s" % String(gb["label"])}
+	for res_id: String in sim.reservoirs:
+		var r: Dictionary = sim.reservoirs[res_id]
+		if String(r.get("rack_id", "")) == "" and not bool(r.get("is_dwc", false)):
+			var cp: Vector3 = r["pos"]
+			if _boxes_overlap(x0, x1, z0, z1, cp.x - 0.22, cp.x + 0.22, cp.z - 0.22, cp.z + 0.22):
+				return {"ok": false, "reason": "Overlaps %s" % String(r["label"])}
+	return {"ok": true, "reason": ""}
+
+
+func resolve_targeted_build_hit(kind: String, target_id: String) -> Dictionary:
+	## Resolve targeted attachment/removal tools (4=+Channel, 5=+LED, 6=+Peristaltic, 9=Remove).
+	if build_tool == 4 and kind == "rack" and sim.racks.has(target_id):
+		var rk: Dictionary = sim.racks[target_id]
+		var slot := _find_free_channel_slot(target_id, int(rk["tiers"]))
+		if slot.x >= 0:
+			return {"ok": true, "target_id": target_id, "label": "Target: %s (Click to mount NFT Channel)" % String(rk["label"]), "reason": ""}
+		return {"ok": false, "target_id": "", "label": "", "reason": "%s has all NFT lanes filled" % String(rk["label"])}
+	if build_tool == 5 and kind == "rack" and sim.racks.has(target_id):
+		var rk: Dictionary = sim.racks[target_id]
+		var free_t := _find_free_light_tier(target_id, int(rk["tiers"]))
+		if free_t >= 0:
+			return {"ok": true, "target_id": target_id, "label": "Target: %s Tier %d (Click to hang LED Rig)" % [String(rk["label"]), free_t + 1], "reason": ""}
+		return {"ok": false, "target_id": "", "label": "", "reason": "%s already has LEDs on all tiers" % String(rk["label"])}
+	if build_tool == 6:
+		var resolved_res := ""
+		if kind == "reservoir" and sim.reservoirs.has(target_id):
+			resolved_res = target_id
+		elif kind == "dwc_unit" and sim.dwc_units.has(target_id):
+			resolved_res = String(sim.dwc_units[target_id]["reservoir_id"])
+		elif kind == "rack" and sim.racks.has(target_id):
+			resolved_res = _find_rack_reservoir_strict(target_id)
+			if resolved_res == "":
+				return {"ok": false, "target_id": "", "label": "", "reason": "%s has no mounted sump/reservoir" % String(sim.racks[target_id]["label"])}
+		if resolved_res != "" and sim.reservoirs.has(resolved_res):
+			var rr: Dictionary = sim.reservoirs[resolved_res]
+			if bool(rr.get("peristaltic_installed", false)):
+				return {"ok": false, "target_id": "", "label": "", "reason": "%s already has a 4-Head Doser mounted" % String(rr["label"])}
+			return {
+				"ok": true,
+				"target_id": resolved_res,
+				"label": "Target: %s (Click to bolt 4-Head Doser)" % String(rr["label"]),
+				"reason": "",
+			}
+		return {"ok": false, "target_id": "", "label": "", "reason": "Aim at a Rack, Sump, Carboy, or DWC unit"}
+	if build_tool == 9 and kind in ["rack", "reservoir", "dwc_unit", "site", "light", "germination_bath"]:
+		var clean_lbl := _get_prompt(kind, target_id, 0)
+		return {"ok": true, "target_id": kind + ":" + target_id, "label": "Target: %s (Click to remove)" % clean_lbl, "reason": ""}
+	return {"ok": false, "target_id": "", "label": "", "reason": ""}
 
 
 func _update_build_ghost() -> void:
@@ -1048,6 +1131,8 @@ func _update_build_ghost() -> void:
 	var fwd := -cam.global_transform.basis.z
 	_ghost_valid = false
 	_ghost_target_id = ""
+	_ghost_block_reason = ""
+	_ghost_target_label = ""
 
 	# Tool 7: Placeable Mini-DWC Germination Tray (Open Rack Tier or Lab Floor Stand; desk stays clean for PC!)
 	if build_tool == 7:
@@ -1073,21 +1158,28 @@ func _update_build_ghost() -> void:
 						_ghost_node.rotation.y = rnode.rotation.y
 						_ghost_node.visible = true
 						_ghost_valid = true
+						_ghost_target_label = "Snap: %s Tier %d" % [String(sim.racks[hi.target_id]["label"]), int(slot["tier_idx"]) + 1]
 					else:
 						_ghost_node.position = rnode.global_position + Vector3(0.0, 0.90, 0.0)
 						_ghost_node.rotation.y = rnode.rotation.y
 						_ghost_node.visible = true
 						_ghost_valid = false
+						_ghost_block_reason = "No open rack tier without NFT channels"
 					_set_ghost_color(_ghost_valid)
+					_update_build_bar_text()
 					return
 
 		# Otherwise place on Lab Floor on its compact ergonomic propagation stand
 		if fwd.y >= -0.04:
 			_ghost_node.visible = false
+			_ghost_block_reason = "Aim downward at the lab floor or an open rack tier"
+			_update_build_bar_text()
 			return
 		var t_f := (FLOOR_Y - origin.y) / fwd.y
 		if t_f < 0.6 or t_f > 6.5:
 			_ghost_node.visible = false
+			_ghost_block_reason = "Out of placement reach"
+			_update_build_bar_text()
 			return
 		var hit_f := origin + fwd * t_f
 		if build_snap:
@@ -1107,18 +1199,25 @@ func _update_build_ghost() -> void:
 		var fswap := absf(sin(build_yaw)) > 0.5
 		var fhx := (fsz.z if fswap else fsz.x) * 0.5
 		var fhz := (fsz.x if fswap else fsz.z) * 0.5
-		_ghost_valid = _floor_pos_clear_for_footprint(hit_f, fhx, fhz)
+		var chk_f := _floor_pos_clear_for_footprint(hit_f, fhx, fhz)
+		_ghost_valid = bool(chk_f["ok"])
+		_ghost_block_reason = String(chk_f["reason"])
 		_set_ghost_color(_ghost_valid)
+		_update_build_bar_text()
 		return
 
 	# Floor-placed modules (1=2-Tier Rack, 2=1-Tier Bench, 3=10L Carboy, 8=20L DWC Bucket, 10=40L Dual DWC Tub)
 	if build_tool in [1, 2, 3, 8, 10]:
 		if fwd.y >= -0.04:
 			_ghost_node.visible = false
+			_ghost_block_reason = "Aim downward at the lab floor"
+			_update_build_bar_text()
 			return
 		var t := (FLOOR_Y - origin.y) / fwd.y
 		if t < 0.6 or t > 6.5:
 			_ghost_node.visible = false
+			_ghost_block_reason = "Out of placement reach"
+			_update_build_bar_text()
 			return
 		var hit_p := origin + fwd * t
 		if build_snap:
@@ -1142,8 +1241,11 @@ func _update_build_ghost() -> void:
 		var rot_swap := absf(sin(build_yaw)) > 0.5
 		var half_x := (sz.z if rot_swap else sz.x) * 0.5
 		var half_z := (sz.x if rot_swap else sz.z) * 0.5
-		_ghost_valid = _floor_pos_clear_for_footprint(hit_p, half_x, half_z)
+		var chk := _floor_pos_clear_for_footprint(hit_p, half_x, half_z)
+		_ghost_valid = bool(chk["ok"])
+		_ghost_block_reason = String(chk["reason"])
 		_set_ghost_color(_ghost_valid)
+		_update_build_bar_text()
 	else:
 		# Targeted attachment / removal (4=Channel, 5=LED, 6=Peristaltic, 9=Remove)
 		_ghost_node.visible = false
@@ -1154,18 +1256,12 @@ func _update_build_ghost() -> void:
 			var col: Object = hit.get("collider", null)
 			if col is HydroInteractableScript:
 				var hi := col as HydroInteractableScript
-				if build_tool in [4, 5] and hi.kind == "rack":
-					_ghost_target_id = hi.target_id
-					_ghost_valid = true
-				elif build_tool == 6 and hi.kind == "reservoir":
-					_ghost_target_id = hi.target_id
-					_ghost_valid = true
-				elif build_tool == 6 and hi.kind == "dwc_unit" and sim.dwc_units.has(hi.target_id):
-					_ghost_target_id = String(sim.dwc_units[hi.target_id]["reservoir_id"])
-					_ghost_valid = true
-				elif build_tool == 9 and hi.kind in ["rack", "reservoir", "dwc_unit", "site", "light", "germination_bath"]:
-					_ghost_target_id = hi.kind + ":" + hi.target_id
-					_ghost_valid = true
+				var tres := resolve_targeted_build_hit(hi.kind, hi.target_id)
+				_ghost_valid = bool(tres["ok"])
+				_ghost_target_id = String(tres["target_id"])
+				_ghost_target_label = String(tres["label"])
+				_ghost_block_reason = String(tres["reason"])
+		_update_build_bar_text()
 
 
 func _set_ghost_color(ok: bool) -> void:
@@ -1275,8 +1371,15 @@ func _find_free_light_tier(rack_id: String, tiers: int) -> int:
 	return -1
 
 
-func _find_rack_reservoir(rack_id: String) -> String:
+func _find_rack_reservoir_strict(rack_id: String) -> String:
 	for rid: String in sim.reservoirs:
-		if sim.reservoirs[rid]["rack_id"] == rack_id:
+		if String(sim.reservoirs[rid].get("rack_id", "")) == rack_id:
 			return rid
+	return ""
+
+
+func _find_rack_reservoir(rack_id: String) -> String:
+	var strict_id := _find_rack_reservoir_strict(rack_id)
+	if strict_id != "":
+		return strict_id
 	return sim.reservoirs.keys()[0] if not sim.reservoirs.is_empty() else ""
