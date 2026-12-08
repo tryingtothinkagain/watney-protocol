@@ -95,11 +95,16 @@ static func build_surface_infrastructure(parent: Node3D, height_fn: Callable) ->
 	_build_met_mast(root, height_fn, mats, met_pos)
 	facilities["Meteorological_Mast"] = Vector3(met_pos.x, float(height_fn.call(met_pos.x, met_pos.y)), met_pos.y)
 
-	# Batch static primitive meshes per direct facility child to minimize draw calls at 144 FPS
+	# Batch static primitive meshes per facility (or per FSP unit) for tight frustum culling at 144 FPS
 	var batched_meshes := 0
 	for child in root.get_children():
 		if child is Node3D:
-			batched_meshes += _batch_facility_primitives(child as Node3D)
+			if child.name == "FSP_PowerFarm":
+				for sub in child.get_children():
+					if sub is Node3D:
+						batched_meshes += _batch_facility_primitives(sub as Node3D)
+			else:
+				batched_meshes += _batch_facility_primitives(child as Node3D)
 
 	return {
 		"root": root,
@@ -154,9 +159,9 @@ static func _build_fsp_farm(
 
 		# c. 5.0 m Vertical Stirling / Brayton Power-Conversion Mast (y = 1.65 .. 6.20 m)
 		_add_cyl(unit, 0.42, 0.50, 4.45, mats["alu_truss"], Vector3(0.0, 3.92, 0.0), Vector3.ZERO, true, 18)
-		# Structural stiffener ribs along mast
+		# Structural stiffener ribs along mast (sub-11cm detail at 147 m -> shadow off)
 		for ry: float in [2.35, 3.45, 4.55, 5.55]:
-			_add_cyl(unit, 0.54, 0.54, 0.11, mats["steel_dark"], Vector3(0.0, ry, 0.0), Vector3.ZERO, true, 18)
+			_add_cyl(unit, 0.54, 0.54, 0.11, mats["steel_dark"], Vector3(0.0, ry, 0.0), Vector3.ZERO, false, 18)
 		# 4 opposing Free-Piston Stirling Engine (FPSE) alternator pods mid-mast
 		for si in range(4):
 			var sang := float(si) * PI * 0.5 + PI * 0.25
@@ -171,16 +176,16 @@ static func _build_fsp_farm(
 				Vector3(pod_dir.x * 1.06, 3.10, pod_dir.z * 1.06),
 				Vector3(0.0, -sang, PI * 0.5), false, 12
 			)
-		# Twin vertical coolant riser pipes up the mast to radiator hub
+		# Twin vertical coolant riser pipes up the mast to radiator hub (7.5cm detail at 147 m -> shadow off)
 		for side: float in [-1.0, 1.0]:
-			_add_cyl(unit, 0.075, 0.075, 3.85, mats["stainless"], Vector3(0.0, 4.15, side * 0.56), Vector3.ZERO, true, 10)
+			_add_cyl(unit, 0.075, 0.075, 3.85, mats["stainless"], Vector3(0.0, 4.15, side * 0.56), Vector3.ZERO, false, 10)
 
 		# 4 Diagonal anodized aluminum structural guy-struts anchored to concrete pads on the berm crest
 		for gi in range(4):
 			var gang := float(gi) * PI * 0.5 + PI * 0.25
 			var p_top := Vector3(cos(gang) * 0.46, 5.25, sin(gang) * 0.46)
 			var p_berm := Vector3(cos(gang) * 3.35, 2.55, sin(gang) * 3.35)
-			_add_strut(unit, p_top, p_berm, 0.055, mats["alu_truss"], true)
+			_add_strut(unit, p_top, p_berm, 0.055, mats["alu_truss"], false)
 			_add_box(unit, Vector3(0.46, 0.24, 0.46), mats["steel_dark"], p_berm + Vector3(0.0, -0.06, 0.0), Vector3.ZERO, false, false)
 
 		# d. Iconic 7.5 m-diameter Folding Conical Umbrella Heat-Rejection Radiator
@@ -207,7 +212,7 @@ static func _build_fsp_farm(
 			if pi % 2 == 0:
 				var brace_mid := spar_a.lerp(spar_b, 0.66) + Vector3(0.0, -0.05, 0.0)
 				var mast_anchor := Vector3(ca * 0.48, 4.95, sa * 0.48)
-				_add_strut(unit, mast_anchor, brace_mid, 0.032, mats["alu_truss"], true)
+				_add_strut(unit, mast_anchor, brace_mid, 0.032, mats["alu_truss"], false)
 
 		# Solid central mast collision box
 		_add_col_box(unit, Vector3(1.5, 6.6, 1.5), Vector3(0.0, 3.3, 0.0))
@@ -242,7 +247,7 @@ static func _build_fsp_farm(
 				continue
 			var b_gy := float(height_fn.call(p.x + bx, p.y + bz))
 			var b_ly := b_gy - gy
-			_add_cyl(unit, 0.065, 0.075, 1.38, mats["safety_stripe"], Vector3(bx, b_ly + 0.54, bz), Vector3.ZERO, true, 10)
+			_add_cyl(unit, 0.065, 0.075, 1.38, mats["safety_stripe"], Vector3(bx, b_ly + 0.54, bz), Vector3.ZERO, false, 10)
 			_add_cyl(unit, 0.095, 0.095, 0.14, mats["emissive_amber"], Vector3(bx, b_ly + 1.28, bz), Vector3.ZERO, false, 10)
 			_add_cyl(unit, 0.105, 0.105, 0.04, mats["steel_dark"], Vector3(bx, b_ly + 1.36, bz), Vector3.ZERO, false, 10)
 			_add_col_box(unit, Vector3(0.24, 1.35, 0.24), Vector3(bx, b_ly + 0.65, bz))
@@ -456,7 +461,11 @@ static func _build_rosa_solar_field(
 	_add_box(mppt, Vector3(0.04, 0.06, 0.06), mats["emissive_amber"], Vector3(-1.32, 1.66, 0.28), Vector3.ZERO, false, false)
 
 	# Armored Solar HVDC Power Feeder running West behind H3/H2/H1 along z = -10.0 to H1 Substation
-	_add_terrain_conduit(root, height_fn, mats, [
+	# Kept as a sibling of ROSA_Solar_Field so the 125 m conduit does not stretch the solar array's cull AABB!
+	var feeder_root := Node3D.new()
+	feeder_root.name = "ROSA_HVDC_Feeder"
+	parent.add_child(feeder_root)
+	_add_terrain_conduit(feeder_root, height_fn, mats, [
 		Vector2(mppt_xz.x, mppt_xz.y - 0.9),
 		Vector2(mppt_xz.x, -10.0),
 		Vector2(45.0, -10.0),
@@ -1775,8 +1784,11 @@ static func _batch_facility_primitives(facility_root: Node3D) -> int:
 		var merged_mi := MeshInstance3D.new()
 		merged_mi.name = "Batched_%s" % key
 		merged_mi.mesh = merged_mesh
-		merged_mi.material_override = grp["mat"]
+		var batch_mat: Material = grp["mat"]
+		merged_mi.material_override = batch_mat
 		merged_mi.cast_shadow = grp["shadow"]
+		if batch_mat is StandardMaterial3D and (batch_mat as StandardMaterial3D).emission_enabled:
+			merged_mi.gi_mode = GeometryInstance3D.GI_MODE_DISABLED
 		facility_root.add_child(merged_mi)
 		merged_count += 1
 	return merged_count

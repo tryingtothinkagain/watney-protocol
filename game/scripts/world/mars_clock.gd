@@ -122,6 +122,14 @@ var _phase_label: Label = null
 var _last_displayed_min: int = -1
 var _last_displayed_sol: int = -1
 var _last_is_daytime: bool = true
+var _apply_accum: float = 0.0
+var _last_sun_dir: Vector3 = Vector3.ZERO
+var _last_shader_lat_deg: float = -999.0
+var _earth_cache_dt: float = -1e18
+var _earth_meq_cached: Vector3 = Vector3(0.0, -1.0, 0.0)
+var _ce0: float = 0.0
+var _se0: float = 0.0
+var _tan_sun_rad: float = 0.0
 
 
 func _init() -> void:
@@ -140,12 +148,13 @@ func _init_celestial_frames() -> void:
 	var inc_m := deg_to_rad(MARS_ORBIT_INC_DEG)
 	var node_m := deg_to_rad(MARS_ORBIT_NODE_DEG)
 	var n_orb_ecl := Vector3(sin(inc_m) * sin(node_m), -sin(inc_m) * cos(node_m), cos(inc_m))
-	var ce0 := cos(EARTH_OBLIQUITY_J2000_RAD)
-	var se0 := sin(EARTH_OBLIQUITY_J2000_RAD)
+	_ce0 = cos(EARTH_OBLIQUITY_J2000_RAD)
+	_se0 = sin(EARTH_OBLIQUITY_J2000_RAD)
+	_tan_sun_rad = tan(SUN_ANGULAR_RADIUS_AT_MARS_RAD)
 	var n_orb_icrs := Vector3(
 		n_orb_ecl.x,
-		n_orb_ecl.y * ce0 - n_orb_ecl.z * se0,
-		n_orb_ecl.y * se0 + n_orb_ecl.z * ce0
+		n_orb_ecl.y * _ce0 - n_orb_ecl.z * _se0,
+		n_orb_ecl.y * _se0 + n_orb_ecl.z * _ce0
 	).normalized()
 
 	var x_mars := z_mars.cross(n_orb_icrs).normalized()
@@ -194,11 +203,19 @@ func setup(
 	_sky_fill_wsw = sky_fill_wsw
 	_sky_mat = sky_mat
 	_env = env
+	if _env != null and _env.sky != null:
+		# Incremental radiance updates + 128px cubemap avoid full-sky cubemap convolution stalls
+		# while keeping the 1440p direct sky shader visually identical.
+		_env.sky.process_mode = Sky.PROCESS_MODE_INCREMENTAL
+		_env.sky.radiance_size = Sky.RADIANCE_SIZE_128
 	sol = maxi(1, start_sol)
 	minutes_in_sol = fposmod(start_minutes, sol_length_minutes)
+	_apply_accum = 0.0
+	_last_sun_dir = Vector3.ZERO
+	_last_shader_lat_deg = -999.0
 	_load_starfield_texture()
 	_build_hud()
-	_apply_lighting()
+	_apply_lighting(true)
 	_last_is_daytime = is_daytime
 	_update_hud(true)
 
@@ -285,7 +302,8 @@ func set_time(new_sol: int, new_minutes_in_sol: float) -> void:
 	var old_day := is_daytime
 	sol = maxi(1, new_sol)
 	minutes_in_sol = fposmod(new_minutes_in_sol, sol_length_minutes)
-	_apply_lighting()
+	_apply_accum = 0.0
+	_apply_lighting(true)
 	_update_hud(true)
 	if sol != old_sol:
 		sol_changed.emit(sol)
@@ -471,7 +489,15 @@ func _process(delta: float) -> void:
 	while minutes_in_sol >= sol_length_minutes:
 		minutes_in_sol -= sol_length_minutes
 		sol += 1
-	_apply_lighting()
+	_apply_accum += delta
+	# At Normal/Real-Time speeds (<=5 min/s), sun moves <0.03 deg in 33 ms:
+	# 30 Hz sky/lighting updates are visually identical to 144 Hz while cutting per-frame uniform churn &
+	# directional shadow-matrix jitter by ~5x. Fast/SkyWatch/Ultra (>5 min/s) update every frame for smooth sweeps.
+	var min_interval := 0.033 if time_scale_min_per_sec <= 5.0 else 0.0
+	if sol == prev_sol and _apply_accum < min_interval:
+		return
+	_apply_accum = 0.0
+	_apply_lighting(false)
 	_update_hud(false)
 	if sol != prev_sol:
 		sol_changed.emit(sol)
@@ -518,12 +544,10 @@ func _planet_heliocentric_icrs_au(
 	var y_ecl := (co * sn + so * cn * ci) * x_orb + (-so * sn + co * cn * ci) * y_orb
 	var z_ecl := (so * si) * x_orb + (co * si) * y_orb
 
-	var ce0 := cos(EARTH_OBLIQUITY_J2000_RAD)
-	var se0 := sin(EARTH_OBLIQUITY_J2000_RAD)
 	return Vector3(
 		x_ecl,
-		y_ecl * ce0 - z_ecl * se0,
-		y_ecl * se0 + z_ecl * ce0
+		y_ecl * _ce0 - z_ecl * _se0,
+		y_ecl * _se0 + z_ecl * _ce0
 	)
 
 
@@ -533,7 +557,7 @@ func _compute_mars_eclipse(moon_pos_meq_km: Vector3, sun_dir_meq: Vector3) -> fl
 	if along <= 0.0:
 		return 0.0
 	var perp := (moon_pos_meq_km + sun_dir_meq * along).length()
-	var cone_spread := along * tan(SUN_ANGULAR_RADIUS_AT_MARS_RAD)
+	var cone_spread := along * _tan_sun_rad
 	var r_umbra := maxf(0.0, MARS_RADIUS_KM - cone_spread)
 	var r_penumbra := MARS_RADIUS_KM + cone_spread
 	return 1.0 - smoothstep(r_umbra, r_penumbra, perp)
@@ -616,47 +640,51 @@ func _update_astronomy() -> void:
 	is_daytime = sun_elevation_deg > 0.0
 
 	# 7. Earth Ephemeris (Standish JPL J2000 Keplerian elements -> ICRS -> Mars Local Horizontal)
-	var t_cent := dt_j2000 / 36525.0
-	var r_earth_icrs := _planet_heliocentric_icrs_au(
-		1.00000261 + 0.00000562 * t_cent,
-		0.01671123 - 0.00004392 * t_cent,
-		-0.00001531 - 0.01294668 * t_cent,
-		100.46457166 + 35999.37244981 * t_cent,
-		102.93768193 + 0.32327364 * t_cent,
-		0.0
-	)
-	var r_mars_icrs := _planet_heliocentric_icrs_au(
-		1.52371034 + 0.00001847 * t_cent,
-		0.09339410 + 0.00007882 * t_cent,
-		1.84969142 - 0.00813131 * t_cent,
-		-4.55343205 + 19140.30268499 * t_cent,
-		-23.94362959 + 0.44441088 * t_cent,
-		49.55953891 - 0.29257343 * t_cent
-	)
-	var r_m2e_icrs := r_earth_icrs - r_mars_icrs
-	earth_distance_au = maxf(0.01, r_m2e_icrs.length())
-	var u_earth_icrs := r_m2e_icrs / earth_distance_au
-	var u_earth_meq := _marseq_to_icrs.transposed() * u_earth_icrs
-	earth_direction = (marseq_to_horiz * u_earth_meq).normalized()
+	#    Heliocentric Earth/Mars orbits move <0.003 deg over 7 minutes, so cache the Mars-Equatorial vector
+	#    & photometry for 0.005 Earth-days while rotating into local horizontal every update.
+	if absf(dt_j2000 - _earth_cache_dt) > 0.005:
+		_earth_cache_dt = dt_j2000
+		var t_cent := dt_j2000 / 36525.0
+		var r_earth_icrs := _planet_heliocentric_icrs_au(
+			1.00000261 + 0.00000562 * t_cent,
+			0.01671123 - 0.00004392 * t_cent,
+			-0.00001531 - 0.01294668 * t_cent,
+			100.46457166 + 35999.37244981 * t_cent,
+			102.93768193 + 0.32327364 * t_cent,
+			0.0
+		)
+		var r_mars_icrs := _planet_heliocentric_icrs_au(
+			1.52371034 + 0.00001847 * t_cent,
+			0.09339410 + 0.00007882 * t_cent,
+			1.84969142 - 0.00813131 * t_cent,
+			-4.55343205 + 19140.30268499 * t_cent,
+			-23.94362959 + 0.44441088 * t_cent,
+			49.55953891 - 0.29257343 * t_cent
+		)
+		var r_m2e_icrs := r_earth_icrs - r_mars_icrs
+		earth_distance_au = maxf(0.01, r_m2e_icrs.length())
+		var u_earth_icrs := r_m2e_icrs / earth_distance_au
+		_earth_meq_cached = (_marseq_to_icrs.transposed() * u_earth_icrs).normalized()
 
-	var v_es := -r_earth_icrs.normalized()
-	var v_em := (-r_m2e_icrs).normalized()
-	var cos_phase := clampf(v_es.dot(v_em), -1.0, 1.0)
-	var phase_angle := acos(cos_phase)
-	earth_phase = 0.5 * (1.0 + cos_phase)
+		var v_es := -r_earth_icrs.normalized()
+		var v_em := (-r_m2e_icrs).normalized()
+		var cos_phase := clampf(v_es.dot(v_em), -1.0, 1.0)
+		var phase_angle := acos(cos_phase)
+		earth_phase = 0.5 * (1.0 + cos_phase)
 
-	var u_mars_to_sun_icrs := -r_mars_icrs.normalized()
-	var elong_rad := acos(clampf(u_earth_icrs.dot(u_mars_to_sun_icrs), -1.0, 1.0))
-	earth_elongation_deg = rad_to_deg(elong_rad)
+		var u_mars_to_sun_icrs := -r_mars_icrs.normalized()
+		var elong_rad := acos(clampf(u_earth_icrs.dot(u_mars_to_sun_icrs), -1.0, 1.0))
+		earth_elongation_deg = rad_to_deg(elong_rad)
 
-	var phi_lambert := maxf((sin(phase_angle) + (PI - phase_angle) * cos(phase_angle)) / PI, 1e-4)
-	var r_earth_au := maxf(0.5, r_earth_icrs.length())
-	var flux_ratio := phi_lambert / (r_earth_au * r_earth_au * earth_distance_au * earth_distance_au)
-	earth_magnitude = -3.99 - 2.5 * (log(flux_ratio) / log(10.0))
-	# Convert visual magnitude (~+1.5 dim to -2.6 brilliant pale-blue star) + solar conjunction glare fade
-	var mag_t := clampf((1.5 - earth_magnitude) / 4.2, 0.0, 1.25)
-	var solar_glare_fade := smoothstep(deg_to_rad(5.0), deg_to_rad(13.5), elong_rad)
-	earth_brightness = mag_t * solar_glare_fade
+		var phi_lambert := maxf((sin(phase_angle) + (PI - phase_angle) * cos(phase_angle)) / PI, 1e-4)
+		var r_earth_au := maxf(0.5, r_earth_icrs.length())
+		var flux_ratio := phi_lambert / (r_earth_au * r_earth_au * earth_distance_au * earth_distance_au)
+		earth_magnitude = -3.99 - 2.5 * (log(flux_ratio) / log(10.0))
+		# Convert visual magnitude (~+1.5 dim to -2.6 brilliant pale-blue star) + solar conjunction glare fade
+		var mag_t := clampf((1.5 - earth_magnitude) / 4.2, 0.0, 1.25)
+		var solar_glare_fade := smoothstep(deg_to_rad(5.0), deg_to_rad(13.5), elong_rad)
+		earth_brightness = mag_t * solar_glare_fade
+	earth_direction = (marseq_to_horiz * _earth_meq_cached).normalized()
 
 	# 8. Observer Topocentric Surface Position on Mars in Mars Equatorial (km)
 	var p_obs_meq := Vector3(cl * c_lst, cl * s_lst, sl) * MARS_RADIUS_KM
@@ -696,7 +724,7 @@ func _update_astronomy() -> void:
 	deimos_eclipse = _compute_mars_eclipse(p_deimos_meq, sun_meq)
 
 
-func _apply_lighting() -> void:
+func _apply_lighting(force: bool = false) -> void:
 	_update_astronomy()
 
 	var hour_angle := get_hour_angle_rad()
@@ -713,16 +741,21 @@ func _apply_lighting() -> void:
 	# 1. Primary Mars Sun (disabled cleanly whenever sun <= 0.15 deg above horizon so zero floor bleed!)
 	if _sun != null:
 		if sun_elevation_deg > 0.15:
-			_sun.visible = true
-			var up_hint := Vector3.UP if absf(sun_dir.y) < 0.995 else Vector3.FORWARD
-			_sun.look_at_from_position(sun_dir * 40.0, Vector3.ZERO, up_hint)
+			if not _sun.visible:
+				_sun.visible = true
+			if force or _last_sun_dir == Vector3.ZERO or sun_dir.dot(_last_sun_dir) < 0.9999995:
+				_last_sun_dir = sun_dir
+				var up_hint := Vector3.UP if absf(sun_dir.y) < 0.995 else Vector3.FORWARD
+				_sun.look_at_from_position(sun_dir * 40.0, Vector3.ZERO, up_hint)
 			var sun_col_low := Color(1.0, 0.68, 0.44)
 			var sun_col_mid := Color(1.0, 0.94, 0.86)
 			_sun.light_color = sun_col_low.lerp(sun_col_mid, smoothstep(2.0, 28.0, sun_elevation_deg))
 			_sun.light_energy = 1.42 * direct_t
 		else:
-			_sun.visible = false
-			_sun.light_energy = 0.0
+			if _sun.visible:
+				_sun.visible = false
+			if _sun.light_energy != 0.0:
+				_sun.light_energy = 0.0
 
 	# 2. Shadow-casting Martian sky-dome bounce fills (smoothly fade to ultra-subtle night starlight;
 	#    all cast shadows so sealed unlit hab interiors remain 100% pitch black at all hours!)
@@ -735,14 +768,18 @@ func _apply_lighting() -> void:
 		_sky_fill_se.light_color = col_se
 		var energy_se := 0.11 + 0.22 * twilight_t + 0.80 * day_t
 		_sky_fill_se.light_energy = energy_se
-		_sky_fill_se.visible = energy_se > 0.005
+		var vis_se := energy_se > 0.005
+		if _sky_fill_se.visible != vis_se:
+			_sky_fill_se.visible = vis_se
 
 	if _sky_fill_wsw != null:
 		var fill2_col := Color(0.62, 0.50, 0.56).lerp(Color(0.96, 0.76, 0.60), day_t)
 		_sky_fill_wsw.light_color = fill2_col
 		var energy_wsw := 0.10 * twilight_t + 0.68 * day_t
 		_sky_fill_wsw.light_energy = energy_wsw
-		_sky_fill_wsw.visible = energy_wsw > 0.01
+		var vis_wsw := energy_wsw > 0.01
+		if _sky_fill_wsw.visible != vis_wsw:
+			_sky_fill_wsw.visible = vis_wsw
 
 	# 3. Martian procedural sky shader (butterscotch midday -> dusty amber/blue-glow sunset -> starry night + Earth/Phobos/Deimos)
 	if _sky_mat != null:
@@ -765,9 +802,11 @@ func _apply_lighting() -> void:
 		var ghor_day := Color(0.76, 0.50, 0.33)
 		var g_hor := ghor_night.lerp(ghor_twi, smoothstep(-9.0, 0.5, sun_elevation_deg)).lerp(ghor_day, day_t)
 
+		if force or site_latitude_deg != _last_shader_lat_deg:
+			_last_shader_lat_deg = site_latitude_deg
+			_sky_mat.set_shader_parameter("site_latitude_rad", lat)
+			_sky_mat.set_shader_parameter("mars_obliquity_rad", MARS_OBLIQUITY_RAD)
 		_sky_mat.set_shader_parameter("hour_angle", hour_angle)
-		_sky_mat.set_shader_parameter("site_latitude_rad", lat)
-		_sky_mat.set_shader_parameter("mars_obliquity_rad", MARS_OBLIQUITY_RAD)
 		_sky_mat.set_shader_parameter("sky_to_galactic", sky_to_galactic)
 		_sky_mat.set_shader_parameter("sky_top_color", sky_top)
 		_sky_mat.set_shader_parameter("sky_horizon_color", sky_hor)
@@ -791,7 +830,7 @@ func _apply_lighting() -> void:
 		_sky_mat.set_shader_parameter("deimos_eclipse", deimos_eclipse)
 
 	# Keep global unshadowed ambient strictly 0.0 at all hours so sealed dark habs never leak
-	if _env != null:
+	if _env != null and _env.ambient_light_energy != 0.0:
 		_env.ambient_light_energy = 0.0
 
 

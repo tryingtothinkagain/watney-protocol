@@ -34,7 +34,8 @@ const RECOMMENDED_CAMERA_FAR: float = 4500.0
 const N_ANG_X: int = 64 # segments along each 108 m north/south pad edge (~1.69 m spacing)
 const N_ANG_Z: int = 32 # segments along each 52 m east/west pad edge (~1.63 m spacing)
 const N_ANG: int = (N_ANG_X + N_ANG_Z) * 2 # 192 angular segments
-const RING_SPLIT: int = 66 # near walkable + shadow-casting rings (0..340 m)
+const SHADOW_RING_SPLIT: int = 46 # near shadow-casting rings (0..~195 m, strictly covers 180 m sun CSM)
+const RING_SPLIT: int = 66 # near walkable collision rings (0..340 m)
 const N_RINGS: int = 124 # total radial rings out to ~2,654 m (~47.6k tris total)
 
 # Curated Arcadia Planitia impact craters: [cx, cz, radius, depth, rim_height]
@@ -283,19 +284,15 @@ static func _build_graded_pad(root: Node3D, regolith_mat: ShaderMaterial) -> Nod
 	pad_body.collision_mask = 0
 	pad_root.add_child(pad_body)
 
-	var idx := 0
+	# Batch all 6 graded pad slabs into a single ArrayMesh (saves 5 draw calls x every shadow cascade)
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
 	for slab: Array in slabs:
 		var sz: Vector3 = slab[0]
 		var pos: Vector3 = slab[1]
-		var mi := MeshInstance3D.new()
-		mi.name = "PadSlab_%d" % idx
 		var bm := BoxMesh.new()
 		bm.size = sz
-		mi.mesh = bm
-		mi.material_override = regolith_mat
-		mi.position = pos
-		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
-		pad_root.add_child(mi)
+		st.append_from(bm, 0, Transform3D(Basis.IDENTITY, pos))
 
 		var cs := CollisionShape3D.new()
 		var bs := BoxShape3D.new()
@@ -303,7 +300,13 @@ static func _build_graded_pad(root: Node3D, regolith_mat: ShaderMaterial) -> Nod
 		cs.shape = bs
 		cs.position = pos
 		pad_body.add_child(cs)
-		idx += 1
+
+	var pad_mi := MeshInstance3D.new()
+	pad_mi.name = "PadSlabBatched"
+	pad_mi.mesh = st.commit()
+	pad_mi.material_override = regolith_mat
+	pad_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
+	pad_root.add_child(pad_mi)
 
 	return pad_root
 
@@ -448,8 +451,13 @@ static func _build_horizon_terrain(root: Node3D, regolith_mat: ShaderMaterial) -
 			var n := normals[i]
 			normals[i] = n.normalized() if n.length_squared() > 1e-10 else Vector3.UP
 
-	# Slice into Near (0..RING_SPLIT, walkable + shadow-casting) and Far (RING_SPLIT..N_RINGS, shadow-off)
-	var near_data := _slice_ring_mesh(verts, normals, uvs, 0, RING_SPLIT, true)
+	# Slice into:
+	# - Near shadow-casting rings (0..SHADOW_RING_SPLIT, ~0..195 m, covers full 180 m sun CSM)
+	# - Mid walkable non-shadow rings (SHADOW_RING_SPLIT..RING_SPLIT, ~195..340 m)
+	# - Far horizon non-shadow rings (RING_SPLIT..N_RINGS, 340..2,654 m)
+	# Collision faces span the entire walkable 0..RING_SPLIT (0..340 m) identically.
+	var near_data := _slice_ring_mesh(verts, normals, uvs, 0, SHADOW_RING_SPLIT, true)
+	var mid_data := _slice_ring_mesh(verts, normals, uvs, SHADOW_RING_SPLIT, RING_SPLIT, true)
 	var far_data := _slice_ring_mesh(verts, normals, uvs, RING_SPLIT, N_RINGS, false)
 
 	var near_mi := MeshInstance3D.new()
@@ -458,6 +466,13 @@ static func _build_horizon_terrain(root: Node3D, regolith_mat: ShaderMaterial) -
 	near_mi.material_override = regolith_mat
 	near_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
 	root.add_child(near_mi)
+
+	var mid_mi := MeshInstance3D.new()
+	mid_mi.name = "TerrainMid"
+	mid_mi.mesh = mid_data["mesh"]
+	mid_mi.material_override = regolith_mat
+	mid_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	root.add_child(mid_mi)
 
 	var far_mi := MeshInstance3D.new()
 	far_mi.name = "TerrainFar"
@@ -469,13 +484,16 @@ static func _build_horizon_terrain(root: Node3D, regolith_mat: ShaderMaterial) -
 	root.add_child(far_mi)
 
 	# Walkable physics collision covering the entire near-field terrain out to ~394 m radius
+	var all_col_faces := PackedVector3Array()
+	all_col_faces.append_array(near_data["faces"])
+	all_col_faces.append_array(mid_data["faces"])
 	var col_body := StaticBody3D.new()
 	col_body.name = "TerrainCollisionNear"
 	col_body.collision_layer = 1
 	col_body.collision_mask = 0
 	var col_shape_node := CollisionShape3D.new()
 	var concave := ConcavePolygonShape3D.new()
-	concave.set_faces(near_data["faces"])
+	concave.set_faces(all_col_faces)
 	col_shape_node.shape = concave
 	col_body.add_child(col_shape_node)
 	root.add_child(col_body)
@@ -902,12 +920,46 @@ static func _scatter_rock_tier(
 		colors[placed] = inst_col
 		placed += 1
 
+	# When shadow casting is enabled on wide-radius tiers, split at 145 m so distant boulders
+	# beyond the directional shadow range skip all directional shadow passes (zero visual change).
+	if cast_shadows and max_r > 155.0:
+		const ROCK_SHADOW_CUTOFF_SQ := 145.0 * 145.0
+		var near_xfs: Array[Transform3D] = []
+		var near_cols: Array[Color] = []
+		var far_xfs: Array[Transform3D] = []
+		var far_cols: Array[Color] = []
+		for i in range(placed):
+			var p := transforms[i].origin
+			if p.x * p.x + p.z * p.z <= ROCK_SHADOW_CUTOFF_SQ:
+				near_xfs.append(transforms[i])
+				near_cols.append(colors[i])
+			else:
+				far_xfs.append(transforms[i])
+				far_cols.append(colors[i])
+		var near_mmi := _make_rock_multimesh(parent, tier_name, mesh, mat, near_xfs, near_cols, true, vis_range_end)
+		if not far_xfs.is_empty():
+			_make_rock_multimesh(parent, tier_name + "Far", mesh, mat, far_xfs, far_cols, false, vis_range_end)
+		return near_mmi
+
+	return _make_rock_multimesh(parent, tier_name, mesh, mat, transforms.slice(0, placed), colors.slice(0, placed), cast_shadows, vis_range_end)
+
+
+static func _make_rock_multimesh(
+	parent: Node3D,
+	tier_name: String,
+	mesh: ArrayMesh,
+	mat: Material,
+	transforms: Array[Transform3D],
+	colors: Array[Color],
+	cast_shadows: bool,
+	vis_range_end: float
+) -> MultiMeshInstance3D:
 	var mm := MultiMesh.new()
 	mm.transform_format = MultiMesh.TRANSFORM_3D
 	mm.use_colors = true
 	mm.mesh = mesh
-	mm.instance_count = placed
-	for i in range(placed):
+	mm.instance_count = transforms.size()
+	for i in range(transforms.size()):
 		mm.set_instance_transform(i, transforms[i])
 		mm.set_instance_color(i, colors[i])
 

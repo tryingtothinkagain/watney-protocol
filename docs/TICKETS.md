@@ -33,7 +33,7 @@ Legacy Dec 2 ticket files live in `docs/tickets/` for reference; active work is 
 | B3 | Modular NFT racks, reservoirs, 4-head peristaltic doser, germination + autoclave | done | Implemented on `main` |
 | N1 | **Integrate NPC branch (`110cf09`) into `main`** | todo | Tessa rig + CMU mocap + morning routine (`site_builder.gd`, `slide_door.gd` merge) |
 | N2 | Flesh out crew NPCs across H2 (4 crew) & base routines | todo | Follows `N1` |
-| L1 | **General lighting quality + efficiency pass** | todo | Parked for later (portal fill lights, shadow/probe efficiency, visual polish) |
+| L1 | **General lighting quality + efficiency pass** | done | 1440p/144Hz perf pass (8192 shadow atlas, mirror floor gating, physics interp, CSM & per-hab culling) + zero exterior night light leaks |
 | B4 | Power & consumables budget accounting across lab/hab | todo | Tie into resupply pressure |
 | B6 | **Second crop: Dwarf Tomato + DWC / Dutch Bucket** | done | Red Robin Dwarf Tomato, 20L/40L DWC buckets, Blossom-End Rot & NFT root clogging |
 | B7 | **Third crop: Potato + Air-Gap DWC** | done | Norland Potato, 14L/28L amber air-gap ring, tuber submersion lenticel hypoxia / soft rot |

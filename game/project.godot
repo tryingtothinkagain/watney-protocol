@@ -28,12 +28,18 @@ window/vsync/vsync_mode=2
 
 [physics]
 
+common/physics_interpolation=true
 3d/default_gravity=3.71
 
 [rendering]
 
 renderer/rendering_method.mobile="gl_compatibility"
-lights_and_shadows/positional_shadow/atlas_size=4096
+textures/default_filters/anisotropic_filtering_level=3
+lights_and_shadows/positional_shadow/atlas_size=8192
+lights_and_shadows/positional_shadow/atlas_quadrant_0_subdiv=4
+lights_and_shadows/positional_shadow/atlas_quadrant_1_subdiv=4
+lights_and_shadows/positional_shadow/atlas_quadrant_2_subdiv=4
+lights_and_shadows/positional_shadow/atlas_quadrant_3_subdiv=4
 lights_and_shadows/positional_shadow/soft_shadow_filter_quality=1
 environment/ssil/quality=1
 environment/ssao/quality=1

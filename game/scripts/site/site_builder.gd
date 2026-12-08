@@ -81,6 +81,13 @@ var _ambient_zones: Array[Dictionary] = []
 var _dimmable_fixtures: Array[Dictionary] = []
 var _airlock_dimmables: Array[Dictionary] = []
 var _tunnel_motions: Array[Dictionary] = []
+var _hab_light_groups: Array[Dictionary] = []
+var _ext_dir_lights: Node3D = null
+var _last_cull_cam_pos: Vector3 = Vector3(1e9, 1e9, 1e9)
+var _cull_dirty: bool = true
+var _probe_prime_queue: Array[ReflectionProbe] = []
+var _priming_probe: ReflectionProbe = null
+var _priming_frames_left: int = 0
 var _cur_hab_doors: Dictionary = {}
 var _hab_doors: Dictionary = {}
 var _last_day_t: float = -1.0
@@ -99,6 +106,7 @@ func _ready() -> void:
 	_build_tunnel(-HAB_SPACING_X + ox, -ox, "Tunnel_H1_H2", "← H1  ·  TUNNEL  ·  H2 →", "H1", "H2_PLAYER")
 	_build_tunnel(ox, HAB_SPACING_X - ox, "Tunnel_H2_H3", "← H2  ·  TUNNEL  ·  H3 →", "H2_PLAYER", "H3")
 	_apply_night_dimming()
+	_update_hab_light_culling(true)
 	var hydro_mgr: Node3D = HydroLabManagerScript.new()
 	add_child(hydro_mgr)
 	_build_hud_hint()
@@ -985,9 +993,13 @@ func _build_ground() -> void:
 
 	MarsLandscapeBuilder.build_landscape(g_root, _mars_ground_mat)
 
-	# Primary Mars sun + soft shadow-casting Mars sky-dome bounce fill lights, driven over the
-	# 24h 37m Martian sol by MarsClock. 4-split cascades + tight normal bias ensure zero interior
-	# sunlight bleed at any viewing distance or grazing solar angle across H1/H2/H3.
+	# Primary Mars sun (4-split CSM, 180 m range) + soft shadow-casting Mars sky-dome bounce fills
+	# (single-pass SHADOW_ORTHOGONAL, 100 m pad range -> saves 6 full directional shadow passes every frame!).
+	# Grouped under ExteriorDirectionalLights so underground basements/tunnels pay 0 directional shadow draw calls.
+	_ext_dir_lights = Node3D.new()
+	_ext_dir_lights.name = "ExteriorDirectionalLights"
+	add_child(_ext_dir_lights)
+
 	var sun := DirectionalLight3D.new()
 	sun.name = "MarsSun"
 	sun.rotation_degrees = Vector3(-48, 28, 0)
@@ -1001,37 +1013,34 @@ func _build_ground() -> void:
 	sun.directional_shadow_split_3 = 0.50
 	sun.directional_shadow_blend_splits = true
 	sun.directional_shadow_max_distance = 180.0
-	sun.directional_shadow_fade_start = 0.88
+	sun.directional_shadow_fade_start = 0.82
 	sun.directional_shadow_pancake_size = 32.0
 	sun.shadow_bias = 0.015
-	sun.shadow_normal_bias = 0.24
+	sun.shadow_normal_bias = 0.22
 	sun.shadow_blur = 2.0
 	sun.light_bake_mode = Light3D.BAKE_DISABLED
-	add_child(sun)
+	_ext_dir_lights.add_child(sun)
 
 	var sky_fill_1 := DirectionalLight3D.new()
 	sky_fill_1.name = "MarsSkyFillSE"
 	# Shines from North-East (+Z, +X) toward South-West so shaded north front walls & airlocks
-	# receive soft warm Martian sky-dome fill (while still casting shadows so dark interiors stay sealed).
+	# receive soft warm Martian sky-dome fill (1-pass orthogonal shadow seals dark interiors at 1/4 GPU cost).
 	sky_fill_1.rotation_degrees = Vector3(-34, 38, 0)
 	sky_fill_1.light_color = Color(0.98, 0.78, 0.62)
 	sky_fill_1.light_energy = 0.90
 	sky_fill_1.light_specular = 0.12
 	sky_fill_1.light_indirect_energy = 0.0
 	sky_fill_1.shadow_enabled = true
-	sky_fill_1.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_4_SPLITS
-	sky_fill_1.directional_shadow_split_1 = 0.08
-	sky_fill_1.directional_shadow_split_2 = 0.24
-	sky_fill_1.directional_shadow_split_3 = 0.52
-	sky_fill_1.directional_shadow_blend_splits = true
-	sky_fill_1.directional_shadow_max_distance = 150.0
-	sky_fill_1.directional_shadow_fade_start = 0.88
-	sky_fill_1.directional_shadow_pancake_size = 30.0
+	sky_fill_1.directional_shadow_mode = DirectionalLight3D.SHADOW_ORTHOGONAL
+	sky_fill_1.directional_shadow_blend_splits = false
+	sky_fill_1.directional_shadow_max_distance = 100.0
+	sky_fill_1.directional_shadow_fade_start = 0.80
+	sky_fill_1.directional_shadow_pancake_size = 24.0
 	sky_fill_1.shadow_bias = 0.015
-	sky_fill_1.shadow_normal_bias = 0.24
+	sky_fill_1.shadow_normal_bias = 0.22
 	sky_fill_1.shadow_blur = 2.4
 	sky_fill_1.light_bake_mode = Light3D.BAKE_DISABLED
-	add_child(sky_fill_1)
+	_ext_dir_lights.add_child(sky_fill_1)
 
 	var sky_fill_2 := DirectionalLight3D.new()
 	sky_fill_2.name = "MarsSkyFillWSW"
@@ -1042,19 +1051,16 @@ func _build_ground() -> void:
 	sky_fill_2.light_specular = 0.10
 	sky_fill_2.light_indirect_energy = 0.0
 	sky_fill_2.shadow_enabled = true
-	sky_fill_2.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_4_SPLITS
-	sky_fill_2.directional_shadow_split_1 = 0.08
-	sky_fill_2.directional_shadow_split_2 = 0.24
-	sky_fill_2.directional_shadow_split_3 = 0.52
-	sky_fill_2.directional_shadow_blend_splits = true
-	sky_fill_2.directional_shadow_max_distance = 150.0
-	sky_fill_2.directional_shadow_fade_start = 0.88
-	sky_fill_2.directional_shadow_pancake_size = 30.0
+	sky_fill_2.directional_shadow_mode = DirectionalLight3D.SHADOW_ORTHOGONAL
+	sky_fill_2.directional_shadow_blend_splits = false
+	sky_fill_2.directional_shadow_max_distance = 100.0
+	sky_fill_2.directional_shadow_fade_start = 0.80
+	sky_fill_2.directional_shadow_pancake_size = 24.0
 	sky_fill_2.shadow_bias = 0.015
-	sky_fill_2.shadow_normal_bias = 0.24
+	sky_fill_2.shadow_normal_bias = 0.22
 	sky_fill_2.shadow_blur = 2.4
 	sky_fill_2.light_bake_mode = Light3D.BAKE_DISABLED
-	add_child(sky_fill_2)
+	_ext_dir_lights.add_child(sky_fill_2)
 
 	var env := WorldEnvironment.new()
 	var e := Environment.new()
@@ -2279,7 +2285,7 @@ func _build_airlock_interior(root: Node3D, ftop: float) -> void:
 		rail_body.add_child(ramp_cs)
 
 	# --- 6. MOTORIZED SLIDING PRESSURE HATCHES (Inner + Outer) ---
-	var hatch_y := ftop + 0.02 + 1.07 # bottom clears floor by 2 cm
+	var hatch_y := ftop + 1.07 # seals flush against stainless threshold sill (zero bottom light leak)
 	var inner_hatch := _build_airlock_hatch(ctrl, Vector3(0.0, hatch_y, ch_z0 + 0.08), door_m, frame_m, jamb_m, bolt_m, hazard_m, glass_m)
 	var outer_hatch := _build_airlock_hatch(ctrl, Vector3(0.0, hatch_y, outer_z0 - 0.08), door_m, frame_m, jamb_m, bolt_m, hazard_m, glass_m)
 
@@ -2305,11 +2311,11 @@ func _build_airlock_interior(root: Node3D, ftop: float) -> void:
 	ctrl.add_child(c_tube)
 
 	var chamber_light := _omni_fixture_light(ctrl, Vector3(0.0, ftop + 2.12, ch_zc), 5.8, 1.10, Color(0.95, 0.98, 1.0))
-	chamber_light.shadow_blur = 1.8
-	chamber_light.shadow_normal_bias = 0.35
-	chamber_light.distance_fade_begin = 22.0
-	chamber_light.distance_fade_length = 5.0
-	chamber_light.distance_fade_shadow = 30.0 # always > begin+length so airlock light never bleeds through closed bulkhead at range
+	chamber_light.shadow_blur = 1.6
+	chamber_light.shadow_normal_bias = 0.14
+	chamber_light.distance_fade_begin = 20.0
+	chamber_light.distance_fade_length = 4.0
+	chamber_light.distance_fade_shadow = 26.0 # always >= begin+length+2 so airlock light never bleeds through closed bulkhead at range
 
 	# Header status LED strips (inner facing hab -Z, outer facing Mars +Z)
 	var inner_led_mat := StandardMaterial3D.new()
@@ -4107,9 +4113,9 @@ func _build_h2_roof(hab_root: Node3D) -> void:
 					Vector3(s_x0, yb_hi, zb),
 					Vector3(0.0, 1.0, 0.0)
 				)
-				# Shadows-only internal photon-tight seam blocker (100% invisible to camera; blocks all sun/sky light)
-				var ba := maxf(za, oz0 + 0.04)
-				var bb := minf(zb, oz1 - 0.04)
+				# Shadows-only internal photon-tight seam blocker (100% invisible to camera; seals seams all the way to N/S eaves)
+				var ba := maxf(za, roof_z0 + 0.03)
+				var bb := minf(zb, roof_z1 - 0.03)
 				if bb > ba + 0.001:
 					var bm_a := (ov_lo_a + ov_hi_a) * 0.5
 					var bm_b := (ov_lo_b + ov_hi_b) * 0.5
@@ -4123,10 +4129,10 @@ func _build_h2_roof(hab_root: Node3D) -> void:
 					)
 					_st_flat_quad(
 						st_barrier,
-						Vector3(seam_x, minf(y_l_a, y_r_a) + 0.02, ba),
-						Vector3(seam_x, maxf(y_l_a, y_r_a) + panel_t - 0.02, ba),
-						Vector3(seam_x, maxf(y_l_b, y_r_b) + panel_t - 0.02, bb),
-						Vector3(seam_x, minf(y_l_b, y_r_b) + 0.02, bb),
+						Vector3(seam_x, minf(y_l_a, y_r_a) + 0.01, ba),
+						Vector3(seam_x, maxf(y_l_a, y_r_a) + panel_t - 0.01, ba),
+						Vector3(seam_x, maxf(y_l_b, y_r_b) + panel_t - 0.01, bb),
+						Vector3(seam_x, minf(y_l_b, y_r_b) + 0.01, bb),
 						Vector3(-1.0, 0.0, 0.0)
 					)
 			var ye_lo_s := y_eave + 0.045
@@ -4134,11 +4140,13 @@ func _build_h2_roof(hab_root: Node3D) -> void:
 			_st_flat_quad(st_seals, Vector3(s_x1, ye_lo_s, seal_z0), Vector3(s_x1, ye_hi_s, seal_z0), Vector3(s_x0, ye_hi_s, seal_z0), Vector3(s_x0, ye_lo_s, seal_z0), Vector3(0.0, 0.0, -1.0))
 			_st_flat_quad(st_seals, Vector3(s_x0, ye_lo_s, seal_z1), Vector3(s_x0, ye_hi_s, seal_z1), Vector3(s_x1, ye_hi_s, seal_z1), Vector3(s_x1, ye_lo_s, seal_z1), Vector3(0.0, 0.0, 1.0))
 
-	# Hidden perimeter eave drop-skirt centered inside SHELL_S/N/W/E wall thickness (blocks 100% of low sun/corner & night interior leaks)
+	# Hidden perimeter double-layer eave drop-skirt inside SHELL_S/N/W/E wall thickness (blocks 100% of low sun/corner & night interior leaks)
 	var sk_bot := y_eave - 0.16
-	var sk_top := y_eave + panel_t - 0.01
-	_st_flat_quad(st_barrier, Vector3(wx0, sk_bot, wz0), Vector3(wx0, sk_top, wz0), Vector3(wx1, sk_top, wz0), Vector3(wx1, sk_bot, wz0), Vector3(0.0, 0.0, -1.0))
-	_st_flat_quad(st_barrier, Vector3(wx1, sk_bot, H2_Z1 + t2), Vector3(wx1, sk_top, H2_Z1 + t2), Vector3(wx0, sk_top, H2_Z1 + t2), Vector3(wx0, sk_bot, H2_Z1 + t2), Vector3(0.0, 0.0, 1.0))
+	var sk_top := y_eave + panel_t - 0.005
+	for z_sk_s: float in [wz0, H2_Z0 - 0.02]:
+		_st_flat_quad(st_barrier, Vector3(wx0, sk_bot, z_sk_s), Vector3(wx0, sk_top, z_sk_s), Vector3(wx1, sk_top, z_sk_s), Vector3(wx1, sk_bot, z_sk_s), Vector3(0.0, 0.0, -1.0))
+	for z_sk_n: float in [H2_Z1 + t2, H2_Z1 + 0.02]:
+		_st_flat_quad(st_barrier, Vector3(wx1, sk_bot, z_sk_n), Vector3(wx1, sk_top, z_sk_n), Vector3(wx0, sk_top, z_sk_n), Vector3(wx0, sk_bot, z_sk_n), Vector3(0.0, 0.0, 1.0))
 	_st_flat_quad(st_barrier, Vector3(wx0, sk_bot, wz0), Vector3(wx0, sk_top, wz0), Vector3(wx0, sk_top, H2_Z1 + t2), Vector3(wx0, sk_bot, H2_Z1 + t2), Vector3(-1.0, 0.0, 0.0))
 	_st_flat_quad(st_barrier, Vector3(wx1, sk_bot, H2_Z1 + t2), Vector3(wx1, sk_top, H2_Z1 + t2), Vector3(wx1, sk_top, wz0), Vector3(wx1, sk_bot, wz0), Vector3(1.0, 0.0, 0.0))
 
@@ -4826,6 +4834,34 @@ func _build_interior_lights(hab_root: Node3D) -> void:
 				(door_node as Node).connect("openness_changed", cb)
 	_hab_doors[hab_tag] = _cur_hab_doors.duplicate()
 
+	# Reparent OmniLight3D nodes into per-floor spatial cull groups (keeps switches, diffusers & probes untouched
+	# while allowing zero-cost GPU culling of hidden distant/underground habs so the shadow atlas never overflows).
+	var up_lights_root := Node3D.new()
+	up_lights_root.name = "UpstairsLightsCullGroup"
+	up_root.add_child(up_lights_root)
+	for ch in up_root.get_children():
+		if ch is Light3D:
+			ch.reparent(up_lights_root, false)
+
+	var dn_lights_root := Node3D.new()
+	dn_lights_root.name = "BasementLightsCullGroup"
+	down_root.add_child(dn_lights_root)
+	for ch in down_root.get_children():
+		if ch is Light3D:
+			ch.reparent(dn_lights_root, false)
+
+	_hab_light_groups.append({
+		"hab": hab_tag,
+		"hab_x": hab_root.position.x,
+		"up_lights": up_lights_root,
+		"dn_lights": dn_lights_root,
+		"airlock_ctrl": _cur_hab_doors.get("airlock", null),
+		"tunnel_w_door": _cur_hab_doors.get("tunnel_w", null),
+		"tunnel_e_door": _cur_hab_doors.get("tunnel_e", null),
+		"roof_node": hab_root.get_node_or_null("H2_Roof"),
+		"living_node": hab_root.get_node_or_null("H2_Living"),
+	})
+
 	_apply_night_dimming()
 	_batch_static_boxes(up_root)
 	_batch_static_boxes(down_root)
@@ -4851,7 +4887,9 @@ func _add_ambient_probe(
 	rp.size = Vector3(maxf(0.1, x1 - x0), maxf(0.1, y1 - y0), maxf(0.1, z1 - z0))
 	rp.interior = true
 	rp.update_mode = ReflectionProbe.UPDATE_ONCE
-	rp.cull_mask = 1 << 19 # empty unused layer 20 (zero geometry drawn during 2-frame atlas prime)
+	rp.cull_mask = 1 << 19 # empty unused layer 20 (zero geometry drawn during staggered atlas prime)
+	rp.enable_shadows = false
+	rp.max_distance = 0.0
 	rp.intensity = 0.0
 	rp.ambient_mode = ReflectionProbe.AMBIENT_COLOR
 	rp.ambient_color = col
@@ -4867,15 +4905,105 @@ func _add_ambient_probe(
 	return rp
 
 func _on_ambient_probe_entered(rp: ReflectionProbe, notifier: VisibleOnScreenNotifier3D) -> void:
-	if not is_instance_valid(rp):
-		return
-	rp.update_mode = ReflectionProbe.UPDATE_ALWAYS
-	await get_tree().process_frame
-	await get_tree().process_frame
-	if is_instance_valid(rp):
-		rp.update_mode = ReflectionProbe.UPDATE_ONCE
 	if is_instance_valid(notifier):
 		notifier.queue_free()
+	if is_instance_valid(rp) and not _probe_prime_queue.has(rp):
+		_probe_prime_queue.append(rp)
+
+func _process(_delta: float) -> void:
+	_update_hab_light_culling(false)
+	# Stagger ReflectionProbe atlas priming to at most 1 probe at a time (zero camera-pan GPU spikes at 144 Hz)
+	if _priming_probe != null:
+		_priming_frames_left -= 1
+		if _priming_frames_left <= 0:
+			if is_instance_valid(_priming_probe):
+				_priming_probe.update_mode = ReflectionProbe.UPDATE_ONCE
+			_priming_probe = null
+	if _priming_probe == null and not _probe_prime_queue.is_empty():
+		while not _probe_prime_queue.is_empty():
+			var next_rp: ReflectionProbe = _probe_prime_queue.pop_front()
+			if is_instance_valid(next_rp):
+				next_rp.update_mode = ReflectionProbe.UPDATE_ALWAYS
+				_priming_probe = next_rp
+				_priming_frames_left = 2
+				break
+
+func _update_hab_light_culling(force: bool = false) -> void:
+	## Spatial light culling per hab floor: hides enclosed windowless hab/basement OmniLight3D groups
+	## when the camera has no line of sight (e.g. outdoors or inside a distant hab), keeping active
+	## SHADOW_CUBE OmniLight3D count well inside Godot's positional shadow atlas (<= 3 outdoors,
+	## <= 10-19 indoors vs 58 unculled) for zero exterior night leaks and steady 144 Hz frame pacing.
+	if _hab_light_groups.is_empty():
+		return
+	var vp := get_viewport()
+	var cam := vp.get_camera_3d() if vp != null else null
+	if cam == null:
+		return
+	var cam_pos := cam.global_position
+	var cutaway_changed := false
+	for g: Dictionary in _hab_light_groups:
+		var rn: Node3D = g["roof_node"] as Node3D
+		var ln: Node3D = g["living_node"] as Node3D
+		var r_hid := rn != null and not rn.visible
+		var l_hid := ln != null and not ln.visible
+		if r_hid != bool(g.get("_prev_r_hid", false)) or l_hid != bool(g.get("_prev_l_hid", false)):
+			g["_prev_r_hid"] = r_hid
+			g["_prev_l_hid"] = l_hid
+			cutaway_changed = true
+	if not force and not _cull_dirty and not cutaway_changed and cam_pos.distance_squared_to(_last_cull_cam_pos) < 0.0144:
+		return
+	_last_cull_cam_pos = cam_pos
+	_cull_dirty = false
+
+	for g: Dictionary in _hab_light_groups:
+		var hx: float = float(g["hab_x"])
+		var dx := cam_pos.x - hx
+		var adx := absf(dx)
+		var in_footprint := (adx <= 11.45 and cam_pos.z >= -5.55 and cam_pos.z <= 5.95)
+		var below_roof := false
+		if in_footprint:
+			var roof_ceil := _roof_inner_y(clampf(dx, H2_X0 - WALL_T, H2_X1 + WALL_T), clampf(cam_pos.z, H2_Z0 - WALL_T, H2_Z1 + WALL_T))
+			below_roof = cam_pos.y < roof_ceil + 0.08
+		var on_living := in_footprint and below_roof and cam_pos.y >= -0.35
+		var on_basement := in_footprint and cam_pos.y < -0.20
+		var in_airlock := (adx <= 2.10 and cam_pos.z >= 5.50 and cam_pos.z <= 8.55 and cam_pos.y >= -0.20 and cam_pos.y <= 2.65)
+		var air_ctrl: Node = g["airlock_ctrl"] as Node
+		var inner_open := air_ctrl != null and float(air_ctrl.call("get_inner_openness")) > 0.01
+		var near_open_airlock := inner_open and adx <= 5.5 and cam_pos.z >= 5.5 and cam_pos.z <= 13.5 and cam_pos.y <= 3.5
+		var near_stairs := in_footprint and below_roof and adx <= 5.0 and cam_pos.z >= -1.0 and cam_pos.z <= 4.5 and cam_pos.y >= -2.9
+
+		var tw: Node = g["tunnel_w_door"] as Node
+		var te: Node = g["tunnel_e_door"] as Node
+		var in_adj_tunnel := cam_pos.y < -0.20 and absf(cam_pos.z) <= 2.2 and (
+			(dx < -10.8 and dx > -16.0 and tw != null) or (dx > 10.8 and dx < 16.0 and te != null)
+		)
+		var open_tunnel_near := cam_pos.y < -0.20 and adx <= 19.5 and (
+			(dx < 0.0 and tw != null and float(tw.call("get_openness")) > 0.01)
+			or (dx > 0.0 and te != null and float(te.call("get_openness")) > 0.01)
+		)
+
+		var roof_hidden := bool(g.get("_prev_r_hid", false))
+		var living_hidden := bool(g.get("_prev_l_hid", false))
+
+		var show_up := on_living or in_airlock or near_open_airlock or near_stairs or (roof_hidden and not living_hidden)
+		var show_dn := on_basement or near_stairs or in_adj_tunnel or open_tunnel_near or living_hidden
+
+		var up_grp: Node3D = g["up_lights"] as Node3D
+		var dn_grp: Node3D = g["dn_lights"] as Node3D
+		if up_grp != null and up_grp.visible != show_up:
+			up_grp.visible = show_up
+		if dn_grp != null and dn_grp.visible != show_dn:
+			dn_grp.visible = show_dn
+
+	if _ext_dir_lights != null:
+		var any_living_hidden := false
+		for g: Dictionary in _hab_light_groups:
+			if bool(g.get("_prev_l_hid", false)):
+				any_living_hidden = true
+				break
+		var show_ext_dir := (cam_pos.y >= -0.25) or any_living_hidden
+		if _ext_dir_lights.visible != show_ext_dir:
+			_ext_dir_lights.visible = show_ext_dir
 
 func _register_ambient_zone(
 	probes: Array,
@@ -5012,6 +5140,7 @@ func _on_mars_time_changed(_sol: int, _minutes: float) -> void:
 		_update_ambient_zones()
 
 func _on_door_openness_changed(_open_t: float = 0.0) -> void:
+	_cull_dirty = true
 	_update_ambient_zones()
 
 func _on_tunnel_motion_changed(_is_lit: bool = false, _level: float = 0.0) -> void:
@@ -5209,9 +5338,9 @@ func _vanity_mirror_fixture(parent: Node3D, wall_pos: Vector3, inward_x: float, 
 	var l := _omni_fixture_light(parent, wall_pos + Vector3(inward_x * 0.24, -0.02, 0.0), range_m, energy, col)
 	l.shadow_blur = 2.0
 	l.light_specular = 0.25
-	l.distance_fade_begin = 18.0
-	l.distance_fade_shadow = 12.0
-	l.distance_fade_length = 4.0
+	l.distance_fade_begin = 14.0
+	l.distance_fade_length = 3.0
+	l.distance_fade_shadow = 19.0 # strictly >= begin+length+2 so shadows never drop before light fades out
 	var diffs: Array[MeshInstance3D] = [diff]
 	return {"light": l, "diffusers": diffs}
 
@@ -5258,9 +5387,9 @@ func _wall_sconce_fixture(parent: Node3D, wall_pos: Vector3, inward_dir: Vector3
 	var l := _omni_fixture_light(parent, wall_pos + n * 0.24 + Vector3(0.0, -0.02, 0.0), range_m, energy, col)
 	l.shadow_blur = 2.0
 	l.light_specular = 0.25
-	l.distance_fade_begin = 14.0
-	l.distance_fade_shadow = 10.0
-	l.distance_fade_length = 4.0
+	l.distance_fade_begin = 12.0
+	l.distance_fade_length = 3.0
+	l.distance_fade_shadow = 17.0 # strictly >= begin+length+2 so shadows never drop before light fades out
 	var diffs: Array[MeshInstance3D] = [diff]
 	return {"light": l, "diffusers": diffs}
 
@@ -5313,15 +5442,15 @@ func _omni_fixture_light(parent: Node3D, pos: Vector3, range_m: float, energy: f
 	l.light_bake_mode = Light3D.BAKE_DYNAMIC
 	l.shadow_enabled = true
 	l.omni_shadow_mode = OmniLight3D.SHADOW_CUBE
-	l.shadow_bias = 0.035
-	l.shadow_normal_bias = 0.45
+	l.shadow_bias = 0.03
+	l.shadow_normal_bias = 0.14 # < half 30 cm printed wall thickness so shadows never skip thin seams/eaves
 	l.shadow_blur = 1.0
 	l.distance_fade_enabled = true
-	l.distance_fade_begin = 26.0
-	l.distance_fade_length = 6.0
-	# Keep shadow fade strictly beyond light fade (26+6=32 m) so lit far rooms never drop shadows
-	# and bleed through solid walls/floors into dark spaces at >15 m viewing distances.
-	l.distance_fade_shadow = 34.0
+	l.distance_fade_begin = 20.0
+	l.distance_fade_length = 4.0
+	# Keep shadow fade strictly beyond light fade (20+4=24 m) so lit far rooms never drop shadows
+	# and bleed through solid walls/floors into dark spaces.
+	l.distance_fade_shadow = 26.0
 	parent.add_child(l)
 	return l
 

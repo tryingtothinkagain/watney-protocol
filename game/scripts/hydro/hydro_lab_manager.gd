@@ -15,6 +15,10 @@ const LAB_X1 := 10.94
 const LAB_Z0 := -5.04
 const LAB_Z1 := -1.04
 const LAB_CORNER_CHAMFER := 0.14
+const LAB_CENTER := Vector3(8.35, -1.8, -3.05)
+const PREP_BENCH_POS := Vector3(6.14, -1.8, -3.05)
+const LAB_VISUAL_ACTIVE_DIST_SQ := 16.0 * 16.0
+const PC_SCREEN_ACTIVE_DIST_SQ := 10.0 * 10.0
 
 var sim: HydroSimScript = null
 var factory: HydroMeshFactoryScript = null
@@ -59,9 +63,13 @@ var _ghost_bath_tier_idx: int = -1
 var _ghost_bath_yaw: float = 0.0
 
 var _sync_accum: float = 0.0
+var _pc_sync_accum: float = 0.0
+var _lab_visuals_dirty: bool = true
+var _pc_screen_dirty: bool = true
 var _rotor_angle: float = 0.0
 var _last_mars_total_min: float = 0.0
 var _suppress_clock_signal: bool = false
+var _build_ray_query: PhysicsRayQueryParameters3D = null
 
 
 func _ready() -> void:
@@ -290,6 +298,8 @@ func _build_fixed_lab_stations() -> void:
 	var auto_root: Node3D = _autoclave_visuals["root"]
 	auto_root.position = Vector3(6.30, FLOOR_Y, -4.82)
 	auto_root.rotation_degrees = Vector3.ZERO
+	_disable_shadow_recursive(_autoclave_visuals.get("needle", null))
+	_disable_shadow_recursive(_autoclave_visuals.get("handwheel", null))
 
 
 func _seed_starter_agronomist_layout() -> void:
@@ -406,7 +416,28 @@ func rebuild_all_hardware_visuals() -> void:
 
 	# 5. Auto-render tidy black silicone supply & gravity-return hoses from every channel to its assigned reservoir
 	_rebuild_auto_hoses()
+	# Prevent animated lab sub-parts (bubbles, water columns, rotors, gauges) from invalidating OmniLight shadow cubes
+	for res_id: String in _res_visuals:
+		var rv: Dictionary = _res_visuals[res_id]
+		_disable_shadow_recursive(rv.get("water_col", null))
+		_disable_shadow_recursive(rv.get("sediment_col", null))
+		for rot_n in rv.get("peri_rotors", []):
+			_disable_shadow_recursive(rot_n)
+	for bath_id: String in _bath_visuals:
+		var bv: Dictionary = _bath_visuals[bath_id]
+		_disable_shadow_recursive(bv.get("water_mesh", null))
+		for bm_n in bv.get("bubbles", []):
+			_disable_shadow_recursive(bm_n)
 	_sync_all_visuals(0.0)
+
+
+func _disable_shadow_recursive(node: Variant) -> void:
+	if node == null or not (node is Node):
+		return
+	if node is GeometryInstance3D:
+		(node as GeometryInstance3D).cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	for c in (node as Node).get_children():
+		_disable_shadow_recursive(c)
 
 
 func _rebuild_auto_hoses() -> void:
@@ -530,19 +561,34 @@ func _node_world_xform(n: Node3D) -> Transform3D:
 # REALTIME TICK & VISUAL SYNC
 # ==============================================================================
 
+func _is_camera_near(target_pos: Vector3, max_dist_sq: float) -> bool:
+	var vp := get_viewport()
+	if vp == null:
+		return true
+	var cam := vp.get_camera_3d()
+	if cam == null or not is_instance_valid(cam):
+		return true
+	return cam.global_position.distance_squared_to(target_pos) <= max_dist_sq
+
+
 func _process(delta: float) -> void:
 	if sim == null:
 		return
-	if mars_clock != null and is_instance_valid(mars_clock):
-		# World time progression is driven continuously by MarsClock.time_changed
-		_sync_sim_from_mars_clock()
-	else:
+	if mars_clock == null or not is_instance_valid(mars_clock):
 		sim.tick_realtime(delta)
 	_sync_accum += delta
+	_pc_sync_accum += delta
 	if _sync_accum >= 0.12:
 		var dt := _sync_accum
 		_sync_accum = 0.0
-		_sync_all_visuals(dt)
+		if _is_camera_near(LAB_CENTER, LAB_VISUAL_ACTIVE_DIST_SQ):
+			_sync_all_visuals(dt)
+			_lab_visuals_dirty = false
+		else:
+			_lab_visuals_dirty = true
+	elif _lab_visuals_dirty and _is_camera_near(LAB_CENTER, LAB_VISUAL_ACTIVE_DIST_SQ):
+		_lab_visuals_dirty = false
+		_sync_all_visuals(0.0)
 
 	if build_mode:
 		_update_build_ghost()
@@ -559,7 +605,9 @@ func _sync_all_visuals(dt: float) -> void:
 		var v: Dictionary = _res_visuals[res_id]
 		var frac := clampf(float(r["water_l"]) / maxf(float(r["capacity_l"]), 1.0), 0.0, 1.0)
 		var wcol: MeshInstance3D = v["water_col"]
-		wcol.visible = frac > 0.01
+		var wcol_vis := frac > 0.01
+		if wcol.visible != wcol_vis:
+			wcol.visible = wcol_vis
 		var turb := clampf(float(r.get("turbidity", 0.0)), 0.0, 1.0)
 		var ppt_g := float(r.get("precipitate_g", 0.0))
 		var nut_t := clampf(float(r["ec_ds_m"]) / 1.4, 0.0, 1.0)
@@ -568,22 +616,34 @@ func _sync_all_visuals(dt: float) -> void:
 		var liq_col := base_col.lerp(Color(0.92, 0.94, 0.95), clampf(turb * 1.15, 0.0, 1.0))
 		if wcol.visible:
 			var h: float = maxf(0.015, float(v["sg_max_h"]) * frac)
-			wcol.scale = Vector3(1.0, frac, 1.0)
-			wcol.position.y = float(v["sg_base_y"]) + h * 0.5
+			var wy: float = float(v["sg_base_y"]) + h * 0.5
+			if absf(wcol.scale.y - frac) > 0.0005:
+				wcol.scale = Vector3(1.0, frac, 1.0)
+			if absf(wcol.position.y - wy) > 0.0005:
+				wcol.position.y = wy
 			var wmat: StandardMaterial3D = v["water_mat"]
-			wmat.albedo_color = liq_col
-			wmat.emission = liq_col
-			wmat.emission_energy_multiplier = lerpf(0.35, 0.55, turb)
+			if wmat.albedo_color != liq_col:
+				wmat.albedo_color = liq_col
+				wmat.emission = liq_col
+			var wem := lerpf(0.35, 0.55, turb)
+			if absf(wmat.emission_energy_multiplier - wem) > 0.005:
+				wmat.emission_energy_multiplier = wem
 
 		# Visible chalky white sediment layer at bottom of sight glass & top inspection window
 		if v.has("sediment_col") and v["sediment_col"] != null:
 			var scol: MeshInstance3D = v["sediment_col"]
 			var sed_frac := clampf(ppt_g / 6.0, 0.0, 1.0)
-			scol.visible = ppt_g >= 0.08
+			var scol_vis := ppt_g >= 0.08
+			if scol.visible != scol_vis:
+				scol.visible = scol_vis
 			if scol.visible:
-				var sh := maxf(0.012, float(v["sg_max_h"]) * 0.35 * maxf(0.18, sed_frac))
-				scol.scale = Vector3(1.0, maxf(0.18, sed_frac), 1.0)
-				scol.position.y = float(v["sg_base_y"]) + sh * 0.5
+				var sf := maxf(0.18, sed_frac)
+				var sh := maxf(0.012, float(v["sg_max_h"]) * 0.35 * sf)
+				var sy := float(v["sg_base_y"]) + sh * 0.5
+				if absf(scol.scale.y - sf) > 0.0005:
+					scol.scale = Vector3(1.0, sf, 1.0)
+				if absf(scol.position.y - sy) > 0.0005:
+					scol.position.y = sy
 		if v.has("lid_window_mat") and v["lid_window_mat"] != null:
 			var lwmat: StandardMaterial3D = v["lid_window_mat"]
 			lwmat.albedo_color = liq_col if frac > 0.01 else Color(0.14, 0.17, 0.20)
@@ -627,25 +687,36 @@ func _sync_all_visuals(dt: float) -> void:
 		var h: float = float(l["height_above_tray_m"])
 		var max_h: float = maxf(0.20, float(v["gantry_y"]) - 0.06)
 		var bar_y: float = clampf(h, 0.18, max_h)
-		bar_node.position.y = bar_y
+		if absf(bar_node.position.y - bar_y) > 0.0005:
+			bar_node.position.y = bar_y
 
-		# Stretch vertical suspension cables cleanly from gantry down to bar top
+		# Stretch vertical suspension cables cleanly from gantry down to bar top (only rebuild mesh if height changed!)
 		var cable_len := maxf(0.02, float(v["gantry_y"]) - (bar_y + 0.03))
+		var cable_y := bar_y + 0.03 + cable_len * 0.5
 		for cmi: MeshInstance3D in v["cables"]:
 			var cm := cmi.mesh as CylinderMesh
-			if cm != null:
+			if cm != null and absf(cm.height - cable_len) > 0.0005:
 				cm.height = cable_len
-			cmi.position.y = bar_y + 0.03 + cable_len * 0.5
+			if absf(cmi.position.y - cable_y) > 0.0005:
+				cmi.position.y = cable_y
 
 		var is_on := sim.is_light_on_now(l)
 		var dim := (float(l["dimmer_pct"]) / 100.0) if is_on else 0.0
 		var dmat: StandardMaterial3D = v["diode_mat"]
-		dmat.emission_enabled = is_on
-		dmat.emission_energy_multiplier = 0.4 + dim * 2.6
-		dmat.albedo_color = Color(1.0, 0.92, 0.86) if is_on else Color(0.32, 0.34, 0.36)
+		if dmat.emission_enabled != is_on:
+			dmat.emission_enabled = is_on
+		var target_em := 0.4 + dim * 2.6
+		if absf(dmat.emission_energy_multiplier - target_em) > 0.005:
+			dmat.emission_energy_multiplier = target_em
+		var target_dcol := Color(1.0, 0.92, 0.86) if is_on else Color(0.32, 0.34, 0.36)
+		if dmat.albedo_color != target_dcol:
+			dmat.albedo_color = target_dcol
 		for spot: SpotLight3D in v["spots"]:
-			spot.visible = is_on
-			spot.light_energy = dim * 0.88
+			if spot.visible != is_on:
+				spot.visible = is_on
+			var spot_en := dim * 0.88
+			if absf(spot.light_energy - spot_en) > 0.005:
+				spot.light_energy = spot_en
 		if v.has("driver_led_mat"):
 			var drv_mat: StandardMaterial3D = v["driver_led_mat"]
 			var dcol := Color(0.26, 0.96, 0.52) if is_on else Color(0.88, 0.52, 0.18)
@@ -681,29 +752,42 @@ func _sync_all_visuals(dt: float) -> void:
 		var gb: Dictionary = sim.germination_baths[bath_id]
 		var wfrac := clampf(float(gb.get("water_l", 0.0)) / maxf(float(gb.get("capacity_l", 4.0)), 1.0), 0.0, 1.0)
 		var wmesh: MeshInstance3D = bvis["water_mesh"]
-		wmesh.visible = wfrac > 0.02
+		var wmesh_vis := wfrac > 0.02
+		if wmesh.visible != wmesh_vis:
+			wmesh.visible = wmesh_vis
 		if wmesh.visible:
 			var wh := maxf(0.008, float(bvis["water_max_h"]) * wfrac)
-			wmesh.scale = Vector3(1.0, wfrac, 1.0)
-			wmesh.position.y = 0.008 + wh * 0.5
+			var wy := 0.008 + wh * 0.5
+			if absf(wmesh.scale.y - wfrac) > 0.0005:
+				wmesh.scale = Vector3(1.0, wfrac, 1.0)
+			if absf(wmesh.position.y - wy) > 0.0005:
+				wmesh.position.y = wy
 
 		var air_on := bool(gb.get("aerator_on", false))
 		var light_on := bool(gb.get("light_on", false))
 		var air_led: StandardMaterial3D = bvis["air_led_mat"]
 		var acol := Color(0.24, 0.95, 0.52) if air_on else Color(0.75, 0.22, 0.16)
-		air_led.albedo_color = acol
-		air_led.emission = acol
-		air_led.emission_energy_multiplier = 1.6 if air_on else 0.45
+		if air_led.albedo_color != acol:
+			air_led.albedo_color = acol
+			air_led.emission = acol
+		var aem := 1.6 if air_on else 0.45
+		if absf(air_led.emission_energy_multiplier - aem) > 0.005:
+			air_led.emission_energy_multiplier = aem
 
 		var lmat: StandardMaterial3D = bvis["light_mat"]
-		lmat.emission_energy_multiplier = 2.0 if light_on else 0.04
-		lmat.albedo_color = Color(1.0, 0.96, 0.90) if light_on else Color(0.32, 0.34, 0.36)
+		var lem := 2.0 if light_on else 0.04
+		if absf(lmat.emission_energy_multiplier - lem) > 0.005:
+			lmat.emission_energy_multiplier = lem
+		var lcol := Color(1.0, 0.96, 0.90) if light_on else Color(0.32, 0.34, 0.36)
+		if lmat.albedo_color != lcol:
+			lmat.albedo_color = lcol
 
 		var bubbling := air_on and float(gb.get("water_l", 0.0)) >= 0.45
 		var bubbles: Array = bvis["bubbles"]
 		for bi in range(bubbles.size()):
 			var bm: MeshInstance3D = bubbles[bi]
-			bm.visible = bubbling
+			if bm.visible != bubbling:
+				bm.visible = bubbling
 			if bubbling:
 				var cyc := fposmod(_bubble_phase + float(bi) * 0.37, 1.0)
 				bm.position.y = 0.022 + cyc * maxf(0.015, float(bvis["water_max_h"]) * wfrac - 0.018)
@@ -714,13 +798,22 @@ func _sync_all_visuals(dt: float) -> void:
 			var sn: Dictionary = slot_nodes[si]
 			var sd: Dictionary = slots[si]
 			var st := String(sd.get("state", "empty"))
-			(sn["plug"] as Node3D).visible = st != "empty"
+			var plug_n: Node3D = sn["plug"]
+			var plug_vis := st != "empty"
+			if plug_n.visible != plug_vis:
+				plug_n.visible = plug_vis
 			var sp: Node3D = sn["sprout"]
-			sp.visible = st in ["sprouting", "rooted"]
+			var sp_vis := st in ["sprouting", "rooted"]
+			if sp.visible != sp_vis:
+				sp.visible = sp_vis
 			if sp.visible:
 				var sc := 1.25 if st == "rooted" else 0.78
-				sp.scale = Vector3(sc, sc, sc)
-			(sn["roots"] as Node3D).visible = st == "rooted"
+				if absf(sp.scale.x - sc) > 0.001:
+					sp.scale = Vector3(sc, sc, sc)
+			var roots_n: Node3D = sn["roots"]
+			var roots_vis := st == "rooted"
+			if roots_n.visible != roots_vis:
+				roots_n.visible = roots_vis
 
 	# 5. Sync Benchtop Steam Autoclave (live analog Bourdon pressure needle, cycle LED & locked handwheel)
 	if not _autoclave_visuals.is_empty():
@@ -728,9 +821,13 @@ func _sync_all_visuals(dt: float) -> void:
 		var psi := clampf(float(ac.get("pressure_psi", 0.0)), 0.0, 18.0)
 		var needle: Node3D = _autoclave_visuals["needle"]
 		# Sweep clockwise from +120 deg (0 psi, left stop) to -110 deg (15+ psi, red zone)
-		needle.rotation_degrees.z = lerpf(120.0, -110.0, clampf(psi / 16.0, 0.0, 1.0))
+		var target_needle_z := lerpf(120.0, -110.0, clampf(psi / 16.0, 0.0, 1.0))
+		if absf(needle.rotation_degrees.z - target_needle_z) > 0.05:
+			needle.rotation_degrees.z = target_needle_z
 		var hw: Node3D = _autoclave_visuals["handwheel"]
-		hw.rotation_degrees.z = lerpf(hw.rotation_degrees.z, 45.0 if bool(ac.get("door_locked", false)) else 0.0, clampf(dt * 6.0, 0.0, 1.0))
+		var target_hw_z := 45.0 if bool(ac.get("door_locked", false)) else 0.0
+		if absf(hw.rotation_degrees.z - target_hw_z) > 0.05:
+			hw.rotation_degrees.z = lerpf(hw.rotation_degrees.z, target_hw_z, clampf(dt * 6.0, 0.0, 1.0))
 		var lmat_ac: StandardMaterial3D = _autoclave_visuals["led_mat"]
 		var ac_st := String(ac.get("state", "idle"))
 		var ac_col := Color(0.24, 0.62, 0.92)
@@ -748,9 +845,11 @@ func _sync_all_visuals(dt: float) -> void:
 			"complete":
 				ac_col = Color(0.24, 0.94, 0.48)
 				ac_en = 2.0
-		lmat_ac.albedo_color = ac_col
-		lmat_ac.emission = ac_col
-		lmat_ac.emission_energy_multiplier = ac_en
+		if lmat_ac.albedo_color != ac_col:
+			lmat_ac.albedo_color = ac_col
+			lmat_ac.emission = ac_col
+		if absf(lmat_ac.emission_energy_multiplier - ac_en) > 0.005:
+			lmat_ac.emission_energy_multiplier = ac_en
 
 	# 6. Sync Dynamic 30-Pack Rockwool Tray Stack on Prep Bench (rebuilds only when sterile plug count changes)
 	_sync_rockwool_pack_stack(false)
@@ -776,6 +875,15 @@ func _sync_rockwool_pack_stack(force: bool = false) -> void:
 func _sync_pc_screen(force: bool = false) -> void:
 	if _pc_visuals.is_empty() or hud == null or sim == null:
 		return
+	if not force:
+		if not _is_camera_near(PREP_BENCH_POS, PC_SCREEN_ACTIVE_DIST_SQ):
+			_pc_screen_dirty = true
+			return
+		# Cap live 24" desk monitor SubViewport redraws to <= 2 Hz even under 20x/60x time warp
+		if not _pc_screen_dirty and _pc_sync_accum < 0.50:
+			return
+	_pc_sync_accum = 0.0
+	_pc_screen_dirty = false
 	var snap: Dictionary = hud.get_pc_screen_state() if hud.has_method("get_pc_screen_state") else hud.get_last_viewed_summary()
 	if snap.is_empty():
 		return
@@ -1214,8 +1322,12 @@ func _update_build_ghost() -> void:
 	# Tool 7: Placeable Mini-DWC Germination Tray (Open Rack Tier or Lab Floor Stand; desk stays clean for PC!)
 	if build_tool == 7:
 		var space := get_world_3d().direct_space_state
-		var q := PhysicsRayQueryParameters3D.create(origin, origin + fwd * 4.5, 2)
-		var hit := space.intersect_ray(q)
+		if _build_ray_query == null:
+			_build_ray_query = PhysicsRayQueryParameters3D.new()
+			_build_ray_query.collision_mask = 2
+		_build_ray_query.from = origin
+		_build_ray_query.to = origin + fwd * 4.5
+		var hit := space.intersect_ray(_build_ray_query)
 		if not hit.is_empty():
 			var col: Object = hit.get("collider", null)
 			if col is HydroInteractableScript:
@@ -1327,8 +1439,12 @@ func _update_build_ghost() -> void:
 		# Targeted attachment / removal (4=Channel, 5=LED, 6=Peristaltic, 9=Remove)
 		_ghost_node.visible = false
 		var space := get_world_3d().direct_space_state
-		var q := PhysicsRayQueryParameters3D.create(origin, origin + fwd * 4.2, 2)
-		var hit := space.intersect_ray(q)
+		if _build_ray_query == null:
+			_build_ray_query = PhysicsRayQueryParameters3D.new()
+			_build_ray_query.collision_mask = 2
+		_build_ray_query.from = origin
+		_build_ray_query.to = origin + fwd * 4.2
+		var hit := space.intersect_ray(_build_ray_query)
 		if not hit.is_empty():
 			var col: Object = hit.get("collider", null)
 			if col is HydroInteractableScript:

@@ -60,6 +60,8 @@ var _modal_refresh_fn: Callable = Callable()
 var _nav_history: Array[Dictionary] = []
 
 var _refresh_accum: float = 0.0
+var _last_water_drawn_tenth: int = -1
+var _last_carboy_tenth: int = -1
 
 
 func setup(p_sim: HydroSimScript) -> void:
@@ -293,7 +295,7 @@ func _process(delta: float) -> void:
 	_refresh_accum += delta
 	if _refresh_accum >= 0.20:
 		_refresh_accum = 0.0
-		refresh_status()
+		refresh_status(false)
 		_refresh_modal_in_place()
 
 
@@ -450,14 +452,21 @@ func _format_speed_badge() -> String:
 	return "%dx" % int(sim.time_scale)
 
 
-func refresh_status() -> void:
+func refresh_status(emit_visual_sync: bool = true) -> void:
 	if sim == null:
 		return
 	if _carboy_lbl != null:
-		_carboy_lbl.text = "Utility Water: %.1f L  ·  [B] Build  ·  [Tab] Lab" % sim.total_water_drawn_l
+		var drawn_tenth := int(round(sim.total_water_drawn_l * 10.0))
+		if drawn_tenth != _last_water_drawn_tenth:
+			_last_water_drawn_tenth = drawn_tenth
+			_carboy_lbl.text = "Utility Water: %.1f L  ·  [B] Build  ·  [Tab] Lab" % sim.total_water_drawn_l
 	if _carboy_bar != null:
-		_carboy_bar.value = sim.carboy_water_l
-	visuals_sync_requested.emit()
+		var cb_tenth := int(round(sim.carboy_water_l * 10.0))
+		if cb_tenth != _last_carboy_tenth:
+			_last_carboy_tenth = cb_tenth
+			_carboy_bar.value = sim.carboy_water_l
+	if emit_visual_sync:
+		visuals_sync_requested.emit()
 
 
 func _format_pc_tabs_strip() -> String:

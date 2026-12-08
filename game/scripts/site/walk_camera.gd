@@ -67,6 +67,11 @@ var _time_btn_style_active: StyleBoxFlat = null
 var _toast_box: PanelContainer = null
 var _toast_label: Label = null
 var _toast_timer: float = 0.0
+var _cached_gravity: float = 3.71
+var _hover_ray_query: PhysicsRayQueryParameters3D = null
+var _last_prompt_text: String = ""
+var _last_prompt_box_sz: Vector2 = Vector2.ZERO
+var _last_reticle_color: Color = Color(-1.0, -1.0, -1.0, -1.0)
 
 const STAND_HEIGHT := 1.7
 const CROUCH_HEIGHT := 1.15
@@ -86,6 +91,9 @@ func _ready() -> void:
 	floor_constant_speed = true
 	floor_block_on_wall = true
 	safe_margin = 0.01
+	_cached_gravity = float(ProjectSettings.get_setting("physics/3d/default_gravity", 3.71))
+	_hover_ray_query = PhysicsRayQueryParameters3D.new()
+	_hover_ray_query.collision_mask = 2
 	_load_settings()
 	_build_interact_hud()
 	_build_settings_ui()
@@ -731,6 +739,7 @@ func _unhandled_input(event: InputEvent) -> void:
 		_yaw -= event.relative.x * look_sens
 		_pitch = clampf(_pitch - event.relative.y * look_sens, -1.35, 1.35)
 		_pivot.rotation = Vector3(_pitch, _yaw, 0.0)
+		_pivot.reset_physics_interpolation()
 
 
 func _try_interact() -> void:
@@ -830,13 +839,20 @@ func _compute_hover_world_top(target: Object, fallback_pos: Vector3) -> Vector3:
 		if aabb.size.length_squared() < 1e-8:
 			continue
 		var xf := mi.global_transform
-		for xi in [0.0, 1.0]:
-			for yi in [0.0, 1.0]:
-				for zi in [0.0, 1.0]:
-					var corner := xf * (aabb.position + Vector3(aabb.size.x * xi, aabb.size.y * yi, aabb.size.z * zi))
-					min_p = min_p.min(corner)
-					max_p = max_p.max(corner)
-					has_bounds = true
+		var p0 := aabb.position
+		var sz := aabb.size
+		# Transform all 8 AABB corners with zero heap allocations
+		var c0 := xf * p0
+		var c1 := xf * Vector3(p0.x + sz.x, p0.y, p0.z)
+		var c2 := xf * Vector3(p0.x, p0.y + sz.y, p0.z)
+		var c3 := xf * Vector3(p0.x + sz.x, p0.y + sz.y, p0.z)
+		var c4 := xf * Vector3(p0.x, p0.y, p0.z + sz.z)
+		var c5 := xf * Vector3(p0.x + sz.x, p0.y, p0.z + sz.z)
+		var c6 := xf * Vector3(p0.x, p0.y + sz.y, p0.z + sz.z)
+		var c7 := xf * Vector3(p0.x + sz.x, p0.y + sz.y, p0.z + sz.z)
+		min_p = min_p.min(c0).min(c1).min(c2).min(c3).min(c4).min(c5).min(c6).min(c7)
+		max_p = max_p.max(c0).max(c1).max(c2).max(c3).max(c4).max(c5).max(c6).max(c7)
+		has_bounds = true
 	if has_bounds:
 		return Vector3((min_p.x + max_p.x) * 0.5, max_p.y + 0.08, (min_p.z + max_p.z) * 0.5)
 	if target is Node3D and (target as Node3D).is_inside_tree():
@@ -844,20 +860,30 @@ func _compute_hover_world_top(target: Object, fallback_pos: Vector3) -> Vector3:
 	return fallback_pos + Vector3(0.0, 0.16, 0.0)
 
 
+func _set_reticle_color(col: Color) -> void:
+	if _reticle != null and _last_reticle_color != col:
+		_last_reticle_color = col
+		_reticle.color = col
+
+
 func _update_interact_hover() -> void:
 	if _is_modal_open() or (_hydro_mgr != null and bool(_hydro_mgr.get("build_mode"))):
 		_hovered_target = null
 		_clear_hover_glow()
-		if _prompt_box != null:
+		if _prompt_box != null and _prompt_box.visible:
 			_prompt_box.visible = false
-		_reticle.color = Color(0.40, 0.95, 0.65, 0.85) if (_hydro_mgr != null and bool(_hydro_mgr.get("build_mode"))) else Color(1.0, 1.0, 1.0, 0.35)
+		_set_reticle_color(Color(0.40, 0.95, 0.65, 0.85) if (_hydro_mgr != null and bool(_hydro_mgr.get("build_mode"))) else Color(1.0, 1.0, 1.0, 0.35))
 		return
 
 	var space := get_world_3d().direct_space_state
 	var origin := _camera.global_position
 	var forward := -_camera.global_transform.basis.z
-	var q := PhysicsRayQueryParameters3D.create(origin, origin + forward * INTERACT_RANGE, 2)
-	var hit := space.intersect_ray(q)
+	if _hover_ray_query == null:
+		_hover_ray_query = PhysicsRayQueryParameters3D.new()
+		_hover_ray_query.collision_mask = 2
+	_hover_ray_query.from = origin
+	_hover_ray_query.to = origin + forward * INTERACT_RANGE
+	var hit := space.intersect_ray(_hover_ray_query)
 	var found: Object = null
 	var hit_pos := origin + forward * 1.5
 	if not hit.is_empty():
@@ -869,33 +895,41 @@ func _update_interact_hover() -> void:
 	_apply_hover_glow(_hovered_target)
 
 	if _hovered_target != null:
-		_reticle.color = Color(0.55, 1.0, 0.65, 0.95)
+		_set_reticle_color(Color(0.55, 1.0, 0.65, 0.95))
 		# Light switches get the faint ghost glow ONLY — NO floating name tag!
 		if _is_light_switch(_hovered_target):
-			_prompt_box.visible = false
+			if _prompt_box.visible:
+				_prompt_box.visible = false
 			return
 		var raw_name := String(_hovered_target.call("get_prompt")) if _hovered_target.has_method("get_prompt") else ""
 		var clean_name := _clean_hover_name(raw_name)
 		if clean_name == "":
-			_prompt_box.visible = false
+			if _prompt_box.visible:
+				_prompt_box.visible = false
 			return
-		_prompt_label.text = clean_name
+		if clean_name != _last_prompt_text:
+			_last_prompt_text = clean_name
+			_prompt_label.text = clean_name
+			_prompt_box.reset_size()
+			_last_prompt_box_sz = _prompt_box.get_combined_minimum_size()
 		var world_top := _compute_hover_world_top(_hovered_target, hit_pos)
 		if _camera.is_position_behind(world_top):
-			_prompt_box.visible = false
+			if _prompt_box.visible:
+				_prompt_box.visible = false
 			return
 		var screen_pt := _camera.unproject_position(world_top)
 		var vp_sz := get_viewport().get_visible_rect().size
-		_prompt_box.reset_size()
-		var box_sz := _prompt_box.get_combined_minimum_size()
+		var box_sz := _last_prompt_box_sz
 		var margin := 16.0
 		var px := clampf(screen_pt.x - box_sz.x * 0.5, margin, maxf(margin, vp_sz.x - box_sz.x - margin))
 		var py := clampf(screen_pt.y - box_sz.y - 8.0, margin, maxf(margin, vp_sz.y - box_sz.y - margin))
 		_prompt_box.position = Vector2(px, py)
-		_prompt_box.visible = true
+		if not _prompt_box.visible:
+			_prompt_box.visible = true
 	else:
-		_reticle.color = Color(1.0, 1.0, 1.0, 0.45)
-		_prompt_box.visible = false
+		_set_reticle_color(Color(1.0, 1.0, 1.0, 0.45))
+		if _prompt_box.visible:
+			_prompt_box.visible = false
 
 
 func compute_horizontal_velocity(current: Vector2, wish_dir: Vector2, target_speed: float, on_floor: bool, delta: float) -> Vector2:
@@ -925,7 +959,7 @@ func compute_horizontal_velocity(current: Vector2, wish_dir: Vector2, target_spe
 
 
 func step_locked_movement(delta: float) -> void:
-	var grav: float = float(ProjectSettings.get_setting("physics/3d/default_gravity"))
+	var grav: float = _cached_gravity
 	if not is_on_floor():
 		velocity.y -= grav * delta
 	elif velocity.y < 0.0:
@@ -937,7 +971,7 @@ func step_locked_movement(delta: float) -> void:
 
 
 func step_movement(wish: Vector3, sprinting: bool, jumping: bool, delta: float) -> void:
-	var grav: float = float(ProjectSettings.get_setting("physics/3d/default_gravity"))
+	var grav: float = _cached_gravity
 	if not is_on_floor():
 		velocity.y -= grav * delta
 	else:
@@ -1025,6 +1059,7 @@ func _spawn_living() -> void:
 	_pivot.rotation = Vector3.ZERO
 	_crouching = false
 	_apply_crouch()
+	reset_physics_interpolation()
 
 
 func _spawn_basement() -> void:
@@ -1037,6 +1072,7 @@ func _spawn_basement() -> void:
 	_pivot.rotation = Vector3(0.0, _yaw, 0.0)
 	_crouching = false
 	_apply_crouch()
+	reset_physics_interpolation()
 
 
 func _spawn_stair_top() -> void:
@@ -1049,6 +1085,7 @@ func _spawn_stair_top() -> void:
 	_pivot.rotation = Vector3(0.0, _yaw, 0.0)
 	_crouching = false
 	_apply_crouch()
+	reset_physics_interpolation()
 
 
 func _spawn_player_lab() -> void:
@@ -1061,3 +1098,4 @@ func _spawn_player_lab() -> void:
 	_pivot.rotation = Vector3(_pitch, _yaw, 0.0)
 	_crouching = false
 	_apply_crouch()
+	reset_physics_interpolation()

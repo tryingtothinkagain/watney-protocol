@@ -32,9 +32,10 @@ func _run() -> void:
 	_test_basement_switch_order(scene)
 	_test_airlock_auto_close(scene)
 	_test_lounge_nw_corner(scene)
+	_test_l1_shadow_budget_and_culling(scene)
 
 	if _failures == 0:
-		print("PASS: all default light states, 50% night dimming, basement switch, airlock auto-close, and NW lounge checks succeeded across H1/H2/H3.")
+		print("PASS: all default light states, 50% night dimming, L1 shadow budget/culling, basement switch, airlock auto-close, and NW lounge checks succeeded across H1/H2/H3.")
 		quit(0)
 	else:
 		print("FAILED: %d check(s) failed." % _failures)
@@ -367,6 +368,123 @@ func _test_lounge_nw_corner(scene: Node) -> void:
 		_assert(north_gap >= 0.04 and north_gap <= 0.14, "Hab %.0f north couch snugly clears SHELL_N (gap=%.3fm in [0.04..0.14])" % [hab_x, north_gap])
 		_assert(cove_clips == 0, "Hab %.0f zero sofa colliders clip the NW r=0.15 corner cove" % hab_x)
 		_assert(max_east_x <= -7.05, "Hab %.0f lounge east edge (%.3f) opens central walkway east of x=-7.05" % [hab_x, max_east_x])
+
+
+func _test_l1_shadow_budget_and_culling(scene: Node) -> void:
+	print("[Test 4] L1 shadow-fade invariants, ReflectionProbe efficiency & spatial light culling...")
+	# 4a. Every OmniLight3D must have distance_fade_shadow >= distance_fade_begin + distance_fade_length
+	#     and shadow_normal_bias <= 0.20 so shadows never drop early or skip 30 cm printed walls.
+	var omnis: Array[OmniLight3D] = []
+	_collect_omnis(scene, omnis)
+	_assert(omnis.size() >= 60, "Found all habitat & tunnel OmniLight3D fixtures (%d)" % omnis.size())
+	var bad_fade := 0
+	var bad_bias := 0
+	for ol: OmniLight3D in omnis:
+		if ol.distance_fade_enabled:
+			if ol.distance_fade_shadow < ol.distance_fade_begin + ol.distance_fade_length - 0.001:
+				bad_fade += 1
+				print("    BAD FADE: %s begin=%.1f len=%.1f shadow=%.1f" % [ol.get_path(), ol.distance_fade_begin, ol.distance_fade_length, ol.distance_fade_shadow])
+		if ol.shadow_enabled and ol.shadow_normal_bias > 0.201:
+			bad_bias += 1
+			print("    BAD BIAS: %s shadow_normal_bias=%.2f" % [ol.get_path(), ol.shadow_normal_bias])
+	_assert(bad_fade == 0, "Zero OmniLight3Ds drop shadows before light fade reaches 0 (bad=%d)" % bad_fade)
+	_assert(bad_bias == 0, "Zero shadow-casting OmniLight3Ds exceed 0.20 m shadow_normal_bias (bad=%d)" % bad_bias)
+
+	# 4b. Every Amb_* ReflectionProbe uses AMBIENT_COLOR, enable_shadows=false, empty cull_mask (1<<19), <=1 UPDATE_ALWAYS
+	var probes: Array[ReflectionProbe] = []
+	_collect_probes(scene, probes)
+	_assert(probes.size() >= 59, "Found all room & tunnel ReflectionProbes (%d)" % probes.size())
+	var bad_probe := 0
+	var always_count := 0
+	for rp: ReflectionProbe in probes:
+		if rp.ambient_mode != ReflectionProbe.AMBIENT_COLOR or rp.enable_shadows or rp.cull_mask != (1 << 19):
+			bad_probe += 1
+		if rp.update_mode == ReflectionProbe.UPDATE_ALWAYS:
+			always_count += 1
+	_assert(bad_probe == 0, "All ReflectionProbes use zero-cost AMBIENT_COLOR + no shadows + empty cull layer (bad=%d)" % bad_probe)
+	_assert(always_count <= 1, "At most 1 ReflectionProbe primes per frame (UPDATE_ALWAYS count=%d <= 1)" % always_count)
+
+	# 4c. Spatial light culling keeps active SHADOW_CUBE OmniLight3D count well inside atlas budget
+	var cam := Camera3D.new()
+	scene.add_child(cam)
+	cam.make_current()
+
+	# Outdoors (North pad, sweep view, and standing on top of H2 roof): all 3 hab interiors + basements culled!
+	for out_pos: Vector3 in [Vector3(0.0, 1.8, 22.0), Vector3(-10.0, 4.0, 38.0), Vector3(0.0, 4.4, 2.0)]:
+		cam.global_position = out_pos
+		scene.call("_update_hab_light_culling", true)
+		var active_out := _count_active_shadow_omnis(omnis)
+		_assert(
+			active_out <= 4,
+			"Outdoors/roof at %s culls all interior & basement lights (active_shadow_omnis=%d <= 4)" % [str(out_pos), active_out]
+		)
+
+	# Inside H2_PLAYER Player Lab (underground): only H2 basement active, H1 & H3 stay culled
+	cam.global_position = Vector3(8.36, -1.1, -2.5)
+	scene.call("_update_hab_light_culling", true)
+	var h2_dn := scene.get_node("H2_PLAYER/InteriorLightsBasement/BasementLightsCullGroup") as Node3D
+	var h1_dn := scene.get_node("H1/InteriorLightsBasement/BasementLightsCullGroup") as Node3D
+	var h3_dn := scene.get_node("H3/InteriorLightsBasement/BasementLightsCullGroup") as Node3D
+	var active_lab := _count_active_shadow_omnis(omnis)
+	_assert(
+		h2_dn.visible and not h1_dn.visible and not h3_dn.visible and active_lab <= 16,
+		"Inside H2 Player Lab shows H2 basement only and culls H1/H3 (active_shadow_omnis=%d <= 16)" % active_lab
+	)
+
+	# Inside H2_PLAYER Living Room & inside H2 Airlock: H2 upstairs active, H1 & H3 culled
+	cam.global_position = Vector3(0.0, 1.74, 7.10) # inside H2 airlock looking through inner hatch porthole
+	scene.call("_update_hab_light_culling", true)
+	var h2_up := scene.get_node("H2_PLAYER/InteriorLightsUpstairs/UpstairsLightsCullGroup") as Node3D
+	var h1_up := scene.get_node("H1/InteriorLightsUpstairs/UpstairsLightsCullGroup") as Node3D
+	var active_air := _count_active_shadow_omnis(omnis)
+	_assert(
+		h2_up.visible and not h1_up.visible and active_air <= 16,
+		"Inside H2 airlock activates H2 living lights for inner porthole with zero pop (active_shadow_omnis=%d <= 16)" % active_air
+	)
+
+	# 4d. Directional shadow cascade optimization (1-pass SHADOW_ORTHOGONAL on sky fills + underground cull)
+	var ext_dir := scene.get_node_or_null("ExteriorDirectionalLights") as Node3D
+	var sun := ext_dir.get_node_or_null("MarsSun") as DirectionalLight3D if ext_dir != null else null
+	var fill1 := ext_dir.get_node_or_null("MarsSkyFillSE") as DirectionalLight3D if ext_dir != null else null
+	var fill2 := ext_dir.get_node_or_null("MarsSkyFillWSW") as DirectionalLight3D if ext_dir != null else null
+	_assert(sun != null and fill1 != null and fill2 != null, "ExteriorDirectionalLights holds MarsSun + MarsSkyFillSE + MarsSkyFillWSW")
+	if sun != null and fill1 != null and fill2 != null:
+		_assert(
+			sun.directional_shadow_max_distance <= 220.0
+			and fill1.directional_shadow_mode == DirectionalLight3D.SHADOW_ORTHOGONAL and fill1.directional_shadow_max_distance <= 120.0
+			and fill2.directional_shadow_mode == DirectionalLight3D.SHADOW_ORTHOGONAL and fill2.directional_shadow_max_distance <= 120.0,
+			"Directional sky fills use 1-pass SHADOW_ORTHOGONAL (<=120 m) & MarsSun <=220 m (sun=%.0f, fill=%.0f)" % [sun.directional_shadow_max_distance, fill1.directional_shadow_max_distance]
+		)
+		cam.global_position = Vector3(8.36, -1.1, -2.5)
+		scene.call("_update_hab_light_culling", true)
+		_assert(not ext_dir.visible, "Underground camera culls ExteriorDirectionalLights (0 directional shadow passes in basement)")
+		cam.global_position = Vector3(0.0, 1.8, 22.0)
+		scene.call("_update_hab_light_culling", true)
+		_assert(ext_dir.visible, "Surface camera enables ExteriorDirectionalLights cleanly")
+
+	cam.queue_free()
+
+
+func _collect_omnis(n: Node, out: Array[OmniLight3D]) -> void:
+	if n is OmniLight3D:
+		out.append(n as OmniLight3D)
+	for ch in n.get_children():
+		_collect_omnis(ch, out)
+
+
+func _collect_probes(n: Node, out: Array[ReflectionProbe]) -> void:
+	if n is ReflectionProbe:
+		out.append(n as ReflectionProbe)
+	for ch in n.get_children():
+		_collect_probes(ch, out)
+
+
+func _count_active_shadow_omnis(omnis: Array[OmniLight3D]) -> int:
+	var c := 0
+	for ol: OmniLight3D in omnis:
+		if ol.is_visible_in_tree() and ol.shadow_enabled and ol.light_energy > 0.001:
+			c += 1
+	return c
 
 
 func _step_ctrl(ctrl: Node, seconds: float) -> void:
