@@ -136,7 +136,7 @@ func _test_doorway_ambient_spill(sb: Node) -> void:
 			door.call("set_openness", 0.0)
 			sb.call("_update_ambient_zones")
 
-		# Multi-door clamping test on hall_w: with hall_w light OFF, common ON, berth1 & berth2 OPEN
+		# Multi-door clamping test on hall_w: with hall_w light OFF, common ON, berth1 & berth2 ON & OPEN
 		var z_hw: Dictionary = sb.call("get_ambient_zone", hab, "hall_w")
 		var z_com: Dictionary = sb.call("get_ambient_zone", hab, "common")
 		var z_b1: Dictionary = sb.call("get_ambient_zone", hab, "berth1")
@@ -144,6 +144,8 @@ func _test_doorway_ambient_spill(sb: Node) -> void:
 		var d_b1: Node = z_b1["spill_links"][0]["door"] as Node
 		var d_b2: Node = z_b2["spill_links"][0]["door"] as Node
 		_set_zone_lights(z_hw, false)
+		_set_zone_lights(z_b1, true)
+		_set_zone_lights(z_b2, true)
 		d_b1.call("set_openness", 1.0)
 		d_b2.call("set_openness", 1.0)
 		sb.call("_update_ambient_zones")
@@ -154,6 +156,8 @@ func _test_doorway_ambient_spill(sb: Node) -> void:
 			"%s.hall_w multi-door spill clamped cleanly to <=50%% brightest neighbor (%.4f <= %.4f)" % [hab, hw_rp.ambient_color_energy, max_allowed]
 		)
 		_set_zone_lights(z_hw, true)
+		_set_zone_lights(z_b1, false)
+		_set_zone_lights(z_b2, false)
 		d_b1.call("set_openness", 0.0)
 		d_b2.call("set_openness", 0.0)
 		sb.call("_update_ambient_zones")
@@ -313,6 +317,19 @@ func _test_tunnel_ambient_spill(sb: Node) -> void:
 		d_east.call("set_openness", 0.0)
 		sb.call("_update_ambient_zones")
 		_assert(is_equal_approx(rp.ambient_color_energy, 0.0), "%s returns to 0.0 after closing both doors" % tname)
+
+		# Verify night dimming scales tunnel open-doorway spill cleanly to 50%
+		var mars_clock: Node = sb.get("mars_clock") as Node
+		d_west.call("set_openness", 1.0)
+		mars_clock.call("set_time", 1, 0.0) # Mars midnight -> 50% dim
+		var exp_night_spill := west_e * 0.50 * 0.50
+		_assert(
+			absf(rp.ambient_color_energy - exp_night_spill) < 0.003,
+			"%s west door open at Mars midnight inherits 50%% dimmed spine spill (expected %.4f, got %.4f)" % [tname, exp_night_spill, rp.ambient_color_energy]
+		)
+		d_west.call("set_openness", 0.0)
+		mars_clock.call("set_time", 1, 540.0)
+		sb.call("_update_ambient_zones")
 
 
 func _test_tunnel_motion_lights(sb: Node, player: CharacterBody3D) -> void:

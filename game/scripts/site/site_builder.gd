@@ -72,11 +72,19 @@ var _pbr_mats: Dictionary = {}
 var _mesh_cache: Dictionary = {}
 var _cove_keys: Dictionary = {}
 var _bullnose_keys: Dictionary = {}
+const NIGHT_DIM_MIN := 0.50 ## Interior light brightness multiplier during Mars night (50% of daytime default)
+const NIGHT_DIM_LOW_ELEV_DEG := -6.0 ## Civil twilight lower bound (full night dimming at/below -6 deg)
+const NIGHT_DIM_HIGH_ELEV_DEG := 4.0 ## Full daytime brightness at/above +4 deg sun elevation
+
 var _stair_bounces: Array[Dictionary] = []
 var _ambient_zones: Array[Dictionary] = []
+var _dimmable_fixtures: Array[Dictionary] = []
+var _airlock_dimmables: Array[Dictionary] = []
+var _tunnel_motions: Array[Dictionary] = []
 var _cur_hab_doors: Dictionary = {}
 var _hab_doors: Dictionary = {}
 var _last_day_t: float = -1.0
+var _last_night_dim: float = -1.0
 var mars_clock: Node = null
 var _mars_ground_mat: ShaderMaterial = null
 
@@ -90,6 +98,7 @@ func _ready() -> void:
 	var ox := H2_X1 + WALL_T # outer E/W shell offset from hab center (11.30 m)
 	_build_tunnel(-HAB_SPACING_X + ox, -ox, "Tunnel_H1_H2", "← H1  ·  TUNNEL  ·  H2 →", "H1", "H2_PLAYER")
 	_build_tunnel(ox, HAB_SPACING_X - ox, "Tunnel_H2_H3", "← H2  ·  TUNNEL  ·  H3 →", "H2_PLAYER", "H3")
+	_apply_night_dimming()
 	var hydro_mgr: Node3D = HydroLabManagerScript.new()
 	add_child(hydro_mgr)
 	_build_hud_hint()
@@ -2384,6 +2393,11 @@ func _build_airlock_interior(root: Node3D, ftop: float) -> void:
 
 	ctrl.call("setup", inner_hatch, Vector3(-1.42, 0.0, 0.0), outer_hatch, Vector3(-1.42, 0.0, 0.0), chamber_light, chamber_tube_mat, inner_led_mat, outer_led_mat, chamber_readout, hab_readout, mars_readout)
 	_cur_hab_doors["airlock"] = ctrl
+	_airlock_dimmables.append({
+		"ctrl": ctrl,
+		"light": chamber_light,
+		"tube_mat": chamber_tube_mat,
+	})
 
 	# --- 9. HAB-SIDE DUST-TRAP MAT, BOOT BENCH & SUIT-SCRUBBER LOCKER ---
 	_prop_pbr_box(Vector3(1.76, 0.018, 0.70), jamb_m, Vector3(0.0, ftop + 0.009, 5.06), st_root, false, false)
@@ -4323,6 +4337,21 @@ func _build_tunnel(x0: float, x1: float, tunnel_name: String, label_text: String
 	var fx_te := _ceiling_panel_fixture(root, Vector3(lerpf(x0, x1, 0.70), crown_y, 0.0), Vector2(1.05, 0.24), 1.05, 7.5, tunnel_warm)
 	var base_tw_e: float = (fx_tw["light"] as Light3D).light_energy
 	var base_te_e: float = (fx_te["light"] as Light3D).light_energy
+	var tun_dim_entries: Array[Dictionary] = []
+	for tfx: Dictionary in [fx_tw, fx_te]:
+		var tl: Light3D = tfx["light"] as Light3D
+		var tdiffs: Array[Dictionary] = []
+		for d in tfx["diffusers"]:
+			if d is MeshInstance3D:
+				(d as MeshInstance3D).set_meta("no_batch", true)
+				if (d as MeshInstance3D).material_override is StandardMaterial3D:
+					var dm := (d as MeshInstance3D).material_override as StandardMaterial3D
+					tdiffs.append({"mat": dm, "base_emission": dm.emission_energy_multiplier})
+		tun_dim_entries.append({
+			"light": tl,
+			"base_energy": tl.light_energy if tl != null else 0.0,
+			"diffusers": tdiffs,
+		})
 	# Bounded inside tunnel outer barrel (r_out=1.50 m, crown -0.16 m vs Martian surface -0.02 m) and 20 cm
 	# shy of adjacent hab interiors (x0-0.30 / x1+0.30), while keeping every inner brick/floor/end-wall vertex
 	# (r_in=1.32 m, floor=-2.68 m, crown=-0.34 m, ends x0/x1) strictly inside the full-strength inner box
@@ -4376,8 +4405,9 @@ func _build_tunnel(x0: float, x1: float, tunnel_name: String, label_text: String
 	# Tight doorframe inset (0.38 m vs player capsule r=0.35 m): stays strictly OFF while walking in the
 	# basement spine or standing at the threshold, and ignites immediately (~3 cm) past the doorframe.
 	motion.call("setup", x0 + TUNNEL_TRIGGER_INSET, x1 - TUNNEL_TRIGGER_INSET, y_floor, crown_y, 1.20, [fx_tw, fx_te], null, 0.24)
+	_tunnel_motions.append({"motion": motion, "fixtures": tun_dim_entries})
 	motion.connect("state_changed", Callable(self, "_on_tunnel_motion_changed"))
-	_update_ambient_zones()
+	_apply_night_dimming()
 	_batch_static_boxes(root)
 
 func _batch_static_boxes(container: Node3D) -> void:
@@ -4441,6 +4471,8 @@ func _collect_batchable_boxes(node: Node, parent_xf: Transform3D, groups: Dictio
 		var cur_xf := parent_xf * c3d.transform
 		if child is MeshInstance3D:
 			var mi := child as MeshInstance3D
+			if mi.has_meta("no_batch"):
+				continue
 			var batchable_mesh := (mi.mesh is PrimitiveMesh) or (mi.mesh is ArrayMesh and (mi.mesh as ArrayMesh).get_surface_count() == 1)
 			if mi.visible and batchable_mesh and mi.material_override is StandardMaterial3D:
 				var sm := mi.material_override as StandardMaterial3D
@@ -4497,15 +4529,16 @@ func _build_interior_lights(hab_root: Node3D) -> void:
 	_add_switch_panel(up_root, Vector3(-2.305, 1.42, -0.25), -PI * 0.5, "W HALL", [{"label": "W HALL", "fx": fx_whall}])
 	_add_switch_panel(up_root, Vector3(2.305, 1.42, -0.25), PI * 0.5, "E HALL", [{"label": "E HALL", "fx": fx_ehall}])
 
-	# --- UPSTAIRS SMALL ROOMS (1 panel per berth & hygiene pod right inside door) ---
+	# --- UPSTAIRS SMALL ROOMS (1 panel per berth & hygiene pod right inside door; all start OFF by default) ---
+	var is_player_hab := (hab_root.name == "H2_PLAYER")
 	var fx_b1 := _pendant_fixture(up_root, Vector3(-7.8, 2.66, -3.8625), 1.15, 1.25, 6.5, berth_warm)
 	var fx_b2 := _pendant_fixture(up_root, Vector3(-7.8, 2.68, -1.0875), 1.15, 1.25, 6.5, berth_warm)
 	var fx_b3 := _pendant_fixture(up_root, Vector3(7.8, 2.66, -3.8625), 1.15, 1.25, 6.5, berth_warm)
 	var fx_b4 := _pendant_fixture(up_root, Vector3(7.8, 2.68, -1.0875), 1.15, 1.25, 6.5, berth_warm)
-	_add_switch_panel(up_root, Vector3(-4.755, 1.42, -4.175), -PI * 0.5, "BERTH 1", [{"label": "BERTH 1", "fx": fx_b1}])
-	_add_switch_panel(up_root, Vector3(-4.755, 1.42, -1.40), -PI * 0.5, "BERTH 2", [{"label": "BERTH 2", "fx": fx_b2}])
-	_add_switch_panel(up_root, Vector3(4.755, 1.42, -4.175), PI * 0.5, "BERTH 3", [{"label": "BERTH 3", "fx": fx_b3}])
-	_add_switch_panel(up_root, Vector3(4.755, 1.42, -1.40), PI * 0.5, "BERTH 4", [{"label": "BERTH 4", "fx": fx_b4}])
+	_add_switch_panel(up_root, Vector3(-4.755, 1.42, -4.175), -PI * 0.5, "BERTH 1", [{"label": "BERTH 1", "fx": fx_b1}], false)
+	_add_switch_panel(up_root, Vector3(-4.755, 1.42, -1.40), -PI * 0.5, "BERTH 2", [{"label": "BERTH 2", "fx": fx_b2}], false)
+	_add_switch_panel(up_root, Vector3(4.755, 1.42, -4.175), PI * 0.5, "BERTH 3", [{"label": "BERTH 3", "fx": fx_b3}], false)
+	_add_switch_panel(up_root, Vector3(4.755, 1.42, -1.40), PI * 0.5, "BERTH 4", [{"label": "BERTH 4", "fx": fx_b4}], false)
 
 	var stall_soft := Color(1.0, 0.95, 0.88)
 	var vanity_4000k := Color(1.0, 0.96, 0.91) # soft flattering 4000K mirror vanity light (no harsh top-down face shadows)
@@ -4521,7 +4554,7 @@ func _build_interior_lights(hab_root: Node3D) -> void:
 		{"label": "VANITY", "fx": fx_hyg_w},
 		{"label": "SHOWER", "fx": fx_shw_w},
 		{"label": "TOILET", "fx": fx_toi_w},
-	])
+	], false)
 
 	var fx_hyg_e := _vanity_mirror_fixture(up_root, Vector3(WALL_T * 0.5, vanity_y, -2.25), 1.0, 0.84, 1.20, 6.0, vanity_4000k)
 	var fx_shw_e := _wall_sconce_fixture(up_root, Vector3(hyg_mid_x, vanity_y, hyg_south_z), Vector3(0.0, 0.0, 1.0), 0.48, 0.65, 4.2, stall_soft)
@@ -4530,7 +4563,7 @@ func _build_interior_lights(hab_root: Node3D) -> void:
 		{"label": "VANITY", "fx": fx_hyg_e},
 		{"label": "SHOWER", "fx": fx_shw_e},
 		{"label": "TOILET", "fx": fx_toi_e},
-	])
+	], false)
 
 	# --- BASEMENT FLUSH CEILING PANELS (flush under BASEMENT_CEIL_Y = -0.15 m) ---
 	var b_fix_y := BASEMENT_CEIL_Y - 0.02
@@ -4550,10 +4583,11 @@ func _build_interior_lights(hab_root: Node3D) -> void:
 	var fx_lab_b := _ceiling_panel_fixture(down_root, Vector3(-2.79, b_fix_y, -2.95), Vector2(1.40, 0.44), 1.40, 7.2, warm_5500k)
 	var fx_lab_c := _ceiling_panel_fixture(down_root, Vector3(2.79, b_fix_y, -2.95), Vector2(1.40, 0.44), 1.40, 7.2, warm_5500k)
 	var fx_lab_p := _ceiling_panel_fixture(down_root, Vector3(8.36, b_fix_y, -2.95), Vector2(1.50, 0.46), 1.55, 7.5, par_warm)
-	_add_switch_panel(down_root, Vector3(-7.50, -1.33, -0.955), PI, "LAB A", [{"label": "LAB A", "fx": fx_lab_a}])
-	_add_switch_panel(down_root, Vector3(-1.95, -1.33, -0.955), PI, "LAB B", [{"label": "LAB B", "fx": fx_lab_b}])
-	_add_switch_panel(down_root, Vector3(3.63, -1.33, -0.955), PI, "LAB C", [{"label": "LAB C", "fx": fx_lab_c}])
-	_add_switch_panel(down_root, Vector3(9.20, -1.33, -0.955), PI, "PLAYER LAB", [{"label": "PLAYER LAB", "fx": fx_lab_p}])
+	# All lab lights start OFF by default except H2_PLAYER's Player Lab
+	_add_switch_panel(down_root, Vector3(-7.50, -1.33, -0.955), PI, "LAB A", [{"label": "LAB A", "fx": fx_lab_a}], false)
+	_add_switch_panel(down_root, Vector3(-1.95, -1.33, -0.955), PI, "LAB B", [{"label": "LAB B", "fx": fx_lab_b}], false)
+	_add_switch_panel(down_root, Vector3(3.63, -1.33, -0.955), PI, "LAB C", [{"label": "LAB C", "fx": fx_lab_c}], false)
+	_add_switch_panel(down_root, Vector3(9.20, -1.33, -0.955), PI, "PLAYER LAB", [{"label": "PLAYER LAB", "fx": fx_lab_p}], is_player_hab)
 
 	var fx_storm := _ceiling_panel_fixture(down_root, Vector3(-8.85, b_fix_y, 2.95), Vector2(0.95, 0.36), 1.15, 6.5, storm_warm)
 	var fx_med := _ceiling_panel_fixture(down_root, Vector3(-4.55, b_fix_y, 2.95), Vector2(1.25, 0.44), 1.50, 6.8, clean_5500k)
@@ -4792,8 +4826,7 @@ func _build_interior_lights(hab_root: Node3D) -> void:
 				(door_node as Node).connect("openness_changed", cb)
 	_hab_doors[hab_tag] = _cur_hab_doors.duplicate()
 
-	_update_stair_bounce()
-	_update_ambient_zones()
+	_apply_night_dimming()
 	_batch_static_boxes(up_root)
 	_batch_static_boxes(down_root)
 
@@ -4896,6 +4929,64 @@ func _get_mars_daylight_factor() -> float:
 	var elev: float = float(mars_clock.get("sun_elevation_deg"))
 	return smoothstep(-2.0, 18.0, elev)
 
+func get_night_dim_factor() -> float:
+	## Smooth circadian interior lighting multiplier: 1.0 during Mars day (>= +4 deg),
+	## smooth cubic twilight transition across [-6 deg, +4 deg], and 0.50 at night (<= -6 deg).
+	if mars_clock == null:
+		return 1.0
+	var elev: float = float(mars_clock.get("sun_elevation_deg"))
+	var day_t := smoothstep(NIGHT_DIM_LOW_ELEV_DEG, NIGHT_DIM_HIGH_ELEV_DEG, elev)
+	return lerpf(NIGHT_DIM_MIN, 1.0, day_t)
+
+func _sync_dimmable_fixture_energies(night_dim: float) -> void:
+	for entry: Dictionary in _dimmable_fixtures:
+		var l: Light3D = entry["light"] as Light3D
+		if l != null and is_instance_valid(l):
+			var is_on := l.visible
+			l.light_energy = float(entry["base_energy"]) * night_dim if is_on else 0.0
+			for d: Dictionary in entry["diffusers"]:
+				var dm: StandardMaterial3D = d["mat"] as StandardMaterial3D
+				if dm != null:
+					dm.emission_energy_multiplier = float(d["base_emission"]) * night_dim if is_on else 0.0
+	for air: Dictionary in _airlock_dimmables:
+		var ctrl: Node = air["ctrl"] as Node
+		var cl: Light3D = air["light"] as Light3D
+		var tm: StandardMaterial3D = air["tube_mat"] as StandardMaterial3D
+		if ctrl == null or not is_instance_valid(ctrl) or cl == null or not is_instance_valid(cl):
+			continue
+		var st: int = int(ctrl.get("state"))
+		if st == 0: # HAB_PRESSURE
+			cl.light_energy = (1.15 * night_dim) if cl.visible else 0.0
+			if tm != null:
+				tm.emission_energy_multiplier = (1.75 * night_dim) if cl.visible else 0.0
+		elif st == 2: # MARS_AMBIENT
+			cl.light_energy = (1.05 * night_dim) if cl.visible else 0.0
+			if tm != null:
+				tm.emission_energy_multiplier = (1.65 * night_dim) if cl.visible else 0.0
+	for tm_entry: Dictionary in _tunnel_motions:
+		var motion: Node = tm_entry["motion"] as Node
+		if motion == null or not is_instance_valid(motion):
+			continue
+		var lvl: float = float(motion.call("get_level"))
+		var on := lvl > 0.001
+		for fx: Dictionary in tm_entry["fixtures"]:
+			var tl: Light3D = fx["light"] as Light3D
+			if tl != null and is_instance_valid(tl):
+				tl.visible = on
+				tl.light_energy = float(fx["base_energy"]) * lvl * night_dim if on else 0.0
+			for d: Dictionary in fx["diffusers"]:
+				var dm: StandardMaterial3D = d["mat"] as StandardMaterial3D
+				if dm != null:
+					dm.emission_enabled = on
+					dm.emission_energy_multiplier = float(d["base_emission"]) * lvl * night_dim if on else 0.0
+
+func _apply_night_dimming() -> void:
+	var night_dim := get_night_dim_factor()
+	_last_night_dim = night_dim
+	_sync_dimmable_fixture_energies(night_dim)
+	_update_stair_bounce()
+	_update_ambient_zones(false)
+
 func _sync_ground_haze() -> void:
 	if _mars_ground_mat == null or mars_clock == null:
 		return
@@ -4910,15 +5001,21 @@ func _sync_ground_haze() -> void:
 func _on_mars_time_changed(_sol: int, _minutes: float) -> void:
 	_sync_ground_haze()
 	var day_t := _get_mars_daylight_factor()
-	if absf(day_t - _last_day_t) >= 0.01:
+	var night_dim := get_night_dim_factor()
+	var day_changed := absf(day_t - _last_day_t) >= 0.01
+	var dim_changed := absf(night_dim - _last_night_dim) >= 0.005
+	if day_changed:
 		_last_day_t = day_t
+	if dim_changed:
+		_apply_night_dimming()
+	elif day_changed:
 		_update_ambient_zones()
 
 func _on_door_openness_changed(_open_t: float = 0.0) -> void:
 	_update_ambient_zones()
 
 func _on_tunnel_motion_changed(_is_lit: bool = false, _level: float = 0.0) -> void:
-	_update_ambient_zones()
+	_apply_night_dimming()
 
 func _get_link_openness(link: Dictionary) -> float:
 	var side: String = str(link.get("door_side", "slide"))
@@ -4941,8 +5038,11 @@ func get_ambient_zone(hab_name: String, zone_id: String) -> Dictionary:
 			return z
 	return {}
 
-func _update_ambient_zones() -> void:
-	# Pass 1: Own overhead/fixture ambient lighting for every zone
+func _update_ambient_zones(sync_fixtures: bool = true) -> void:
+	var night_dim := get_night_dim_factor()
+	if sync_fixtures:
+		_sync_dimmable_fixture_energies(night_dim)
+	# Pass 1: Own overhead/fixture ambient lighting for every zone (scaled by circadian night_dim)
 	for zone: Dictionary in _ambient_zones:
 		var sum_w := 0.0
 		var max_w := 0.0
@@ -4952,11 +5052,12 @@ func _update_ambient_zones() -> void:
 			max_w += w
 			if l != null and l.visible and l.light_energy > 0.001:
 				if pair.size() >= 3 and float(pair[2]) > 0.001:
-					sum_w += w * clampf(l.light_energy / float(pair[2]), 0.0, 1.0)
+					var eff_base := float(pair[2]) * night_dim
+					sum_w += w * clampf(l.light_energy / maxf(0.001, eff_base), 0.0, 1.0)
 				else:
 					sum_w += w
 		var frac := clampf(sum_w / maxf(0.001, max_w), 0.0, 1.0)
-		var own_e := float(zone["max_energy"]) * pow(frac, float(zone["curve"])) if frac > 0.001 else 0.0
+		var own_e := float(zone["max_energy"]) * pow(frac, float(zone["curve"])) * night_dim if frac > 0.001 else 0.0
 		zone["own_energy"] = own_e
 		zone["spill_energy"] = 0.0
 		zone["effective_energy"] = own_e
@@ -5011,6 +5112,7 @@ func _update_ambient_zones() -> void:
 				rp.ambient_color = col
 
 func _update_stair_bounce() -> void:
+	var night_dim := get_night_dim_factor()
 	for entry: Dictionary in _stair_bounces:
 		var b_up: OmniLight3D = entry["up"]
 		var b_down: OmniLight3D = entry["down"]
@@ -5024,7 +5126,7 @@ func _update_stair_bounce() -> void:
 				if l != null and l.visible:
 					sum_b += w
 			var frac_b := clampf(sum_b / maxf(0.01, max_b), 0.0, 1.0)
-			b_up.light_energy = 0.56 * frac_b
+			b_up.light_energy = 0.56 * frac_b * night_dim
 			b_up.visible = frac_b > 0.001
 		if b_down != null:
 			var sum_u := 0.0
@@ -5036,7 +5138,7 @@ func _update_stair_bounce() -> void:
 				if l != null and l.visible:
 					sum_u += w
 			var frac_u := clampf(sum_u / maxf(0.01, max_u), 0.0, 1.0)
-			b_down.light_energy = 0.48 * frac_u
+			b_down.light_energy = 0.48 * frac_u * night_dim
 			b_down.visible = frac_u > 0.001
 
 func _pendant_fixture(parent: Node3D, pos: Vector3, bar_len: float, energy: float, range_m: float, col: Color, along_z: bool = false) -> Dictionary:
@@ -5223,7 +5325,7 @@ func _omni_fixture_light(parent: Node3D, pos: Vector3, range_m: float, energy: f
 	parent.add_child(l)
 	return l
 
-func _add_switch_panel(parent: Node3D, pos: Vector3, facing_yaw: float, title: String, entries: Array) -> void:
+func _add_switch_panel(parent: Node3D, pos: Vector3, facing_yaw: float, title: String, entries: Array, default_on: bool = true) -> void:
 	## Wall-mounted switch plate (local +Z faces into room) with individual clickable rockers
 	var panel_root := Node3D.new()
 	panel_root.name = "SwitchPanel_" + title.replace(" ", "_")
@@ -5332,12 +5434,26 @@ func _add_switch_panel(parent: Node3D, pos: Vector3, facing_yaw: float, title: S
 			sw.add_child(tag)
 
 		var diffs: Array[MeshInstance3D] = []
+		var diff_dim_entries: Array[Dictionary] = []
 		for d in fx["diffusers"]:
 			diffs.append(d)
-		sw.setup(sw_label, fx["light"], diffs, pivot, lmat, true)
+			if d is MeshInstance3D:
+				(d as MeshInstance3D).set_meta("no_batch", true)
+				if (d as MeshInstance3D).material_override is StandardMaterial3D:
+					var dm := (d as MeshInstance3D).material_override as StandardMaterial3D
+					diff_dim_entries.append({"mat": dm, "base_emission": dm.emission_energy_multiplier})
+		var sw_light: Light3D = fx["light"] as Light3D
+		var base_e: float = sw_light.light_energy if sw_light != null else 0.0
+		var start_on: bool = bool(entry.get("start_on", default_on))
+		sw.setup(sw_label, sw_light, diffs, pivot, lmat, start_on)
+		_dimmable_fixtures.append({
+			"light": sw_light,
+			"base_energy": base_e,
+			"diffusers": diff_dim_entries,
+			"switch": sw,
+		})
 		sw.toggled.connect(func(_on: bool) -> void:
-			_update_stair_bounce()
-			_update_ambient_zones()
+			_apply_night_dimming()
 		)
 
 func _bake_static_shell() -> void:

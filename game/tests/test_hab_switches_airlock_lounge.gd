@@ -28,16 +28,167 @@ func _run() -> void:
 	for _i in range(4):
 		await physics_frame
 
+	_test_default_room_switches_and_night_dimming(scene)
 	_test_basement_switch_order(scene)
 	_test_airlock_auto_close(scene)
 	_test_lounge_nw_corner(scene)
 
 	if _failures == 0:
-		print("PASS: all basement switch, airlock auto-close, and NW lounge checks succeeded across H1/H2/H3.")
+		print("PASS: all default light states, 50% night dimming, basement switch, airlock auto-close, and NW lounge checks succeeded across H1/H2/H3.")
 		quit(0)
 	else:
 		print("FAILED: %d check(s) failed." % _failures)
 		quit(1)
+
+
+func _test_default_room_switches_and_night_dimming(scene: Node) -> void:
+	print("[Test 0] Default room switch states (H1/H2/H3) & automatic 50% Mars night dimming...")
+	var mars_clock: Node = scene.get("mars_clock") as Node
+	_assert(mars_clock != null, "MarsClock node exists on SiteBuilder")
+	if mars_clock == null:
+		return
+
+	# 0a. Verify default startup switch states across H1, H2_PLAYER, and H3
+	var always_off_zones := ["berth1", "berth2", "berth3", "berth4", "hygiene_w", "hygiene_e", "lab_a", "lab_b", "lab_c"]
+	var always_on_zones := ["common", "hall_w", "hall_e", "basement_spine", "basement_storage", "medical", "storm_haven"]
+	for hab: String in ["H1", "H2_PLAYER", "H3"]:
+		for zid: String in always_off_zones:
+			var z: Dictionary = scene.call("get_ambient_zone", hab, zid)
+			var rp: ReflectionProbe = z["probes"][0] as ReflectionProbe
+			var any_lit := false
+			var max_e := 0.0
+			for pair: Array in z["lights"]:
+				var l: Light3D = pair[0] as Light3D
+				if l != null:
+					if l.visible or l.light_energy > 0.001:
+						any_lit = true
+					max_e = maxf(max_e, l.light_energy)
+			_assert(
+				not any_lit and is_equal_approx(max_e, 0.0) and is_equal_approx(rp.ambient_color_energy, 0.0),
+				"%s.%s starts strictly OFF (max_e=%.3f, probe=%.3f)" % [hab, zid, max_e, rp.ambient_color_energy]
+			)
+		# Player Lab starts ON only in H2_PLAYER, OFF in H1 & H3
+		var z_pl: Dictionary = scene.call("get_ambient_zone", hab, "player_lab")
+		var pl_l: Light3D = z_pl["lights"][0][0] as Light3D
+		var pl_rp: ReflectionProbe = z_pl["probes"][0] as ReflectionProbe
+		if hab == "H2_PLAYER":
+			_assert(
+				pl_l.visible and pl_l.light_energy > 0.5 and pl_rp.ambient_color_energy > 0.15,
+				"H2_PLAYER.player_lab starts ON by default (e=%.3f, probe=%.3f)" % [pl_l.light_energy, pl_rp.ambient_color_energy]
+			)
+		else:
+			_assert(
+				not pl_l.visible and is_equal_approx(pl_l.light_energy, 0.0) and is_equal_approx(pl_rp.ambient_color_energy, 0.0),
+				"%s.player_lab starts OFF by default (e=%.3f, probe=%.3f)" % [hab, pl_l.light_energy, pl_rp.ambient_color_energy]
+			)
+		for zid: String in always_on_zones:
+			var z_on: Dictionary = scene.call("get_ambient_zone", hab, zid)
+			var rp_on: ReflectionProbe = z_on["probes"][0] as ReflectionProbe
+			var first_l: Light3D = z_on["lights"][0][0] as Light3D
+			_assert(
+				first_l.visible and first_l.light_energy > 0.3 and rp_on.ambient_color_energy > 0.10,
+				"%s.%s starts ON by default (e=%.3f, probe=%.3f)" % [hab, zid, first_l.light_energy, rp_on.ambient_color_energy]
+			)
+
+	# Verify physical rocker switch _is_on matches OFF defaults (H2 BERTH 1 & H1 PLAYER LAB OFF, H2 PLAYER LAB ON)
+	var h2_b1_panel := scene.get_node_or_null("H2_PLAYER/InteriorLightsUpstairs/SwitchPanel_BERTH_1")
+	var h2_b1_sw: StaticBody3D = null
+	if h2_b1_panel != null:
+		for ch in h2_b1_panel.get_children():
+			if ch is StaticBody3D and ch.has_method("toggle"):
+				h2_b1_sw = ch as StaticBody3D
+				break
+	_assert(h2_b1_sw != null and not bool(h2_b1_sw.get("_is_on")), "H2_PLAYER BERTH 1 physical switch starts OFF")
+
+	var h2_pl_panel := scene.get_node_or_null("H2_PLAYER/InteriorLightsBasement/SwitchPanel_PLAYER_LAB")
+	var h2_pl_sw: StaticBody3D = null
+	if h2_pl_panel != null:
+		for ch in h2_pl_panel.get_children():
+			if ch is StaticBody3D and ch.has_method("toggle"):
+				h2_pl_sw = ch as StaticBody3D
+				break
+	_assert(h2_pl_sw != null and bool(h2_pl_sw.get("_is_on")), "H2_PLAYER PLAYER LAB physical switch starts ON")
+
+	# 0b. Automatic 50% night dimming across noon -> civil twilight -> midnight -> switch toggle -> noon
+	mars_clock.call("set_time", 1, 738.0) # Mars solar noon (sun_elev > 15 deg)
+	var noon_elev: float = float(mars_clock.get("sun_elevation_deg"))
+	var noon_dim: float = float(scene.call("get_night_dim_factor"))
+	_assert(noon_elev > 15.0 and is_equal_approx(noon_dim, 1.0), "Mars solar noon gives 100%% brightness (elev=%.1f deg, dim=%.3f)" % [noon_elev, noon_dim])
+
+	var z_h2_pl: Dictionary = scene.call("get_ambient_zone", "H2_PLAYER", "player_lab")
+	var z_h2_com: Dictionary = scene.call("get_ambient_zone", "H2_PLAYER", "common")
+	var z_h2_sp: Dictionary = scene.call("get_ambient_zone", "H2_PLAYER", "basement_spine")
+	var z_h2_b1: Dictionary = scene.call("get_ambient_zone", "H2_PLAYER", "berth1")
+	var pl_light: Light3D = z_h2_pl["lights"][0][0] as Light3D
+	var com_light: Light3D = z_h2_com["lights"][0][0] as Light3D
+	var sp_light: Light3D = z_h2_sp["lights"][0][0] as Light3D
+	var pl_noon_e := pl_light.light_energy
+	var com_noon_e := com_light.light_energy
+	var sp_noon_e := sp_light.light_energy
+	var pl_noon_amb := (z_h2_pl["probes"][0] as ReflectionProbe).ambient_color_energy
+	var com_noon_amb := (z_h2_com["probes"][0] as ReflectionProbe).ambient_color_energy
+
+	# Verify smooth intermediate dimming across civil twilight (-6 deg .. +4 deg)
+	var found_twilight := false
+	var twi_dim := 1.0
+	var twi_elev := 0.0
+	for m_step in range(0, 1477, 10):
+		mars_clock.call("set_time", 1, float(m_step))
+		var ev: float = float(mars_clock.get("sun_elevation_deg"))
+		if ev > -5.0 and ev < 3.0:
+			found_twilight = true
+			twi_elev = ev
+			twi_dim = float(scene.call("get_night_dim_factor"))
+			break
+	_assert(
+		found_twilight and twi_dim > 0.51 and twi_dim < 0.99,
+		"Civil twilight smoothly interpolates dimming (elev=%.2f deg, dim=%.3f in (0.51..0.99))" % [twi_elev, twi_dim]
+	)
+
+	# Mars midnight (00:00, sun_elev < -10 deg) -> exact 50% dimming on all active lights & probes
+	mars_clock.call("set_time", 1, 0.0)
+	var mid_elev: float = float(mars_clock.get("sun_elevation_deg"))
+	var mid_dim: float = float(scene.call("get_night_dim_factor"))
+	_assert(mid_elev < -10.0 and is_equal_approx(mid_dim, 0.50), "Mars midnight dims to 50%% (elev=%.1f deg, dim=%.3f)" % [mid_elev, mid_dim])
+	_assert(
+		absf(pl_light.light_energy / pl_noon_e - 0.50) < 0.02,
+		"H2 Player Lab light dims to 50%% at midnight (%.3f / %.3f = %.3f)" % [pl_light.light_energy, pl_noon_e, pl_light.light_energy / pl_noon_e]
+	)
+	_assert(
+		absf(com_light.light_energy / com_noon_e - 0.50) < 0.02 and absf(sp_light.light_energy / sp_noon_e - 0.50) < 0.02,
+		"H2 Common & Basement Spine lights dim to 50%% at midnight (com=%.3f, spine=%.3f)" % [com_light.light_energy / com_noon_e, sp_light.light_energy / sp_noon_e]
+	)
+	var pl_mid_amb := (z_h2_pl["probes"][0] as ReflectionProbe).ambient_color_energy
+	var com_mid_amb := (z_h2_com["probes"][0] as ReflectionProbe).ambient_color_energy
+	_assert(
+		absf(pl_mid_amb / pl_noon_amb - 0.50) < 0.02 and absf(com_mid_amb / com_noon_amb - 0.50) < 0.02,
+		"Ambient ReflectionProbes dim to 50%% at midnight (pl=%.3f, com=%.3f)" % [pl_mid_amb / pl_noon_amb, com_mid_amb / com_noon_amb]
+	)
+
+	# Toggling an OFF switch ON at midnight sets it to 50% (not 100%), then dawn/noon raises it to 100%
+	var b1_light: Light3D = z_h2_b1["lights"][0][0] as Light3D
+	var b1_rp: ReflectionProbe = z_h2_b1["probes"][0] as ReflectionProbe
+	_assert(not b1_light.visible and is_equal_approx(b1_light.light_energy, 0.0), "OFF berth light stays 0.0 at midnight")
+	h2_b1_sw.call("toggle") # turn ON at midnight
+	var b1_mid_e := b1_light.light_energy
+	var b1_mid_amb := b1_rp.ambient_color_energy
+	_assert(b1_light.visible and b1_mid_e > 0.2 and absf(b1_mid_amb - 0.12) < 0.005, "Toggling BERTH 1 ON at midnight activates at 50%% (e=%.3f, amb=%.3f)" % [b1_mid_e, b1_mid_amb])
+
+	mars_clock.call("set_time", 1, 738.0) # return to Mars solar noon
+	var b1_noon_e := b1_light.light_energy
+	var b1_noon_amb := b1_rp.ambient_color_energy
+	_assert(
+		absf(b1_mid_e / b1_noon_e - 0.50) < 0.02 and absf(b1_noon_amb - 0.24) < 0.005,
+		"BERTH 1 toggled ON at midnight brightens smoothly to 100%% at noon (mid/noon=%.3f, amb=%.3f)" % [b1_mid_e / b1_noon_e, b1_noon_amb]
+	)
+	_assert(
+		absf(pl_light.light_energy - pl_noon_e) < 0.005 and absf(com_light.light_energy - com_noon_e) < 0.005,
+		"Active hab lights restore to 100%% at Mars noon"
+	)
+
+	# Cleanly restore BERTH 1 OFF and Mars clock to default 09:00
+	h2_b1_sw.call("toggle")
+	mars_clock.call("set_time", 1, 540.0)
 
 
 func _test_basement_switch_order(scene: Node) -> void:

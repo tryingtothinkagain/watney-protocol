@@ -31,6 +31,9 @@ var _led_visuals: Dictionary = {}  # led_id -> dict
 var _bath_visuals: Dictionary = {} # bath_id -> visuals dict (multiple placeable trays!)
 var _autoclave_visuals: Dictionary = {} # Benchtop steam autoclave visuals
 var _pc_visuals: Dictionary = {}   # Full-size 24" Lab Workstation PC live screen visuals
+var _rockwool_stack_root: Node3D = null
+var _last_rendered_sterile_plugs: int = -1
+var _ion_photometer_root: Node3D = null
 var _last_pc_signature: String = ""
 var _bubble_phase: float = 0.0
 
@@ -92,6 +95,8 @@ func _ready() -> void:
 	)
 	hud.build_tool_selected.connect(func(tool_id: int): start_build_tool(tool_id))
 	hud.rebuild_visuals_requested.connect(func(): rebuild_all_hardware_visuals())
+	if hud.has_signal("visuals_sync_requested"):
+		hud.visuals_sync_requested.connect(func(): _sync_all_visuals(0.0))
 	hud.station_viewed.connect(func(_k: String, _tid: String, _aux: int, _sop: int): _sync_pc_screen(true))
 
 	_try_auto_bind_mars_clock()
@@ -206,6 +211,7 @@ func bunk_skip_synced(hours: float) -> Dictionary:
 		_sync_sim_from_mars_clock()
 	if hud != null:
 		hud.refresh_status()
+	_sync_all_visuals(0.0)
 	return res
 
 
@@ -230,6 +236,54 @@ func _build_fixed_lab_stations() -> void:
 	var bench: Node3D = _pc_visuals["root"]
 	bench.position = Vector3(6.14, FLOOR_Y, -3.05)
 	bench.rotation_degrees = Vector3(0.0, 90.0, 0.0)
+
+	# Refine Prep Bench upper-left collider to cover rear 4-jug strip (z in [-0.34, +0.02]) + front-left
+	# rockwool stack zone (x=-0.76, z=+0.175), leaving front-center-left open for the standalone Ion Photometer.
+	const BENCH_TOP_Y := 0.898
+	for bc in bench.get_children():
+		if bc is HydroInteractableScript and (bc as HydroInteractableScript).kind == "prep_bench":
+			var bench_inter := bc as HydroInteractableScript
+			for csc in bench_inter.get_children():
+				if csc is CollisionShape3D:
+					var cs_node := csc as CollisionShape3D
+					if cs_node.position.x < -0.2 and cs_node.position.y > 0.95 and cs_node.shape is BoxShape3D:
+						var bs_j := cs_node.shape as BoxShape3D
+						bs_j.size = Vector3(0.93, 0.34, 0.36)
+						cs_node.position = Vector3(-0.485, 0.88 + 0.17, -0.16)
+			var cs_rw := CollisionShape3D.new()
+			var bs_rw := BoxShape3D.new()
+			bs_rw.size = Vector3(0.32, 0.28, 0.28)
+			cs_rw.shape = bs_rw
+			cs_rw.position = Vector3(-0.76, 0.88 + 0.14, 0.175)
+			bench_inter.add_child(cs_rw)
+
+	# 2B. Dynamic 30-Pack Rockwool Tray Stack on Front-Left of Prep Bench (local x=-0.76, y=0.898, z=+0.175; world (6.315, -1.782, -2.29))
+	_rockwool_stack_root = Node3D.new()
+	_rockwool_stack_root.name = "RockwoolPackStackRoot"
+	_rockwool_stack_root.position = Vector3(-0.76, BENCH_TOP_Y, 0.175)
+	bench.add_child(_rockwool_stack_root)
+	_last_rendered_sterile_plugs = -1
+	_sync_rockwool_pack_stack(true)
+
+	# 2C. Standalone Benchtop Multi-Ion Photometer on Front-Center-Left of Prep Bench
+	#     (bench local x=-0.20, y=0.898, z=+0.165 -> world (6.305, -1.782, -2.85), OLED facing +X into room)
+	#     Sibling of AgronomistPrepBench under HydroLabManager so hover glow & floating tag isolate cleanly!
+	_ion_photometer_root = Node3D.new()
+	_ion_photometer_root.name = "IonPhotometerStation"
+	_ion_photometer_root.position = bench.transform * Vector3(-0.20, BENCH_TOP_Y, 0.165)
+	_ion_photometer_root.rotation_degrees = Vector3(0.0, 90.0, 0.0)
+	add_child(_ion_photometer_root)
+	var ip_mesh := HydroMeshFactoryScript.build_ion_photometer_mesh()
+	_ion_photometer_root.add_child(ip_mesh)
+	var inter_ip := HydroInteractableScript.new()
+	inter_ip.setup("ion_photometer", "ion_photometer", _get_prompt, _on_interact, -1, false)
+	var cs_ip := CollisionShape3D.new()
+	var bs_ip := BoxShape3D.new()
+	bs_ip.size = Vector3(0.32, 0.24, 0.28)
+	cs_ip.shape = bs_ip
+	cs_ip.position = Vector3(0.0, 0.12, 0.0)
+	inter_ip.add_child(cs_ip)
+	_ion_photometer_root.add_child(inter_ip)
 
 	# 3. Sculpted Cylindrical Benchtop Steam Autoclave (121 C / 15 psi) in SW lab work triangle beside Prep Bench & Utility Sink
 	_autoclave_visuals = factory.build_lab_autoclave(self, _get_prompt, _on_interact)
@@ -698,8 +752,25 @@ func _sync_all_visuals(dt: float) -> void:
 		lmat_ac.emission = ac_col
 		lmat_ac.emission_energy_multiplier = ac_en
 
-	# 6. Sync Live 24" Desk PC Screen (re-renders SubViewport only when text changes!)
+	# 6. Sync Dynamic 30-Pack Rockwool Tray Stack on Prep Bench (rebuilds only when sterile plug count changes)
+	_sync_rockwool_pack_stack(false)
+
+	# 7. Sync Live 24" Desk PC Screen (re-renders SubViewport only when text changes!)
 	_sync_pc_screen(false)
+
+
+func _sync_rockwool_pack_stack(force: bool = false) -> void:
+	if _rockwool_stack_root == null or not is_instance_valid(_rockwool_stack_root) or sim == null:
+		return
+	var cur_plugs := maxi(0, int(sim.sterile_rockwool_plugs))
+	if not force and cur_plugs == _last_rendered_sterile_plugs:
+		return
+	_last_rendered_sterile_plugs = cur_plugs
+	for c in _rockwool_stack_root.get_children():
+		_rockwool_stack_root.remove_child(c)
+		c.queue_free()
+	var stack_mesh := HydroMeshFactoryScript.build_rockwool_pack_stack(cur_plugs)
+	_rockwool_stack_root.add_child(stack_mesh)
 
 
 func _sync_pc_screen(force: bool = false) -> void:
@@ -742,6 +813,8 @@ func _get_prompt(kind: String, target_id: String, aux_index: int) -> String:
 			return "Lab Utility Sink"
 		"lab_pc":
 			return "Lab Workstation PC"
+		"ion_photometer":
+			return "Ion Photometer"
 		"dwc_unit":
 			if sim.dwc_units.has(target_id):
 				return String(sim.dwc_units[target_id]["label"])

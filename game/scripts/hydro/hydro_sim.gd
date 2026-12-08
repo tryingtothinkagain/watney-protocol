@@ -5,6 +5,55 @@ extends RefCounted
 ## Reference chemistry: NASA BPC modified 1/2-strength Hoagland/Arnon (Wheeler 2020) via 3-jug stocks.
 
 const ELEMENTS: Array[String] = ["N", "P", "K", "Ca", "Mg", "S", "Fe"]
+const ION_ASSAY_SAMPLE_L: float = 0.015 # 15 mL physical water draw per benchtop Multi-Ion Photometer assay
+const ELEMENT_MOLAR_MASS_G_PER_MOL := {
+	"N": 14.007,
+	"P": 30.974,
+	"K": 39.098,
+	"Ca": 40.078,
+	"Mg": 24.305,
+	"S": 32.065,
+	"Fe": 55.845,
+}
+const ELEMENT_LABELS := {
+	"N": "Nitrate / Total N (N)",
+	"P": "Phosphate (P)",
+	"K": "Potassium (K)",
+	"Ca": "Calcium (Ca)",
+	"Mg": "Magnesium (Mg)",
+	"S": "Sulfate (S)",
+	"Fe": "Iron (Fe)",
+}
+# Crop-specific target elemental bands (ppm = mg/L) aligned to HydroSim modified 1/2-Hoagland & crop EC bands
+const ION_TARGET_RANGES_PPM := {
+	"lettuce": {
+		"N": [80.0, 150.0],
+		"P": [12.0, 25.0],
+		"K": [90.0, 165.0],
+		"Ca": [75.0, 140.0],
+		"Mg": [18.0, 36.0],
+		"S": [24.0, 48.0],
+		"Fe": [2.0, 5.0],
+	},
+	"tomato": {
+		"N": [120.0, 230.0],
+		"P": [18.0, 38.0],
+		"K": [140.0, 260.0],
+		"Ca": [120.0, 210.0],
+		"Mg": [28.0, 55.0],
+		"S": [36.0, 72.0],
+		"Fe": [3.5, 7.5],
+	},
+	"potato": {
+		"N": [110.0, 210.0],
+		"P": [16.0, 35.0],
+		"K": [125.0, 240.0],
+		"Ca": [105.0, 195.0],
+		"Mg": [25.0, 50.0],
+		"S": [32.0, 65.0],
+		"Fe": [3.0, 6.8],
+	},
+}
 
 # 100x stock concentrations (mol of element per L of concentrate; divide by 1000 for mol/mL)
 # 10 mL/L Part A + 10 mL/L Part B => 7.5 mM N (92% NO3- / 8% NH4+), 0.5 mM P, 3.0 mM K, 2.5 mM Ca, 1.0 mM Mg, 1.0 mM S, 60 uM Fe.
@@ -601,6 +650,8 @@ func add_reservoir(size_type: String, rack_id: String, pos: Vector3, yaw: float 
 		"last_measured_ions_mm": {},
 		"last_measured_clock": "",
 		"last_measured_sim_h": -1.0,
+		# Frozen benchtop Multi-Ion Photometer / Ion Chromatograph assay snapshot (15 mL sample draw)
+		"last_ion_assay": {},
 	}
 	_recompute_solution_state(reservoirs[id])
 	return id
@@ -2490,6 +2541,146 @@ func record_handheld_reading(res_id: String) -> Dictionary:
 		"clock": ts_clock,
 		"sim_h": sim_hours,
 	}
+
+
+func get_ion_target_ranges(crop_key: String = "lettuce") -> Dictionary:
+	## Return deep-copied target ppm [min, max] bands for all 7 tracked elements (N, P, K, Ca, Mg, S, Fe).
+	var ck := _normalize_crop_key(crop_key)
+	var src: Dictionary = ION_TARGET_RANGES_PPM.get(ck, ION_TARGET_RANGES_PPM["lettuce"])
+	return src.duplicate(true)
+
+
+func _detect_reservoir_crop_key(res_id: String) -> String:
+	## Determine the dominant living crop served by this reservoir (NFT channels or DWC vessel).
+	## Defaults to "lettuce" when empty.
+	var counts := {}
+	for ch_id: String in channels:
+		var ch: Dictionary = channels[ch_id]
+		if String(ch.get("reservoir_id", "")) != res_id:
+			continue
+		for pid: String in ch.get("site_plants", []):
+			if pid != "" and plants.has(pid) and bool(plants[pid].get("alive", false)):
+				var ck := String(plants[pid].get("crop_key", "lettuce"))
+				counts[ck] = int(counts.get(ck, 0)) + 1
+	if counts.is_empty():
+		return "lettuce"
+	var best_ck := "lettuce"
+	var best_n := -1
+	for ck_k in counts:
+		var n := int(counts[ck_k])
+		if n > best_n:
+			best_n = n
+			best_ck = String(ck_k)
+	return _normalize_crop_key(best_ck)
+
+
+func run_ion_assay(res_id: String) -> Dictionary:
+	## Draw a 15 mL physical water sample from a reservoir/DWC vessel and run a benchtop
+	## Multi-Ion Photometer / Ion Chromatograph assay across all 7 tracked elements (N, P, K, Ca, Mg, S, Fe).
+	## Strictly No-Magic: stores a frozen timestamped snapshot in r["last_ion_assay"] and appends to sample_log.
+	if not reservoirs.has(res_id):
+		return {"ok": false, "error": "Reservoir not found."}
+	var r: Dictionary = reservoirs[res_id]
+	var cur_vol := float(r["water_l"])
+	if cur_vol < 0.05:
+		return {"ok": false, "error": "Reservoir has insufficient solution for a 15 mL ion assay."}
+
+	# Capture pre-draw concentration values before withdrawing 15 mL proportionally
+	var n_mol_pre := float(r["ions_mol"]["N"])
+	var nh4_mol_pre := float(r.get("nh4_mol", 0.0))
+	var ballast_mol_pre := float(r.get("ballast_mol", 0.0))
+	var crop_key := _detect_reservoir_crop_key(res_id)
+	var targets := get_ion_target_ranges(crop_key)
+	var ppm_map := {}
+	var mm_map := {}
+	var status_map := {}
+
+	for e in ELEMENTS:
+		var c_mm := (float(r["ions_mol"][e]) / cur_vol) * 1000.0
+		var raw_ppm := c_mm * float(ELEMENT_MOLAR_MASS_G_PER_MOL[e])
+		var step := 0.01 if e == "Fe" else 0.1
+		var ppm_val := snappedf(maxf(0.0, raw_ppm), step)
+		ppm_map[e] = ppm_val
+		mm_map[e] = snappedf(maxf(0.0, c_mm), 0.001)
+		var band: Array = targets[e]
+		var lo := float(band[0])
+		var hi := float(band[1])
+		if ppm_val < lo:
+			status_map[e] = "LOW"
+		elif ppm_val > hi:
+			status_map[e] = "HIGH"
+		else:
+			status_map[e] = "OK"
+
+	var nh4_pct := snappedf((nh4_mol_pre / maxf(n_mol_pre, 1e-9)) * 100.0, 0.1) if n_mol_pre > 1e-9 else 0.0
+	var ballast_ppm := snappedf(((ballast_mol_pre / cur_vol) * 1000.0) * 58.44, 0.1)
+
+	# Physically withdraw 15 mL (0.015 L) of mixed solution, preserving concentrations (EC/pH unchanged)
+	var sample_l := minf(ION_ASSAY_SAMPLE_L, cur_vol)
+	var keep_frac := clampf((cur_vol - sample_l) / maxf(cur_vol, 1e-6), 0.0, 1.0)
+	total_water_dumped_l += sample_l
+	r["water_l"] = maxf(0.0, cur_vol - sample_l)
+	r["alkalinity_meq"] = float(r["alkalinity_meq"]) * keep_frac
+	r["nh4_mol"] = nh4_mol_pre * keep_frac
+	r["dic_mol"] = float(r.get("dic_mol", 0.0)) * keep_frac
+	r["ballast_mol"] = ballast_mol_pre * keep_frac
+	r["unmixed_a_ml"] = float(r.get("unmixed_a_ml", 0.0)) * keep_frac
+	r["unmixed_b_ml"] = float(r.get("unmixed_b_ml", 0.0)) * keep_frac
+	for e in ELEMENTS:
+		r["ions_mol"][e] = float(r["ions_mol"][e]) * keep_frac
+	_recompute_solution_state(r)
+
+	var ts_clock := format_clock()
+	var summary := "N %.0f · P %.1f · K %.0f · Ca %.0f · Mg %.1f · S %.1f · Fe %.2f ppm" % [
+		float(ppm_map["N"]),
+		float(ppm_map["P"]),
+		float(ppm_map["K"]),
+		float(ppm_map["Ca"]),
+		float(ppm_map["Mg"]),
+		float(ppm_map["S"]),
+		float(ppm_map["Fe"]),
+	]
+	var assay := {
+		"ok": true,
+		"res_id": res_id,
+		"res_label": String(r["label"]),
+		"crop_key": crop_key,
+		"sim_h": sim_hours,
+		"clock": ts_clock,
+		"sample_ml": sample_l * 1000.0,
+		"ec": float(r["ec_ds_m"]),
+		"ph": float(r["ph"]),
+		"temp_c": float(r["temp_c"]),
+		"do_mg_l": float(r["do_mg_l"]),
+		"ppm": ppm_map,
+		"ions_mm": mm_map,
+		"targets": targets,
+		"status": status_map,
+		"nh4_pct": nh4_pct,
+		"ballast_ppm": ballast_ppm,
+		"summary": summary,
+	}
+	r["last_ion_assay"] = assay.duplicate(true)
+	_append_sample_log(
+		"ion_assay",
+		String(r["label"]),
+		summary,
+		float(r["ec_ds_m"]),
+		float(r["ph"]),
+		float(r["temp_c"]),
+		{
+			"res_id": res_id,
+			"crop_key": crop_key,
+			"sample_ml": sample_l * 1000.0,
+			"ppm": ppm_map.duplicate(),
+			"targets": targets.duplicate(true),
+			"status": status_map.duplicate(),
+			"nh4_pct": nh4_pct,
+			"ballast_ppm": ballast_ppm,
+		}
+	)
+	_evaluate_protocols()
+	return assay
 
 
 func describe_water_level_visual(r: Dictionary) -> String:

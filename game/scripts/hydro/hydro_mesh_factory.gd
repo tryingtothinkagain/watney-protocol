@@ -11,6 +11,32 @@ var _outer_whorl_mesh: ArrayMesh = null
 var _inner_whorl_mesh: ArrayMesh = null
 var _inner_tips_mesh: ArrayMesh = null
 var _root_tuft_mesh: ArrayMesh = null
+var _dwc_root_mass_mesh: ArrayMesh = null
+
+# Cached high-craft Red Robin Dwarf Tomato botanical meshes
+var _tomato_stem_mesh: ArrayMesh = null
+var _tomato_outer_leaves_mesh: ArrayMesh = null
+var _tomato_inner_leaves_mesh: ArrayMesh = null
+var _tomato_flower_petals_mesh: ArrayMesh = null
+var _tomato_flower_cones_mesh: ArrayMesh = null
+var _tomato_fruits_mesh: ArrayMesh = null
+var _tomato_calyx_mesh: ArrayMesh = null
+var _tomato_ber_mesh: ArrayMesh = null
+
+# Cached high-craft Norland Potato botanical meshes
+var _potato_stem_mesh: ArrayMesh = null
+var _potato_outer_leaves_mesh: ArrayMesh = null
+var _potato_inner_leaves_mesh: ArrayMesh = null
+var _potato_flower_petals_mesh: ArrayMesh = null
+var _potato_flower_cones_mesh: ArrayMesh = null
+var _potato_tubers_mesh: ArrayMesh = null
+var _potato_eyes_mesh: ArrayMesh = null
+var _potato_lenticels_mesh: ArrayMesh = null
+var _potato_seed_tuber_mesh: ArrayMesh = null
+
+# Static caches for standalone static prop builders (rockwool pack stack & ion photometer)
+static var _static_mats: Dictionary = {}
+static var _static_tex: Dictionary = {}
 
 
 func _make_tex_set(kind: String) -> Dictionary:
@@ -67,6 +93,36 @@ func _make_tex_set(kind: String) -> Dictionary:
 					var lum := clampf(0.76 + midrib * 0.22 + veins * 0.12 + crinkle * 0.05, 0.65, 1.0)
 					var bump := clampf(0.42 + midrib * 0.45 + veins * 0.28 + crinkle * 0.12, 0.0, 1.0)
 					alb.set_pixel(x, y, Color(lum * 0.94, lum, lum * 0.88, 1.0))
+					bmp.set_pixel(x, y, Color(bump, bump, bump, 1.0))
+		"rockwool":
+			# Spun basalt mineral wool cross-hatched fibrous matte grain
+			for y in range(sz):
+				for x in range(sz):
+					var fx := float(x)
+					var fy := float(y)
+					var h1 := sin(fx * 17.13 + fy * 41.79) * 31947.23
+					var g1 := h1 - floorf(h1)
+					var fiber_a := 0.5 + 0.5 * sin(fx * 0.85 + fy * 0.35 + g1 * 1.4)
+					var fiber_b := 0.5 + 0.5 * sin(fx * 0.30 - fy * 0.92 + g1 * 1.9)
+					var weave := fiber_a * 0.55 + fiber_b * 0.45
+					var pore := 1.0 if g1 > 0.14 else 0.72
+					var lum := clampf((0.76 + weave * 0.22) * pore, 0.56, 1.0)
+					var bump := clampf(0.25 + weave * 0.55 + g1 * 0.20, 0.0, 1.0)
+					alb.set_pixel(x, y, Color(lum, lum * 0.97, lum * 0.89, 1.0))
+					bmp.set_pixel(x, y, Color(bump, bump, bump, 1.0))
+		"potato_skin":
+			# Earthy Norland potato skin: mottled rose-red skin with fine matte speckles & subtle skin dimples
+			for y in range(sz):
+				for x in range(sz):
+					var fx := float(x)
+					var fy := float(y)
+					var h1 := sin(fx * 12.9898 + fy * 78.233) * 43758.5453
+					var g1 := h1 - floorf(h1)
+					var mottle := 0.5 + 0.5 * sin(fx * 0.14 + cos(fy * 0.11) * 1.8) * cos(fy * 0.16)
+					var freckle := 0.84 if g1 > 0.955 else 1.0
+					var lum := clampf((0.80 + mottle * 0.18 + g1 * 0.05) * freckle, 0.62, 1.0)
+					var bump := clampf(0.40 + mottle * 0.25 + g1 * 0.28, 0.0, 1.0)
+					alb.set_pixel(x, y, Color(lum, lum * 0.94, lum * 0.91, 1.0))
 					bmp.set_pixel(x, y, Color(bump, bump, bump, 1.0))
 		_:
 			alb.fill(Color.WHITE)
@@ -126,6 +182,16 @@ func pbr_mat(kind: String, tint: Color = Color.WHITE, alpha: float = 1.0) -> Sta
 			m.roughness = 0.52
 			m.normal_scale = 0.35
 			m.cull_mode = BaseMaterial3D.CULL_DISABLED
+		"rockwool":
+			m.uv1_scale = Vector3(18.0, 18.0, 18.0)
+			m.metallic = 0.0
+			m.roughness = 0.92
+			m.normal_scale = 0.55
+		"potato_skin":
+			m.uv1_scale = Vector3(14.0, 14.0, 14.0)
+			m.metallic = 0.0
+			m.roughness = 0.80
+			m.normal_scale = 0.36
 	_mats[key] = m
 	return m
 
@@ -234,6 +300,711 @@ func add_curved_hose(parent: Node3D, pts: Array[Vector3], radius: float, mat: Ma
 			j.material_override = mat
 			j.position = pts[i]
 			parent.add_child(j)
+
+
+# ==============================================================================
+# STATIC SURFACETOOL GEOMETRY & MATERIAL HELPERS (CW WINDING GUARANTEED)
+# ==============================================================================
+
+static func _st_add_tri(
+	st: SurfaceTool,
+	a: Vector3,
+	b: Vector3,
+	c: Vector3,
+	expected_n: Vector3,
+	flat_normal: bool = true,
+	uva: Vector2 = Vector2.ZERO,
+	uvb: Vector2 = Vector2(1.0, 0.0),
+	uvc: Vector2 = Vector2(1.0, 1.0)
+) -> void:
+	# Godot 4 front-face winding is CW from outside -> front normal = (c - a).cross(b - a)
+	var tri_n := (c - a).cross(b - a)
+	var flip := tri_n.dot(expected_n) < 0.0
+	var n := expected_n.normalized()
+	if n.length_squared() < 0.001:
+		n = (-tri_n if flip else tri_n).normalized()
+	if flat_normal:
+		st.set_normal(n)
+	if not flip:
+		st.set_uv(uva); st.add_vertex(a)
+		st.set_uv(uvb); st.add_vertex(b)
+		st.set_uv(uvc); st.add_vertex(c)
+	else:
+		st.set_uv(uva); st.add_vertex(a)
+		st.set_uv(uvc); st.add_vertex(c)
+		st.set_uv(uvb); st.add_vertex(b)
+
+
+static func _st_add_quad(
+	st: SurfaceTool,
+	a: Vector3,
+	b: Vector3,
+	c: Vector3,
+	d: Vector3,
+	expected_n: Vector3,
+	flat_normal: bool = true,
+	uv0: Vector2 = Vector2(0.0, 0.0),
+	uv1: Vector2 = Vector2(1.0, 0.0),
+	uv2: Vector2 = Vector2(1.0, 1.0),
+	uv3: Vector2 = Vector2(0.0, 1.0)
+) -> void:
+	_st_add_tri(st, a, b, c, expected_n, flat_normal, uv0, uv1, uv2)
+	_st_add_tri(st, a, c, d, expected_n, flat_normal, uv0, uv2, uv3)
+
+
+static func _st_add_box(st: SurfaceTool, center: Vector3, size: Vector3, xform: Transform3D = Transform3D.IDENTITY) -> void:
+	var hx := size.x * 0.5
+	var hy := size.y * 0.5
+	var hz := size.z * 0.5
+	var p000 := xform * (center + Vector3(-hx, -hy, -hz))
+	var p100 := xform * (center + Vector3(hx, -hy, -hz))
+	var p110 := xform * (center + Vector3(hx, hy, -hz))
+	var p010 := xform * (center + Vector3(-hx, hy, -hz))
+	var p001 := xform * (center + Vector3(-hx, -hy, hz))
+	var p101 := xform * (center + Vector3(hx, -hy, hz))
+	var p111 := xform * (center + Vector3(hx, hy, hz))
+	var p011 := xform * (center + Vector3(-hx, hy, hz))
+	var b := xform.basis
+	_st_add_quad(st, p010, p110, p111, p011, b * Vector3.UP, true)
+	_st_add_quad(st, p001, p101, p100, p000, b * Vector3.DOWN, true)
+	_st_add_quad(st, p011, p111, p101, p001, b * Vector3.BACK, true)
+	_st_add_quad(st, p110, p010, p000, p100, b * Vector3.FORWARD, true)
+	_st_add_quad(st, p111, p110, p100, p101, b * Vector3.RIGHT, true)
+	_st_add_quad(st, p010, p011, p001, p000, b * Vector3.LEFT, true)
+
+
+static func _st_add_tube(
+	st: SurfaceTool,
+	a: Vector3,
+	b: Vector3,
+	r_a: float,
+	r_b: float,
+	segs: int = 8,
+	cap_a: bool = false,
+	cap_b: bool = false,
+	ridge_amp: float = 0.0
+) -> void:
+	var diff := b - a
+	var length := diff.length()
+	if length < 0.0008:
+		return
+	var axis := diff / length
+	var ref := Vector3.UP if absf(axis.dot(Vector3.UP)) < 0.92 else Vector3.RIGHT
+	var u_vec := axis.cross(ref).normalized()
+	var v_vec := axis.cross(u_vec).normalized()
+	var ring_a: Array[Vector3] = []
+	var ring_b: Array[Vector3] = []
+	for i in range(segs):
+		var ang := (float(i) / float(segs)) * TAU
+		var ridge := 1.0 + ridge_amp * cos(ang * float(segs) * 0.5)
+		var dir := u_vec * cos(ang) + v_vec * sin(ang)
+		ring_a.append(a + dir * (r_a * ridge))
+		ring_b.append(b + dir * (r_b * ridge))
+	for i in range(segs):
+		var ni := (i + 1) % segs
+		var p0 := ring_a[i]
+		var p1 := ring_a[ni]
+		var p2 := ring_b[ni]
+		var p3 := ring_b[i]
+		var mid_out := ((p0 + p1) * 0.5 - a).normalized()
+		_st_add_quad(st, p0, p1, p2, p3, mid_out, false)
+	if cap_a:
+		for i in range(segs):
+			var ni := (i + 1) % segs
+			_st_add_tri(st, a, ring_a[ni], ring_a[i], -axis, false)
+	if cap_b:
+		for i in range(segs):
+			var ni := (i + 1) % segs
+			_st_add_tri(st, b, ring_b[i], ring_b[ni], axis, false)
+
+
+static func _st_add_organic_ellipsoid(
+	st: SurfaceTool,
+	center: Vector3,
+	radii: Vector3,
+	segs: int = 12,
+	rings: int = 8,
+	rot_euler: Vector3 = Vector3.ZERO,
+	oblate_dimple: float = 0.0,
+	lump_seed: float = -1.0,
+	eye_dirs: Array[Vector3] = []
+) -> void:
+	var rot_b := Basis.from_euler(rot_euler)
+	var grid: Array = []
+	for ir in range(rings + 1):
+		var v := float(ir) / float(rings)
+		var phi := v * PI # 0 = north pole (+Y), PI = south pole (-Y)
+		var sin_p := sin(phi)
+		var cos_p := cos(phi)
+		var row: Array[Vector3] = []
+		for iseg in range(segs + 1):
+			var u := float(iseg) / float(segs)
+			var theta := u * TAU
+			var unit := Vector3(sin_p * cos(theta), cos_p, sin_p * sin(theta))
+			var disp := 1.0
+			if lump_seed >= 0.0:
+				# Multi-frequency organic potato tuber lumpiness & subtle kidney bend
+				disp += 0.11 * sin(theta * 2.0 + lump_seed) * sin_p
+				disp += 0.08 * cos(phi * 3.0 - lump_seed * 1.3)
+				disp += 0.055 * sin(theta * 3.0 - phi * 2.0 + lump_seed * 0.7) * sin_p
+				for ed in eye_dirs:
+					var d := unit.dot(ed)
+					if d > 0.80:
+						var t := (d - 0.80) / 0.20
+						disp -= 0.13 * t * t
+			var local_p := Vector3(
+				unit.x * radii.x * disp,
+				unit.y * radii.y * disp,
+				unit.z * radii.z * disp
+			)
+			if lump_seed >= 0.0:
+				local_p.y += sin(unit.x * 1.4 + lump_seed) * radii.y * 0.12
+			if oblate_dimple > 0.0 and cos_p > 0.55:
+				# Subtle tomato stem-shoulder dimple at top pole
+				var dt := (cos_p - 0.55) / 0.45
+				local_p.y -= oblate_dimple * radii.y * dt * dt
+			row.append(center + rot_b * local_p)
+		grid.append(row)
+	for ir in range(rings):
+		for iseg in range(segs):
+			var p00: Vector3 = grid[ir][iseg]
+			var p10: Vector3 = grid[ir + 1][iseg]
+			var p11: Vector3 = grid[ir + 1][iseg + 1]
+			var p01: Vector3 = grid[ir][iseg + 1]
+			var out_n := ((p00 + p10 + p11 + p01) * 0.25 - center).normalized()
+			if ir > 0:
+				_st_add_tri(st, p00, p01, p11, out_n, false)
+			if ir < rings - 1:
+				_st_add_tri(st, p00, p11, p10, out_n, false)
+
+
+static func _static_make_rockwool_tex() -> Dictionary:
+	if _static_tex.has("rockwool"):
+		return _static_tex["rockwool"]
+	var sz := 128
+	var alb := Image.create(sz, sz, false, Image.FORMAT_RGBA8)
+	var bmp := Image.create(sz, sz, false, Image.FORMAT_RGBA8)
+	for y in range(sz):
+		for x in range(sz):
+			var fx := float(x)
+			var fy := float(y)
+			var h1 := sin(fx * 17.13 + fy * 41.79) * 31947.23
+			var g1 := h1 - floorf(h1)
+			var fa := 0.5 + 0.5 * sin(fx * 0.85 + fy * 0.35 + g1 * 1.4)
+			var fb := 0.5 + 0.5 * sin(fx * 0.30 - fy * 0.92 + g1 * 1.9)
+			var weave := fa * 0.55 + fb * 0.45
+			var pore := 1.0 if g1 > 0.14 else 0.72
+			var lum := clampf((0.76 + weave * 0.22) * pore, 0.56, 1.0)
+			var bump := clampf(0.25 + weave * 0.55 + g1 * 0.20, 0.0, 1.0)
+			alb.set_pixel(x, y, Color(lum, lum * 0.97, lum * 0.89, 1.0))
+			bmp.set_pixel(x, y, Color(bump, bump, bump, 1.0))
+	alb.generate_mipmaps()
+	bmp.bump_map_to_normal_map(2.0)
+	bmp.generate_mipmaps()
+	var res := {
+		"albedo": ImageTexture.create_from_image(alb),
+		"normal": ImageTexture.create_from_image(bmp),
+	}
+	_static_tex["rockwool"] = res
+	return res
+
+
+static func _static_make_photometer_oled_tex() -> ImageTexture:
+	if _static_tex.has("photometer_oled"):
+		return _static_tex["photometer_oled"]
+	var w := 256
+	var h := 144
+	var img := Image.create(w, h, false, Image.FORMAT_RGBA8)
+	# Deep dark-teal backlit OLED background
+	img.fill(Color(0.025, 0.075, 0.105, 1.0))
+	# Crisp outer cyan frame & header bar
+	for x in range(w):
+		for y in range(22):
+			img.set_pixel(x, y, Color(0.05, 0.17, 0.23, 1.0))
+		img.set_pixel(x, 22, Color(0.20, 0.78, 0.92, 1.0))
+		img.set_pixel(x, 23, Color(0.14, 0.55, 0.68, 1.0))
+		img.set_pixel(x, h - 1, Color(0.12, 0.42, 0.52, 1.0))
+		img.set_pixel(x, 0, Color(0.12, 0.42, 0.52, 1.0))
+	for y in range(h):
+		img.set_pixel(0, y, Color(0.12, 0.42, 0.52, 1.0))
+		img.set_pixel(w - 1, y, Color(0.12, 0.42, 0.52, 1.0))
+	# Header instrument title micro-bars + live green status dot on upper right
+	for bx in range(12, 154):
+		if (bx % 7) < 5:
+			for by in range(8, 14):
+				img.set_pixel(bx, by, Color(0.55, 0.95, 1.0, 1.0))
+	for dy in range(-4, 5):
+		for dx in range(-4, 5):
+			if dx * dx + dy * dy <= 16:
+				img.set_pixel(238 + dx, 11 + dy, Color(0.26, 0.98, 0.52, 1.0))
+	# Subtle horizontal photometric absorbance gridlines
+	for gy in [42, 64, 86, 108]:
+		for x in range(14, 242):
+			if (x % 4) < 2:
+				img.set_pixel(x, gy, Color(0.08, 0.24, 0.30, 1.0))
+	# 4 Vivid Multi-Ion Bar Graph Strips (NO3 cyan, PO4 amber, K magenta/violet, Ca emerald)
+	var bars := [
+		{"x0": 22, "w": 38, "h": 76, "col": Color(0.18, 0.88, 1.0, 1.0)},   # NO3-
+		{"x0": 78, "w": 38, "h": 54, "col": Color(0.98, 0.68, 0.16, 1.0)},  # PO4 3-
+		{"x0": 134, "w": 38, "h": 84, "col": Color(0.94, 0.32, 0.46, 1.0)}, # K+
+		{"x0": 190, "w": 38, "h": 68, "col": Color(0.26, 0.94, 0.54, 1.0)}, # Ca2+
+	]
+	var base_y := 120
+	for bcfg in bars:
+		var bx0: int = int(bcfg["x0"])
+		var bw: int = int(bcfg["w"])
+		var bh: int = int(bcfg["h"])
+		var col: Color = bcfg["col"]
+		for x in range(bx0, bx0 + bw):
+			for y in range(base_y - bh, base_y):
+				var t := float(base_y - y) / float(bh)
+				var stripe := 1.0 if ((base_y - y) % 6) < 4 else 0.72
+				var c := col * lerpf(0.58, 1.08, t) * stripe
+				c.a = 1.0
+				img.set_pixel(x, y, c)
+			# Bright illuminated top cap on each bar
+			for y in range(base_y - bh - 3, base_y - bh):
+				img.set_pixel(x, y, col.lightened(0.35))
+		# Tiny numeric readout blocks underneath each ion column
+		for x in range(bx0 + 4, bx0 + bw - 4):
+			if ((x - bx0) % 5) < 3:
+				for y in range(127, 134):
+					img.set_pixel(x, y, Color(0.75, 0.92, 0.98, 1.0))
+	img.generate_mipmaps()
+	var tex := ImageTexture.create_from_image(img)
+	_static_tex["photometer_oled"] = tex
+	return tex
+
+
+static func _static_mat(key: String, col: Color, roughness: float = 0.45, metallic: float = 0.05, alpha: float = 1.0) -> StandardMaterial3D:
+	if _static_mats.has(key):
+		return _static_mats[key]
+	var m := StandardMaterial3D.new()
+	m.albedo_color = Color(col.r, col.g, col.b, alpha)
+	m.roughness = roughness
+	m.metallic = metallic
+	if alpha < 0.98:
+		m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	_static_mats[key] = m
+	return m
+
+
+static func _static_add_cyl(parent: Node3D, r_top: float, r_bot: float, h: float, pos: Vector3, mat: Material, rot_deg: Vector3 = Vector3.ZERO, segs: int = 14) -> MeshInstance3D:
+	var mi := MeshInstance3D.new()
+	var cm := CylinderMesh.new()
+	cm.top_radius = r_top
+	cm.bottom_radius = r_bot
+	cm.height = h
+	cm.radial_segments = segs
+	mi.mesh = cm
+	mi.material_override = mat
+	mi.position = pos
+	mi.rotation_degrees = rot_deg
+	parent.add_child(mi)
+	return mi
+
+
+static func _static_add_box(parent: Node3D, size: Vector3, pos: Vector3, mat: Material, rot_deg: Vector3 = Vector3.ZERO) -> MeshInstance3D:
+	var mi := MeshInstance3D.new()
+	var bm := BoxMesh.new()
+	bm.size = size
+	mi.mesh = bm
+	mi.material_override = mat
+	mi.position = pos
+	mi.rotation_degrees = rot_deg
+	parent.add_child(mi)
+	return mi
+
+
+# ==============================================================================
+# STANDALONE STATIC PROP BUILDERS (ROCKWOOL 30-PACK STACK & ION PHOTOMETER)
+# ==============================================================================
+
+static func build_rockwool_pack_stack(sterile_plug_count: int) -> Node3D:
+	## Visual stacks of molded 30-pack (6x5) horticultural rockwool propagation trays.
+	## Single tray footprint: 0.260 m W (X) x 0.214 m D (Z) x 0.044 m H (Y), origin at base center y = 0.
+	## - 0 plugs: 1 empty open dark-cell tray.
+	## - 1..180 plugs: exact 1:1 count in 1 vertical stack (up to 6 trays tall, ~0.267 m H);
+	##   bottom trays full (30/30), top partial tray stacked directly on top with exact remainder filled.
+	## - >180 plugs: neat second column beside Column 0 (x = +0.275 m), capped cleanly at 12 trays (360 plugs).
+	## Batched into 4 lean SurfaceTool ArrayMesh draw calls total!
+	var root := Node3D.new()
+	root.name = "RockwoolPackStack"
+
+	var count := maxi(0, sterile_plug_count)
+	var tray_counts: Array[int] = []
+	if count == 0:
+		tray_counts.append(0)
+	else:
+		var full_packs := count / 30
+		var rem := count % 30
+		var max_trays := 12
+		for _i in range(mini(full_packs, max_trays)):
+			tray_counts.append(30)
+		if rem > 0 and tray_counts.size() < max_trays:
+			tray_counts.append(rem)
+
+	var st_tray := SurfaceTool.new()
+	st_tray.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var st_recess := SurfaceTool.new()
+	st_recess.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var st_cubes := SurfaceTool.new()
+	st_cubes.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var st_labels := SurfaceTool.new()
+	st_labels.begin(Mesh.PRIMITIVE_TRIANGLES)
+
+	var tray_w := 0.260
+	var tray_d := 0.214
+	var tray_h := 0.044
+	var stack_step_y := 0.0445
+	var cols := 6
+	var rows := 5
+	var pitch := 0.038
+	var wall_t := 0.0045
+	var div_h := 0.037
+
+	for ti in range(tray_counts.size()):
+		var filled: int = tray_counts[ti]
+		var col_idx := ti / 6
+		var row_in_col := ti % 6
+		var base_x := float(col_idx) * 0.276
+		var base_y := float(row_in_col) * stack_step_y
+		var jitter_yaw := deg_to_rad(sin(float(ti) * 2.17) * 0.75) if row_in_col > 0 else 0.0
+		var xf := Transform3D(Basis(Vector3.UP, jitter_yaw), Vector3(base_x, base_y, 0.0))
+
+		# 1. Molded charcoal tray floor slab + 4 perimeter walls + overhanging nesting lip + 4 corner stacking tabs
+		_st_add_box(st_tray, Vector3(0.0, 0.0025, 0.0), Vector3(tray_w - 0.010, 0.005, tray_d - 0.010), xf)
+		var side_x_span := tray_w - 0.006
+		var side_z_span := tray_d - 0.006
+		# Front & back outer walls
+		_st_add_box(st_tray, Vector3(0.0, 0.021, side_z_span * 0.5 - 0.005), Vector3(side_x_span, 0.040, 0.010), xf)
+		_st_add_box(st_tray, Vector3(0.0, 0.021, -side_z_span * 0.5 + 0.005), Vector3(side_x_span, 0.040, 0.010), xf)
+		# Left & right outer walls
+		_st_add_box(st_tray, Vector3(-side_x_span * 0.5 + 0.007, 0.021, 0.0), Vector3(0.014, 0.040, side_z_span - 0.018), xf)
+		_st_add_box(st_tray, Vector3(side_x_span * 0.5 - 0.007, 0.021, 0.0), Vector3(0.014, 0.040, side_z_span - 0.018), xf)
+		# Rolled top flange lip around full perimeter (gives unmistakable propagation-tray silhouette!)
+		_st_add_box(st_tray, Vector3(0.0, tray_h - 0.0025, tray_d * 0.5 - 0.0045), Vector3(tray_w, 0.005, 0.009), xf)
+		_st_add_box(st_tray, Vector3(0.0, tray_h - 0.0025, -tray_d * 0.5 + 0.0045), Vector3(tray_w, 0.005, 0.009), xf)
+		_st_add_box(st_tray, Vector3(-tray_w * 0.5 + 0.006, tray_h - 0.0025, 0.0), Vector3(0.012, 0.005, tray_d - 0.016), xf)
+		_st_add_box(st_tray, Vector3(tray_w * 0.5 - 0.006, tray_h - 0.0025, 0.0), Vector3(0.012, 0.005, tray_d - 0.016), xf)
+		# 4 molded corner vertical nesting/stacking tabs
+		for sx in [-1.0, 1.0]:
+			for sz in [-1.0, 1.0]:
+				_st_add_box(st_tray, Vector3(sx * (tray_w * 0.5 - 0.008), tray_h + 0.0018, sz * (tray_d * 0.5 - 0.008)), Vector3(0.014, 0.004, 0.014), xf)
+
+		# Internal 6x5 grid divider ribs (5 internal X-ribs + 4 internal Z-ribs)
+		var grid_w := float(cols) * pitch
+		var grid_d := float(rows) * pitch
+		for ci in range(1, cols):
+			var rx := -grid_w * 0.5 + float(ci) * pitch
+			_st_add_box(st_tray, Vector3(rx, 0.005 + div_h * 0.5, 0.0), Vector3(wall_t, div_h, grid_d), xf)
+		for ri in range(1, rows):
+			var rz := -grid_d * 0.5 + float(ri) * pitch
+			_st_add_box(st_tray, Vector3(0.0, 0.005 + div_h * 0.5, rz), Vector3(grid_w, div_h, wall_t), xf)
+
+		# Subtle sterile batch label sticker on front wall (+Z)
+		_st_add_box(st_labels, Vector3(0.0, 0.022, side_z_span * 0.5 + 0.0006), Vector3(0.072, 0.016, 0.0015), xf)
+
+		# 2. 30 Cell Cavities (row-major front-to-back, left-to-right so partial fills read cleanly!)
+		var slot_idx := 0
+		for ri in range(rows):
+			var cz := (grid_d * 0.5 - pitch * 0.5) - float(ri) * pitch
+			for ci in range(cols):
+				var cx := (-grid_w * 0.5 + pitch * 0.5) + float(ci) * pitch
+				if slot_idx < filled:
+					# Warm olive-tan fibrous basalt rockwool cube with sculpted top seed-dibble recess!
+					var cw := 0.0315
+					var ch := 0.0355
+					var y0 := 0.0055
+					var y1 := y0 + ch
+					# Main cube sides + bottom (leaving top recessed around dibble hole)
+					var hw := cw * 0.5
+					var dh := 0.0052 # central seed dibble square radius
+					var dy := y1 - 0.0065
+					# 4 outer vertical walls of rockwool cube
+					var c_bl0 := xf * Vector3(cx - hw, y0, cz - hw)
+					var c_br0 := xf * Vector3(cx + hw, y0, cz - hw)
+					var c_fr0 := xf * Vector3(cx + hw, y0, cz + hw)
+					var c_fl0 := xf * Vector3(cx - hw, y0, cz + hw)
+					var c_bl1 := xf * Vector3(cx - hw, y1, cz - hw)
+					var c_br1 := xf * Vector3(cx + hw, y1, cz - hw)
+					var c_fr1 := xf * Vector3(cx + hw, y1, cz + hw)
+					var c_fl1 := xf * Vector3(cx - hw, y1, cz + hw)
+					var rb := xf.basis
+					_st_add_quad(st_cubes, c_fl1, c_fr1, c_fr0, c_fl0, rb * Vector3.BACK, true)
+					_st_add_quad(st_cubes, c_br1, c_bl1, c_bl0, c_br0, rb * Vector3.FORWARD, true)
+					_st_add_quad(st_cubes, c_fr1, c_br1, c_br0, c_fr0, rb * Vector3.RIGHT, true)
+					_st_add_quad(st_cubes, c_bl1, c_fl1, c_fl0, c_bl0, rb * Vector3.LEFT, true)
+					# Top ring of rockwool cube around the central dibble hole (4 trapezoid panels!)
+					var d_bl := xf * Vector3(cx - dh, y1, cz - dh)
+					var d_br := xf * Vector3(cx + dh, y1, cz - dh)
+					var d_fr := xf * Vector3(cx + dh, y1, cz + dh)
+					var d_fl := xf * Vector3(cx - dh, y1, cz + dh)
+					var up_n := rb * Vector3.UP
+					_st_add_quad(st_cubes, c_bl1, c_br1, d_br, d_bl, up_n, true)
+					_st_add_quad(st_cubes, c_br1, c_fr1, d_fr, d_br, up_n, true)
+					_st_add_quad(st_cubes, c_fr1, c_fl1, d_fl, d_fr, up_n, true)
+					_st_add_quad(st_cubes, c_fl1, c_bl1, d_bl, d_fl, up_n, true)
+					# Dark shaded interior seed-dibble pit (4 sloping inner walls + bottom pit)
+					var p_bl := xf * Vector3(cx - dh * 0.55, dy, cz - dh * 0.55)
+					var p_br := xf * Vector3(cx + dh * 0.55, dy, cz - dh * 0.55)
+					var p_fr := xf * Vector3(cx + dh * 0.55, dy, cz + dh * 0.55)
+					var p_fl := xf * Vector3(cx - dh * 0.55, dy, cz + dh * 0.55)
+					_st_add_quad(st_recess, d_bl, d_br, p_br, p_bl, rb * Vector3.BACK, true)
+					_st_add_quad(st_recess, d_fr, d_fl, p_fl, p_fr, rb * Vector3.FORWARD, true)
+					_st_add_quad(st_recess, d_br, d_fr, p_fr, p_br, rb * Vector3.LEFT, true)
+					_st_add_quad(st_recess, d_fl, d_bl, p_bl, p_fl, rb * Vector3.RIGHT, true)
+					_st_add_quad(st_recess, p_bl, p_br, p_fr, p_fl, up_n, true)
+				else:
+					# Visibly empty dark recessed cell floor + lower inner shadow pocket
+					var ew := pitch - wall_t - 0.002
+					var eh := ew * 0.5
+					var ey := 0.0065
+					var rb := xf.basis
+					var e0 := xf * Vector3(cx - eh, ey, cz - eh)
+					var e1 := xf * Vector3(cx + eh, ey, cz - eh)
+					var e2 := xf * Vector3(cx + eh, ey, cz + eh)
+					var e3 := xf * Vector3(cx - eh, ey, cz + eh)
+					_st_add_quad(st_recess, e0, e1, e2, e3, rb * Vector3.UP, true)
+				slot_idx += 1
+
+	var tray_mat := _static_mat("rw_tray_charcoal", Color(0.16, 0.18, 0.21), 0.56, 0.05)
+	var recess_mat := _static_mat("rw_recess_dark", Color(0.06, 0.065, 0.075), 0.90, 0.0)
+	var label_mat := _static_mat("rw_tray_label", Color(0.84, 0.90, 0.88), 0.42, 0.02)
+
+	var cube_mat: StandardMaterial3D
+	if _static_mats.has("rw_basalt_cube"):
+		cube_mat = _static_mats["rw_basalt_cube"]
+	else:
+		var rtex := _static_make_rockwool_tex()
+		cube_mat = StandardMaterial3D.new()
+		cube_mat.albedo_color = Color(0.60, 0.54, 0.38)
+		cube_mat.albedo_texture = rtex["albedo"]
+		cube_mat.normal_enabled = true
+		cube_mat.normal_texture = rtex["normal"]
+		cube_mat.normal_scale = 0.55
+		cube_mat.uv1_triplanar = true
+		cube_mat.uv1_scale = Vector3(22.0, 22.0, 22.0)
+		cube_mat.roughness = 0.92
+		cube_mat.metallic = 0.0
+		_static_mats["rw_basalt_cube"] = cube_mat
+
+	var mi_tray := MeshInstance3D.new()
+	mi_tray.name = "TrayBodies"
+	mi_tray.mesh = st_tray.commit()
+	mi_tray.material_override = tray_mat
+	root.add_child(mi_tray)
+
+	var mi_recess := MeshInstance3D.new()
+	mi_recess.name = "TrayRecessesAndDibbles"
+	mi_recess.mesh = st_recess.commit()
+	mi_recess.material_override = recess_mat
+	root.add_child(mi_recess)
+
+	if count > 0:
+		var mi_cubes := MeshInstance3D.new()
+		mi_cubes.name = "RockwoolCubes"
+		mi_cubes.mesh = st_cubes.commit()
+		mi_cubes.material_override = cube_mat
+		root.add_child(mi_cubes)
+
+	var mi_lbl := MeshInstance3D.new()
+	mi_lbl.name = "TrayBatchLabels"
+	mi_lbl.mesh = st_labels.commit()
+	mi_lbl.material_override = label_mat
+	root.add_child(mi_lbl)
+
+	return root
+
+
+static func build_ion_photometer_mesh() -> Node3D:
+	## Compact benchtop Multi-Ion Photometer / Colorimetric Ion Analyzer prop.
+	## Footprint: 0.296 m W (X) x 0.256 m D (Z) x 0.218 m H (Y), origin at base center y = 0, facing +Z.
+	## Features: powder-coated lab-white & anodized slate-grey sloped housing, backlit OLED
+	## multi-ion bar graph readout, tactile keypad, recessed optical cuvette chamber with
+	## hinged dark-tinted lid + green status LED, and side 4-vial colorimetric reagent rack.
+	var root := Node3D.new()
+	root.name = "BenchtopIonPhotometer"
+
+	var lab_white := _static_mat("ip_white", Color(0.92, 0.94, 0.96), 0.32, 0.06)
+	var slate_alu := _static_mat("ip_slate", Color(0.23, 0.26, 0.31), 0.34, 0.62)
+	var dark_bezel := _static_mat("ip_bezel", Color(0.11, 0.13, 0.16), 0.40, 0.12)
+	var steel := _static_mat("ip_steel", Color(0.78, 0.81, 0.85), 0.24, 0.82)
+	var rubber := _static_mat("ip_rubber", Color(0.12, 0.13, 0.15), 0.82, 0.0)
+	var teal_accent := _static_mat("ip_teal", Color(0.14, 0.58, 0.68), 0.36, 0.10)
+	var well_dark := _static_mat("ip_well", Color(0.045, 0.055, 0.070), 0.72, 0.08)
+	var smoke_lid := _static_mat("ip_smoke_lid", Color(0.12, 0.20, 0.24), 0.12, 0.08, 0.56)
+	var clear_glass := _static_mat("ip_glass", Color(0.88, 0.96, 1.0), 0.08, 0.04, 0.34)
+	var led_green: StandardMaterial3D
+	if _static_mats.has("ip_led_green"):
+		led_green = _static_mats["ip_led_green"]
+	else:
+		led_green = StandardMaterial3D.new()
+		led_green.albedo_color = Color(0.22, 0.96, 0.48)
+		led_green.emission_enabled = true
+		led_green.emission = Color(0.22, 0.96, 0.48)
+		led_green.emission_energy_multiplier = 1.85
+		led_green.roughness = 0.20
+		_static_mats["ip_led_green"] = led_green
+
+	# 1. 4 Rubber Isolation Feet + Anodized Slate Lower Plinth
+	for fx in [-0.118, 0.052]:
+		for fz in [-0.098, 0.098]:
+			_static_add_cyl(root, 0.012, 0.014, 0.009, Vector3(fx, 0.0045, fz), rubber, Vector3.ZERO, 12)
+	# Extra support foot under side reagent rack
+	_static_add_cyl(root, 0.011, 0.013, 0.009, Vector3(0.116, 0.0045, 0.0), rubber, Vector3.ZERO, 12)
+
+	var main_cx := -0.036
+	var main_w := 0.214
+	var main_d := 0.244
+	_static_add_box(root, Vector3(main_w, 0.030, main_d), Vector3(main_cx, 0.023, 0.0), slate_alu)
+
+	# 2. Powder-Coated Lab-White Sloped Instrument Chassis (sculpted wedge via SurfaceTool)
+	var st_body := SurfaceTool.new()
+	st_body.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var bx0 := main_cx - main_w * 0.5 + 0.004
+	var bx1 := main_cx + main_w * 0.5 - 0.004
+	var bz_back := -main_d * 0.5 + 0.005
+	var bz_mid := 0.012
+	var bz_front := main_d * 0.5 - 0.005
+	var y_lo := 0.038
+	var y_front := 0.072
+	var y_top := 0.168
+	# Profile points (side view: back-bottom, front-bottom, front-nose, top-front-crest, top-back)
+	var p_b0 := Vector3(bx0, y_lo, bz_back)
+	var p_f0 := Vector3(bx0, y_lo, bz_front)
+	var p_fn := Vector3(bx0, y_front, bz_front)
+	var p_tc := Vector3(bx0, y_top, bz_mid)
+	var p_tb := Vector3(bx0, y_top, bz_back)
+	var q_b0 := Vector3(bx1, y_lo, bz_back)
+	var q_f0 := Vector3(bx1, y_lo, bz_front)
+	var q_fn := Vector3(bx1, y_front, bz_front)
+	var q_tc := Vector3(bx1, y_top, bz_mid)
+	var q_tb := Vector3(bx1, y_top, bz_back)
+	# Top flat deck, sloped front console face, front nose, back face, bottom
+	var slope_n := Vector3(0.0, bz_front - bz_mid, y_top - y_front).normalized()
+	_st_add_quad(st_body, p_tb, q_tb, q_tc, p_tc, Vector3.UP, true)
+	_st_add_quad(st_body, p_tc, q_tc, q_fn, p_fn, slope_n, true)
+	_st_add_quad(st_body, p_fn, q_fn, q_f0, p_f0, Vector3.BACK, true)
+	_st_add_quad(st_body, q_tb, p_tb, p_b0, q_b0, Vector3.FORWARD, true)
+	_st_add_quad(st_body, p_f0, q_f0, q_b0, p_b0, Vector3.DOWN, true)
+	# Left & Right side pentagon faces
+	_st_add_quad(st_body, p_tb, p_tc, p_f0, p_b0, Vector3.LEFT, true)
+	_st_add_tri(st_body, p_tc, p_fn, p_f0, Vector3.LEFT, true)
+	_st_add_quad(st_body, q_tc, q_tb, q_b0, q_f0, Vector3.RIGHT, true)
+	_st_add_tri(st_body, q_fn, q_tc, q_f0, Vector3.RIGHT, true)
+
+	var body_mi := MeshInstance3D.new()
+	body_mi.name = "SlopedInstrumentBody"
+	body_mi.mesh = st_body.commit()
+	body_mi.material_override = lab_white
+	root.add_child(body_mi)
+
+	# Anodized slate side trim cheeks + teal laboratory branding stripe along nose
+	_static_add_box(root, Vector3(0.008, 0.088, 0.145), Vector3(bx0 - 0.002, 0.088, -0.036), slate_alu)
+	_static_add_box(root, Vector3(0.008, 0.088, 0.145), Vector3(bx1 + 0.002, 0.088, -0.036), slate_alu)
+	_static_add_box(root, Vector3(main_w - 0.012, 0.010, 0.005), Vector3(main_cx, 0.056, bz_front + 0.001), teal_accent)
+
+	# 3. Angled Backlit OLED Readout Screen + Tactile Membrane Keypad on Sloped Front Face
+	var slope_angle_rad := atan2(y_top - y_front, bz_front - bz_mid)
+	var slope_deg := rad_to_deg(slope_angle_rad) # ~42.5 deg tilt back from vertical
+	var console_pivot := Node3D.new()
+	console_pivot.name = "FrontConsole"
+	console_pivot.position = Vector3(main_cx, (y_top + y_front) * 0.5, (bz_mid + bz_front) * 0.5)
+	console_pivot.rotation_degrees = Vector3(-(90.0 - slope_deg), 0.0, 0.0)
+	root.add_child(console_pivot)
+
+	# Dark recessed bezel frame
+	_static_add_box(console_pivot, Vector3(0.168, 0.118, 0.006), Vector3(0.0, 0.004, 0.001), dark_bezel)
+	# Glowing backlit OLED multi-ion bar graph screen
+	var oled_mi := MeshInstance3D.new()
+	oled_mi.name = "OledMultiIonDisplay"
+	var qm := QuadMesh.new()
+	qm.size = Vector2(0.148, 0.082)
+	oled_mi.mesh = qm
+	var oled_mat: StandardMaterial3D
+	if _static_mats.has("ip_oled_screen"):
+		oled_mat = _static_mats["ip_oled_screen"]
+	else:
+		var otex := _static_make_photometer_oled_tex()
+		oled_mat = StandardMaterial3D.new()
+		oled_mat.albedo_texture = otex
+		oled_mat.emission_enabled = true
+		oled_mat.emission_texture = otex
+		oled_mat.emission_energy_multiplier = 1.35
+		oled_mat.roughness = 0.14
+		oled_mat.metallic = 0.06
+		_static_mats["ip_oled_screen"] = oled_mat
+	oled_mi.material_override = oled_mat
+	oled_mi.position = Vector3(0.0, 0.016, 0.0048)
+	console_pivot.add_child(oled_mi)
+
+	# 5 Tactile membrane keypad buttons beneath the OLED screen
+	for ki in range(5):
+		var kx := -0.056 + float(ki) * 0.028
+		var kmat := teal_accent if ki == 4 else (steel if ki == 0 else _static_mat("ip_key", Color(0.32, 0.36, 0.42), 0.45, 0.15))
+		_static_add_box(console_pivot, Vector3(0.020, 0.014, 0.005), Vector3(kx, -0.041, 0.0045), kmat)
+
+	# 4. Recessed Optical Cuvette Sample Chamber + Hinged Dark-Tinted Cover Lid + Status LED
+	var ch_x := main_cx - 0.010
+	var ch_z := -0.052
+	# Brushed stainless surround deck plate
+	_static_add_box(root, Vector3(0.104, 0.006, 0.090), Vector3(ch_x, y_top + 0.003, ch_z), steel)
+	# Dark recessed cylindrical optical cuvette well + seated clear sample cuvette inside
+	_static_add_cyl(root, 0.025, 0.025, 0.012, Vector3(ch_x, y_top + 0.005, ch_z), well_dark, Vector3.ZERO, 18)
+	_static_add_cyl(root, 0.019, 0.019, 0.014, Vector3(ch_x, y_top + 0.006, ch_z), dark_bezel, Vector3.ZERO, 16)
+	_static_add_cyl(root, 0.0105, 0.0105, 0.024, Vector3(ch_x, y_top + 0.014, ch_z), clear_glass, Vector3.ZERO, 12)
+	_static_add_cyl(root, 0.009, 0.009, 0.014, Vector3(ch_x, y_top + 0.010, ch_z), _static_mat("ip_sample_liq", Color(0.18, 0.78, 0.88), 0.14, 0.0, 0.72), Vector3.ZERO, 12)
+
+	# Hinged smoked-acrylic optical cover lid (hinged along rear edge, lifted slightly ~22 deg upward for crisp read)
+	var lid_hinge := Node3D.new()
+	lid_hinge.name = "CuvetteChamberLid"
+	lid_hinge.position = Vector3(ch_x, y_top + 0.008, ch_z - 0.042)
+	lid_hinge.rotation_degrees = Vector3(-22.0, 0.0, 0.0)
+	root.add_child(lid_hinge)
+	_static_add_cyl(lid_hinge, 0.005, 0.005, 0.072, Vector3(0.0, 0.0, 0.0), steel, Vector3(0.0, 0.0, 90.0), 10)
+	_static_add_box(lid_hinge, Vector3(0.088, 0.010, 0.084), Vector3(0.0, 0.006, 0.042), smoke_lid)
+	_static_add_box(lid_hinge, Vector3(0.030, 0.005, 0.010), Vector3(0.0, 0.011, 0.082), slate_alu) # front lift tab
+
+	# Live green analytical-ready status LED right beside optical chamber
+	_static_add_cyl(root, 0.0075, 0.0075, 0.005, Vector3(main_cx + 0.068, y_top + 0.0025, ch_z + 0.012), steel, Vector3.ZERO, 12)
+	_static_add_cyl(root, 0.005, 0.005, 0.007, Vector3(main_cx + 0.068, y_top + 0.004, ch_z + 0.012), led_green, Vector3.ZERO, 12)
+
+	# Rear vent grille & power rocker switch on back face (-Z)
+	_static_add_box(root, Vector3(0.095, 0.042, 0.006), Vector3(main_cx - 0.025, 0.105, bz_back - 0.002), dark_bezel)
+	_static_add_box(root, Vector3(0.018, 0.024, 0.010), Vector3(main_cx + 0.062, 0.095, bz_back - 0.003), _static_mat("ip_pwr_red", Color(0.82, 0.20, 0.16), 0.38, 0.05))
+
+	# 5. Side-Mounted 4-Slot Colorimetric Reagent & Sample Vial Rack (+X side, fits within 0.30 m width!)
+	var rack_x := 0.110
+	_static_add_box(root, Vector3(0.072, 0.016, 0.218), Vector3(rack_x, 0.020, 0.0), slate_alu)
+	# Twin stainless standoffs + upper retaining ring bar
+	for rz_post in [-0.096, 0.096]:
+		_static_add_cyl(root, 0.004, 0.004, 0.056, Vector3(rack_x, 0.054, rz_post), steel, Vector3.ZERO, 8)
+	_static_add_box(root, Vector3(0.058, 0.008, 0.208), Vector3(rack_x, 0.078, 0.0), slate_alu)
+
+	# 4 Glass colorimetric reagent vials with color-coded caps: Blue (NO3), Amber (PO4), Red (K), Green (Ca)
+	var vial_cfgs := [
+		{"z": -0.075, "key": "ip_cap_no3", "col": Color(0.16, 0.52, 0.92), "fill": 0.78},
+		{"z": -0.025, "key": "ip_cap_po4", "col": Color(0.92, 0.60, 0.14), "fill": 0.66},
+		{"z": 0.025, "key": "ip_cap_k", "col": Color(0.88, 0.22, 0.18), "fill": 0.84},
+		{"z": 0.075, "key": "ip_cap_ca", "col": Color(0.20, 0.78, 0.36), "fill": 0.72},
+	]
+	for vcfg in vial_cfgs:
+		var vz: float = float(vcfg["z"])
+		var vcol: Color = vcfg["col"]
+		var vfill: float = float(vcfg["fill"])
+		var cap_mat := _static_mat(String(vcfg["key"]), vcol, 0.36, 0.05)
+		var liq_mat := _static_mat(String(vcfg["key"]) + "_liq", vcol.lightened(0.18), 0.12, 0.0, 0.68)
+		# Clear glass vial body
+		_static_add_cyl(root, 0.0115, 0.0115, 0.072, Vector3(rack_x, 0.064, vz), clear_glass, Vector3.ZERO, 12)
+		# Colored reagent liquid inside glass vial
+		var liq_h := 0.052 * vfill
+		_static_add_cyl(root, 0.0095, 0.0095, liq_h, Vector3(rack_x, 0.031 + liq_h * 0.5, vz), liq_mat, Vector3.ZERO, 10)
+		# Narrow vial neck + ribbed color-coded reagent cap
+		_static_add_cyl(root, 0.0085, 0.0105, 0.010, Vector3(rack_x, 0.105, vz), clear_glass, Vector3.ZERO, 10)
+		_static_add_cyl(root, 0.0105, 0.0105, 0.016, Vector3(rack_x, 0.116, vz), cap_mat, Vector3.ZERO, 12)
+
+	return root
 
 
 func _ensure_leaf_mesh() -> ArrayMesh:
@@ -368,6 +1139,490 @@ func _ensure_rosette_meshes() -> void:
 		st_root.add_vertex(r_end - side * 0.35)
 	st_root.generate_normals()
 	_root_tuft_mesh = st_root.commit()
+
+
+func _ensure_dwc_root_mass_mesh() -> ArrayMesh:
+	if _dwc_root_mass_mesh != null:
+		return _dwc_root_mass_mesh
+	# Dense cascading branching root mass dangling below DWC net-pots / potato baskets
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	for ri in range(18):
+		var ang := (float(ri) / 18.0) * TAU + sin(float(ri) * 1.7) * 0.14
+		var r0 := 0.014 + float(ri % 3) * 0.011
+		var len_y := 0.085 + float((ri * 5) % 4) * 0.022
+		var p0 := Vector3(cos(ang) * r0, -0.004, sin(ang) * r0)
+		var p1 := Vector3(cos(ang + 0.12) * (r0 + 0.016), -len_y * 0.48, sin(ang + 0.12) * (r0 + 0.016))
+		var p2 := Vector3(cos(ang - 0.10) * (r0 + 0.008), -len_y, sin(ang - 0.10) * (r0 + 0.008))
+		var side0 := Vector3(-sin(ang), 0.0, cos(ang)) * 0.0032
+		var side1 := Vector3(-sin(ang + 0.12), 0.0, cos(ang + 0.12)) * 0.0020
+		var side2 := Vector3(-sin(ang - 0.10), 0.0, cos(ang - 0.10)) * 0.0008
+		st.set_uv(Vector2(0.0, 0.0)); st.add_vertex(p0 - side0)
+		st.set_uv(Vector2(1.0, 0.0)); st.add_vertex(p0 + side0)
+		st.set_uv(Vector2(1.0, 0.5)); st.add_vertex(p1 + side1)
+		st.set_uv(Vector2(0.0, 0.0)); st.add_vertex(p0 - side0)
+		st.set_uv(Vector2(1.0, 0.5)); st.add_vertex(p1 + side1)
+		st.set_uv(Vector2(0.0, 0.5)); st.add_vertex(p1 - side1)
+		st.set_uv(Vector2(0.0, 0.5)); st.add_vertex(p1 - side1)
+		st.set_uv(Vector2(1.0, 0.5)); st.add_vertex(p1 + side1)
+		st.set_uv(Vector2(1.0, 1.0)); st.add_vertex(p2 + side2)
+		st.set_uv(Vector2(0.0, 0.5)); st.add_vertex(p1 - side1)
+		st.set_uv(Vector2(1.0, 1.0)); st.add_vertex(p2 + side2)
+		st.set_uv(Vector2(0.0, 1.0)); st.add_vertex(p2 - side2)
+	st.generate_normals()
+	_dwc_root_mass_mesh = st.commit()
+	return _dwc_root_mass_mesh
+
+
+func _append_serrated_tomato_leaflet(st: SurfaceTool, xform: Transform3D, length_m: float, half_w_m: float) -> void:
+	# Pointed serrated Solanum lycopersicum leaflet with V-midrib fold & arched apex
+	var segs_l := 5
+	var grid: Array = []
+	for il in range(segs_l + 1):
+		var v := float(il) / float(segs_l)
+		var env := pow(sin(v * PI), 0.72) * (1.0 - 0.28 * v)
+		var serration := 1.0 + 0.30 * sin(v * 5.0 * PI) * sin(v * PI)
+		var hw := maxf(0.0005, half_w_m * env * serration)
+		var z_p := v * length_m
+		var y_arch := sin(v * PI * 0.85) * length_m * 0.14 - v * v * length_m * 0.12
+		var p_l := xform * Vector3(-hw, y_arch + hw * 0.22, z_p)
+		var p_m := xform * Vector3(0.0, y_arch - hw * 0.08, z_p)
+		var p_r := xform * Vector3(hw, y_arch + hw * 0.22, z_p)
+		grid.append([[p_l, Vector2(0.0, v)], [p_m, Vector2(0.5, v)], [p_r, Vector2(1.0, v)]])
+	for il in range(segs_l):
+		for iw in range(2):
+			var p00 = grid[il][iw]
+			var p10 = grid[il + 1][iw]
+			var p11 = grid[il + 1][iw + 1]
+			var p01 = grid[il][iw + 1]
+			st.set_uv(p00[1]); st.add_vertex(p00[0])
+			st.set_uv(p10[1]); st.add_vertex(p10[0])
+			st.set_uv(p11[1]); st.add_vertex(p11[0])
+			st.set_uv(p00[1]); st.add_vertex(p00[0])
+			st.set_uv(p11[1]); st.add_vertex(p11[0])
+			st.set_uv(p01[1]); st.add_vertex(p01[0])
+
+
+func _append_tomato_pinnate_leaf(st_leaf: SurfaceTool, st_stem: SurfaceTool, xform: Transform3D, total_len: float, pairs: int = 3) -> void:
+	# Compound odd-pinnate tomato leaf: slender arched rachis + opposite pairs of serrated leaflets + terminal leaflet
+	var rachis_len := total_len * 0.68
+	var r_p0 := xform * Vector3.ZERO
+	var r_p1 := xform * Vector3(0.0, rachis_len * 0.14, rachis_len * 0.52)
+	var r_p2 := xform * Vector3(0.0, rachis_len * 0.04, rachis_len)
+	_st_add_tube(st_stem, r_p0, r_p1, 0.0024, 0.0018, 5)
+	_st_add_tube(st_stem, r_p1, r_p2, 0.0018, 0.0012, 5)
+	# Terminal pointed serrated leaflet
+	var term_xf := xform * Transform3D(Basis.from_euler(Vector3(deg_to_rad(14.0), 0.0, 0.0)), Vector3(0.0, rachis_len * 0.04, rachis_len))
+	_append_serrated_tomato_leaflet(st_leaf, term_xf, total_len * 0.42, total_len * 0.145)
+	# Opposite pairs of lateral serrated leaflets branching off rachis
+	for pi in range(pairs):
+		var t := lerpf(0.24, 0.84, float(pi) / maxf(1.0, float(pairs - 1)))
+		var pz := rachis_len * t
+		var py := rachis_len * (0.14 * sin(t * PI) + 0.04 * t)
+		var l_scale := lerpf(0.68, 1.0, sin(t * PI * 0.85))
+		var ll := total_len * 0.34 * l_scale
+		var lhw := total_len * 0.115 * l_scale
+		for side in [-1.0, 1.0]:
+			var lb := Basis.from_euler(Vector3(deg_to_rad(10.0), side * deg_to_rad(56.0), side * deg_to_rad(14.0)))
+			var lxf := xform * Transform3D(lb, Vector3(side * 0.003, py, pz))
+			_append_serrated_tomato_leaflet(st_leaf, lxf, ll, lhw)
+
+
+func _append_star_flower(
+	st_petals: SurfaceTool,
+	st_cones: SurfaceTool,
+	pos: Vector3,
+	dir_euler: Vector3,
+	petal_len: float,
+	petal_hw: float,
+	cone_len: float,
+	fused_cup: bool = false
+) -> void:
+	# 5-pointed Solanaceae star blossom (reflexed yellow petals for tomato; fused pale lavender-white star for potato)
+	var b := Basis.from_euler(dir_euler)
+	var xf := Transform3D(b, pos)
+	var n_petals := 5
+	for pi in range(n_petals):
+		var a := (float(pi) / float(n_petals)) * TAU
+		var a_l := a - TAU / (float(n_petals) * 2.0)
+		var a_r := a + TAU / (float(n_petals) * 2.0)
+		var c0 := xf * Vector3(0.0, 0.0, 0.0)
+		var mid_r := petal_len * (0.58 if fused_cup else 0.44)
+		var lift := petal_len * (0.16 if fused_cup else -0.18)
+		var p_l := xf * Vector3(cos(a_l) * mid_r * (0.95 if fused_cup else 0.58), lift * 0.6, sin(a_l) * mid_r * (0.95 if fused_cup else 0.58))
+		var p_r := xf * Vector3(cos(a_r) * mid_r * (0.95 if fused_cup else 0.58), lift * 0.6, sin(a_r) * mid_r * (0.95 if fused_cup else 0.58))
+		var tip := xf * Vector3(cos(a) * petal_len, lift, sin(a) * petal_len)
+		# Double-sided petal diamond so blossoms read clearly from above & below
+		var up_n := b * Vector3.UP
+		_st_add_tri(st_petals, c0, p_l, tip, up_n, false)
+		_st_add_tri(st_petals, c0, tip, p_r, up_n, false)
+		_st_add_tri(st_petals, c0, tip, p_l, -up_n, false)
+		_st_add_tri(st_petals, c0, p_r, tip, -up_n, false)
+	# Protruding golden-yellow central fused anther cone
+	_st_add_tube(st_cones, xf * Vector3(0.0, 0.0, 0.0), xf * Vector3(0.0, cone_len, 0.0), petal_hw * 0.42, petal_hw * 0.14, 6, false, true)
+
+
+func _ensure_tomato_meshes() -> void:
+	if _tomato_stem_mesh != null:
+		return
+	var st_stem := SurfaceTool.new()
+	st_stem.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var st_out := SurfaceTool.new()
+	st_out.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var st_in := SurfaceTool.new()
+	st_in.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var st_fl_p := SurfaceTool.new()
+	st_fl_p.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var st_fl_c := SurfaceTool.new()
+	st_fl_c.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var st_fr := SurfaceTool.new()
+	st_fr.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var st_cal := SurfaceTool.new()
+	st_cal.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var st_ber := SurfaceTool.new()
+	st_ber.begin(Mesh.PRIMITIVE_TRIANGLES)
+
+	# 1. Sturdy woody-green central stem with natural organic S-curve + basal collar
+	var spine: Array[Vector3] = [
+		Vector3(0.0, -0.004, 0.0),
+		Vector3(0.004, 0.068, 0.003),
+		Vector3(-0.003, 0.142, -0.004),
+		Vector3(0.003, 0.212, 0.002),
+		Vector3(0.0, 0.268, 0.0),
+	]
+	var spine_r: Array[float] = [0.0115, 0.0095, 0.0080, 0.0064, 0.0045]
+	for si in range(spine.size() - 1):
+		_st_add_tube(st_stem, spine[si], spine[si + 1], spine_r[si], spine_r[si + 1], 8, si == 0, si == spine.size() - 2)
+
+	# 6 Woody-green lateral bush branches fanning out across 3 tiers
+	var branch_defs := [
+		[Vector3(0.003, 0.062, 0.002), Vector3(0.068, 0.115, 0.036), 0.0062, 0.0034],
+		[Vector3(-0.001, 0.074, -0.002), Vector3(-0.064, 0.128, -0.038), 0.0060, 0.0034],
+		[Vector3(0.002, 0.112, 0.001), Vector3(-0.036, 0.172, 0.068), 0.0056, 0.0032],
+		[Vector3(-0.002, 0.126, -0.003), Vector3(0.042, 0.184, -0.064), 0.0056, 0.0032],
+		[Vector3(0.001, 0.174, 0.001), Vector3(0.056, 0.236, -0.022), 0.0048, 0.0028],
+		[Vector3(-0.001, 0.186, -0.001), Vector3(-0.054, 0.244, 0.026), 0.0048, 0.0028],
+	]
+	for bd in branch_defs:
+		_st_add_tube(st_stem, bd[0], bd[1], float(bd[2]), float(bd[3]), 6, false, true)
+
+	# 2. Compound Pinnate Serrated Foliage (10 outer/lower leaves + 6 upright young crown leaves)
+	var outer_leaf_cfgs := [
+		[Vector3(0.003, 0.066, 0.002), 0.20, 14.0, 0.145, 3],
+		[Vector3(-0.002, 0.078, -0.002), 2.30, 16.0, 0.145, 3],
+		[Vector3(0.001, 0.088, 0.003), 4.40, 12.0, 0.140, 3],
+		[Vector3(0.048, 0.105, 0.026), 0.72, 22.0, 0.138, 3],
+		[Vector3(-0.046, 0.115, -0.028), 3.85, 24.0, 0.138, 3],
+		[Vector3(-0.024, 0.148, 0.046), 1.75, 26.0, 0.132, 3],
+		[Vector3(0.028, 0.158, -0.044), 5.05, 26.0, 0.132, 3],
+		[Vector3(0.055, 0.125, 0.028), 5.85, 18.0, 0.126, 2],
+		[Vector3(-0.052, 0.136, -0.026), 2.90, 20.0, 0.126, 2],
+		[Vector3(0.002, 0.165, 0.002), 1.15, 30.0, 0.124, 2],
+	]
+	for lc in outer_leaf_cfgs:
+		var lb := Basis.from_euler(Vector3(-deg_to_rad(float(lc[2])), float(lc[1]), 0.0))
+		_append_tomato_pinnate_leaf(st_out, st_stem, Transform3D(lb, lc[0]), float(lc[3]), int(lc[4]))
+
+	var inner_leaf_cfgs := [
+		[Vector3(0.036, 0.214, -0.014), 0.45, 36.0, 0.108, 2],
+		[Vector3(-0.036, 0.222, 0.016), 3.60, 38.0, 0.108, 2],
+		[Vector3(0.002, 0.236, 0.004), 1.95, 46.0, 0.098, 2],
+		[Vector3(-0.002, 0.242, -0.004), 4.95, 48.0, 0.098, 2],
+		[Vector3(0.001, 0.258, 0.001), 0.90, 58.0, 0.082, 2],
+		[Vector3(-0.001, 0.260, -0.001), 4.10, 60.0, 0.082, 2],
+	]
+	for ic in inner_leaf_cfgs:
+		var ib := Basis.from_euler(Vector3(-deg_to_rad(float(ic[2])), float(ic[1]), 0.0))
+		_append_tomato_pinnate_leaf(st_in, st_stem, Transform3D(ib, ic[0]), float(ic[3]), int(ic[4]))
+
+	# 3. Yellow 5-Petal Star Flowers on upper flowering trusses (visible flowering+)
+	var flower_cfgs := [
+		[Vector3(0.072, 0.252, 0.030), Vector3(deg_to_rad(32.0), 0.4, deg_to_rad(-24.0))],
+		[Vector3(0.092, 0.236, 0.046), Vector3(deg_to_rad(42.0), 0.8, deg_to_rad(-30.0))],
+		[Vector3(-0.074, 0.258, -0.028), Vector3(deg_to_rad(-28.0), 3.4, deg_to_rad(28.0))],
+		[Vector3(-0.090, 0.242, -0.044), Vector3(deg_to_rad(-38.0), 3.9, deg_to_rad(24.0))],
+		[Vector3(-0.030, 0.272, 0.076), Vector3(deg_to_rad(44.0), 1.6, deg_to_rad(14.0))],
+		[Vector3(0.034, 0.276, -0.072), Vector3(deg_to_rad(-44.0), 4.8, deg_to_rad(-14.0))],
+		[Vector3(0.020, 0.295, 0.022), Vector3(deg_to_rad(20.0), 0.9, deg_to_rad(-16.0))],
+		[Vector3(-0.022, 0.292, -0.018), Vector3(deg_to_rad(-18.0), 3.8, deg_to_rad(18.0))],
+	]
+	for fc in flower_cfgs:
+		var fpos: Vector3 = fc[0]
+		_append_star_flower(st_fl_p, st_fl_c, fpos, fc[1], 0.0135, 0.0042, 0.0075, false)
+		_st_add_tube(st_cal, fpos + Vector3(0.0, 0.002, 0.0), fpos * Vector3(0.75, 0.95, 0.75), 0.0012, 0.0014, 4)
+
+	# 4. 12 Glossy Hanging Cherry Tomatoes in 4 Natural Trusses (each with dark-green 5-pointed star calyx + pedicel!)
+	var trusses := [
+		{
+			"anchor": Vector3(0.056, 0.148, 0.028),
+			"fruits": [
+				[Vector3(0.088, 0.122, 0.048), 0.0205, true],
+				[Vector3(0.108, 0.094, 0.068), 0.0185, true],
+				[Vector3(0.072, 0.084, 0.078), 0.0175, true],
+			],
+		},
+		{
+			"anchor": Vector3(-0.054, 0.156, -0.030),
+			"fruits": [
+				[Vector3(-0.086, 0.128, -0.050), 0.0200, true],
+				[Vector3(-0.106, 0.098, -0.066), 0.0185, true],
+				[Vector3(-0.068, 0.088, -0.080), 0.0175, true],
+			],
+		},
+		{
+			"anchor": Vector3(-0.028, 0.184, 0.056),
+			"fruits": [
+				[Vector3(-0.048, 0.156, 0.088), 0.0195, true],
+				[Vector3(-0.018, 0.132, 0.104), 0.0180, false],
+				[Vector3(-0.064, 0.118, 0.076), 0.0170, false],
+			],
+		},
+		{
+			"anchor": Vector3(0.032, 0.192, -0.054),
+			"fruits": [
+				[Vector3(0.054, 0.164, -0.086), 0.0195, true],
+				[Vector3(0.022, 0.140, -0.102), 0.0180, false],
+				[Vector3(0.070, 0.124, -0.072), 0.0170, false],
+			],
+		},
+	]
+	for tr in trusses:
+		var anc: Vector3 = tr["anchor"]
+		var prev_p := anc
+		for fitem in tr["fruits"]:
+			var fpos: Vector3 = fitem[0]
+			var fr: float = float(fitem[1])
+			var has_ber: bool = bool(fitem[2])
+			var f_radii := Vector3(fr, fr * 0.90, fr)
+			# Plump oblate cherry tomato with subtle top stem-shoulder dimple
+			_st_add_organic_ellipsoid(st_fr, fpos, f_radii, 12, 7, Vector3.ZERO, 0.18, -1.0)
+			# Slender green pedicel stem linking truss rachis to fruit crown
+			var crown := fpos + Vector3(0.0, f_radii.y * 0.88, 0.0)
+			var ped_top := crown + Vector3(0.0, 0.016, 0.0)
+			_st_add_tube(st_cal, prev_p, ped_top, 0.0017, 0.0014, 5)
+			_st_add_tube(st_cal, ped_top, crown, 0.0014, 0.0018, 5)
+			prev_p = ped_top
+			# Iconic 5-pointed dark-green star calyx hugging the top shoulder of every cherry tomato!
+			for ci in range(5):
+				var ca := (float(ci) / 5.0) * TAU + fpos.x * 9.0
+				var sep_len := fr * 0.78
+				var sep_hw := fr * 0.17
+				var dir_c := Vector3(cos(ca), 0.0, sin(ca))
+				var perp_c := Vector3(-sin(ca), 0.0, cos(ca))
+				var s0 := crown + Vector3(0.0, 0.001, 0.0)
+				var s1 := crown + dir_c * (sep_len * 0.45) + perp_c * sep_hw + Vector3(0.0, 0.0015, 0.0)
+				var s2 := crown + dir_c * (sep_len * 0.45) - perp_c * sep_hw + Vector3(0.0, 0.0015, 0.0)
+				var stip := crown + dir_c * sep_len + Vector3(0.0, -0.0032, 0.0)
+				_st_add_tri(st_cal, s0, s1, stip, Vector3.UP, false)
+				_st_add_tri(st_cal, s0, stip, s2, Vector3.UP, false)
+				_st_add_tri(st_cal, s0, stip, s1, Vector3.DOWN, false)
+				_st_add_tri(st_cal, s0, s2, stip, Vector3.DOWN, false)
+			# Blossom-End Rot sunken leathery bottom cap on lower fruits (toggled visible only when BER > 0.12)
+			if has_ber:
+				var ber_c := fpos + Vector3(0.0, -f_radii.y * 0.76, 0.0)
+				_st_add_organic_ellipsoid(st_ber, ber_c, Vector3(fr * 0.62, fr * 0.30, fr * 0.62), 10, 5, Vector3.ZERO, 0.0, -1.0)
+
+	st_stem.index(); st_stem.generate_normals(); _tomato_stem_mesh = st_stem.commit()
+	st_out.generate_normals(); _tomato_outer_leaves_mesh = st_out.commit()
+	st_in.generate_normals(); _tomato_inner_leaves_mesh = st_in.commit()
+	st_fl_p.generate_normals(); _tomato_flower_petals_mesh = st_fl_p.commit()
+	st_fl_c.index(); st_fl_c.generate_normals(); _tomato_flower_cones_mesh = st_fl_c.commit()
+	st_fr.index(); st_fr.generate_normals(); _tomato_fruits_mesh = st_fr.commit()
+	st_cal.generate_normals(); _tomato_calyx_mesh = st_cal.commit()
+	st_ber.index(); st_ber.generate_normals(); _tomato_ber_mesh = st_ber.commit()
+
+
+func _append_ovate_potato_leaflet(st: SurfaceTool, xform: Transform3D, length_m: float, half_w_m: float) -> void:
+	# Wide smooth-margined ovate/heart-shaped Solanum tuberosum leaflet with quilted surface ribs
+	var segs_l := 5
+	var segs_w := 4
+	var grid: Array = []
+	for il in range(segs_l + 1):
+		var v := float(il) / float(segs_l)
+		# Broad rounded ovate silhouette peaking near v = 0.38, smooth margins, soft pointed apex
+		var hw := maxf(0.0005, half_w_m * pow(sin(v * PI), 0.58) * (1.16 - 0.36 * v))
+		var z_p := v * length_m
+		var y_arch := sin(v * PI * 0.80) * length_m * 0.16 - v * v * length_m * 0.10
+		var row: Array = []
+		for iw in range(segs_w + 1):
+			var u := float(iw) / float(segs_w)
+			var s := (u - 0.5) * 2.0
+			var quilt := sin(v * 4.5 * PI) * (1.0 - absf(s)) * 0.0022
+			var cup := -(1.0 - s * s) * half_w_m * 0.16 * sin(v * PI)
+			var p := xform * Vector3(s * hw, y_arch + cup + quilt, z_p)
+			row.append([p, Vector2(u, v)])
+		grid.append(row)
+	for il in range(segs_l):
+		for iw in range(segs_w):
+			var p00 = grid[il][iw]
+			var p10 = grid[il + 1][iw]
+			var p11 = grid[il + 1][iw + 1]
+			var p01 = grid[il][iw + 1]
+			st.set_uv(p00[1]); st.add_vertex(p00[0])
+			st.set_uv(p10[1]); st.add_vertex(p10[0])
+			st.set_uv(p11[1]); st.add_vertex(p11[0])
+			st.set_uv(p00[1]); st.add_vertex(p00[0])
+			st.set_uv(p11[1]); st.add_vertex(p11[0])
+			st.set_uv(p01[1]); st.add_vertex(p01[0])
+
+
+func _append_potato_pinnate_leaf(st_leaf: SurfaceTool, st_stem: SurfaceTool, xform: Transform3D, total_len: float, pairs: int = 3) -> void:
+	# Compound imparipinnate potato haulm leaf with broad ovate leaflets
+	var rachis_len := total_len * 0.62
+	var r_p0 := xform * Vector3.ZERO
+	var r_p1 := xform * Vector3(0.0, rachis_len * 0.15, rachis_len * 0.50)
+	var r_p2 := xform * Vector3(0.0, rachis_len * 0.06, rachis_len)
+	_st_add_tube(st_stem, r_p0, r_p1, 0.0032, 0.0024, 5)
+	_st_add_tube(st_stem, r_p1, r_p2, 0.0024, 0.0016, 5)
+	# Broad terminal ovate leaflet
+	var term_xf := xform * Transform3D(Basis.from_euler(Vector3(deg_to_rad(12.0), 0.0, 0.0)), Vector3(0.0, rachis_len * 0.06, rachis_len))
+	_append_ovate_potato_leaflet(st_leaf, term_xf, total_len * 0.44, total_len * 0.24)
+	# Opposite pairs of broad ovate lateral leaflets
+	for pi in range(pairs):
+		var t := lerpf(0.28, 0.86, float(pi) / maxf(1.0, float(pairs - 1)))
+		var pz := rachis_len * t
+		var py := rachis_len * (0.15 * sin(t * PI) + 0.06 * t)
+		var l_scale := lerpf(0.65, 0.96, sin(t * PI * 0.88))
+		var ll := total_len * 0.36 * l_scale
+		var lhw := total_len * 0.195 * l_scale
+		for side in [-1.0, 1.0]:
+			var lb := Basis.from_euler(Vector3(deg_to_rad(8.0), side * deg_to_rad(62.0), side * deg_to_rad(10.0)))
+			var lxf := xform * Transform3D(lb, Vector3(side * 0.004, py, pz))
+			_append_ovate_potato_leaflet(st_leaf, lxf, ll, lhw)
+
+
+func _ensure_potato_meshes() -> void:
+	if _potato_stem_mesh != null:
+		return
+	var st_stem := SurfaceTool.new()
+	st_stem.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var st_out := SurfaceTool.new()
+	st_out.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var st_in := SurfaceTool.new()
+	st_in.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var st_fl_p := SurfaceTool.new()
+	st_fl_p.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var st_fl_c := SurfaceTool.new()
+	st_fl_c.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var st_tub := SurfaceTool.new()
+	st_tub.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var st_eyes := SurfaceTool.new()
+	st_eyes.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var st_lent := SurfaceTool.new()
+	st_lent.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var st_seed := SurfaceTool.new()
+	st_seed.begin(Mesh.PRIMITIVE_TRIANGLES)
+
+	# 1. 4 Sturdy Upright Fleshy Ridged Potato Haulm Stems (hexagonal winged profile!)
+	var haulm_stalks := [
+		[Vector3(-0.014, -0.004, 0.010), Vector3(-0.032, 0.138, 0.022), Vector3(-0.044, 0.272, 0.030), 0.0098, 0.0052],
+		[Vector3(0.015, -0.004, -0.009), Vector3(0.034, 0.146, -0.020), Vector3(0.048, 0.284, -0.028), 0.0096, 0.0052],
+		[Vector3(0.006, -0.004, 0.016), Vector3(0.016, 0.132, 0.036), Vector3(0.024, 0.258, 0.046), 0.0088, 0.0048],
+		[Vector3(-0.010, -0.004, -0.015), Vector3(-0.022, 0.142, -0.034), Vector3(-0.030, 0.264, -0.044), 0.0088, 0.0048],
+	]
+	for hs in haulm_stalks:
+		var r0: float = float(hs[3])
+		var r1: float = (float(hs[3]) + float(hs[4])) * 0.5
+		var r2: float = float(hs[4])
+		_st_add_tube(st_stem, hs[0], hs[1], r0, r1, 6, true, false, 0.14)
+		_st_add_tube(st_stem, hs[1], hs[2], r1, r2, 6, false, true, 0.14)
+
+	# 2. Compound Wide-Ovate Potato Haulm Foliage (11 lower/mid + 6 upright crown leaves)
+	var pot_out_cfgs := [
+		[Vector3(-0.022, 0.092, 0.016), 2.55, 18.0, 0.155, 3],
+		[Vector3(0.024, 0.098, -0.015), 5.65, 20.0, 0.155, 3],
+		[Vector3(0.012, 0.106, 0.026), 1.20, 16.0, 0.148, 3],
+		[Vector3(-0.016, 0.112, -0.024), 4.35, 18.0, 0.148, 3],
+		[Vector3(-0.032, 0.150, 0.022), 3.15, 24.0, 0.150, 3],
+		[Vector3(0.034, 0.158, -0.020), 0.20, 24.0, 0.150, 3],
+		[Vector3(0.018, 0.162, 0.036), 1.85, 26.0, 0.142, 2],
+		[Vector3(-0.022, 0.168, -0.034), 4.95, 26.0, 0.142, 2],
+		[Vector3(-0.038, 0.198, 0.026), 2.10, 30.0, 0.132, 2],
+		[Vector3(0.040, 0.206, -0.024), 5.20, 30.0, 0.132, 2],
+		[Vector3(0.008, 0.184, 0.022), 0.72, 28.0, 0.134, 2],
+	]
+	for pc in pot_out_cfgs:
+		var pb := Basis.from_euler(Vector3(-deg_to_rad(float(pc[2])), float(pc[1]), 0.0))
+		_append_potato_pinnate_leaf(st_out, st_stem, Transform3D(pb, pc[0]), float(pc[3]), int(pc[4]))
+
+	var pot_in_cfgs := [
+		[Vector3(-0.040, 0.244, 0.026), 2.65, 42.0, 0.112, 2],
+		[Vector3(0.042, 0.252, -0.024), 5.80, 42.0, 0.112, 2],
+		[Vector3(0.022, 0.240, 0.042), 1.45, 46.0, 0.106, 2],
+		[Vector3(-0.026, 0.246, -0.040), 4.55, 46.0, 0.106, 2],
+		[Vector3(-0.014, 0.268, 0.010), 3.70, 56.0, 0.094, 2],
+		[Vector3(0.016, 0.274, -0.010), 0.55, 58.0, 0.094, 2],
+	]
+	for ic in pot_in_cfgs:
+		var ib := Basis.from_euler(Vector3(-deg_to_rad(float(ic[2])), float(ic[1]), 0.0))
+		_append_potato_pinnate_leaf(st_in, st_stem, Transform3D(ib, ic[0]), float(ic[3]), int(ic[4]))
+
+	# 3. Pale Lavender-White 5-Pointed Star Potato Flowers with Golden-Yellow Anther Cones
+	var pot_flowers := [
+		[Vector3(-0.048, 0.302, 0.036), Vector3(deg_to_rad(18.0), 0.3, deg_to_rad(14.0)), Vector3(-0.042, 0.268, 0.028)],
+		[Vector3(-0.026, 0.314, 0.052), Vector3(deg_to_rad(22.0), 1.2, deg_to_rad(6.0)), Vector3(-0.036, 0.268, 0.034)],
+		[Vector3(0.052, 0.312, -0.032), Vector3(deg_to_rad(-16.0), 3.2, deg_to_rad(-14.0)), Vector3(0.046, 0.278, -0.026)],
+		[Vector3(0.030, 0.322, -0.050), Vector3(deg_to_rad(-22.0), 4.1, deg_to_rad(-8.0)), Vector3(0.040, 0.278, -0.032)],
+		[Vector3(0.028, 0.292, 0.056), Vector3(deg_to_rad(24.0), 0.9, deg_to_rad(-10.0)), Vector3(0.022, 0.256, 0.044)],
+		[Vector3(-0.034, 0.296, -0.054), Vector3(deg_to_rad(-24.0), 3.9, deg_to_rad(12.0)), Vector3(-0.028, 0.260, -0.042)],
+	]
+	for pfc in pot_flowers:
+		var pf_pos: Vector3 = pfc[0]
+		_append_star_flower(st_fl_p, st_fl_c, pf_pos, pfc[1], 0.0155, 0.0052, 0.0085, true)
+		_st_add_tube(st_stem, pfc[2], pf_pos + Vector3(0.0, -0.002, 0.0), 0.0018, 0.0012, 4)
+
+	# 4. Clustered Lumpy-Oval Rose-Red Norland Potato Tubers nestled visibly in the Upper Air-Gap Basket!
+	# Positioned at y = -0.008..+0.030 in p_root local space so they sit prominently inside & peeking above
+	# the open dark DWC air-gap basket collar (zero lid occlusion!).
+	var tuber_defs := [
+		{"pos": Vector3(0.042, 0.012, 0.034), "rad": Vector3(0.034, 0.022, 0.025), "rot": Vector3(0.18, 0.45, -0.14), "seed": 1.1},
+		{"pos": Vector3(-0.044, 0.010, 0.032), "rad": Vector3(0.032, 0.021, 0.024), "rot": Vector3(0.14, -0.58, 0.16), "seed": 2.4},
+		{"pos": Vector3(0.032, 0.006, -0.042), "rad": Vector3(0.035, 0.022, 0.026), "rot": Vector3(-0.20, 1.12, -0.12), "seed": 3.7},
+		{"pos": Vector3(-0.036, 0.008, -0.038), "rad": Vector3(0.031, 0.020, 0.024), "rot": Vector3(-0.16, -1.05, 0.18), "seed": 4.9},
+		{"pos": Vector3(0.002, 0.018, 0.050), "rad": Vector3(0.029, 0.019, 0.022), "rot": Vector3(0.28, 0.12, 0.06), "seed": 6.2},
+		{"pos": Vector3(-0.004, 0.002, -0.052), "rad": Vector3(0.028, 0.018, 0.022), "rot": Vector3(-0.24, -0.18, -0.08), "seed": 7.5},
+	]
+	var base_eye_dirs: Array[Vector3] = [
+		Vector3(0.45, 0.80, 0.38).normalized(),
+		Vector3(-0.52, 0.76, 0.38).normalized(),
+		Vector3(0.22, 0.82, -0.52).normalized(),
+		Vector3(-0.36, 0.64, -0.68).normalized(),
+		Vector3(0.76, 0.42, -0.48).normalized(),
+	]
+	for td in tuber_defs:
+		var tpos: Vector3 = td["pos"]
+		var trad: Vector3 = td["rad"]
+		var trot: Vector3 = td["rot"]
+		var tseed: float = float(td["seed"])
+		var tb := Basis.from_euler(trot)
+		# Organic lumpy-oval Norland potato with indented eye dimples
+		_st_add_organic_ellipsoid(st_tub, tpos, trad, 14, 9, trot, 0.0, tseed, base_eye_dirs)
+		# Slender pale stolon cord attaching tuber to haulm crown
+		_st_add_tube(st_stem, Vector3(0.0, -0.002, 0.0), tpos * 0.72, 0.0022, 0.0018, 4)
+		# Subtle darker recessed "eye" dimple crescents
+		for ed in base_eye_dirs:
+			var eye_local := Vector3(ed.x * trad.x * 0.90, ed.y * trad.y * 0.90, ed.z * trad.z * 0.90)
+			var eye_p := tpos + tb * eye_local
+			_st_add_organic_ellipsoid(st_eyes, eye_p, Vector3(0.0038, 0.0022, 0.0030), 6, 4, trot, 0.0, -1.0)
+		# Swollen white lenticel eruption bumps (shown ONLY when tuber_submersion > 0.15!)
+		for li in range(7):
+			var la := float(li) * 2.399 + tseed
+			var l_u := Vector3(cos(la) * 0.84, 0.15 + 0.45 * sin(la * 1.3), sin(la) * 0.84).normalized()
+			var lp := tpos + tb * Vector3(l_u.x * trad.x * 0.99, l_u.y * trad.y * 0.99, l_u.z * trad.z * 0.99)
+			_st_add_organic_ellipsoid(st_lent, lp, Vector3(0.0028, 0.0024, 0.0028), 6, 4, Vector3.ZERO, 0.0, -1.0)
+
+	# 5. Starter Norland seed-potato piece visible during early germinating/vegetative stages
+	_st_add_organic_ellipsoid(st_seed, Vector3(0.0, 0.004, 0.004), Vector3(0.025, 0.016, 0.020), 12, 7, Vector3(0.12, 0.3, -0.08), 0.0, 2.1, base_eye_dirs)
+
+	st_stem.index(); st_stem.generate_normals(); _potato_stem_mesh = st_stem.commit()
+	st_out.generate_normals(); _potato_outer_leaves_mesh = st_out.commit()
+	st_in.generate_normals(); _potato_inner_leaves_mesh = st_in.commit()
+	st_fl_p.generate_normals(); _potato_flower_petals_mesh = st_fl_p.commit()
+	st_fl_c.index(); st_fl_c.generate_normals(); _potato_flower_cones_mesh = st_fl_c.commit()
+	st_tub.index(); st_tub.generate_normals(); _potato_tubers_mesh = st_tub.commit()
+	st_eyes.index(); st_eyes.generate_normals(); _potato_eyes_mesh = st_eyes.commit()
+	st_lent.index(); st_lent.generate_normals(); _potato_lenticels_mesh = st_lent.commit()
+	st_seed.index(); st_seed.generate_normals(); _potato_seed_tuber_mesh = st_seed.commit()
 
 
 # ==============================================================================
@@ -1413,8 +2668,176 @@ func build_reservoir_visual(parent: Node3D, res: Dictionary, prompt_cb: Callable
 
 
 # ==============================================================================
-# 5. NFT GROW CHANNEL (110MM PROFILE · HEX-PACKED SITES · LIVING LETTUCE)
+# 5. NFT GROW CHANNEL (110MM PROFILE · HEX-PACKED SITES · OPEN EMPTY HOLES)
 # ==============================================================================
+
+func _build_hollow_nft_gully_meshes(len_x: float, gully_w: float, gully_h: float, site_xs_raw: Array[float], hole_r: float = 0.025) -> Dictionary:
+	## Builds a watertight hollow 110 mm chamfered white PVC NFT channel with genuine open
+	## 50 mm circular cutout ports punched cleanly through the top deck into a dark interior cavity.
+	var half_l := len_x * 0.5
+	var half_w := gully_w * 0.5
+	var half_h := gully_h * 0.5
+	var cham := 0.006
+	var deck_hw := half_w - cham # 0.050 m half-width (100 mm flat top deck)
+
+	var sorted_xs: Array[float] = []
+	for x_v in site_xs_raw:
+		sorted_xs.append(x_v)
+	sorted_xs.sort()
+
+	var st_outer := SurfaceTool.new()
+	st_outer.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var st_rim := SurfaceTool.new()
+	st_rim.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var st_inner := SurfaceTool.new()
+	st_inner.begin(Mesh.PRIMITIVE_TRIANGLES)
+
+	# 1. Exterior chamfered gully walls & bottom slab (hollow inside — top deck built with real circular holes!)
+	var prof_y: Array[float] = [half_h, half_h - cham, -half_h + cham, -half_h, -half_h, -half_h + cham, half_h - cham, half_h]
+	var prof_z: Array[float] = [deck_hw, half_w, half_w, deck_hw, -deck_hw, -half_w, -half_w, -deck_hw]
+	for pi in range(prof_y.size() - 1):
+		var y0 := prof_y[pi]
+		var z0 := prof_z[pi]
+		var y1 := prof_y[pi + 1]
+		var z1 := prof_z[pi + 1]
+		var a := Vector3(-half_l, y0, z0)
+		var b := Vector3(half_l, y0, z0)
+		var c := Vector3(half_l, y1, z1)
+		var d := Vector3(-half_l, y1, z1)
+		var mid_n := Vector3(0.0, (y0 + y1) * 0.5, (z0 + z1) * 0.5).normalized()
+		if absf(y0 - y1) < 0.0001 and y0 < 0.0:
+			mid_n = Vector3.DOWN
+		elif absf(z0 - z1) < 0.0001:
+			mid_n = Vector3(0.0, 0.0, 1.0 if z0 > 0.0 else -1.0)
+		_st_add_quad(st_outer, a, b, c, d, mid_n, true)
+
+	# 2. Hollow interior dark damp channel floor & inner sidewalls (visible looking down through empty holes!)
+	var in_hw := deck_hw - 0.005
+	var in_y_bot := -half_h + 0.007
+	var in_y_top := half_h - 0.005
+	var in_xl := half_l - 0.012
+	_st_add_quad(
+		st_inner,
+		Vector3(-in_xl, in_y_bot, -in_hw),
+		Vector3(in_xl, in_y_bot, -in_hw),
+		Vector3(in_xl, in_y_bot, in_hw),
+		Vector3(-in_xl, in_y_bot, in_hw),
+		Vector3.UP,
+		true
+	)
+	_st_add_quad(
+		st_inner,
+		Vector3(-in_xl, in_y_top, in_hw),
+		Vector3(in_xl, in_y_top, in_hw),
+		Vector3(in_xl, in_y_bot, in_hw),
+		Vector3(-in_xl, in_y_bot, in_hw),
+		Vector3.FORWARD,
+		true
+	)
+	_st_add_quad(
+		st_inner,
+		Vector3(in_xl, in_y_top, -in_hw),
+		Vector3(-in_xl, in_y_top, -in_hw),
+		Vector3(-in_xl, in_y_bot, -in_hw),
+		Vector3(in_xl, in_y_bot, -in_hw),
+		Vector3.BACK,
+		true
+	)
+
+	# 3. Perforated top deck with watertight 16-sided circular 50 mm cutout bays + beveled PVC cut rims
+	var cur_x := -half_l
+	var hole_cnt := sorted_xs.size()
+	for hi in range(hole_cnt):
+		var sx: float = sorted_xs[hi]
+		var hx := deck_hw
+		if hi > 0:
+			hx = minf(hx, (sx - sorted_xs[hi - 1]) * 0.5 - 0.002)
+		if hi < hole_cnt - 1:
+			hx = minf(hx, (sorted_xs[hi + 1] - sx) * 0.5 - 0.002)
+		hx = minf(hx, (half_l - 0.014) - absf(sx))
+		hx = maxf(hx, hole_r + 0.003)
+		var bx0 := maxf(cur_x, sx - hx)
+		var bx1 := minf(half_l, sx + hx)
+
+		# Solid white deck strip before this hole bay
+		if bx0 > cur_x + 0.0005:
+			_st_add_quad(
+				st_outer,
+				Vector3(cur_x, half_h, -deck_hw),
+				Vector3(bx0, half_h, -deck_hw),
+				Vector3(bx0, half_h, deck_hw),
+				Vector3(cur_x, half_h, deck_hw),
+				Vector3.UP,
+				true
+			)
+
+		# 16 perimeter vertices around rectangle [bx0, bx1] x [-deck_hw, +deck_hw] (4 segs/side, exact corners!)
+		var ring_out: Array[Vector3] = []
+		var ring_in: Array[Vector3] = []
+		var rim_outer: Array[Vector3] = []
+		var rim_inner: Array[Vector3] = []
+		var rim_drop: Array[Vector3] = []
+		var well_bot: Array[Vector3] = []
+		var perim_pts: Array[Vector2] = []
+		for si in range(4):
+			var t := float(si) / 4.0
+			perim_pts.append(Vector2(bx1, lerpf(-deck_hw, deck_hw, t)))
+		for si in range(4):
+			var t := float(si) / 4.0
+			perim_pts.append(Vector2(lerpf(bx1, bx0, t), deck_hw))
+		for si in range(4):
+			var t := float(si) / 4.0
+			perim_pts.append(Vector2(bx0, lerpf(deck_hw, -deck_hw, t)))
+		for si in range(4):
+			var t := float(si) / 4.0
+			perim_pts.append(Vector2(lerpf(bx0, bx1, t), -deck_hw))
+
+		var rim_r_out := hole_r + 0.0046
+		for pp in perim_pts:
+			var rel := Vector2(pp.x - sx, pp.y)
+			var dir := rel.normalized()
+			ring_out.append(Vector3(pp.x, half_h, pp.y))
+			ring_in.append(Vector3(sx + dir.x * hole_r, half_h, dir.y * hole_r))
+			rim_outer.append(Vector3(sx + dir.x * rim_r_out, half_h + 0.0014, dir.y * rim_r_out))
+			rim_inner.append(Vector3(sx + dir.x * hole_r, half_h + 0.0008, dir.y * hole_r))
+			rim_drop.append(Vector3(sx + dir.x * hole_r, half_h - 0.0060, dir.y * hole_r))
+			well_bot.append(Vector3(sx + dir.x * (hole_r - 0.0006), in_y_bot + 0.0005, dir.y * (hole_r - 0.0006)))
+
+		var seg_n := ring_out.size()
+		for k in range(seg_n):
+			var nk := (k + 1) % seg_n
+			# White PVC perforated top deck ring surrounding the 50 mm cutout
+			_st_add_quad(st_outer, ring_out[k], ring_out[nk], ring_in[nk], ring_in[k], Vector3.UP, true)
+			# Crisp cool-grey molded PVC cutout rim collar & 6 mm inner cut lip
+			_st_add_quad(st_rim, rim_outer[k], rim_outer[nk], rim_inner[nk], rim_inner[k], Vector3.UP, true)
+			var mid_in_n := (Vector3(sx, half_h, 0.0) - (rim_inner[k] + rim_inner[nk]) * 0.5)
+			mid_in_n.y = 0.0
+			mid_in_n = mid_in_n.normalized()
+			_st_add_quad(st_rim, rim_inner[k], rim_inner[nk], rim_drop[nk], rim_drop[k], mid_in_n, true)
+			# Dark deep interior cylindrical shadow recess below the rim lip
+			_st_add_quad(st_inner, rim_drop[k], rim_drop[nk], well_bot[nk], well_bot[k], mid_in_n, true)
+			_st_add_tri(st_inner, Vector3(sx, in_y_bot + 0.0005, 0.0), well_bot[nk], well_bot[k], Vector3.UP, true)
+
+		cur_x = bx1
+
+	# Final solid white PVC deck strip after the last hole bay
+	if half_l > cur_x + 0.0005:
+		_st_add_quad(
+			st_outer,
+			Vector3(cur_x, half_h, -deck_hw),
+			Vector3(half_l, half_h, -deck_hw),
+			Vector3(half_l, half_h, deck_hw),
+			Vector3(cur_x, half_h, deck_hw),
+			Vector3.UP,
+			true
+		)
+
+	return {
+		"outer_mesh": st_outer.commit(),
+		"rim_mesh": st_rim.commit(),
+		"inner_mesh": st_inner.commit(),
+	}
+
 
 func build_channel_visual(parent: Node3D, ch: Dictionary, rack_width: float, prompt_cb: Callable, interact_cb: Callable) -> Dictionary:
 	var root := Node3D.new()
@@ -1425,9 +2848,12 @@ func build_channel_visual(parent: Node3D, ch: Dictionary, rack_width: float, pro
 	var gully_w := 0.112 # Slim commercial 110mm food-grade NFT channel profile (3 side-by-side per shelf)
 	var gully_h := 0.064
 	var white_pvc := pbr_mat("hdpe", Color(0.92, 0.94, 0.95))
+	var rim_pvc := pbr_mat("hdpe", Color(0.74, 0.78, 0.82))
+	var inner_dark := pbr_mat("rubber", Color(0.045, 0.055, 0.065))
+	inner_dark.roughness = 0.78
 	var cap_mat := pbr_mat("hdpe", Color(0.24, 0.28, 0.32))
-	var net_cup := pbr_mat("rubber", Color(0.14, 0.15, 0.17))
-	var plug_mat := pbr_mat("rubber", Color(0.45, 0.40, 0.32))
+	var net_cup := pbr_mat("rubber", Color(0.13, 0.14, 0.16))
+	var plug_mat := pbr_mat("rockwool", Color(0.58, 0.52, 0.37))
 	var hose_mat := pbr_mat("rubber", Color(0.12, 0.13, 0.15))
 
 	# Gently sloped NFT gully (1.4 deg gravity drainage toward -X drain end)
@@ -1435,10 +2861,40 @@ func build_channel_visual(parent: Node3D, ch: Dictionary, rack_width: float, pro
 	slope_node.rotation_degrees = Vector3(0.0, 0.0, 1.4)
 	root.add_child(slope_node)
 
-	# Rounded-edge food-grade NFT channel shell (twin cylindrical side rails + deck + base)
-	add_extrusion(slope_node, Vector3(len_x, gully_h, gully_w - 0.022), Vector3(0.0, 0.0, 0.0), white_pvc)
-	for sz in [-gully_w * 0.5 + 0.012, gully_w * 0.5 - 0.012]:
-		add_cyl(slope_node, gully_h * 0.5, gully_h * 0.5, len_x, Vector3(0.0, 0.0, sz), white_pvc, Vector3(0, 0, 90), 12)
+	# Compute hex-packed site X positions first so the hollow PVC gully cuts exact open 50 mm holes
+	var n: int = int(ch["site_count"])
+	var x_offsets: Array = ch.get("site_x_offsets", [])
+	var site_xs: Array[float] = []
+	var span := len_x - 0.22
+	for i in range(n):
+		var sx := 0.0
+		if i < x_offsets.size():
+			sx = float(x_offsets[i])
+		else:
+			var frac := 0.5 if n <= 1 else float(i) / float(n - 1)
+			sx = lerpf(-span * 0.5, span * 0.5, frac)
+		site_xs.append(sx)
+
+	# Hollow food-grade white PVC channel with genuine open dark 50 mm circular cutout holes (ZERO fake plugs!)
+	var gully_meshes := _build_hollow_nft_gully_meshes(len_x, gully_w, gully_h, site_xs, 0.025)
+	var outer_mi := MeshInstance3D.new()
+	outer_mi.name = "HollowPvcShell"
+	outer_mi.mesh = gully_meshes["outer_mesh"]
+	outer_mi.material_override = white_pvc
+	slope_node.add_child(outer_mi)
+
+	var rim_mi := MeshInstance3D.new()
+	rim_mi.name = "HoleCutoutRims"
+	rim_mi.mesh = gully_meshes["rim_mesh"]
+	rim_mi.material_override = rim_pvc
+	slope_node.add_child(rim_mi)
+
+	var inner_mi := MeshInstance3D.new()
+	inner_mi.name = "HollowInteriorCavity"
+	inner_mi.mesh = gully_meshes["inner_mesh"]
+	inner_mi.material_override = inner_dark
+	slope_node.add_child(inner_mi)
+
 	# Molded end caps + feed/drain elbows
 	add_extrusion(slope_node, Vector3(0.026, gully_h + 0.010, gully_w + 0.010), Vector3(-len_x * 0.5, 0.0, 0.0), cap_mat)
 	add_extrusion(slope_node, Vector3(0.026, gully_h + 0.010, gully_w + 0.010), Vector3(len_x * 0.5, 0.0, 0.0), cap_mat)
@@ -1450,35 +2906,37 @@ func build_channel_visual(parent: Node3D, ch: Dictionary, rack_width: float, pro
 	var flow_led_mat := emissive_mat(Color(0.68, 0.20, 0.16), 0.7)
 	add_cyl(slope_node, 0.008, 0.008, 0.010, Vector3(len_x * 0.5 - 0.040, 0.006, gully_w * 0.5 + 0.007), flow_led_mat, Vector3(90, 0, 0), 10)
 
-	# Hex-packed net-cup planting sites + baked 4-part procedural rosettes (outer/inner/tips/roots) + click colliders
-	var n: int = int(ch["site_count"])
-	var x_offsets: Array = ch.get("site_x_offsets", [])
+	# Planting sites: empty holes stay cleanly open by default; planted net-cup + rockwool plug appear ONLY when occupied!
 	var plant_nodes: Array[Node3D] = []
 	var plant_visuals: Array[Dictionary] = []
-	var span := len_x - 0.22
 	for i in range(n):
-		var sx := 0.0
-		if i < x_offsets.size():
-			sx = float(x_offsets[i])
-		else:
-			var frac := 0.5 if n <= 1 else float(i) / float(n - 1)
-			sx = lerpf(-span * 0.5, span * 0.5, frac)
-		var site_pos := Vector3(sx, gully_h * 0.5 + 0.003, 0.0)
-		# Black flanged net-cup collar + rockwool plug core
-		add_cyl(slope_node, 0.032, 0.026, 0.015, site_pos, net_cup, Vector3.ZERO, 14)
-		add_cyl(slope_node, 0.022, 0.020, 0.017, site_pos + Vector3(0.0, 0.002, 0.0), plug_mat, Vector3.ZERO, 12)
+		var sx: float = site_xs[i]
+		var site_pos := Vector3(sx, gully_h * 0.5, 0.0)
 
-		# Live procedural lettuce rosette root (4 cached ArrayMeshes instead of 15 separate leaf nodes!)
+		# Dedicated unscaled planted net-cup flange + fibrous rockwool cube (hidden while site is empty!)
+		var plug_node := Node3D.new()
+		plug_node.name = "PlantedNetCup_%d" % i
+		plug_node.position = site_pos
+		plug_node.visible = false
+		slope_node.add_child(plug_node)
+		# Black flanged 50 mm net-cup rim resting cleanly over the cutout + snug inner cup sleeve
+		add_cyl(plug_node, 0.0305, 0.0285, 0.0055, Vector3(0.0, 0.0032, 0.0), net_cup, Vector3.ZERO, 16)
+		add_cyl(plug_node, 0.0245, 0.0215, 0.016, Vector3(0.0, -0.005, 0.0), net_cup, Vector3.ZERO, 14)
+		# Snug fibrous olive-tan basalt rockwool plug cube seated inside the net cup
+		add_extrusion(plug_node, Vector3(0.031, 0.016, 0.031), Vector3(0.0, 0.0055, 0.0), plug_mat)
+
+		# Live procedural plant visual root
 		var p_root := Node3D.new()
-		p_root.position = site_pos + Vector3(0.0, 0.009, 0.0)
+		p_root.position = site_pos + Vector3(0.0, 0.013, 0.0)
 		p_root.visible = false
 		slope_node.add_child(p_root)
 
 		var pvis := _populate_lettuce_rosette(p_root)
+		pvis["plug_node"] = plug_node
 		plant_nodes.append(p_root)
 		plant_visuals.append(pvis)
 
-		# Individual site interactable (click any net cup to seed/inspect/harvest!)
+		# Individual site interactable (click any hole / plant to seed/inspect/harvest!)
 		var inter := HydroInteractableScript.new()
 		inter.setup("site", String(ch["id"]), prompt_cb, interact_cb, i, false)
 		var cs := CollisionShape3D.new()
@@ -1500,6 +2958,9 @@ func build_channel_visual(parent: Node3D, ch: Dictionary, rack_width: float, pro
 
 func _populate_lettuce_rosette(p_root: Node3D) -> Dictionary:
 	_ensure_rosette_meshes()
+	_ensure_tomato_meshes()
+	_ensure_potato_meshes()
+	_ensure_dwc_root_mass_mesh()
 	var outer_mat := pbr_mat("leaf", Color(0.24, 0.62, 0.19)).duplicate() as StandardMaterial3D
 	var inner_mat := pbr_mat("leaf", Color(0.32, 0.72, 0.23)).duplicate() as StandardMaterial3D
 	var tip_mat := pbr_mat("leaf", Color(0.32, 0.72, 0.23)).duplicate() as StandardMaterial3D
@@ -1532,138 +2993,186 @@ func _populate_lettuce_rosette(p_root: Node3D) -> Dictionary:
 	root_mi.position = Vector3(0.0, -0.008, 0.0)
 	p_root.add_child(root_mi)
 
-	# 2. Dwarf Tomato ("Red Robin") sub-assembly: branching stem, bushy foliage, yellow blossoms, ripening fruit trusses
+	# Trailing branching DWC root mass (visible for fruiting tomato & tuber potato crops!)
+	var dwc_root_mi := MeshInstance3D.new()
+	dwc_root_mi.name = "BranchingRootMass"
+	dwc_root_mi.mesh = _dwc_root_mass_mesh
+	dwc_root_mi.material_override = root_mat
+	dwc_root_mi.position = Vector3(0.0, -0.012, 0.0)
+	dwc_root_mi.visible = false
+	p_root.add_child(dwc_root_mi)
+
+	# 2. Red Robin Dwarf Tomato sub-assembly:
+	#    Branched woody-green bush stem + compound pinnate serrated leaves +
+	#    5-petal yellow star blossoms + glossy hanging cherry tomato trusses w/ 5-pt green star calyxes + BER caps
 	var tomato_grp := Node3D.new()
 	tomato_grp.name = "TomatoGroup"
 	tomato_grp.visible = false
 	p_root.add_child(tomato_grp)
 
-	var stem_mat := pbr_mat("leaf", Color(0.18, 0.44, 0.16))
-	add_cyl(tomato_grp, 0.009, 0.013, 0.26, Vector3(0.0, 0.13, 0.0), stem_mat, Vector3.ZERO, 8)
-	var branch_cfgs := [
-		[Vector3(0.04, 0.11, 0.02), Vector3(0, 0, -28), 0.12],
-		[Vector3(-0.04, 0.14, -0.02), Vector3(0, 0, 26), 0.12],
-		[Vector3(0.01, 0.17, 0.04), Vector3(26, 0, 0), 0.11],
-		[Vector3(-0.01, 0.19, -0.04), Vector3(-24, 0, 0), 0.10],
-	]
-	for bcfg in branch_cfgs:
-		add_cyl(tomato_grp, 0.005, 0.007, float(bcfg[2]), bcfg[0], stem_mat, bcfg[1], 6)
-	# Layered bushy tomato compound leaf canopy using outer_mat & inner_mat so nutrient symptoms show live!
-	var canopy_pts := [
-		[Vector3(0.0, 0.26, 0.0), 0.085, inner_mat],
-		[Vector3(0.08, 0.17, 0.04), 0.078, outer_mat],
-		[Vector3(-0.08, 0.19, -0.03), 0.080, outer_mat],
-		[Vector3(0.03, 0.21, 0.08), 0.072, outer_mat],
-		[Vector3(-0.03, 0.22, -0.08), 0.074, outer_mat],
-		[Vector3(0.07, 0.13, -0.06), 0.065, outer_mat],
-		[Vector3(-0.07, 0.13, 0.06), 0.065, outer_mat],
-	]
-	for ccfg in canopy_pts:
-		var lmi := MeshInstance3D.new()
-		var sm := SphereMesh.new()
-		sm.radius = float(ccfg[1])
-		sm.height = float(ccfg[1]) * 1.35
-		sm.radial_segments = 10
-		sm.rings = 6
-		lmi.mesh = sm
-		lmi.material_override = ccfg[2]
-		lmi.position = ccfg[0]
-		tomato_grp.add_child(lmi)
+	var tomato_stem_mat := pbr_mat("leaf", Color(0.18, 0.41, 0.14)).duplicate() as StandardMaterial3D
+	tomato_stem_mat.roughness = 0.72
+	tomato_stem_mat.cull_mode = BaseMaterial3D.CULL_BACK
 
-	# Yellow tomato star blossoms (visible from flowering onward)
+	var t_stem_mi := MeshInstance3D.new()
+	t_stem_mi.mesh = _tomato_stem_mesh
+	t_stem_mi.material_override = tomato_stem_mat
+	tomato_grp.add_child(t_stem_mi)
+
+	var t_out_mi := MeshInstance3D.new()
+	t_out_mi.mesh = _tomato_outer_leaves_mesh
+	t_out_mi.material_override = outer_mat
+	tomato_grp.add_child(t_out_mi)
+
+	var t_in_mi := MeshInstance3D.new()
+	t_in_mi.mesh = _tomato_inner_leaves_mesh
+	t_in_mi.material_override = inner_mat
+	tomato_grp.add_child(t_in_mi)
+
+	# Yellow 5-petal star tomato blossoms (petals + golden anther cones)
 	var flower_grp := Node3D.new()
+	flower_grp.name = "TomatoBlossoms"
 	flower_grp.visible = false
 	tomato_grp.add_child(flower_grp)
-	var flower_mat := emissive_mat(Color(0.98, 0.86, 0.18), 0.35)
-	for fpos in [Vector3(0.08, 0.22, 0.06), Vector3(-0.08, 0.23, -0.04), Vector3(0.03, 0.27, -0.06), Vector3(-0.04, 0.20, 0.08)]:
-		add_cyl(flower_grp, 0.011, 0.004, 0.007, fpos, flower_mat, Vector3(25, 0, 20), 6)
+	var t_fl_p_mat := emissive_mat(Color(0.99, 0.87, 0.14), 0.28)
+	t_fl_p_mat.roughness = 0.42
+	t_fl_p_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+	var t_fl_c_mat := pbr_mat("hdpe", Color(0.92, 0.64, 0.08))
+	var t_fl_p_mi := MeshInstance3D.new()
+	t_fl_p_mi.mesh = _tomato_flower_petals_mesh
+	t_fl_p_mi.material_override = t_fl_p_mat
+	flower_grp.add_child(t_fl_p_mi)
+	var t_fl_c_mi := MeshInstance3D.new()
+	t_fl_c_mi.mesh = _tomato_flower_cones_mesh
+	t_fl_c_mi.material_override = t_fl_c_mat
+	flower_grp.add_child(t_fl_c_mi)
 
-	# Ripening cherry tomato fruit clusters + Blossom-End Rot bottom caps
+	# Hanging glossy cherry tomato trusses (plump oblate berries + 5-pointed dark-green star calyxes + BER caps)
 	var fruit_grp := Node3D.new()
+	fruit_grp.name = "TomatoFruitTrusses"
 	fruit_grp.visible = false
 	tomato_grp.add_child(fruit_grp)
-	var fruit_mat := StandardMaterial3D.new()
-	fruit_mat.albedo_color = Color(0.32, 0.70, 0.22)
-	fruit_mat.roughness = 0.22
-	var ber_mat := StandardMaterial3D.new()
-	ber_mat.albedo_color = Color(0.32, 0.70, 0.22)
-	ber_mat.roughness = 0.65
-	var fruit_offsets := [
-		Vector3(0.095, 0.145, 0.045), Vector3(0.072, 0.125, 0.072),
-		Vector3(-0.092, 0.155, -0.042), Vector3(-0.068, 0.130, -0.068),
-		Vector3(0.042, 0.165, 0.092), Vector3(-0.045, 0.165, 0.082),
-		Vector3(0.062, 0.175, -0.075), Vector3(-0.020, 0.195, -0.085),
-	]
-	for fo in fruit_offsets:
-		var fmi := MeshInstance3D.new()
-		var fsm := SphereMesh.new()
-		fsm.radius = 0.022
-		fsm.height = 0.042
-		fsm.radial_segments = 10
-		fsm.rings = 6
-		fmi.mesh = fsm
-		fmi.material_override = fruit_mat
-		fmi.position = fo
-		fruit_grp.add_child(fmi)
-		# Bottom blossom-end spot (turns dark leathery black when Blossom-End Rot occurs!)
-		add_cyl(fruit_grp, 0.011, 0.006, 0.005, fo + Vector3(0.0, -0.019, 0.0), ber_mat, Vector3.ZERO, 8)
 
-	# 3. Norland Potato sub-assembly: bushy multi-stem haulm + visible upper air-gap tuber cluster
+	var fruit_mat := StandardMaterial3D.new()
+	fruit_mat.albedo_color = Color(0.42, 0.72, 0.22)
+	fruit_mat.roughness = 0.15
+	fruit_mat.metallic = 0.02
+	fruit_mat.clearcoat_enabled = true
+	fruit_mat.clearcoat = 0.55
+	fruit_mat.clearcoat_roughness = 0.12
+
+	var calyx_mat := pbr_mat("leaf", Color(0.14, 0.39, 0.12))
+	calyx_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+
+	var ber_mat := StandardMaterial3D.new()
+	ber_mat.albedo_color = Color(0.11, 0.07, 0.05)
+	ber_mat.roughness = 0.84
+
+	var fr_mi := MeshInstance3D.new()
+	fr_mi.mesh = _tomato_fruits_mesh
+	fr_mi.material_override = fruit_mat
+	fruit_grp.add_child(fr_mi)
+
+	var cal_mi := MeshInstance3D.new()
+	cal_mi.mesh = _tomato_calyx_mesh
+	cal_mi.material_override = calyx_mat
+	fruit_grp.add_child(cal_mi)
+
+	var ber_mi := MeshInstance3D.new()
+	ber_mi.name = "BlossomEndRotCaps"
+	ber_mi.mesh = _tomato_ber_mesh
+	ber_mi.material_override = ber_mat
+	ber_mi.visible = false
+	fruit_grp.add_child(ber_mi)
+
+	# 3. Norland Potato sub-assembly:
+	#    Upright ridged haulm stems + wide ovate compound potato leaves +
+	#    pale lavender-white 5-point star flowers w/ yellow anther cones +
+	#    clustered lumpy rose-red Norland tubers w/ recessed eyes & submersion lenticels!
 	var potato_grp := Node3D.new()
 	potato_grp.name = "PotatoGroup"
 	potato_grp.visible = false
 	p_root.add_child(potato_grp)
 
-	for s_off in [Vector3(-0.022, 0.14, 0.012), Vector3(0.024, 0.15, -0.014), Vector3(0.0, 0.16, 0.020)]:
-		add_cyl(potato_grp, 0.008, 0.011, 0.28, s_off, stem_mat, Vector3(s_off.z * 320.0, 0.0, -s_off.x * 320.0), 8)
-	var pot_canopy := [
-		[Vector3(0.0, 0.28, 0.0), 0.105, inner_mat],
-		[Vector3(0.10, 0.22, 0.05), 0.095, outer_mat],
-		[Vector3(-0.10, 0.22, -0.05), 0.095, outer_mat],
-		[Vector3(0.05, 0.23, -0.09), 0.090, outer_mat],
-		[Vector3(-0.05, 0.23, 0.09), 0.090, outer_mat],
-		[Vector3(0.09, 0.15, -0.07), 0.076, outer_mat],
-		[Vector3(-0.09, 0.15, 0.07), 0.076, outer_mat],
-	]
-	for pcfg in pot_canopy:
-		var pmi := MeshInstance3D.new()
-		var psm := SphereMesh.new()
-		psm.radius = float(pcfg[1])
-		psm.height = float(pcfg[1]) * 1.15
-		psm.radial_segments = 10
-		psm.rings = 6
-		pmi.mesh = psm
-		pmi.material_override = pcfg[2]
-		pmi.position = pcfg[0]
-		potato_grp.add_child(pmi)
+	var potato_stem_mat := pbr_mat("leaf", Color(0.24, 0.52, 0.18)).duplicate() as StandardMaterial3D
+	potato_stem_mat.roughness = 0.62
+	potato_stem_mat.cull_mode = BaseMaterial3D.CULL_BACK
 
-	# Visible Norland tubers tucked in the dark air-gap zone right below the net basket collar
+	var p_stem_mi := MeshInstance3D.new()
+	p_stem_mi.mesh = _potato_stem_mesh
+	p_stem_mi.material_override = potato_stem_mat
+	potato_grp.add_child(p_stem_mi)
+
+	var p_out_mi := MeshInstance3D.new()
+	p_out_mi.mesh = _potato_outer_leaves_mesh
+	p_out_mi.material_override = outer_mat
+	potato_grp.add_child(p_out_mi)
+
+	var p_in_mi := MeshInstance3D.new()
+	p_in_mi.mesh = _potato_inner_leaves_mesh
+	p_in_mi.material_override = inner_mat
+	potato_grp.add_child(p_in_mi)
+
+	# Pale lavender-white 5-pointed star potato flowers with golden yellow anther cones
+	var potato_flower_grp := Node3D.new()
+	potato_flower_grp.name = "PotatoBlossoms"
+	potato_flower_grp.visible = false
+	potato_grp.add_child(potato_flower_grp)
+	var p_fl_p_mat := StandardMaterial3D.new()
+	p_fl_p_mat.albedo_color = Color(0.88, 0.83, 0.96)
+	p_fl_p_mat.emission_enabled = true
+	p_fl_p_mat.emission = Color(0.76, 0.72, 0.88)
+	p_fl_p_mat.emission_energy_multiplier = 0.14
+	p_fl_p_mat.roughness = 0.48
+	p_fl_p_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+	var p_fl_c_mat := emissive_mat(Color(0.98, 0.82, 0.14), 0.25)
+	var p_fl_p_mi := MeshInstance3D.new()
+	p_fl_p_mi.mesh = _potato_flower_petals_mesh
+	p_fl_p_mi.material_override = p_fl_p_mat
+	potato_flower_grp.add_child(p_fl_p_mi)
+	var p_fl_c_mi := MeshInstance3D.new()
+	p_fl_c_mi.mesh = _potato_flower_cones_mesh
+	p_fl_c_mi.material_override = p_fl_c_mat
+	potato_flower_grp.add_child(p_fl_c_mi)
+
+	# Earthy rose-red Norland potato skin PBR material
+	var tuber_mat := pbr_mat("potato_skin", Color(0.67, 0.29, 0.24)).duplicate() as StandardMaterial3D
+	var eye_mat := pbr_mat("rubber", Color(0.32, 0.14, 0.12))
+	eye_mat.roughness = 0.88
+	var lenticel_mat := pbr_mat("hdpe", Color(0.93, 0.90, 0.82))
+	lenticel_mat.roughness = 0.78
+
+	# Early-stage planted seed-potato eye nestled visibly in the upper basket
+	var seed_tuber_mi := MeshInstance3D.new()
+	seed_tuber_mi.name = "SeedPotatoPiece"
+	seed_tuber_mi.mesh = _potato_seed_tuber_mesh
+	seed_tuber_mi.material_override = tuber_mat
+	seed_tuber_mi.visible = false
+	potato_grp.add_child(seed_tuber_mi)
+
+	# Clustered lumpy-oval Norland tubers sitting visibly inside/peeking out of the open air-gap basket!
 	var tuber_grp := Node3D.new()
+	tuber_grp.name = "NorlandTuberCluster"
 	tuber_grp.visible = false
-	tuber_grp.position = Vector3(0.0, -0.055, 0.0)
+	tuber_grp.position = Vector3(0.0, 0.0, 0.0)
 	potato_grp.add_child(tuber_grp)
-	var tuber_mat := StandardMaterial3D.new()
-	tuber_mat.albedo_color = Color(0.68, 0.42, 0.34) # Norland rosy-red/tan skin
-	tuber_mat.roughness = 0.72
-	var tuber_cfgs := [
-		[Vector3(0.048, 0.008, 0.032), Vector3(0.036, 0.024, 0.028)],
-		[Vector3(-0.046, 0.004, 0.028), Vector3(0.034, 0.023, 0.026)],
-		[Vector3(0.028, -0.012, -0.048), Vector3(0.038, 0.025, 0.030)],
-		[Vector3(-0.034, -0.010, -0.042), Vector3(0.032, 0.022, 0.026)],
-		[Vector3(0.002, -0.022, 0.052), Vector3(0.035, 0.024, 0.028)],
-	]
-	for tcfg in tuber_cfgs:
-		var tmi := MeshInstance3D.new()
-		var tsm := SphereMesh.new()
-		tsm.radius = 1.0
-		tsm.height = 2.0
-		tsm.radial_segments = 10
-		tsm.rings = 6
-		tmi.mesh = tsm
-		tmi.scale = tcfg[1]
-		tmi.position = tcfg[0]
-		tmi.material_override = tuber_mat
-		tuber_grp.add_child(tmi)
+
+	var tub_mi := MeshInstance3D.new()
+	tub_mi.mesh = _potato_tubers_mesh
+	tub_mi.material_override = tuber_mat
+	tuber_grp.add_child(tub_mi)
+
+	var eye_mi := MeshInstance3D.new()
+	eye_mi.mesh = _potato_eyes_mesh
+	eye_mi.material_override = eye_mat
+	tuber_grp.add_child(eye_mi)
+
+	var lenticel_mi := MeshInstance3D.new()
+	lenticel_mi.name = "SubmergedLenticels"
+	lenticel_mi.mesh = _potato_lenticels_mesh
+	lenticel_mi.material_override = lenticel_mat
+	lenticel_mi.visible = false
+	tuber_grp.add_child(lenticel_mi)
 
 	return {
 		"outer_mat": outer_mat,
@@ -1674,27 +3183,40 @@ func _populate_lettuce_rosette(p_root: Node3D) -> Dictionary:
 		"inner_mi": inner_mi,
 		"tip_mi": tip_mi,
 		"root_mi": root_mi,
+		"dwc_root_mi": dwc_root_mi,
 		"lettuce_grp": lettuce_grp,
 		"tomato_grp": tomato_grp,
+		"tomato_stem_mat": tomato_stem_mat,
 		"flower_grp": flower_grp,
 		"fruit_grp": fruit_grp,
 		"fruit_mat": fruit_mat,
 		"ber_mat": ber_mat,
+		"ber_mi": ber_mi,
 		"potato_grp": potato_grp,
+		"potato_stem_mat": potato_stem_mat,
+		"potato_flower_grp": potato_flower_grp,
+		"seed_tuber_mi": seed_tuber_mi,
 		"tuber_grp": tuber_grp,
 		"tuber_mat": tuber_mat,
+		"lenticel_mi": lenticel_mi,
 	}
 
 
 func update_plant_visual(p_root: Node3D, pvis: Dictionary, plant: Dictionary) -> void:
 	if plant.is_empty():
 		p_root.visible = false
+		if pvis.has("plug_node") and pvis["plug_node"] != null:
+			(pvis["plug_node"] as Node3D).visible = false
 		return
 	p_root.visible = true
+	if pvis.has("plug_node") and pvis["plug_node"] != null:
+		(pvis["plug_node"] as Node3D).visible = true
+
 	var crop_key := String(plant.get("crop_key", "lettuce"))
 	var fresh_g := (float(plant["dry_kg"]) + float(plant["tissue_water_kg"])) * 1000.0
 	var alive := bool(plant["alive"])
 	var stage := String(plant.get("stage", "germinating"))
+	var age_days := float(plant.get("age_h", 0.0)) / 24.0
 	var old_chlor := float(plant.get("old_leaf_chlorosis", plant.get("chlorosis", 0.0)))
 	var mg_iv := float(plant.get("mg_interveinal", 0.0))
 	var k_scorch := float(plant.get("marginal_scorch", 0.0))
@@ -1712,37 +3234,40 @@ func update_plant_visual(p_root: Node3D, pvis: Dictionary, plant: Dictionary) ->
 		(pvis["tomato_grp"] as Node3D).visible = (crop_key == "tomato")
 	if pvis.has("potato_grp"):
 		(pvis["potato_grp"] as Node3D).visible = (crop_key == "potato")
+	if pvis.has("dwc_root_mi") and pvis["dwc_root_mi"] != null:
+		(pvis["dwc_root_mi"] as Node3D).visible = (crop_key == "tomato" or crop_key == "potato")
 
-	# Nonlinear canopy scaling tailored to crop species
+	# Nonlinear canopy scaling tailored to crop species (~0.28-0.36 m mature dwarf tomato & potato haulm)
 	var s := 0.25
 	if crop_key == "tomato":
-		s = clampf(0.22 + pow(maxf(float(plant["dry_kg"]) * 1000.0, 0.2) / 28.0, 0.34) * 0.96, 0.22, 1.25)
+		s = clampf(0.24 + pow(maxf(float(plant["dry_kg"]) * 1000.0, 0.2) / 28.0, 0.34) * 0.96, 0.24, 1.24)
 	elif crop_key == "potato":
-		s = clampf(0.24 + pow(maxf(float(plant["dry_kg"]) * 1000.0, 1.5) / 55.0, 0.35) * 1.02, 0.24, 1.32)
+		s = clampf(0.26 + pow(maxf(float(plant["dry_kg"]) * 1000.0, 1.5) / 55.0, 0.35) * 0.96, 0.26, 1.24)
 	else:
 		s = clampf(0.15 + pow(maxf(fresh_g, 0.5) / 180.0, 0.36) * 0.72, 0.15, 0.90)
 	var wilt_y := 1.0 - wilt * 0.44
 	var claw_s := 1.0 - ec_claw * 0.14
 	p_root.scale = Vector3(s * claw_s, s * wilt_y, s * claw_s)
 
-	# 1. OUTER WHORL (Mobile nutrients: N uniform yellow, Mg pale yellow, K tan/brown scorch, P dark purplish!)
-	var base_leaf := Color(0.24, 0.62, 0.19) if crop_key == "lettuce" else (Color(0.17, 0.46, 0.17) if crop_key == "tomato" else Color(0.20, 0.52, 0.18))
+	# 1. OUTER FOLIAGE (Mobile nutrients: N uniform yellow, Mg pale yellow, K tan/brown scorch, P dark purplish!)
+	# Distinct species hues: bright butterhead lettuce vs deep dark tomato green vs vibrant medium potato green
+	var base_leaf := Color(0.24, 0.62, 0.19) if crop_key == "lettuce" else (Color(0.15, 0.42, 0.14) if crop_key == "tomato" else Color(0.22, 0.56, 0.19))
 	var outer_col := base_leaf
-	outer_col = outer_col.lerp(Color(0.14, 0.38, 0.16), clampf(ec_claw * 0.75, 0.0, 1.0))
+	outer_col = outer_col.lerp(Color(0.13, 0.36, 0.15), clampf(ec_claw * 0.75, 0.0, 1.0))
 	outer_col = outer_col.lerp(Color(0.32, 0.24, 0.40), clampf(p_purple * 0.80, 0.0, 1.0))
 	outer_col = outer_col.lerp(Color(0.78, 0.74, 0.22), clampf(maxf(old_chlor, mg_iv * 0.85) * 0.95, 0.0, 1.0))
 	outer_col = outer_col.lerp(Color(0.62, 0.40, 0.18), clampf(k_scorch * 0.85 + damage * 0.80, 0.0, 1.0))
 
-	# 2. INNER HEART (Immobile Fe: bright lemon-yellow inner heart while outer leaves stay green!)
+	# 2. INNER CROWN / HEART (Immobile Fe: bright lemon-yellow young leaves while older leaves stay green!)
 	var inner_col := base_leaf.lightened(0.14)
-	inner_col = inner_col.lerp(Color(0.16, 0.42, 0.18), clampf(ec_claw * 0.65, 0.0, 1.0))
+	inner_col = inner_col.lerp(Color(0.15, 0.40, 0.17), clampf(ec_claw * 0.65, 0.0, 1.0))
 	inner_col = inner_col.lerp(Color(0.92, 0.88, 0.24), clampf(new_chlor * 0.95, 0.0, 1.0))
 	inner_col = inner_col.lerp(Color(0.48, 0.34, 0.18), clampf(damage * 0.80, 0.0, 1.0))
 
 	# 3. INNER HEART TIPS (Immobile Ca xylem tipburn: distinct necrotic dark brown/black heart leaf tips!)
 	var tip_col := inner_col.lerp(Color(0.20, 0.11, 0.06), clampf(tipburn * 1.15, 0.0, 1.0))
 
-	# 4. ROOT TUFT (Healthy pearly white -> tan -> slimy dark brown Pythium root rot!)
+	# 4. ROOT MASS (Healthy pearly white -> tan -> slimy dark brown Pythium root rot!)
 	var root_col := Color(0.95, 0.95, 0.90)
 	if root_rot < 0.45:
 		root_col = root_col.lerp(Color(0.64, 0.50, 0.32), clampf(root_rot / 0.45, 0.0, 1.0))
@@ -1758,45 +3283,66 @@ func update_plant_visual(p_root: Node3D, pvis: Dictionary, plant: Dictionary) ->
 	(pvis["outer_mat"] as StandardMaterial3D).albedo_color = outer_col
 	(pvis["inner_mat"] as StandardMaterial3D).albedo_color = inner_col
 	(pvis["tip_mat"] as StandardMaterial3D).albedo_color = tip_col
+	if pvis.has("tomato_stem_mat"):
+		(pvis["tomato_stem_mat"] as StandardMaterial3D).albedo_color = Color(0.18, 0.41, 0.14) if alive else Color(0.36, 0.28, 0.17)
+	if pvis.has("potato_stem_mat"):
+		(pvis["potato_stem_mat"] as StandardMaterial3D).albedo_color = Color(0.24, 0.52, 0.18) if alive else Color(0.38, 0.30, 0.18)
 	var rmat: StandardMaterial3D = pvis["root_mat"]
 	rmat.albedo_color = root_col
 	rmat.roughness = lerpf(0.75, 0.22, clampf(root_rot, 0.0, 1.0))
 
-	# Dwarf Tomato blossoms & ripening fruit + Blossom-End Rot
+	# Red Robin Dwarf Tomato: 5-petal yellow star flowers + glossy cherry tomato trusses + Blossom-End Rot
 	if crop_key == "tomato" and pvis.has("fruit_grp"):
 		var f_grp: Node3D = pvis["flower_grp"]
 		var fr_grp: Node3D = pvis["fruit_grp"]
-		f_grp.visible = alive and (stage == "flowering" or stage == "fruiting" or stage == "harvestable")
+		f_grp.visible = alive and (stage == "flowering" or stage == "fruiting" or stage == "harvestable" or age_days >= 18.0)
 		var fg := float(plant.get("fruit_fresh_g", 0.0))
-		fr_grp.visible = (stage == "fruiting" or stage == "harvestable" or fg >= 8.0)
-		var f_scale := clampf(0.45 + (fg / 150.0) * 0.70, 0.45, 1.25)
+		fr_grp.visible = (stage == "fruiting" or stage == "harvestable" or fg >= 6.0)
+		var f_scale := clampf(0.42 + (fg / 145.0) * 0.72, 0.42, 1.18)
 		fr_grp.scale = Vector3.ONE * f_scale
-		var ripe_t := clampf((fg - 15.0) / 110.0, 0.0, 1.0)
+		# Realistic cherry tomato ripeness progression: pale lime-green -> amber-orange breaker -> glossy scarlet-red!
+		var ripe_t := clampf((fg - 12.0) / 105.0, 0.0, 1.0)
 		if stage == "harvestable":
-			ripe_t = maxf(ripe_t, 0.90)
-		var fcol := Color(0.32, 0.70, 0.22).lerp(Color(0.92, 0.36, 0.10), clampf(ripe_t * 1.4, 0.0, 1.0))
-		if ripe_t > 0.55:
-			fcol = fcol.lerp(Color(0.86, 0.11, 0.09), clampf((ripe_t - 0.55) / 0.45, 0.0, 1.0))
+			ripe_t = maxf(ripe_t, 0.94)
+		var fcol: Color
+		if ripe_t < 0.48:
+			fcol = Color(0.46, 0.74, 0.22).lerp(Color(0.95, 0.48, 0.10), ripe_t / 0.48)
+		else:
+			fcol = Color(0.95, 0.48, 0.10).lerp(Color(0.86, 0.09, 0.07), (ripe_t - 0.48) / 0.52)
+		var fmat: StandardMaterial3D = pvis["fruit_mat"]
+		fmat.albedo_color = fcol
+		fmat.roughness = lerpf(0.28, 0.15, ripe_t)
 		var ber := float(plant.get("blossom_end_rot", 0.0))
-		(pvis["fruit_mat"] as StandardMaterial3D).albedo_color = fcol
-		(pvis["ber_mat"] as StandardMaterial3D).albedo_color = fcol.lerp(Color(0.10, 0.07, 0.05), clampf(ber * 1.35, 0.0, 1.0))
+		if pvis.has("ber_mi") and pvis["ber_mi"] != null:
+			(pvis["ber_mi"] as MeshInstance3D).visible = (ber > 0.12)
+		(pvis["ber_mat"] as StandardMaterial3D).albedo_color = Color(0.30, 0.20, 0.12).lerp(Color(0.10, 0.06, 0.045), clampf((ber - 0.12) / 0.55, 0.0, 1.0))
 
-	# Norland Potato visible upper-basket tubers + submerged soft rot discoloration
+	# Norland Potato: lavender-white star blossoms + visible upper-basket rose-red tubers + lenticel/soft-rot symptoms
 	if crop_key == "potato" and pvis.has("tuber_grp"):
 		var t_grp: Node3D = pvis["tuber_grp"]
 		var tg := float(plant.get("tuber_fresh_g", 0.0))
-		t_grp.visible = (stage == "tuber_initiation" or stage == "bulking" or stage == "harvestable" or tg >= 10.0)
-		var t_scale := clampf(0.42 + (tg / 320.0) * 0.95, 0.42, 1.45)
-		t_grp.scale = Vector3.ONE * t_scale
+		var has_cluster := (stage == "tuber_initiation" or stage == "bulking" or stage == "harvestable" or tg >= 8.0)
+		t_grp.visible = has_cluster
+		if pvis.has("seed_tuber_mi") and pvis["seed_tuber_mi"] != null:
+			(pvis["seed_tuber_mi"] as MeshInstance3D).visible = not has_cluster
+		if pvis.has("potato_flower_grp") and pvis["potato_flower_grp"] != null:
+			(pvis["potato_flower_grp"] as Node3D).visible = alive and (stage == "tuber_initiation" or stage == "bulking" or stage == "harvestable")
+		# Counter-scale slightly against p_root.scale so tubers fit snugly inside the open air-gap basket while growing 3->7 cm!
+		var t_world_scale := clampf(0.55 + (tg / 260.0) * 0.72, 0.55, 1.28)
+		var inv_s := 1.0 / maxf(s, 0.25)
+		t_grp.scale = Vector3.ONE * (t_world_scale * inv_s)
 		var trot := float(plant.get("tuber_rot", 0.0))
 		var tsub := float(plant.get("tuber_submersion", 0.0))
-		var tcol := Color(0.70, 0.40, 0.32)
-		if tsub > 0.15 and trot < 0.25:
-			tcol = tcol.lerp(Color(0.78, 0.68, 0.58), 0.45) # pale waterlogged swollen lenticels
-		tcol = tcol.lerp(Color(0.24, 0.16, 0.10), clampf(trot * 1.15, 0.0, 1.0))
+		if pvis.has("lenticel_mi") and pvis["lenticel_mi"] != null:
+			(pvis["lenticel_mi"] as MeshInstance3D).visible = (tsub > 0.15)
+		# Authentic earthy rose-red Norland skin (#a8473b) -> soggy dark-brown anaerobic soft rot when submerged!
+		var tcol := Color(0.67, 0.29, 0.24)
+		if tsub > 0.15 and trot < 0.30:
+			tcol = tcol.lerp(Color(0.58, 0.34, 0.26), 0.35)
+		tcol = tcol.lerp(Color(0.22, 0.14, 0.09), clampf(trot * 1.15, 0.0, 1.0))
 		var tmat: StandardMaterial3D = pvis["tuber_mat"]
 		tmat.albedo_color = tcol
-		tmat.roughness = lerpf(0.72, 0.18, clampf(trot, 0.0, 1.0))
+		tmat.roughness = lerpf(0.80, 0.18, clampf(trot, 0.0, 1.0))
 
 	# Subtle outer splay on heavy wilt
 	var outer_mi: MeshInstance3D = pvis["outer_mi"]
@@ -1922,21 +3468,57 @@ func build_dwc_bucket_visual(parent: Node3D, dwc_unit: Dictionary, res: Dictiona
 	add_cyl(peri_root, 0.006, 0.006, 0.010, Vector3(0.125, 0.034, 0.032), peri_led_mat, Vector3(90, 0, 0), 10)
 	peri_root.visible = bool(res.get("peristaltic_installed", false))
 
-	# 5. Recessed Upper Net-Pot / Potato Air-Gap Basket(s) + Plant Visuals + Translucent Inspection Port
+	# 5. Open Recessed Upper Net-Pot / Potato Air-Gap Basket(s) + Plant Visuals + Translucent Inspection Port
 	var site_xs: Array = ch.get("site_x_offsets", [0.0])
 	var plant_nodes: Array[Node3D] = []
 	var plant_visuals: Array[Dictionary] = []
 	var site_y := buck_h + 0.026
+	var basket_dark := pbr_mat("rubber", Color(0.055, 0.062, 0.072))
+	basket_dark.roughness = 0.88
+	var clay_pebble := pbr_mat("rubber", Color(0.44, 0.29, 0.21))
 	for si in range(site_xs.size()):
 		var sx := float(site_xs[si])
-		# Heavy wide 6-inch net-pot / tuber basket rim + dark expanded-clay media bed + translucent air-gap ring
-		add_cyl(root, 0.092, 0.082, 0.022, Vector3(sx, site_y, 0.0), rubber, Vector3.ZERO, 18)
-		add_cyl(root, 0.078, 0.074, 0.018, Vector3(sx, site_y - 0.002, 0.0), pbr_mat("rubber", Color(0.40, 0.30, 0.24)), Vector3.ZERO, 16)
+		# Open hollow 6-inch dark air-gap basket collar (built as a true ring wall + recessed floor so
+		# Norland potato tubers sitting inside the basket are clearly visible from above & side!)
+		var st_bask := SurfaceTool.new()
+		st_bask.begin(Mesh.PRIMITIVE_TRIANGLES)
+		var b_segs := 18
+		var r_flange := 0.098
+		var r_inner := 0.082
+		var y_rim := site_y + 0.012
+		var y_base := site_y - 0.008
+		for bi in range(b_segs):
+			var a0 := (float(bi) / float(b_segs)) * TAU
+			var a1 := (float(bi + 1) / float(b_segs)) * TAU
+			var c0 := cos(a0); var s0 := sin(a0)
+			var c1 := cos(a1); var s1 := sin(a1)
+			var po0 := Vector3(sx + c0 * r_flange, y_rim, s0 * r_flange)
+			var po1 := Vector3(sx + c1 * r_flange, y_rim, s1 * r_flange)
+			var pi0 := Vector3(sx + c0 * r_inner, y_rim, s0 * r_inner)
+			var pi1 := Vector3(sx + c1 * r_inner, y_rim, s1 * r_inner)
+			var bo0 := Vector3(sx + c0 * (r_flange - 0.004), y_base, s0 * (r_flange - 0.004))
+			var bo1 := Vector3(sx + c1 * (r_flange - 0.004), y_base, s1 * (r_flange - 0.004))
+			var bi0 := Vector3(sx + c0 * r_inner, y_base, s0 * r_inner)
+			var bi1 := Vector3(sx + c1 * r_inner, y_base, s1 * r_inner)
+			var out_n := Vector3(cos((a0 + a1) * 0.5), 0.0, sin((a0 + a1) * 0.5))
+			_st_add_quad(st_bask, po0, po1, pi1, pi0, Vector3.UP, true)
+			_st_add_quad(st_bask, po0, bo0, bo1, po1, out_n, true)
+			_st_add_quad(st_bask, pi0, pi1, bi1, bi0, -out_n, true)
+		var bask_mi := MeshInstance3D.new()
+		bask_mi.mesh = st_bask.commit()
+		bask_mi.material_override = rubber
+		root.add_child(bask_mi)
+		# Dark recessed hollow air-gap bed floor inside the basket + subtle ring of LECA clay pebbles along outer edge
+		add_cyl(root, r_inner - 0.001, r_inner - 0.001, 0.004, Vector3(sx, y_base + 0.002, 0.0), basket_dark, Vector3.ZERO, 16)
+		for ki in range(10):
+			var ka := (float(ki) / 10.0) * TAU + 0.25
+			var kr := 0.068 + float(ki % 2) * 0.005
+			add_cyl(root, 0.009, 0.010, 0.008, Vector3(sx + cos(ka) * kr, y_base + 0.006, sin(ka) * kr), clay_pebble, Vector3(12, rad_to_deg(ka), 0), 7)
 		# Translucent inspection ring window on front of lid showing air-gap tuber zone inside!
 		add_cyl(root, 0.044, 0.044, 0.008, Vector3(sx, buck_h + 0.025, 0.115), glass_mat(Color(0.84, 0.94, 0.98), 0.35), Vector3.ZERO, 14)
 
 		var p_root := Node3D.new()
-		p_root.position = Vector3(sx, site_y + 0.008, 0.0)
+		p_root.position = Vector3(sx, y_base + 0.010, 0.0)
 		p_root.visible = false
 		root.add_child(p_root)
 		var pvis := _populate_lettuce_rosette(p_root)

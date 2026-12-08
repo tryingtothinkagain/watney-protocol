@@ -35,6 +35,7 @@ func _init() -> void:
 	_test_hydro_playability_dwc_crops_build_and_pc(failures)
 	_test_wave2_pc_os_build_ux_nomagic_and_sops(failures)
 	_test_sample_log_sop104_and_sol_skips(failures)
+	_test_benchtop_ion_assay(failures)
 
 	if failures.is_empty():
 		print("PASS: all HydroSim verification checks succeeded.")
@@ -2051,6 +2052,96 @@ func _test_sample_log_sop104_and_sol_skips(failures: Array[String]) -> void:
 	_assert(absf((sim.sim_hours - sim_ht0) - HydroSimScript.MARS_SOL_HOURS) < 0.02 and absf((min_t1 - min_t0) - 1477.0) < 0.5, "KEY_T hotkey advances exact 1.0 Martian Sol (%.1f min)" % (min_t1 - min_t0), failures)
 
 	holder.queue_free()
+
+
+func _test_benchtop_ion_assay(failures: Array[String]) -> void:
+	print("[Test 28] Benchtop Multi-Ion Photometer / Ion Chromatograph Assay (NFT & DWC, 15 mL draw, ppm bands, No-Magic snapshot, sample_log)...")
+	var sim = HydroSimScript.new()
+	var rk: String = sim.add_rack("rack_1tier", Vector3.ZERO, 0.0)
+	var res: String = sim.add_reservoir("carboy_10l", rk, Vector3.ZERO)
+	var ch: String = sim.add_channel(rk, 0, res, 4)
+	sim.add_light(rk, 0, 220.0, 2)
+
+	# 1. Dry reservoir rejected cleanly
+	var dry_res: Dictionary = sim.run_ion_assay(res)
+	_assert(not bool(dry_res.get("ok", true)) and String(dry_res.get("error", "")).find("15 mL") >= 0, "Dry reservoir cleanly rejected for 15 mL ion assay ('%s')" % String(dry_res.get("error", "")), failures)
+	_assert((sim.reservoirs[res]["last_ion_assay"] as Dictionary).is_empty(), "Failed dry assay leaves last_ion_assay empty", failures)
+
+	# 2. Balanced 1/2-Hoagland lettuce NFT loop -> exact 0.015 L draw, concentrations preserved, all 7 elements OK
+	sim.fill_reservoir_utility(res, 10.0)
+	sim.set_pump_on(res, true)
+	sim.dose_reservoir_from_jug(res, "part_a", 100.0)
+	sim.step_hour(0.20)
+	sim.dose_reservoir_from_jug(res, "part_b", 100.0)
+	sim.dose_reservoir_from_jug(res, "ph_down", 3.0)
+	sim.seed_site(ch, 0, "lettuce")
+
+	var vol_before: float = float(sim.reservoirs[res]["water_l"])
+	var ec_before: float = float(sim.reservoirs[res]["ec_ds_m"])
+	var ph_before: float = float(sim.reservoirs[res]["ph"])
+	var assay: Dictionary = sim.run_ion_assay(res)
+	var vol_after: float = float(sim.reservoirs[res]["water_l"])
+	var ec_after: float = float(sim.reservoirs[res]["ec_ds_m"])
+	var ph_after: float = float(sim.reservoirs[res]["ph"])
+
+	_assert(bool(assay.get("ok", false)), "NFT ion assay succeeded", failures)
+	_assert(absf((vol_before - vol_after) - HydroSimScript.ION_ASSAY_SAMPLE_L) < 0.0005, "Ion assay deducted exact 0.015 L (%.4f -> %.4f L)" % [vol_before, vol_after], failures)
+	_assert(absf(ec_after - ec_before) < 0.001 and absf(ph_after - ph_before) < 0.001, "15 mL sample draw preserved EC (%.3f) and pH (%.3f) exactly" % [ec_after, ph_after], failures)
+	_assert(String(assay["crop_key"]) == "lettuce", "NFT ion assay auto-detected active crop 'lettuce'", failures)
+
+	var ppm: Dictionary = assay["ppm"]
+	var status: Dictionary = assay["status"]
+	var targets: Dictionary = assay["targets"]
+	var all_7_present := true
+	var all_7_ok := true
+	for e in HydroSimScript.ELEMENTS:
+		if not ppm.has(e) or not status.has(e) or not targets.has(e):
+			all_7_present = false
+		elif String(status[e]) != "OK":
+			all_7_ok = false
+	_assert(all_7_present and ppm.size() == 7, "Ion assay returned all 7 tracked elements (N, P, K, Ca, Mg, S, Fe) with targets & status", failures)
+	_assert(all_7_ok, "Balanced 1/2-Hoagland lettuce solution scored OK across all 7 ions (%s)" % String(assay["summary"]), failures)
+	_assert(float(ppm["N"]) > 95.0 and float(ppm["N"]) < 120.0 and float(ppm["Ca"]) > 90.0 and float(ppm["Fe"]) > 2.5, "Assay ppm values match 1/2-Hoagland stoichiometry (N=%.1f Ca=%.1f Fe=%.2f)" % [float(ppm["N"]), float(ppm["Ca"]), float(ppm["Fe"])], failures)
+
+	# Snapshot stored on reservoir & sample_log updated with kind == "ion_assay"
+	var stored: Dictionary = sim.reservoirs[res]["last_ion_assay"]
+	_assert(bool(stored.get("ok", false)) and String(stored["summary"]) == String(assay["summary"]), "Reservoir stored frozen last_ion_assay snapshot", failures)
+	var latest_log: Dictionary = sim.get_sample_log(true)[0]
+	_assert(String(latest_log["kind"]) == "ion_assay" and String(latest_log["summary"]) == String(assay["summary"]) and (latest_log["ppm"] as Dictionary).size() == 7, "sample_log recorded kind='ion_assay' with full ppm breakdown", failures)
+
+	# 3. No-Magic frozen check + LOW / HIGH detection after chemistry mutation
+	var old_k_ppm: float = float(stored["ppm"]["K"])
+	sim.reservoirs[res]["ions_mol"]["K"] = 0.0 # deplete K completely
+	sim.dose_reservoir_from_jug(res, "part_a", 250.0) # spike Ca/N high
+	_assert(absf(float(sim.reservoirs[res]["last_ion_assay"]["ppm"]["K"]) - old_k_ppm) < 0.01, "Stored last_ion_assay stayed frozen until re-assayed (No-Magic)", failures)
+	var assay_mut: Dictionary = sim.run_ion_assay(res)
+	_assert(String(assay_mut["status"]["K"]) == "LOW" and String(assay_mut["status"]["Ca"]) == "HIGH", "Re-assay cleanly detected K=LOW and Ca=HIGH (K=%.1f, Ca=%.1f)" % [float(assay_mut["ppm"]["K"]), float(assay_mut["ppm"]["Ca"])], failures)
+
+	# Dump reservoir keeps old assay snapshot safely without crashing
+	sim.dump_reservoir(res)
+	_assert(bool(sim.reservoirs[res]["last_ion_assay"].get("ok", false)), "dump_reservoir preserves historical last_ion_assay report safely", failures)
+
+	# 4. DWC Bucket with Red Robin Dwarf Tomato -> auto-detects 'tomato' targets, deducts 15 mL, logs ion_assay
+	var dwc_id: String = sim.add_dwc_bucket("dwc_20l", Vector3(2.0, 0.0, 0.0), 0.0)
+	var dwc_res := String(sim.dwc_units[dwc_id]["reservoir_id"])
+	sim.fill_reservoir_utility(dwc_res, 14.0)
+	sim.set_pump_on(dwc_res, true)
+	sim.dose_reservoir_from_jug(dwc_res, "part_a", 220.0)
+	sim.step_hour(0.25)
+	sim.dose_reservoir_from_jug(dwc_res, "part_b", 220.0)
+	sim.dose_reservoir_from_jug(dwc_res, "ph_down", 5.0)
+	sim.seed_dwc_site(dwc_id, 0, "tomato")
+
+	var dwc_vol0: float = float(sim.reservoirs[dwc_res]["water_l"])
+	var dwc_assay: Dictionary = sim.run_ion_assay(dwc_res)
+	var tom_targets: Dictionary = sim.get_ion_target_ranges("tomato")
+	_assert(bool(dwc_assay["ok"]) and String(dwc_assay["crop_key"]) == "tomato", "DWC ion assay auto-detected active crop 'tomato'", failures)
+	_assert(absf((dwc_vol0 - float(sim.reservoirs[dwc_res]["water_l"])) - HydroSimScript.ION_ASSAY_SAMPLE_L) < 0.0005, "DWC ion assay deducted exact 0.015 L", failures)
+	_assert(absf(float((dwc_assay["targets"]["K"] as Array)[0]) - float((tom_targets["K"] as Array)[0])) < 0.01, "DWC ion assay used Tomato target ppm bands (K min=%.0f)" % float((tom_targets["K"] as Array)[0]), failures)
+	_assert(String(dwc_assay["status"]["N"]) == "OK" and String(dwc_assay["status"]["K"]) == "OK" and String(dwc_assay["status"]["Ca"]) == "OK", "Tomato DWC solution scored OK on fruiting target bands (%s)" % String(dwc_assay["summary"]), failures)
+	var dwc_log: Dictionary = sim.get_sample_log(true)[0]
+	_assert(String(dwc_log["kind"]) == "ion_assay" and String(dwc_log["station"]).find("20L DWC") >= 0, "DWC ion assay appended cleanly to sample_log ('%s')" % String(dwc_log["station"]), failures)
+
 
 
 

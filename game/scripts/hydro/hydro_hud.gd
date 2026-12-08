@@ -10,6 +10,7 @@ signal modal_changed(is_open: bool)
 signal build_mode_requested(active: bool)
 signal build_tool_selected(tool_id: int)
 signal rebuild_visuals_requested()
+signal visuals_sync_requested()
 signal station_viewed(kind: String, target_id: String, aux_idx: int, sop_idx: int)
 
 var sim: HydroSimScript = null
@@ -41,8 +42,12 @@ var _bath_note: String = ""
 var _dwc_note: String = ""
 var _selected_sop_idx: int = 0
 var _pc_tab: String = "sops" # sops | log | inventory | utilities | reference | ops
-var _pc_log_filter: String = "all" # all | probe_sample | titration | calibration | harvest
+var _pc_log_filter: String = "all" # all | probe_sample | ion_assay | titration | calibration | harvest
 var _pc_ref_crop: String = "lettuce" # lettuce | tomato | potato
+var _photometer_res_id: String = ""
+var _photometer_note: String = ""
+var _res_ion_note: String = ""
+var _dwc_ion_note: String = ""
 var _build_icon_cache: Dictionary = {}
 var _last_viewed: Dictionary = {"kind": "lab_pc", "target_id": "lab_pc", "aux_idx": -1, "sop_idx": 0}
 var _autoclave_note: String = ""
@@ -195,6 +200,9 @@ func _open_modal_state(kind: String, target_id: String, aux_idx: int, emit_open:
 	_last_transplant_note = ""
 	_ruleset_clip_note = ""
 	_ruleset_clip_ok = true
+	_photometer_note = ""
+	_res_ion_note = ""
+	_dwc_ion_note = ""
 	_modal_open = true
 	_apply_modal_layout(kind)
 	_modal_bg.visible = true
@@ -230,7 +238,7 @@ func _is_station_valid(kind: String, target_id: String) -> bool:
 			if target_id == "" or target_id == "germination_bath":
 				return not sim.germination_baths.is_empty()
 			return sim.germination_baths.has(target_id)
-		"water_tap", "prep_bench", "lab_pc", "autoclave", "lab_control", "build_catalog":
+		"water_tap", "prep_bench", "lab_pc", "ion_photometer", "autoclave", "lab_control", "build_catalog":
 			return true
 	return false
 
@@ -449,6 +457,7 @@ func refresh_status() -> void:
 		_carboy_lbl.text = "Utility Water: %.1f L  ·  [B] Build  ·  [Tab] Lab" % sim.total_water_drawn_l
 	if _carboy_bar != null:
 		_carboy_bar.value = sim.carboy_water_l
+	visuals_sync_requested.emit()
 
 
 func _format_pc_tabs_strip() -> String:
@@ -473,6 +482,8 @@ func _sample_log_tag_info(kind: String) -> Dictionary:
 	match kind:
 		"probe_sample":
 			return {"tag": "[SAMPLE]", "col": Color(0.48, 0.90, 1.0)}
+		"ion_assay":
+			return {"tag": "[ION ASSAY]", "col": Color(0.42, 0.96, 0.86)}
 		"titration":
 			return {"tag": "[TITRATION]", "col": Color(0.98, 0.80, 0.42)}
 		"calibration":
@@ -500,6 +511,7 @@ func get_pc_screen_state() -> Dictionary:
 		var filter_names := {
 			"all": "All Events",
 			"probe_sample": "Probe Samples",
+			"ion_assay": "Ion Assays",
 			"titration": "Titrations",
 			"calibration": "Calibrations",
 			"harvest": "Harvests",
@@ -508,12 +520,16 @@ func get_pc_screen_state() -> Dictionary:
 		var max_show := mini(7, filtered.size())
 		for i in range(max_show):
 			var e: Dictionary = filtered[i]
-			var tag := String(_sample_log_tag_info(String(e.get("kind", "")))["tag"])
+			var ekind := String(e.get("kind", ""))
+			var tag := String(_sample_log_tag_info(ekind)["tag"])
+			var st_txt := String(e.get("station", ""))
+			if ekind == "ion_assay" and e.has("crop_key"):
+				st_txt = "%s (%s)" % [st_txt, String(e.get("crop_key", "")).capitalize()]
 			lines.append("%s %s · %s — %s" % [
-				tag, String(e.get("clock", "")), String(e.get("station", "")), String(e.get("summary", ""))
+				tag, String(e.get("clock", "")), st_txt, String(e.get("summary", ""))
 			])
 		if lines.is_empty():
-			lines.append("No logged lab entries yet — dip your handheld probe, dose nutrients/pH, calibrate, or weigh a harvest.")
+			lines.append("No logged lab entries yet — dip your handheld probe, run an Ion Assay, dose nutrients/pH, calibrate, or weigh a harvest.")
 		return {
 			"header": header,
 			"badge": "LOG · %d ENTRIES" % filtered.size(),
@@ -712,6 +728,8 @@ func _rebuild_modal_contents() -> void:
 			_build_catalog_modal()
 		"lab_pc":
 			_build_lab_pc_modal()
+		"ion_photometer":
+			_build_ion_photometer_modal()
 		"dwc_unit":
 			_build_dwc_unit_modal()
 		"water_tap":
@@ -1077,11 +1095,12 @@ func _build_lab_pc_modal() -> void:
 
 
 func _build_pc_tab_log() -> void:
-	_add_info("Reverse-chronological laboratory notebook recording handheld probe dips, manual titrations, probe calibrations, and weighed harvests.", Color(0.72, 0.90, 0.96))
+	_add_info("Reverse-chronological laboratory notebook recording handheld probe dips, 15 mL multi-ion photometer assays, manual titrations, probe calibrations, and weighed harvests.", Color(0.72, 0.90, 0.96))
 
 	var filters := [
 		["all", "All"],
 		["probe_sample", "Probe Samples"],
+		["ion_assay", "Ion Assays"],
 		["titration", "Titrations"],
 		["calibration", "Calibrations"],
 		["harvest", "Harvests"],
@@ -1128,19 +1147,20 @@ func _build_pc_tab_log() -> void:
 			list_box.remove_child(c)
 			c.queue_free()
 		if filtered.is_empty():
-			_add_info("No entries match this filter yet. Dip your handheld probe, dose nutrients/pH, run a calibration, or weigh a harvest to populate the notebook.", Color(0.76, 0.82, 0.86), list_box)
+			_add_info("No entries match this filter yet. Dip your handheld probe, run a 15 mL Ion Assay, dose nutrients/pH, run a calibration, or weigh a harvest to populate the notebook.", Color(0.76, 0.82, 0.86), list_box)
 			return
 		var show_n := mini(60, filtered.size())
 		for i in range(show_n):
 			var e: Dictionary = filtered[i]
-			var info := _sample_log_tag_info(String(e.get("kind", "")))
+			var ekind := String(e.get("kind", ""))
+			var info := _sample_log_tag_info(ekind)
 			var row := HBoxContainer.new()
 			row.add_theme_constant_override("separation", 8)
 			list_box.add_child(row)
 
 			var tag_l := Label.new()
 			tag_l.text = String(info["tag"])
-			tag_l.custom_minimum_size = Vector2(96, 0)
+			tag_l.custom_minimum_size = Vector2(104, 0)
 			tag_l.add_theme_font_size_override("font_size", 12)
 			tag_l.add_theme_color_override("font_color", info["col"])
 			row.add_child(tag_l)
@@ -1152,8 +1172,11 @@ func _build_pc_tab_log() -> void:
 			clk_l.add_theme_color_override("font_color", Color(0.70, 0.80, 0.86))
 			row.add_child(clk_l)
 
+			var st_txt := String(e.get("station", ""))
+			if ekind == "ion_assay" and e.has("crop_key"):
+				st_txt = "%s (%s)" % [st_txt, String(e.get("crop_key", "")).capitalize()]
 			var txt_l := Label.new()
-			txt_l.text = "%s — %s" % [String(e.get("station", "")), String(e.get("summary", ""))]
+			txt_l.text = "%s — %s" % [st_txt, String(e.get("summary", ""))]
 			txt_l.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 			txt_l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 			txt_l.add_theme_font_size_override("font_size", 13)
@@ -1528,6 +1551,256 @@ func _build_pc_tab_ops() -> void:
 	update_fn.call()
 
 
+# ==============================================================================
+# BENCHTOP MULTI-ION PHOTOMETER & REUSABLE 7-ELEMENT ASSAY DISPLAY (STRICT NO-MAGIC)
+# ==============================================================================
+
+func _create_ion_assay_panel(parent: Control) -> Dictionary:
+	## Build persistent in-place 7-ion assay readout (N, P, K, Ca, Mg, S, Fe).
+	## Strictly No-Magic: callers pass only r.get("last_ion_assay", {}) frozen snapshots.
+	var card := PanelContainer.new()
+	card.add_theme_stylebox_override("panel", _make_panel_style(Color(0.055, 0.088, 0.118, 0.92), Color(0.24, 0.56, 0.66, 0.72)))
+	parent.add_child(card)
+
+	var vb := VBoxContainer.new()
+	vb.add_theme_constant_override("separation", 4)
+	card.add_child(vb)
+
+	var note_lbl := Label.new()
+	note_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	note_lbl.add_theme_font_size_override("font_size", 12)
+	note_lbl.add_theme_color_override("font_color", Color(0.98, 0.78, 0.42))
+	note_lbl.visible = false
+	vb.add_child(note_lbl)
+
+	var meta_lbl := Label.new()
+	meta_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	meta_lbl.add_theme_font_size_override("font_size", 12)
+	meta_lbl.add_theme_color_override("font_color", Color(0.76, 0.84, 0.88))
+	vb.add_child(meta_lbl)
+
+	var table_box := VBoxContainer.new()
+	table_box.add_theme_constant_override("separation", 3)
+	vb.add_child(table_box)
+
+	var elem_rows := {}
+	for e: String in HydroSimScript.ELEMENTS:
+		var row := HBoxContainer.new()
+		row.add_theme_constant_override("separation", 6)
+		table_box.add_child(row)
+
+		var name_l := Label.new()
+		name_l.text = String(HydroSimScript.ELEMENT_LABELS.get(e, e))
+		name_l.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		name_l.add_theme_font_size_override("font_size", 12)
+		name_l.add_theme_color_override("font_color", Color(0.86, 0.91, 0.95))
+		row.add_child(name_l)
+
+		var val_l := Label.new()
+		val_l.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+		val_l.custom_minimum_size = Vector2(188, 0)
+		val_l.add_theme_font_size_override("font_size", 12)
+		val_l.add_theme_color_override("font_color", Color(0.94, 0.96, 0.98))
+		row.add_child(val_l)
+
+		var st_l := Label.new()
+		st_l.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+		st_l.custom_minimum_size = Vector2(54, 0)
+		st_l.add_theme_font_size_override("font_size", 12)
+		row.add_child(st_l)
+
+		elem_rows[e] = {"val": val_l, "status": st_l}
+
+	var chem_lbl := Label.new()
+	chem_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	chem_lbl.add_theme_font_size_override("font_size", 12)
+	chem_lbl.add_theme_color_override("font_color", Color(0.72, 0.86, 0.90))
+	vb.add_child(chem_lbl)
+
+	return {
+		"card": card,
+		"note_lbl": note_lbl,
+		"meta_lbl": meta_lbl,
+		"table_box": table_box,
+		"elem_rows": elem_rows,
+		"chem_lbl": chem_lbl,
+	}
+
+
+func _update_ion_assay_panel(panel: Dictionary, assay: Dictionary, note_text: String = "") -> void:
+	var note_lbl: Label = panel["note_lbl"]
+	var meta_lbl: Label = panel["meta_lbl"]
+	var table_box: VBoxContainer = panel["table_box"]
+	var elem_rows: Dictionary = panel["elem_rows"]
+	var chem_lbl: Label = panel["chem_lbl"]
+
+	note_lbl.visible = note_text != ""
+	note_lbl.text = note_text
+
+	if assay.is_empty() or not bool(assay.get("ok", false)):
+		meta_lbl.text = "No ion assay on record. Run a 15 mL assay here or at the benchtop Ion Photometer."
+		meta_lbl.add_theme_color_override("font_color", Color(0.76, 0.82, 0.86))
+		table_box.visible = false
+		chem_lbl.visible = false
+		return
+
+	var crop_disp := String(assay.get("crop_key", "lettuce")).capitalize()
+	meta_lbl.text = "Assayed: %s  ·  Profile: %s\nAt Assay: EC %.2f dS/m  ·  pH %.2f  ·  Temp %.1f °C  ·  DO %.1f mg/L" % [
+		String(assay.get("clock", "")),
+		crop_disp,
+		float(assay.get("ec", 0.0)),
+		float(assay.get("ph", 0.0)),
+		float(assay.get("temp_c", 0.0)),
+		float(assay.get("do_mg_l", 0.0)),
+	]
+	meta_lbl.add_theme_color_override("font_color", Color(0.54, 0.94, 0.84))
+	table_box.visible = true
+	chem_lbl.visible = true
+
+	var ppm_map: Dictionary = assay.get("ppm", {})
+	var targets: Dictionary = assay.get("targets", {})
+	var status_map: Dictionary = assay.get("status", {})
+
+	for e: String in HydroSimScript.ELEMENTS:
+		if not elem_rows.has(e):
+			continue
+		var rinfo: Dictionary = elem_rows[e]
+		var val_l: Label = rinfo["val"]
+		var st_l: Label = rinfo["status"]
+		var p_val := float(ppm_map.get(e, 0.0))
+		var band: Array = targets.get(e, [0.0, 0.0])
+		var lo := float(band[0]) if band.size() >= 2 else 0.0
+		var hi := float(band[1]) if band.size() >= 2 else 0.0
+		if e == "Fe":
+			val_l.text = "%.2f ppm  (%.1f–%.1f)" % [p_val, lo, hi]
+		elif e == "P" or e == "Mg" or e == "S":
+			val_l.text = "%.1f ppm  (%.0f–%.0f)" % [p_val, lo, hi]
+		else:
+			val_l.text = "%.1f ppm  (%.0f–%.0f)" % [p_val, lo, hi]
+
+		var st := String(status_map.get(e, "OK"))
+		st_l.text = "[%s]" % st
+		if st == "LOW":
+			st_l.add_theme_color_override("font_color", Color(0.98, 0.76, 0.34))
+		elif st == "HIGH":
+			st_l.add_theme_color_override("font_color", Color(0.98, 0.48, 0.42))
+		else:
+			st_l.add_theme_color_override("font_color", Color(0.45, 0.96, 0.62))
+
+	chem_lbl.text = "NH₄⁺ Share of N: %.1f%%  ·  Ballast Salts: %.1f ppm  ·  Sample Drawn: %.0f mL" % [
+		float(assay.get("nh4_pct", 0.0)),
+		float(assay.get("ballast_ppm", 0.0)),
+		float(assay.get("sample_ml", HydroSimScript.ION_ASSAY_SAMPLE_L * 1000.0)),
+	]
+
+
+func _build_ion_photometer_modal() -> void:
+	_modal_title.text = "Benchtop Multi-Ion Photometer"
+	_add_info("Inline EC meters measure total dissolved salts, whereas a 15 mL colorimetric Ion Photometer assay resolves all 7 individual elements (N, P, K, Ca, Mg, S, Fe) against crop target bands and logs every reading to the Lab PC Sample Log.", Color(0.74, 0.92, 0.96))
+
+	var res_ids: Array[String] = []
+	for rid: String in sim.reservoirs:
+		res_ids.append(rid)
+	res_ids.sort()
+
+	if res_ids.is_empty():
+		_add_section("Active Reservoirs & DWC Vessels")
+		_add_info("No reservoirs or DWC vessels are currently placed in the lab. Enter Build Mode [B] to place an NFT rack sump or DWC bucket first.", Color(0.84, 0.88, 0.90))
+		_modal_refresh_fn = Callable()
+		return
+
+	if _photometer_res_id == "" or not sim.reservoirs.has(_photometer_res_id):
+		_photometer_res_id = res_ids[0]
+
+	var refresh_holder: Array[Callable] = [Callable()]
+	var do_refresh := func():
+		refresh_status()
+		if refresh_holder[0].is_valid():
+			refresh_holder[0].call()
+
+	var run_for_res := func(rid: String):
+		_photometer_res_id = rid
+		var res := sim.run_ion_assay(rid)
+		if bool(res.get("ok", false)):
+			_photometer_note = "15 mL colorimetric assay complete for %s — logged to Lab PC Sample Log." % String(res.get("res_label", rid))
+		else:
+			_photometer_note = String(res.get("error", "Unable to run ion assay."))
+		do_refresh.call()
+
+	_add_section("1 · Select Reservoir or DWC Vessel & Run 15 mL Assay")
+	var active_style := _make_panel_style(Color(0.10, 0.28, 0.34, 0.96), Color(0.42, 0.92, 0.96, 1.0))
+	var idle_style := _make_panel_style(Color(0.07, 0.11, 0.15, 0.92), Color(0.24, 0.44, 0.54, 0.72))
+
+	var sel_btns: Dictionary = {}
+	for rid: String in res_ids:
+		var target_rid := rid
+		var row := HBoxContainer.new()
+		row.add_theme_constant_override("separation", 6)
+		_modal_body.add_child(row)
+
+		var sel_btn := Button.new()
+		sel_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		sel_btn.focus_mode = Control.FOCUS_NONE
+		var select_cb := func():
+			_photometer_res_id = target_rid
+			_photometer_note = ""
+			do_refresh.call()
+		sel_btn.pressed.connect(select_cb)
+		row.add_child(sel_btn)
+		sel_btns[target_rid] = sel_btn
+
+		var run_btn := Button.new()
+		run_btn.text = "Run 15 mL Assay"
+		run_btn.custom_minimum_size = Vector2(142, 0)
+		run_btn.focus_mode = Control.FOCUS_NONE
+		var assay_cb := func():
+			run_for_res.call(target_rid)
+		run_btn.pressed.connect(assay_cb)
+		row.add_child(run_btn)
+
+	_modal_body.add_child(HSeparator.new())
+	_add_section("2 · Last Measured 7-Ion Breakdown (Frozen Assay Snapshot)")
+	var sel_hdr_lbl := _add_info("", Color(0.92, 0.96, 0.98))
+	var assay_panel := _create_ion_assay_panel(_modal_body)
+
+	var run_selected_cb := func():
+		if _photometer_res_id != "" and sim.reservoirs.has(_photometer_res_id):
+			run_for_res.call(_photometer_res_id)
+	_add_btn_row([
+		["Run 15 mL Ion Assay on Selected Vessel", run_selected_cb],
+	])
+
+	var update_fn := func():
+		if sim.reservoirs.size() != res_ids.size():
+			_rebuild_modal_contents()
+			return
+		for rid: String in res_ids:
+			if not sim.reservoirs.has(rid):
+				_rebuild_modal_contents()
+				return
+			var rr: Dictionary = sim.reservoirs[rid]
+			var is_sel := rid == _photometer_res_id
+			var sb: Button = sel_btns[rid]
+			var last_a: Dictionary = rr.get("last_ion_assay", {})
+			var stamp := (" · " + String(last_a.get("clock", ""))) if bool(last_a.get("ok", false)) else " · Unassayed"
+			sb.text = ("%s%s (%.1f L%s)" % [("▸ " if is_sel else ""), String(rr["label"]), float(rr["water_l"]), stamp])
+			sb.add_theme_stylebox_override("normal", active_style if is_sel else idle_style)
+
+		if not sim.reservoirs.has(_photometer_res_id):
+			_photometer_res_id = res_ids[0]
+		var cur_r: Dictionary = sim.reservoirs[_photometer_res_id]
+		var kind_tag := "Aerated DWC Vessel" if bool(cur_r.get("is_dwc", false)) else "NFT Reservoir Sump"
+		sel_hdr_lbl.text = "Selected Vessel: %s  (%s · %.1f / %.0f L)" % [
+			String(cur_r["label"]), kind_tag, float(cur_r["water_l"]), float(cur_r["capacity_l"])
+		]
+		var frozen_assay: Dictionary = cur_r.get("last_ion_assay", {})
+		_update_ion_assay_panel(assay_panel, frozen_assay, _photometer_note)
+
+	refresh_holder[0] = update_fn
+	_modal_refresh_fn = update_fn
+	update_fn.call()
+
+
 func _build_dwc_unit_modal() -> void:
 	if not sim.dwc_units.has(_modal_target_id):
 		close_modal()
@@ -1643,6 +1916,19 @@ func _build_dwc_unit_modal() -> void:
 		["Adjust Overhead LED", func(): navigate_to_station("light", led_id)],
 	])
 
+	# 4. Benchtop Multi-Ion Assay (15 mL frozen 7-element snapshot — strictly No-Magic)
+	_modal_body.add_child(HSeparator.new())
+	_add_section("4 · Ion Assay (15 mL · 7-Element Breakdown)")
+	var run_dwc_ion_cb := func():
+		var res := sim.run_ion_assay(res_id)
+		if bool(res.get("ok", false)):
+			_dwc_ion_note = "15 mL ion assay logged to Lab PC Sample Log."
+		else:
+			_dwc_ion_note = String(res.get("error", "Unable to run ion assay."))
+		do_refresh.call()
+	_add_btn_row([["Run Ion Assay (15 mL)", run_dwc_ion_cb]])
+	var dwc_ion_panel := _create_ion_assay_panel(_modal_body)
+
 	var update_fn := func():
 		if not sim.dwc_units.has(_modal_target_id) or not sim.reservoirs.has(res_id):
 			close_modal()
@@ -1699,6 +1985,8 @@ func _build_dwc_unit_modal() -> void:
 		else:
 			meter_lbl.text = "Unmeasured — dip handheld probe to read EC, pH & water temp."
 			meter_lbl.add_theme_color_override("font_color", Color(0.76, 0.82, 0.86))
+
+		_update_ion_assay_panel(dwc_ion_panel, cur_r.get("last_ion_assay", {}), _dwc_ion_note)
 
 	refresh_holder[0] = update_fn
 	_modal_refresh_fn = update_fn
@@ -1784,6 +2072,19 @@ func _build_reservoir_modal() -> void:
 		do_refresh.call()
 	_add_btn_row([["Hand-Measure (EC / pH / Temp)", sample_cb]])
 	var meter_lbl := _add_info("", Color(0.76, 0.82, 0.86))
+
+	# 3B. Multi-Ion Photometer Assay (15 mL frozen 7-element snapshot — strictly No-Magic)
+	_modal_body.add_child(HSeparator.new())
+	_add_section("3B · Ion Assay (15 mL · Multi-Ion Photometer)")
+	var run_res_ion_cb := func():
+		var res := sim.run_ion_assay(_modal_target_id)
+		if bool(res.get("ok", false)):
+			_res_ion_note = "15 mL ion assay logged to Lab PC Sample Log."
+		else:
+			_res_ion_note = String(res.get("error", "Unable to run ion assay."))
+		do_refresh.call()
+	_add_btn_row([["Run Ion Assay (15 mL)", run_res_ion_cb]])
+	var res_ion_panel := _create_ion_assay_panel(_modal_body)
 
 	# 4. Circulation Pump
 	_modal_body.add_child(HSeparator.new())
@@ -2171,6 +2472,7 @@ func _build_reservoir_modal() -> void:
 		else:
 			meter_lbl.text = "Unmeasured — no handheld probe reading recorded yet.\nClick Hand-Measure (EC / pH / Temp) to dip your probe."
 			meter_lbl.add_theme_color_override("font_color", Color(0.76, 0.82, 0.86))
+		_update_ion_assay_panel(res_ion_panel, cur.get("last_ion_assay", {}), _res_ion_note)
 		var faulted := bool(cur["pump_fault"])
 		var fouling := float(cur.get("intake_fouling", 0.0))
 		var flow_note := "  ·  Flow restricted (chalky intake buildup)" if fouling >= 0.12 else ""
@@ -2644,7 +2946,7 @@ func _build_germination_bath_modal() -> void:
 	crop_opt.item_selected.connect(func(sel_i: int): _bath_crop_key = "tomato" if sel_i == 1 else "lettuce"; do_refresh.call())
 	crop_row.add_child(crop_opt)
 
-	# Count stepper row (1..15) + explicit Sow N button
+	# Count stepper row (1..15) + plain static Sow button
 	var cnt_row := HBoxContainer.new()
 	cnt_row.add_theme_constant_override("separation", 6)
 	_modal_body.add_child(cnt_row)
@@ -2659,13 +2961,18 @@ func _build_germination_bath_modal() -> void:
 	count_spin.step = 1
 	count_spin.value = clampi(_bath_sow_count, 1, 15)
 	count_spin.custom_minimum_size = Vector2(76, 0)
-	count_spin.value_changed.connect(func(v: float): _bath_sow_count = int(round(v)); do_refresh.call())
+	count_spin.value_changed.connect(func(v: float): _bath_sow_count = int(round(v)))
 	cnt_row.add_child(count_spin)
 
 	var sow_n_btn := Button.new()
+	sow_n_btn.text = "Sow"
 	sow_n_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	sow_n_btn.focus_mode = Control.FOCUS_NONE
-	sow_n_btn.pressed.connect(func(): do_sow_n.call(int(round(count_spin.value))))
+	var sow_manual_cb := func():
+		count_spin.apply()
+		_bath_sow_count = clampi(int(round(count_spin.value)), 1, 15)
+		do_sow_n.call(_bath_sow_count)
+	sow_n_btn.pressed.connect(sow_manual_cb)
 	cnt_row.add_child(sow_n_btn)
 
 	# Quick seeding presets (+1, +7, +14 full 3-channel NFT shelf, Fill)
@@ -2737,15 +3044,12 @@ func _build_germination_bath_modal() -> void:
 			meter_lbl.add_theme_color_override("font_color", Color(0.76, 0.82, 0.86))
 
 		var counts := sim.count_bath_stages(target_bid)
-		stock_lbl.text = "Rockwool Inventory: %d Sterile Ready  ·  %d Used (Autoclave)  ·  %d Reserve Packs" % [
+		stock_lbl.text = "Sterile Rockwool Available: %d plugs  ·  %d Used (Autoclave)  ·  %d Reserve Packs" % [
 			sim.sterile_rockwool_plugs, sim.used_rockwool_plugs, sim.rockwool_reserve_packs
 		]
 		summary_lbl.text = "Tray Status: %d Rooted (NFT-ready) · %d Sprouting · %d Dormant · %d Empty" % [
 			int(counts["rooted"]), int(counts["sprouting"]), int(counts["dormant"]), int(counts["empty"])
 		]
-		var req_v := int(round(count_spin.value))
-		var eff_v := mini(req_v, mini(int(counts["empty"]), sim.sterile_rockwool_plugs))
-		sow_n_btn.text = "Sow %d Plug%s (%d avail)" % [req_v, ("s" if req_v != 1 else ""), eff_v]
 		bath_note_lbl.visible = _bath_note != ""
 		bath_note_lbl.text = _bath_note
 
