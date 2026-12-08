@@ -4,11 +4,14 @@ extends RefCounted
 ## Designed for 144Hz @ 1440p (Forward+):
 ##  - Strictly flat graded outpost pad at PAD_Y (-0.02 m, matching site_builder.gd airlock ramps
 ##    and clearing buried circular tunnels at y = -0.16 m) with exact H1/H2/H3 basement cutouts.
-##  - Seamless rectangle-to-circle concentric ring terrain out to 2,600+ m (~47.6k tris total),
-##    split into shadow-casting near walkable terrain (0..340 m) and shadow-free horizon terrain
-##    (340..2,654 m) sharing identical seam vertices & normals.
-##  - Exact ConcavePolygonShape3D walkable physics collision covering ±394 m around the outpost.
-##  - ~1,560 procedural angular fractured basalt rocks across 3 MultiMeshInstance3D size tiers.
+##  - Strictly flat circular Starship Landing Pad + ICON Project Olympus blast-deflector apron
+##    at (180.0, 0.40, 300.0), r = 36 m, blending smoothly out to r = 62 m.
+##  - Seamless rectangle-to-circle concentric ring terrain out to 2,600+ m (~50.7k tris total),
+##    split into shadow-casting near terrain (0..~196 m), walkable mid terrain (~196..434 m),
+##    and shadow-free horizon terrain (434..2,654 m) sharing identical seam vertices & normals.
+##  - Exact ConcavePolygonShape3D walkable physics collision covering ±434 m around the outpost
+##    (enclosing the entire Starship Landing Pad and apron).
+##  - ~1,580 procedural angular fractured basalt rocks across 3 MultiMeshInstance3D size tiers.
 
 const PAD_Y: float = -0.02
 const PAD_SLAB_THICKNESS: float = 0.12 # top = -0.02, bottom = -0.14 (clears tunnel crown at -0.16)
@@ -27,16 +30,27 @@ const HAB_HALF_X: float = 11.15
 const HAB_Z0: float = -5.25
 const HAB_Z1: float = 5.65
 
+# Starship Landing Pad + ICON Project Olympus 3D-Printed Blast Deflector Array
+const STARSHIP_PAD_CX: float = 180.0
+const STARSHIP_PAD_CZ: float = 300.0
+const STARSHIP_PAD_Y: float = 0.40
+const STARSHIP_PAD_RADIUS: float = 36.0
+const STARSHIP_PAD_BLEND_RADIUS: float = 62.0
+const STARSHIP_ROCK_EXCLUSION_RADIUS: float = 48.0
+const ROVER_HAUL_START: Vector2 = Vector2(50.0, 28.0)
+const ROVER_HAUL_END: Vector2 = Vector2(160.0, 268.0)
+const ROVER_HAUL_HALF_WIDTH: float = 5.0 # 10 m-wide rock-free rover haul corridor
+
 const TERRAIN_RADIUS: float = 2600.0
-const COLLISION_RING_DIST: float = 340.0
+const COLLISION_RING_DIST: float = 380.0 # reaches ~434 m radius, enclosing full Starship pad + blend apron
 const RECOMMENDED_CAMERA_FAR: float = 4500.0
 
 const N_ANG_X: int = 64 # segments along each 108 m north/south pad edge (~1.69 m spacing)
 const N_ANG_Z: int = 32 # segments along each 52 m east/west pad edge (~1.63 m spacing)
 const N_ANG: int = (N_ANG_X + N_ANG_Z) * 2 # 192 angular segments
-const SHADOW_RING_SPLIT: int = 46 # near shadow-casting rings (0..~195 m, strictly covers 180 m sun CSM)
-const RING_SPLIT: int = 66 # near walkable collision rings (0..340 m)
-const N_RINGS: int = 124 # total radial rings out to ~2,654 m (~47.6k tris total)
+const SHADOW_RING_SPLIT: int = 43 # near shadow-casting rings (0..~196 m, strictly covers 180 m sun CSM)
+const RING_SPLIT: int = 76 # near+mid walkable collision rings (0..~434 m radius, encloses Starship pad)
+const N_RINGS: int = 132 # total radial rings out to ~2,654 m (~50.7k tris total)
 
 # Curated Arcadia Planitia impact craters: [cx, cz, radius, depth, rim_height]
 const CRATERS: Array = [
@@ -69,6 +83,13 @@ const MESAS: Array = [
 static func sample_terrain_height(x: float, z: float) -> float:
 	if x >= PAD_X_MIN and x <= PAD_X_MAX and z >= PAD_Z_MIN and z <= PAD_Z_MAX:
 		return PAD_Y
+
+	# Strictly flat circular Starship Landing Pad + Project Olympus blast-deflector apron
+	var sp_dx := x - STARSHIP_PAD_CX
+	var sp_dz := z - STARSHIP_PAD_CZ
+	var sp_d2 := sp_dx * sp_dx + sp_dz * sp_dz
+	if sp_d2 <= STARSHIP_PAD_RADIUS * STARSHIP_PAD_RADIUS:
+		return STARSHIP_PAD_Y
 
 	# Distance outside the flat graded outpost rectangle
 	var qx := maxf(absf(x - PAD_CX) - PAD_HX, 0.0)
@@ -192,12 +213,22 @@ static func sample_terrain_height(x: float, z: float) -> float:
 		var outer_ease := 1.0 - 0.14 * _smoothstep(2420.0, 2654.0, r)
 		h += rim_h * outer_ease
 
-	return PAD_Y + h * blend
+	var terrain_y := PAD_Y + h * blend
+	if sp_d2 < STARSHIP_PAD_BLEND_RADIUS * STARSHIP_PAD_BLEND_RADIUS:
+		var sp_dist := sqrt(sp_d2)
+		var sp_t := _smoothstep(STARSHIP_PAD_RADIUS, STARSHIP_PAD_BLEND_RADIUS, sp_dist)
+		return lerpf(STARSHIP_PAD_Y, terrain_y, sp_t)
+	return terrain_y
 
 
 ## Analytical surface normal at world (x, z) via central finite differences.
 static func sample_terrain_normal(x: float, z: float, eps: float = 0.5) -> Vector3:
 	if x >= PAD_X_MIN + eps and x <= PAD_X_MAX - eps and z >= PAD_Z_MIN + eps and z <= PAD_Z_MAX - eps:
+		return Vector3.UP
+	var sp_dx := x - STARSHIP_PAD_CX
+	var sp_dz := z - STARSHIP_PAD_CZ
+	var sp_inner := maxf(STARSHIP_PAD_RADIUS - eps, 0.0)
+	if sp_dx * sp_dx + sp_dz * sp_dz <= sp_inner * sp_inner:
 		return Vector3.UP
 	var hl := sample_terrain_height(x - eps, z)
 	var hr := sample_terrain_height(x + eps, z)
@@ -452,10 +483,10 @@ static func _build_horizon_terrain(root: Node3D, regolith_mat: ShaderMaterial) -
 			normals[i] = n.normalized() if n.length_squared() > 1e-10 else Vector3.UP
 
 	# Slice into:
-	# - Near shadow-casting rings (0..SHADOW_RING_SPLIT, ~0..195 m, covers full 180 m sun CSM)
-	# - Mid walkable non-shadow rings (SHADOW_RING_SPLIT..RING_SPLIT, ~195..340 m)
-	# - Far horizon non-shadow rings (RING_SPLIT..N_RINGS, 340..2,654 m)
-	# Collision faces span the entire walkable 0..RING_SPLIT (0..340 m) identically.
+	# - Near shadow-casting rings (0..SHADOW_RING_SPLIT, ~0..196 m, covers full 180 m sun CSM)
+	# - Mid walkable non-shadow rings (SHADOW_RING_SPLIT..RING_SPLIT, ~196..434 m, encloses Starship pad)
+	# - Far horizon non-shadow rings (RING_SPLIT..N_RINGS, 434..2,654 m)
+	# Collision faces span the entire walkable 0..RING_SPLIT (0..~434 m radius) identically.
 	var near_data := _slice_ring_mesh(verts, normals, uvs, 0, SHADOW_RING_SPLIT, true)
 	var mid_data := _slice_ring_mesh(verts, normals, uvs, SHADOW_RING_SPLIT, RING_SPLIT, true)
 	var far_data := _slice_ring_mesh(verts, normals, uvs, RING_SPLIT, N_RINGS, false)
@@ -478,12 +509,12 @@ static func _build_horizon_terrain(root: Node3D, regolith_mat: ShaderMaterial) -
 	far_mi.name = "TerrainFar"
 	far_mi.mesh = far_data["mesh"]
 	far_mi.material_override = regolith_mat
-	# Far horizon terrain starts at 340 m (> 180 m sun shadow max distance); skipping shadow pass
-	# saves ~267k shadow-map triangles per frame across MarsSun + 2 sky fills for 144Hz FPS!
+	# Far horizon terrain starts at ~434 m (> 180 m sun shadow max distance); skipping shadow pass
+	# saves ~258k shadow-map triangles per frame across MarsSun + 2 sky fills for 144Hz FPS!
 	far_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	root.add_child(far_mi)
 
-	# Walkable physics collision covering the entire near-field terrain out to ~394 m radius
+	# Walkable physics collision covering the entire near+mid terrain out to ~434 m radius
 	var all_col_faces := PackedVector3Array()
 	all_col_faces.append_array(near_data["faces"])
 	all_col_faces.append_array(mid_data["faces"])
@@ -599,6 +630,25 @@ static func _is_rock_excluded(x: float, z: float, margin: float) -> bool:
 		return true
 	# 4. Wave-2 West Reactor & ISRU drill pad reserve
 	if x > -124.0 - margin and x < -64.0 + margin and z > -26.0 - margin and z < 20.0 + margin:
+		return true
+	# 5. Starship Landing Pad + ICON Project Olympus blast-deflector apron (r <= 48 m strictly rock-free)
+	var sp_dx := x - STARSHIP_PAD_CX
+	var sp_dz := z - STARSHIP_PAD_CZ
+	var sp_excl := STARSHIP_ROCK_EXCLUSION_RADIUS + margin + 0.05
+	if sp_dx * sp_dx + sp_dz * sp_dz <= sp_excl * sp_excl:
+		return true
+	# 6. 10 m-wide rock-free rover haul corridor from North outpost pad (50, 28) to Starship entry (160, 268)
+	var ab := ROVER_HAUL_END - ROVER_HAUL_START
+	var ab_len_sq := ab.length_squared()
+	var ap_x := x - ROVER_HAUL_START.x
+	var ap_z := z - ROVER_HAUL_START.y
+	var seg_t := clampf((ap_x * ab.x + ap_z * ab.y) / ab_len_sq, 0.0, 1.0)
+	var cx := ROVER_HAUL_START.x + ab.x * seg_t
+	var cz := ROVER_HAUL_START.y + ab.y * seg_t
+	var corr_r := ROVER_HAUL_HALF_WIDTH + margin * 0.5
+	var cdx := x - cx
+	var cdz := z - cz
+	if cdx * cdx + cdz * cdz <= corr_r * corr_r:
 		return true
 	return false
 

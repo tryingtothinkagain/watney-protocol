@@ -442,7 +442,7 @@ func _test_l1_shadow_budget_and_culling(scene: Node) -> void:
 		"Inside H2 airlock activates H2 living lights for inner porthole with zero pop (active_shadow_omnis=%d <= 16)" % active_air
 	)
 
-	# 4d. Directional shadow cascade optimization (1-pass SHADOW_ORTHOGONAL on sky fills + underground cull)
+	# 4d. Directional shadow cascade optimization (2-split CSM on sky fills <=120 m, tight normal bias <=0.10 + sealed indoor/underground cull)
 	var ext_dir := scene.get_node_or_null("ExteriorDirectionalLights") as Node3D
 	var sun := ext_dir.get_node_or_null("MarsSun") as DirectionalLight3D if ext_dir != null else null
 	var fill1 := ext_dir.get_node_or_null("MarsSkyFillSE") as DirectionalLight3D if ext_dir != null else null
@@ -450,14 +450,17 @@ func _test_l1_shadow_budget_and_culling(scene: Node) -> void:
 	_assert(sun != null and fill1 != null and fill2 != null, "ExteriorDirectionalLights holds MarsSun + MarsSkyFillSE + MarsSkyFillWSW")
 	if sun != null and fill1 != null and fill2 != null:
 		_assert(
-			sun.directional_shadow_max_distance <= 220.0
-			and fill1.directional_shadow_mode == DirectionalLight3D.SHADOW_ORTHOGONAL and fill1.directional_shadow_max_distance <= 120.0
-			and fill2.directional_shadow_mode == DirectionalLight3D.SHADOW_ORTHOGONAL and fill2.directional_shadow_max_distance <= 120.0,
-			"Directional sky fills use 1-pass SHADOW_ORTHOGONAL (<=120 m) & MarsSun <=220 m (sun=%.0f, fill=%.0f)" % [sun.directional_shadow_max_distance, fill1.directional_shadow_max_distance]
+			sun.directional_shadow_max_distance <= 220.0 and sun.shadow_normal_bias <= 0.10
+			and fill1.directional_shadow_mode == DirectionalLight3D.SHADOW_PARALLEL_2_SPLITS and fill1.directional_shadow_max_distance <= 120.0 and fill1.shadow_normal_bias <= 0.10
+			and fill2.directional_shadow_mode == DirectionalLight3D.SHADOW_PARALLEL_2_SPLITS and fill2.directional_shadow_max_distance <= 120.0 and fill2.shadow_normal_bias <= 0.10,
+			"Directional sky fills use 2-split CSM (<=120 m) & tight normal bias <=0.10 (sun=%.0f/%.2f, fill=%.0f/%.2f)" % [sun.directional_shadow_max_distance, sun.shadow_normal_bias, fill1.directional_shadow_max_distance, fill1.shadow_normal_bias]
 		)
 		cam.global_position = Vector3(8.36, -1.1, -2.5)
 		scene.call("_update_hab_light_culling", true)
 		_assert(not ext_dir.visible, "Underground camera culls ExteriorDirectionalLights (0 directional shadow passes in basement)")
+		cam.global_position = Vector3(0.0, 1.5, 2.0)
+		scene.call("_update_hab_light_culling", true)
+		_assert(not ext_dir.visible, "Sealed living-deck camera culls ExteriorDirectionalLights (zero pop on stairs & 0 indoor CSM passes)")
 		cam.global_position = Vector3(0.0, 1.8, 22.0)
 		scene.call("_update_hab_light_culling", true)
 		_assert(ext_dir.visible, "Surface camera enables ExteriorDirectionalLights cleanly")

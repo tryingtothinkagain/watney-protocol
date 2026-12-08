@@ -1016,29 +1016,31 @@ func _build_ground() -> void:
 	sun.directional_shadow_fade_start = 0.82
 	sun.directional_shadow_pancake_size = 32.0
 	sun.shadow_bias = 0.015
-	sun.shadow_normal_bias = 0.22
-	sun.shadow_blur = 2.0
+	sun.shadow_normal_bias = 0.06
+	sun.shadow_blur = 1.2
 	sun.light_bake_mode = Light3D.BAKE_DISABLED
 	_ext_dir_lights.add_child(sun)
 
 	var sky_fill_1 := DirectionalLight3D.new()
 	sky_fill_1.name = "MarsSkyFillSE"
 	# Shines from North-East (+Z, +X) toward South-West so shaded north front walls & airlocks
-	# receive soft warm Martian sky-dome fill (1-pass orthogonal shadow seals dark interiors at 1/4 GPU cost).
+	# receive soft warm Martian sky-dome fill (2-split CSM keeps crisp ~0.75 cm near shadow texels
+	# so zero sunlight/sky-fill bleeds through 26 cm roof slabs, while halving CSM cost vs 4-split).
 	sky_fill_1.rotation_degrees = Vector3(-34, 38, 0)
 	sky_fill_1.light_color = Color(0.98, 0.78, 0.62)
 	sky_fill_1.light_energy = 0.90
 	sky_fill_1.light_specular = 0.12
 	sky_fill_1.light_indirect_energy = 0.0
 	sky_fill_1.shadow_enabled = true
-	sky_fill_1.directional_shadow_mode = DirectionalLight3D.SHADOW_ORTHOGONAL
-	sky_fill_1.directional_shadow_blend_splits = false
-	sky_fill_1.directional_shadow_max_distance = 100.0
+	sky_fill_1.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_2_SPLITS
+	sky_fill_1.directional_shadow_split_1 = 0.14
+	sky_fill_1.directional_shadow_blend_splits = true
+	sky_fill_1.directional_shadow_max_distance = 110.0
 	sky_fill_1.directional_shadow_fade_start = 0.80
 	sky_fill_1.directional_shadow_pancake_size = 24.0
 	sky_fill_1.shadow_bias = 0.015
-	sky_fill_1.shadow_normal_bias = 0.22
-	sky_fill_1.shadow_blur = 2.4
+	sky_fill_1.shadow_normal_bias = 0.06
+	sky_fill_1.shadow_blur = 1.4
 	sky_fill_1.light_bake_mode = Light3D.BAKE_DISABLED
 	_ext_dir_lights.add_child(sky_fill_1)
 
@@ -1051,14 +1053,15 @@ func _build_ground() -> void:
 	sky_fill_2.light_specular = 0.10
 	sky_fill_2.light_indirect_energy = 0.0
 	sky_fill_2.shadow_enabled = true
-	sky_fill_2.directional_shadow_mode = DirectionalLight3D.SHADOW_ORTHOGONAL
-	sky_fill_2.directional_shadow_blend_splits = false
-	sky_fill_2.directional_shadow_max_distance = 100.0
+	sky_fill_2.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_2_SPLITS
+	sky_fill_2.directional_shadow_split_1 = 0.14
+	sky_fill_2.directional_shadow_blend_splits = true
+	sky_fill_2.directional_shadow_max_distance = 110.0
 	sky_fill_2.directional_shadow_fade_start = 0.80
 	sky_fill_2.directional_shadow_pancake_size = 24.0
 	sky_fill_2.shadow_bias = 0.015
-	sky_fill_2.shadow_normal_bias = 0.22
-	sky_fill_2.shadow_blur = 2.4
+	sky_fill_2.shadow_normal_bias = 0.06
+	sky_fill_2.shadow_blur = 1.4
 	sky_fill_2.light_bake_mode = Light3D.BAKE_DISABLED
 	_ext_dir_lights.add_child(sky_fill_2)
 
@@ -3848,22 +3851,23 @@ func _build_h2_roof(hab_root: Node3D) -> void:
 					Vector3(x01_t, y01_t, zb), n01_t
 				)
 
-			# Continuous internal photon-tight shadow barrier strictly inset inside shell perimeter (zero poke-through!)
-			var ba := maxf(za, oz0 + 0.06)
-			var bb := minf(zb, oz1 - 0.06)
+			# Continuous dual-layer internal photon-tight shadow barrier across full arch + overhangs
+			var ba := maxf(za, roof_z0 + 0.02)
+			var bb := minf(zb, roof_z1 - 0.02)
 			if bb > ba + 0.001:
-				var bx0 := maxf(slot_x0 - 0.02, ox0 + 0.06)
-				var bx1 := minf(slot_x1 + 0.02, ox1 - 0.06)
-				var yb0 := _roof_panel_y(rise, ba, 0.0) + 0.10
-				var yb1 := _roof_panel_y(rise, bb, 0.0) + 0.10
-				_st_flat_quad(
-					st_barrier,
-					Vector3(bx0, yb0, ba),
-					Vector3(bx1, yb0, ba),
-					Vector3(bx1, yb1, bb),
-					Vector3(bx0, yb1, bb),
-					Vector3(0.0, 1.0, 0.0)
-				)
+				var bx0 := maxf(slot_x0 - 0.03, ox0 - overhang + 0.04)
+				var bx1 := minf(slot_x1 + 0.03, ox1 + overhang - 0.04)
+				for y_off: float in [0.06, 0.18]:
+					var yb0 := _roof_panel_y(rise, ba, 0.0) + y_off
+					var yb1 := _roof_panel_y(rise, bb, 0.0) + y_off
+					_st_flat_quad(
+						st_barrier,
+						Vector3(bx0, yb0, ba),
+						Vector3(bx1, yb0, ba),
+						Vector3(bx1, yb1, bb),
+						Vector3(bx0, yb1, bb),
+						Vector3(0.0, 1.0, 0.0)
+					)
 
 			# West (-X) edge: full semicircular bullnose on outermost West edge, smooth shoulder + solid riser on bay step, crisp edge at prefab seam
 			var ua_w_edge := clampf((bot_x0 - px_mid) / half_w, -1.0, 1.0)
@@ -4067,22 +4071,17 @@ func _build_h2_roof(hab_root: Node3D) -> void:
 			_add_bullnose_corner(st_panels, Vector3(bot_x1, yc_s, roof_z0), eave_r, 1.0, -1.0, cap_segs, bevel_segs)
 			_add_bullnose_corner(st_panels, Vector3(bot_x1, yc_n, roof_z1), eave_r, 1.0, 1.0, cap_segs, bevel_segs)
 
-		# Recessed dark architectural weather gasket strictly inside the 3 cm prefab reveal groove
-		# and strictly inside the vertical overlap band [max(y_left,y_right), min(y_left,y_right)+panel_t]
-		# so it NEVER clips below any ceiling soffit or above any roof panel top!
+		# Continuous opaque recessed EPDM compression gasket sealing every 3 cm prefab panel seam
+		# from South bullnose tip to North bullnose tip (overlaps 4 mm into both adjacent panels
+		# and wraps the full semicircular drip-edge curve so ZERO sky or sunlight ever leaks through!).
 		if i < ROOF_PANEL_COUNT - 1:
 			var seam_x := slot_x1
-			var s_x0 := seam_x - gap
-			var s_x1 := seam_x + gap
-			var seal_z0 := roof_z0 + 0.04
-			var seal_z1 := roof_z1 - 0.04
+			var s_x0 := seam_x - gap - 0.004
+			var s_x1 := seam_x + gap + 0.004
+			var seal_rec := 0.016 # crisp 1.6 cm recessed architectural gasket reveal (zero exposed deep light-catching slot)
 			for iz in range(z_segs):
-				var pza := lerpf(roof_z0, roof_z1, float(iz) / float(z_segs))
-				var pzb := lerpf(roof_z0, roof_z1, float(iz + 1) / float(z_segs))
-				var za := maxf(pza, seal_z0)
-				var zb := minf(pzb, seal_z1)
-				if zb <= za + 0.0005:
-					continue
+				var za := lerpf(roof_z0, roof_z1, float(iz) / float(z_segs))
+				var zb := lerpf(roof_z0, roof_z1, float(iz + 1) / float(z_segs))
 				var y_l_a := _roof_panel_y(rise, za, 1.0)
 				var y_r_a := _roof_panel_y(rise_next, za, -1.0)
 				var y_l_b := _roof_panel_y(rise, zb, 1.0)
@@ -4091,8 +4090,8 @@ func _build_h2_roof(hab_root: Node3D) -> void:
 				var ov_hi_a := minf(y_l_a, y_r_a) + panel_t
 				var ov_lo_b := maxf(y_l_b, y_r_b)
 				var ov_hi_b := minf(y_l_b, y_r_b) + panel_t
-				var rec_a := minf(0.045, maxf(0.008, (ov_hi_a - ov_lo_a) * 0.28))
-				var rec_b := minf(0.045, maxf(0.008, (ov_hi_b - ov_lo_b) * 0.28))
+				var rec_a := minf(seal_rec, maxf(0.005, (ov_hi_a - ov_lo_a) * 0.20))
+				var rec_b := minf(seal_rec, maxf(0.005, (ov_hi_b - ov_lo_b) * 0.20))
 				var ya_lo := ov_lo_a + rec_a
 				var yb_lo := ov_lo_b + rec_b
 				var ya_hi := ov_hi_a - rec_a
@@ -4113,32 +4112,56 @@ func _build_h2_roof(hab_root: Node3D) -> void:
 					Vector3(s_x0, yb_hi, zb),
 					Vector3(0.0, 1.0, 0.0)
 				)
-				# Shadows-only internal photon-tight seam blocker (100% invisible to camera; seals seams all the way to N/S eaves)
-				var ba := maxf(za, roof_z0 + 0.03)
-				var bb := minf(zb, roof_z1 - 0.03)
-				if bb > ba + 0.001:
-					var bm_a := (ov_lo_a + ov_hi_a) * 0.5
-					var bm_b := (ov_lo_b + ov_hi_b) * 0.5
-					_st_flat_quad(
-						st_barrier,
-						Vector3(seam_x - 0.06, bm_a, ba),
-						Vector3(seam_x + 0.06, bm_a, ba),
-						Vector3(seam_x + 0.06, bm_b, bb),
-						Vector3(seam_x - 0.06, bm_b, bb),
-						Vector3(0.0, 1.0, 0.0)
-					)
-					_st_flat_quad(
-						st_barrier,
-						Vector3(seam_x, minf(y_l_a, y_r_a) + 0.01, ba),
-						Vector3(seam_x, maxf(y_l_a, y_r_a) + panel_t - 0.01, ba),
-						Vector3(seam_x, maxf(y_l_b, y_r_b) + panel_t - 0.01, bb),
-						Vector3(seam_x, minf(y_l_b, y_r_b) + 0.01, bb),
-						Vector3(-1.0, 0.0, 0.0)
-					)
-			var ye_lo_s := y_eave + 0.045
-			var ye_hi_s := y_eave + panel_t - 0.045
-			_st_flat_quad(st_seals, Vector3(s_x1, ye_lo_s, seal_z0), Vector3(s_x1, ye_hi_s, seal_z0), Vector3(s_x0, ye_hi_s, seal_z0), Vector3(s_x0, ye_lo_s, seal_z0), Vector3(0.0, 0.0, -1.0))
-			_st_flat_quad(st_seals, Vector3(s_x0, ye_lo_s, seal_z1), Vector3(s_x0, ye_hi_s, seal_z1), Vector3(s_x1, ye_hi_s, seal_z1), Vector3(s_x1, ye_lo_s, seal_z1), Vector3(0.0, 0.0, 1.0))
+				# Shadows-only solid internal seam blocker sealing full panel height across the joint
+				var bm_a := (ov_lo_a + ov_hi_a) * 0.5
+				var bm_b := (ov_lo_b + ov_hi_b) * 0.5
+				_st_flat_quad(
+					st_barrier,
+					Vector3(seam_x - 0.08, bm_a, za),
+					Vector3(seam_x + 0.08, bm_a, za),
+					Vector3(seam_x + 0.08, bm_b, zb),
+					Vector3(seam_x - 0.08, bm_b, zb),
+					Vector3(0.0, 1.0, 0.0)
+				)
+				_st_flat_quad(
+					st_barrier,
+					Vector3(seam_x, minf(y_l_a, y_r_a) + 0.005, za),
+					Vector3(seam_x, maxf(y_l_a, y_r_a) + panel_t - 0.005, za),
+					Vector3(seam_x, maxf(y_l_b, y_r_b) + panel_t - 0.005, zb),
+					Vector3(seam_x, minf(y_l_b, y_r_b) + 0.005, zb),
+					Vector3(-1.0, 0.0, 0.0)
+				)
+
+			# Wrap the recessed EPDM gasket smoothly around BOTH South (-Z) and North (+Z) semicircular
+			# bullnose drip-edge overhangs so looking up at the eaves NEVER shows sky through any seam!
+			var seal_r := eave_r - seal_rec
+			var y_s_c := maxf(_roof_panel_y(rise, roof_z0, 1.0), _roof_panel_y(rise_next, roof_z0, -1.0)) + eave_r
+			var y_n_c := maxf(_roof_panel_y(rise, roof_z1, 1.0), _roof_panel_y(rise_next, roof_z1, -1.0)) + eave_r
+			for ic in range(cap_segs):
+				var a0 := lerpf(PI * 0.5, -PI * 0.5, float(ic) / float(cap_segs))
+				var a1 := lerpf(PI * 0.5, -PI * 0.5, float(ic + 1) / float(cap_segs))
+				var dy0 := sin(a0) * seal_r
+				var dy1 := sin(a1) * seal_r
+				var dz0 := cos(a0) * seal_r
+				var dz1 := cos(a1) * seal_r
+				var n0_s := Vector3(0.0, sin(a0), -cos(a0)).normalized()
+				var n1_s := Vector3(0.0, sin(a1), -cos(a1)).normalized()
+				_st_smooth_quad(
+					st_seals,
+					Vector3(s_x0, y_s_c + dy0, roof_z0 - dz0), n0_s,
+					Vector3(s_x0, y_s_c + dy1, roof_z0 - dz1), n1_s,
+					Vector3(s_x1, y_s_c + dy1, roof_z0 - dz1), n1_s,
+					Vector3(s_x1, y_s_c + dy0, roof_z0 - dz0), n0_s
+				)
+				var n0_n := Vector3(0.0, sin(a0), cos(a0)).normalized()
+				var n1_n := Vector3(0.0, sin(a1), cos(a1)).normalized()
+				_st_smooth_quad(
+					st_seals,
+					Vector3(s_x1, y_n_c + dy0, roof_z1 + dz0), n0_n,
+					Vector3(s_x1, y_n_c + dy1, roof_z1 + dz1), n1_n,
+					Vector3(s_x0, y_n_c + dy1, roof_z1 + dz1), n1_n,
+					Vector3(s_x0, y_n_c + dy0, roof_z1 + dz0), n0_n
+				)
 
 	# Hidden perimeter double-layer eave drop-skirt inside SHELL_S/N/W/E wall thickness (blocks 100% of low sun/corner & night interior leaks)
 	var sk_bot := y_eave - 0.16
@@ -4996,12 +5019,20 @@ func _update_hab_light_culling(force: bool = false) -> void:
 			dn_grp.visible = show_dn
 
 	if _ext_dir_lights != null:
-		var any_living_hidden := false
+		var inside_sealed_hab := false
+		var any_cutaway := false
 		for g: Dictionary in _hab_light_groups:
-			if bool(g.get("_prev_l_hid", false)):
-				any_living_hidden = true
-				break
-		var show_ext_dir := (cam_pos.y >= -0.25) or any_living_hidden
+			if bool(g.get("_prev_r_hid", false)) or bool(g.get("_prev_l_hid", false)):
+				any_cutaway = true
+			var hx: float = float(g["hab_x"])
+			var dx := cam_pos.x - hx
+			var adx := absf(dx)
+			if adx <= 11.15 and cam_pos.z >= -5.25 and cam_pos.z <= 5.65:
+				var roof_ceil := _roof_inner_y(clampf(dx, H2_X0 - WALL_T, H2_X1 + WALL_T), clampf(cam_pos.z, H2_Z0 - WALL_T, H2_Z1 + WALL_T))
+				if cam_pos.y < roof_ceil + 0.05:
+					inside_sealed_hab = true
+		var in_underground := cam_pos.y < -0.25
+		var show_ext_dir := any_cutaway or (not inside_sealed_hab and not in_underground)
 		if _ext_dir_lights.visible != show_ext_dir:
 			_ext_dir_lights.visible = show_ext_dir
 

@@ -42,6 +42,7 @@ When unsure whether something is "direction" or "engineering," **ask**.
 7. **Always launch the game at the end of every code/game change** via `tools/launch.ps1` (Godot 4.7.2 Steam binary) so the director gets a live build to inspect and a clear signal that the pass is finished.
 8. **Push to `origin main` after every major change** (`D-018`) so playtesters pulling from GitHub stay current.
 9. Tag science coefficients honestly using [`docs/PROVENANCE.md`](PROVENANCE.md). Realistic failure modes should teach real-world transferable agronomy lessons.
+10. **Unified Hardware & Cargo Manifest (MANDATORY IFF adding or suggesting ANY hardware/item):** Whenever you add, modify, or suggest *any* surface or interior hardware/item (from a nuclear reactor, bulldozer, or Starship pad down to a microwave, hardcover book, or jug of plant nutrients), you **MUST** first consult [`docs/MANIFEST.csv`](MANIFEST.csv) and [`docs/MANIFEST.md`](MANIFEST.md), verify the transfer-window mass budget (**strictly `≤ 100,000 kg` (100 t) Earth payload per SpaceX Starship, 1 ship per real-world optimal Earth–Mars synodic transfer window**), and log the item in `docs/MANIFEST.csv` with `ship_no`, `window_year`, `launch_date_utc`, `arrival_date_utc`, `qty`, `unit_mass_kg`, `total_mass_kg`, `location_in_game`, `in_situ_or_earth` (`Earth` / `ISRU` / `Vehicle`), and `provenance` — then re-verify that every ship remains `≤ 100,000 kg`.
 
 ## Ticket workflow
 
