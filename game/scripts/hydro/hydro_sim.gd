@@ -551,16 +551,16 @@ func add_reservoir(size_type: String, rack_id: String, pos: Vector3, yaw: float 
 	var id := _gen_id("res")
 	var is_dwc := (size_type == "dwc_20l" or size_type == "dwc_40l")
 	var cap_l := 30.0
-	var pump_w := 14.0
-	var flow_lpm := 2.4
+	var pump_w := 18.0
+	var flow_lpm := 3.6
 	var label_prefix := "30L Bench Sump"
 	var air_gap_max_l := 0.0
 	var min_root_water_l := 0.0
 	match size_type:
 		"sump_30l":
 			cap_l = 30.0
-			pump_w = 14.0
-			flow_lpm = 2.4
+			pump_w = 18.0
+			flow_lpm = 3.6
 			label_prefix = "30L Bench Sump"
 		"dwc_20l":
 			cap_l = 20.0

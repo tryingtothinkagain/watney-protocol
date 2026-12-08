@@ -36,6 +36,7 @@ func _init() -> void:
 	_test_wave2_pc_os_build_ux_nomagic_and_sops(failures)
 	_test_sample_log_sop104_and_sol_skips(failures)
 	_test_benchtop_ion_assay(failures)
+	_test_2tier_sump_hydraulic_sizing(failures)
 
 	if failures.is_empty():
 		print("PASS: all HydroSim verification checks succeeded.")
@@ -2141,6 +2142,39 @@ func _test_benchtop_ion_assay(failures: Array[String]) -> void:
 	_assert(String(dwc_assay["status"]["N"]) == "OK" and String(dwc_assay["status"]["K"]) == "OK" and String(dwc_assay["status"]["Ca"]) == "OK", "Tomato DWC solution scored OK on fruiting target bands (%s)" % String(dwc_assay["summary"]), failures)
 	var dwc_log: Dictionary = sim.get_sample_log(true)[0]
 	_assert(String(dwc_log["kind"]) == "ion_assay" and String(dwc_log["station"]).find("20L DWC") >= 0, "DWC ion assay appended cleanly to sample_log ('%s')" % String(dwc_log["station"]), failures)
+
+
+func _test_2tier_sump_hydraulic_sizing(failures: Array[String]) -> void:
+	print("[Test 29] 2-Tier (6-channel) NFT rack 30L Bench Sump hydraulic sizing & precipitate fouling trickle...")
+	var sim = HydroSimScript.new()
+	var rk: String = sim.add_rack("rack_2tier", Vector3.ZERO, 0.0)
+	var res: String = sim.add_reservoir("sump_30l", rk, Vector3.ZERO)
+	var t0_chs: Array[String] = sim.add_tier_channels(rk, 0, res)
+	var t1_chs: Array[String] = sim.add_tier_channels(rk, 1, res)
+	var all_chs: Array[String] = []
+	all_chs.append_array(t0_chs)
+	all_chs.append_array(t1_chs)
+	_assert(all_chs.size() == 6, "2-tier NFT rack plumbed with all 6 hex channels (got %d)" % all_chs.size(), failures)
+
+	sim.fill_reservoir_utility(res, 25.0)
+	sim.set_pump_on(res, true)
+	sim.step_hour(1.0)
+
+	var sample_ch: Dictionary = sim.channels[all_chs[0]]
+	var clean_flow: float = float(sample_ch["flow_lpm"])
+	var clean_vis: String = sim.describe_root_film_visual(sample_ch)
+	_assert(clean_flow >= 0.55 and clean_vis == "Active flowing film", "Clean 2-tier 6-channel rack gets %.2f L/min/ch and reports 'Active flowing film' (got '%s')" % [clean_flow, clean_vis], failures)
+
+	# Moderate precipitate fouling from unmixed A+B collision degrades intake flow into Weak trickle (restricted flow)
+	sim.set_pump_on(res, false)
+	sim.dose_reservoir_from_jug(res, "part_a", 75.0)
+	sim.dose_reservoir_from_jug(res, "part_b", 75.0)
+	sim.set_pump_on(res, true)
+	sim.step_hour(1.0)
+	var fouled_flow: float = float(sample_ch["flow_lpm"])
+	var fouled_vis: String = sim.describe_root_film_visual(sample_ch)
+	_assert(fouled_flow < 0.45 and fouled_vis == "Weak trickle (restricted flow)", "Precipitate intake fouling drops 6-channel flow to %.2f L/min/ch ('%s')" % [fouled_flow, fouled_vis], failures)
+
 
 
 
