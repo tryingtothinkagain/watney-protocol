@@ -2293,10 +2293,13 @@ static func _build_olympus_pad_and_starship(
 	# dir_to_outpost = (-0.5145, -0.8575) -> approach_ang ~ -2.1112 rad (-120.96 deg)
 	var dir_outpost := (-pad_xz).normalized()
 	var approach_ang := atan2(dir_outpost.y, dir_outpost.x)
+	# Relocated baffled rover cargo breach on the East-North-East side (+22 deg), pointing
+	# ~143 deg AWAY from H2 (~128 deg from ROSA, ~158 deg from FSP) into empty open plains!
+	var breach_ang := deg_to_rad(22.0)
 	# Godot Node3D yaw so local +Z (sin(yaw), 0, cos(yaw)) faces directly toward outpost (0, 0)
 	var ship_yaw := atan2(dir_outpost.x, dir_outpost.y)
 
-	var pad_root := _build_olympus_pad(parent, pad_xz, pad_y, approach_ang, ship_yaw, mats)
+	var pad_root := _build_olympus_pad(parent, height_fn, pad_xz, pad_y, approach_ang, breach_ang, ship_yaw, mats)
 	var ship_root := _build_starship_ship4(parent, pad_xz, pad_y + 0.14, ship_yaw, mats)
 
 	var draw_calls := _count_direct_meshes(pad_root) + _count_direct_meshes(ship_root)
@@ -2310,15 +2313,18 @@ static func _build_olympus_pad_and_starship(
 
 static func _build_olympus_pad(
 	parent: Node3D,
+	height_fn: Callable,
 	pad_xz: Vector2,
 	pad_y: float,
 	approach_ang: float,
+	breach_ang: float,
 	ship_yaw: float,
 	mats: Dictionary
 ) -> Node3D:
 	## ICON Project Olympus sintered-basalt touchdown zone + 14 radial 3D-printed chevron
-	## blast deflector vanes + outer 3.2 m containment blast berm wall + 12 m rover access breach
-	## + pad-edge cryogenic propellant umbilical manifold skid (<= 7 batched MeshInstance3D draw calls).
+	## blast deflector vanes + unbroken hab-shielding 3.2 m containment blast berm wall +
+	## baffled ENE (+22 deg) rover access chicane with overlapping curved outer shadow baffle berm
+	## + pad-edge cryogenic propellant umbilical manifold skid (7 batched MeshInstance3D draw calls).
 	var root := Node3D.new()
 	root.name = "OlympusPad"
 	root.position = Vector3(pad_xz.x, pad_y, pad_xz.y)
@@ -2392,19 +2398,20 @@ static func _build_olympus_pad(
 		var p_mid := Vector3(cos(ang) * 12.5, mark_y, sin(ang) * 12.5)
 		var h_xf := Transform3D(Basis(Vector3.UP, -ang), p_mid)
 		_st_add_box(st_mark, Vector3(2.8, 0.012, 0.34), h_xf)
-	# Twin painted approach lane guide stripes through the 12 m cargo breach
-	var app_dir := Vector2(cos(approach_ang), sin(approach_ang))
-	var app_perp := Vector2(-app_dir.y, app_dir.x)
+	# Twin painted rover access lane guide stripes through the baffled ENE (+22 deg) cargo breach
+	var breach_dir := Vector2(cos(breach_ang), sin(breach_ang))
+	var breach_perp := Vector2(-breach_dir.y, breach_dir.x)
 	for side: float in [-1.0, 1.0]:
-		var lane_c := app_dir * 23.0 + app_perp * (side * 4.8)
-		var lane_xf := Transform3D(Basis(Vector3.UP, -approach_ang), Vector3(lane_c.x, 0.03, lane_c.y))
-		_st_add_box(st_mark, Vector3(14.5, 0.03, 0.32), lane_xf)
+		var lane_c := breach_dir * 24.5 + breach_perp * (side * 4.8)
+		var lane_xf := Transform3D(Basis(Vector3.UP, -breach_ang), Vector3(lane_c.x, 0.03, lane_c.y))
+		_st_add_box(st_mark, Vector3(17.5, 0.03, 0.32), lane_xf)
 
 	# --- C. ICON PROJECT OLYMPUS RADIAL CHEVRON BLAST DEFLECTOR ARRAY (14 PRINTED VANES) ---
-	# 14 angled V-chevron 3D-printed basaltic-lavacrete vanes (r = 17.4 .. 24.4 m, rising 0.22 -> 2.45 m)
-	# Leave a clean ~12 m rover cargo access breach facing the outpost haul road (approach_ang ± 0.28 rad)
+	# 14 angled V-chevron 3D-printed basaltic-lavacrete vanes (r = 17.4 .. 24.4 m, rising 0.26 -> 2.48 m)
+	# Continuous unbroken deflector arc shields H1/H2/H3, ROSA solar farm & FSP reactors!
+	# 12 m cargo breach relocated to ENE (breach_ang = +22 deg) into open plains behind shadow baffle.
 	var breach_half_inner := 0.29 # ~12 m clear at r = 20.5 m
-	var arc_start := approach_ang + breach_half_inner
+	var arc_start := breach_ang + breach_half_inner
 	var arc_span := TAU - 2.0 * breach_half_inner
 	var vane_count := 14
 	st_lava.set_smooth_group(-1)
@@ -2466,9 +2473,10 @@ static func _build_olympus_pad(
 			Vector3(0.0, -vang, 0.0)
 		)
 
-	# --- D. OUTER SEGMENTED 3D-PRINTED CONTAINMENT BLAST BERM WALL (r = 26.4..31.8 m, h = 3.20 m) ---
-	var breach_half_outer := 0.225 # ~13.0 m clear opening at r = 29.0 m
-	var wall_start := approach_ang + breach_half_outer
+	# --- D. OUTER SEGMENTED 3D-PRINTED CONTAINMENT BLAST BERM WALL (r = 26.2..31.8 m, h = 3.20 m) ---
+	# 100% continuous unbroken 3.20 m containment wall across the entire Hab/ROSA/FSP-facing arc!
+	var breach_half_outer := 0.225 # ~13.0 m clear opening at r = 29.0 m, centered at ENE +22 deg
+	var wall_start := breach_ang + breach_half_outer
 	var wall_span := TAU - 2.0 * breach_half_outer
 	var wall_segs := 44
 	var wall_rings: Array = []
@@ -2507,14 +2515,14 @@ static func _build_olympus_pad(
 		_st_tri_cw(st_lava, cap0[0], cap0[k + 1], cap0[k], Vector2(0, 0), Vector2(1, 1), Vector2(0, 1))
 		_st_tri_cw(st_lava, cap1[0], cap1[k], cap1[k + 1], Vector2(0, 0), Vector2(0, 1), Vector2(1, 1))
 
-	# Low 3D-printed safety curbs guiding rovers smoothly through the 12 m approach breach
+	# Low 3D-printed safety curbs guiding rovers smoothly through the baffled ENE (+22 deg) breach
 	for side: float in [-1.0, 1.0]:
-		var curb_c := app_dir * 23.0 + app_perp * (side * 5.85)
-		var curb_xf := Transform3D(Basis(Vector3.UP, -approach_ang), Vector3(curb_c.x, 0.22, curb_c.y))
+		var curb_c := breach_dir * 23.0 + breach_perp * (side * 5.85)
+		var curb_xf := Transform3D(Basis(Vector3.UP, -breach_ang), Vector3(curb_c.x, 0.22, curb_c.y))
 		_st_add_box(st_lava, Vector3(13.5, 0.56, 0.72), curb_xf)
-		_add_col_box(root, Vector3(13.5, 0.65, 0.78), Vector3(curb_c.x, 0.28, curb_c.y), Vector3(0.0, -approach_ang, 0.0))
+		_add_col_box(root, Vector3(13.5, 0.65, 0.78), Vector3(curb_c.x, 0.28, curb_c.y), Vector3(0.0, -breach_ang, 0.0))
 
-	# Segmented solid layer-1 colliders along the outer containment blast berm wall
+	# Segmented solid layer-1 colliders along the main outer containment blast berm wall
 	var col_segs := 18
 	var col_arc_len := (wall_span * 29.0 / float(col_segs)) * 1.08
 	for ci in range(col_segs):
@@ -2526,30 +2534,105 @@ static func _build_olympus_pad(
 			Vector3(0.0, -ang, 0.0)
 		)
 
-	# --- E. APPROACH BREACH GATE BEACON BOLLARDS & PERIMETER STROBES ---
+	# --- D2. OVERLAPPING CURVED OUTER SHADOW BAFFLE BERM (MUNITION-BUNKER CHICANE!) ---
+	# Sweeps breach_ang ± 0.44 rad ([-3.2 deg .. +47.2 deg], ~37 m arc) at r = 40.5..45.4 m,
+	# leaving an ~8.7 m-wide rover drive-around chicane aisle between main berm (r_out = 31.8 m)
+	# and shadow baffle (r_in = 40.5 m) while overlapping each side of the breach by +11.4 m laterally:
+	# mathematically ZERO direct line-of-sight from the Raptor engines out through the breach in ANY direction!
+	var baffle_half := 0.44
+	var baffle_start := breach_ang - baffle_half
+	var baffle_span := 2.0 * baffle_half
+	var baffle_segs := 16
+	var baffle_rings: Array = []
+	for bi in range(baffle_segs + 1):
+		var u := float(bi) / float(baffle_segs)
+		var ang := baffle_start + u * baffle_span
+		var ca := cos(ang); var sa := sin(ang)
+		var edge_t := minf(float(bi) / 2.2, float(baffle_segs - bi) / 2.2)
+		var h_scale := lerpf(0.32, 1.0, clampf(edge_t, 0.0, 1.0))
+		var rib := 0.24 * maxf(0.0, sin(u * TAU * 6.0))
+		# Sample exact terrain elevation along the curved baffle (r = 42.8 m) so skirt never floats!
+		var b_ly := float(height_fn.call(pad_xz.x + ca * 42.8, pad_xz.y + sa * 42.8)) - pad_y
+		var h_wall := b_ly + 3.20 * h_scale
+		var h_step := b_ly + 1.65 * h_scale
+		var b_pts: Array[Vector3] = [
+			Vector3(ca * 40.5, b_ly - 0.65, sa * 40.5),
+			Vector3(ca * 42.1, h_wall, sa * 42.1),
+			Vector3(ca * 43.4, h_wall, sa * 43.4),
+			Vector3(ca * (44.3 + rib), h_step, sa * (44.3 + rib)),
+			Vector3(ca * (45.4 + rib), b_ly - 0.70, sa * (45.4 + rib)),
+		]
+		baffle_rings.append(b_pts)
+
+	st_lava.set_smooth_group(0)
+	for bi in range(baffle_segs):
+		var r0: Array[Vector3] = baffle_rings[bi]
+		var r1: Array[Vector3] = baffle_rings[bi + 1]
+		for p in range(4):
+			_add_quad_cw(st_lava, r0[p], r0[p + 1], r1[p + 1], r1[p])
+	# Close both baffle gateway ends watertightly
+	st_lava.set_smooth_group(-1)
+	var bcap0: Array[Vector3] = baffle_rings[0]
+	var bcap1: Array[Vector3] = baffle_rings[baffle_segs]
+	for k in range(1, 4):
+		_st_tri_cw(st_lava, bcap0[0], bcap0[k + 1], bcap0[k], Vector2(0, 0), Vector2(1, 1), Vector2(0, 1))
+		_st_tri_cw(st_lava, bcap1[0], bcap1[k], bcap1[k + 1], Vector2(0, 0), Vector2(0, 1), Vector2(1, 1))
+
+	# Segmented solid layer-1 colliders along the curved outer shadow baffle berm
+	var bcol_segs := 8
+	var bcol_arc_len := (baffle_span * 42.8 / float(bcol_segs)) * 1.08
+	for ci in range(bcol_segs):
+		var ang := baffle_start + (float(ci) + 0.5) / float(bcol_segs) * baffle_span
+		var ca := cos(ang); var sa := sin(ang)
+		var b_ly := float(height_fn.call(pad_xz.x + ca * 42.8, pad_xz.y + sa * 42.8)) - pad_y
+		_add_col_box(
+			root,
+			Vector3(4.5, 3.25, bcol_arc_len),
+			Vector3(ca * 42.8, b_ly + 1.55, sa * 42.8),
+			Vector3(0.0, -ang, 0.0)
+		)
+
+	# --- E. BAFFLED CARGO GATE BEACON BOLLARDS, CHICANE ENTRY MARKERS & PERIMETER STROBES ---
 	st_steel.set_smooth_group(-1)
 	st_amber.set_smooth_group(-1)
 	st_red.set_smooth_group(-1)
+	# Twin heavy-duty gateway beacon pylons flanking the main berm cargo breach (+22 deg)
 	for side: float in [-1.0, 1.0]:
-		var gate_p := app_dir * 28.8 + app_perp * (side * 6.55)
+		var gate_p := breach_dir * 28.8 + breach_perp * (side * 6.55)
 		var g_pos := Vector3(gate_p.x, 0.0, gate_p.y)
-		var g_xf := Transform3D(Basis(Vector3.UP, -approach_ang), g_pos)
-		# Heavy steel gate pylon base + mast
+		var g_xf := Transform3D(Basis(Vector3.UP, -breach_ang), g_pos)
 		_st_add_box(st_steel, Vector3(0.95, 0.45, 0.95), g_xf * Transform3D(Basis.IDENTITY, Vector3(0.0, 0.12, 0.0)))
 		_st_add_cyl(st_steel, 0.14, 0.18, 2.35, 10, g_xf * Transform3D(Basis.IDENTITY, Vector3(0.0, 1.48, 0.0)))
-		# Painted safety-amber collar band on gate pylon
 		_st_add_cyl(st_mark, 0.19, 0.19, 0.42, 10, g_xf * Transform3D(Basis.IDENTITY, Vector3(0.0, 1.05, 0.0)))
-		# Glowing amber approach bar + red aviation top strobe
 		_st_add_cyl(st_amber, 0.16, 0.16, 0.24, 10, g_xf * Transform3D(Basis.IDENTITY, Vector3(0.0, 2.52, 0.0)))
 		_st_add_cyl(st_red, 0.14, 0.14, 0.20, 10, g_xf * Transform3D(Basis.IDENTITY, Vector3(0.0, 2.78, 0.0)))
 		_add_col_box(root, Vector3(0.95, 2.8, 0.95), Vector3(gate_p.x, 1.4, gate_p.y))
 
-	# 8 Low-profile amber perimeter marker lights along the outer blast berm crest
+	# Twin chicane-mouth entry guide bollards at the south/outpost-facing end of the baffle (-3.2 deg)
+	var chicane_ang := baffle_start
+	var cc := cos(chicane_ang); var cs := sin(chicane_ang)
+	for cr: float in [32.8, 39.4]:
+		var c_ly := float(height_fn.call(pad_xz.x + cc * cr, pad_xz.y + cs * cr)) - pad_y
+		var c_pos := Vector3(cc * cr, c_ly, cs * cr)
+		_st_add_box(st_steel, Vector3(0.65, 0.35, 0.65), Transform3D(Basis.IDENTITY, c_pos + Vector3(0.0, 0.08, 0.0)))
+		_st_add_cyl(st_steel, 0.10, 0.12, 1.75, 8, Transform3D(Basis.IDENTITY, c_pos + Vector3(0.0, 1.02, 0.0)))
+		_st_add_cyl(st_mark, 0.13, 0.13, 0.32, 8, Transform3D(Basis.IDENTITY, c_pos + Vector3(0.0, 0.80, 0.0)))
+		_st_add_cyl(st_amber, 0.13, 0.13, 0.22, 8, Transform3D(Basis.IDENTITY, c_pos + Vector3(0.0, 1.98, 0.0)))
+		_add_col_box(root, Vector3(0.70, 2.1, 0.70), c_pos + Vector3(0.0, 1.05, 0.0))
+
+	# 8 Low-profile amber perimeter marker lights along the main blast berm crest + 3 on the shadow baffle crest
 	for li in range(8):
 		var ang := wall_start + (float(li) + 0.5) / 8.0 * wall_span
 		var lp := Vector3(cos(ang) * 28.75, 3.20, sin(ang) * 28.75)
 		_st_add_cyl(st_steel, 0.10, 0.14, 0.36, 8, Transform3D(Basis.IDENTITY, lp + Vector3(0.0, 0.16, 0.0)))
 		_st_add_cyl(st_amber, 0.12, 0.12, 0.16, 8, Transform3D(Basis.IDENTITY, lp + Vector3(0.0, 0.40, 0.0)))
+	for bi in range(3):
+		var ang := baffle_start + (float(bi) + 0.5) / 3.0 * baffle_span
+		var ca := cos(ang); var sa := sin(ang)
+		var b_ly := float(height_fn.call(pad_xz.x + ca * 42.75, pad_xz.y + sa * 42.75)) - pad_y
+		var bp := Vector3(ca * 42.75, b_ly + 3.20, sa * 42.75)
+		_st_add_cyl(st_steel, 0.10, 0.14, 0.36, 8, Transform3D(Basis.IDENTITY, bp + Vector3(0.0, 0.16, 0.0)))
+		_st_add_cyl(st_amber, 0.12, 0.12, 0.16, 8, Transform3D(Basis.IDENTITY, bp + Vector3(0.0, 0.40, 0.0)))
 
 	# --- F. PAD-EDGE CRYOGENIC PROPELLANT UMBILICAL MANIFOLD SKID (r = 13.8 m) ---
 	# Positioned just outside landing leg ring on the East-SE pad rim, ready for ISRU LOX/LCH4 refueling!

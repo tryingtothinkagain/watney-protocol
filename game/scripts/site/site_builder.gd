@@ -4987,13 +4987,11 @@ func _update_hab_light_culling(force: bool = false) -> void:
 		if in_footprint:
 			var roof_ceil := _roof_inner_y(clampf(dx, H2_X0 - WALL_T, H2_X1 + WALL_T), clampf(cam_pos.z, H2_Z0 - WALL_T, H2_Z1 + WALL_T))
 			below_roof = cam_pos.y < roof_ceil + 0.08
-		var on_living := in_footprint and below_roof and cam_pos.y >= -0.35
-		var on_basement := in_footprint and cam_pos.y < -0.20
+		var in_hab_interior := in_footprint and below_roof and cam_pos.y >= -3.10
 		var in_airlock := (adx <= 2.10 and cam_pos.z >= 5.50 and cam_pos.z <= 8.55 and cam_pos.y >= -0.20 and cam_pos.y <= 2.65)
 		var air_ctrl: Node = g["airlock_ctrl"] as Node
 		var inner_open := air_ctrl != null and float(air_ctrl.call("get_inner_openness")) > 0.01
 		var near_open_airlock := inner_open and adx <= 5.5 and cam_pos.z >= 5.5 and cam_pos.z <= 13.5 and cam_pos.y <= 3.5
-		var near_stairs := in_footprint and below_roof and adx <= 5.0 and cam_pos.z >= -1.0 and cam_pos.z <= 4.5 and cam_pos.y >= -2.9
 
 		var tw: Node = g["tunnel_w_door"] as Node
 		var te: Node = g["tunnel_e_door"] as Node
@@ -5008,8 +5006,10 @@ func _update_hab_light_culling(force: bool = false) -> void:
 		var roof_hidden := bool(g.get("_prev_r_hid", false))
 		var living_hidden := bool(g.get("_prev_l_hid", false))
 
-		var show_up := on_living or in_airlock or near_open_airlock or near_stairs or (roof_hidden and not living_hidden)
-		var show_dn := on_basement or near_stairs or in_adj_tunnel or open_tunnel_near or living_hidden
+		# Keep BOTH floors of the player's current hab enabled anywhere inside that hab (zero stairwell/floor
+		# pop-in), while culling the other 2 habs completely and culling all 3 habs when outdoors/on roof.
+		var show_up := in_hab_interior or in_airlock or near_open_airlock or (roof_hidden and not living_hidden)
+		var show_dn := in_hab_interior or in_adj_tunnel or open_tunnel_near or living_hidden
 
 		var up_grp: Node3D = g["up_lights"] as Node3D
 		var dn_grp: Node3D = g["dn_lights"] as Node3D
@@ -5477,11 +5477,10 @@ func _omni_fixture_light(parent: Node3D, pos: Vector3, range_m: float, energy: f
 	l.shadow_normal_bias = 0.14 # < half 30 cm printed wall thickness so shadows never skip thin seams/eaves
 	l.shadow_blur = 1.0
 	l.distance_fade_enabled = true
-	l.distance_fade_begin = 20.0
+	l.distance_fade_begin = 24.0
 	l.distance_fade_length = 4.0
-	# Keep shadow fade strictly beyond light fade (20+4=24 m) so lit far rooms never drop shadows
-	# and bleed through solid walls/floors into dark spaces.
-	l.distance_fade_shadow = 26.0
+	# Keep shadow fade strictly beyond light fade (24+4=28 m) while spanning full 24 m hab diagonal cleanly.
+	l.distance_fade_shadow = 30.0
 	parent.add_child(l)
 	return l
 

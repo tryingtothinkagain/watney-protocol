@@ -419,23 +419,26 @@ func _test_l1_shadow_budget_and_culling(scene: Node) -> void:
 			"Outdoors/roof at %s culls all interior & basement lights (active_shadow_omnis=%d <= 4)" % [str(out_pos), active_out]
 		)
 
-	# Inside H2_PLAYER Player Lab (underground): only H2 basement active, H1 & H3 stay culled
-	cam.global_position = Vector3(8.36, -1.1, -2.5)
-	scene.call("_update_hab_light_culling", true)
+	# Inside H2_PLAYER (Player Lab & far West/East ends of basement spine): BOTH H2 floors stay enabled
+	# (zero stairwell pop-in!), while H1 & H3 stay culled (active_shadow_omnis <= 24 vs 58 unculled).
+	var h2_up := scene.get_node("H2_PLAYER/InteriorLightsUpstairs/UpstairsLightsCullGroup") as Node3D
 	var h2_dn := scene.get_node("H2_PLAYER/InteriorLightsBasement/BasementLightsCullGroup") as Node3D
+	var h1_up := scene.get_node("H1/InteriorLightsUpstairs/UpstairsLightsCullGroup") as Node3D
 	var h1_dn := scene.get_node("H1/InteriorLightsBasement/BasementLightsCullGroup") as Node3D
+	var h3_up := scene.get_node("H3/InteriorLightsUpstairs/UpstairsLightsCullGroup") as Node3D
 	var h3_dn := scene.get_node("H3/InteriorLightsBasement/BasementLightsCullGroup") as Node3D
-	var active_lab := _count_active_shadow_omnis(omnis)
-	_assert(
-		h2_dn.visible and not h1_dn.visible and not h3_dn.visible and active_lab <= 16,
-		"Inside H2 Player Lab shows H2 basement only and culls H1/H3 (active_shadow_omnis=%d <= 16)" % active_lab
-	)
+	for spine_pos: Vector3 in [Vector3(8.36, -1.1, -2.5), Vector3(8.0, -1.2, 0.0), Vector3(-8.0, -1.2, 0.0)]:
+		cam.global_position = spine_pos
+		scene.call("_update_hab_light_culling", true)
+		var active_in := _count_active_shadow_omnis(omnis)
+		_assert(
+			h2_up.visible and h2_dn.visible and not h1_up.visible and not h1_dn.visible and not h3_up.visible and not h3_dn.visible and active_in <= 24,
+			"Inside H2 at %s keeps BOTH H2 floors active (zero stairwell pop-in) & culls H1/H3 (active_shadow_omnis=%d <= 24)" % [str(spine_pos), active_in]
+		)
 
-	# Inside H2_PLAYER Living Room & inside H2 Airlock: H2 upstairs active, H1 & H3 culled
+	# Inside H2_PLAYER Airlock: H2 upstairs active for inner porthole, H1 & H3 culled
 	cam.global_position = Vector3(0.0, 1.74, 7.10) # inside H2 airlock looking through inner hatch porthole
 	scene.call("_update_hab_light_culling", true)
-	var h2_up := scene.get_node("H2_PLAYER/InteriorLightsUpstairs/UpstairsLightsCullGroup") as Node3D
-	var h1_up := scene.get_node("H1/InteriorLightsUpstairs/UpstairsLightsCullGroup") as Node3D
 	var active_air := _count_active_shadow_omnis(omnis)
 	_assert(
 		h2_up.visible and not h1_up.visible and active_air <= 16,
