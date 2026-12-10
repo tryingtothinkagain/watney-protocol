@@ -40,6 +40,7 @@ func _init() -> void:
 	_test_2tier_sump_hydraulic_sizing(failures)
 	_test_plant_circadian_breathing(failures)
 	_test_plant_phenotype_variation_and_crop_rigs(failures)
+	_test_rack_bulk_multi_harvest_tomato_and_sticky_notes(failures)
 
 	if failures.is_empty():
 		print("PASS: all HydroSim verification checks succeeded.")
@@ -2320,6 +2321,171 @@ func _test_plant_phenotype_variation_and_crop_rigs(failures: Array[String]) -> v
 
 	h1.free()
 	h2.free()
+
+
+func _test_rack_bulk_multi_harvest_tomato_and_sticky_notes(failures: Array[String]) -> void:
+	print("[Test 32] Unified rack bulk ops (3-lane & 2-tier), multi-harvest Tomatoes (4 flushes) & germinator/rack/DWC sticky-note timestamps...")
+	var sim = HydroSimScript.new()
+	# Link MarsClock values (Sol 1, 09:00 -> Dec 17)
+	sim.sync_mars_clock(1, 540.0, 1477.0, 3.3, false)
+	_assert(sim.format_short_date() == "Dec 17", "format_short_date matches MarsClock arrival date ('%s')" % sim.format_short_date(), failures)
+
+	var standalone_sim = HydroSimScript.new()
+	_assert(standalone_sim.format_short_date() == "Sol 1", "Standalone format_short_date falls back cleanly to 'Sol 1' ('%s')" % standalone_sim.format_short_date(), failures)
+
+	# 1. Germinator plug sown_sol / sown_clock / sown_date & bath started_sol / started_date
+	var b1: String = sim.add_germination_bath(Vector3(7.0, 0.0, -2.5), 0.0, "floor", "", -1, 2.6)
+	var b2: String = sim.add_germination_bath(Vector3(7.6, 0.0, -2.5), 0.0, "floor", "", -1, 2.6)
+	for bid in [b1, b2]:
+		sim.set_bath_aerator(true, bid)
+		sim.set_bath_light(true, bid)
+	sim.sow_bath_count(15, b1, "lettuce")
+	sim.sow_bath_count(15, b2, "lettuce")
+	var slot0: Dictionary = sim.germination_baths[b1]["slots"][0]
+	_assert(int(slot0["sown_sol"]) == 1 and String(slot0["sown_date"]) == "Dec 17" and String(slot0["sown_clock"]).find("Sol 1") >= 0 and float(slot0["sown_sim_h"]) >= 0.0, "Germinator plug recorded sown_sol, sown_date, sown_clock & sown_sim_h", failures)
+	_assert(int(sim.germination_baths[b1]["started_sol"]) == 1 and String(sim.germination_baths[b1]["started_date"]) == "Dec 17", "Germination tray recorded started_sol & started_date", failures)
+
+	# Root all 30 seedlings (~3 sols = 75h)
+	for _h in range(75):
+		sim.step_hour(1.0)
+	_assert(sim.count_rooted_bath_plugs() == 30, "30 lettuce plugs rooted across 2 trays", failures)
+
+	# 2. Unified 2-Tier (6-channel, 28-site) Rack bulk ops + side (+1 / -1) tier sticky-notes
+	var rk: String = sim.add_rack("rack_2tier", Vector3.ZERO, 0.0)
+	var res: String = sim.add_reservoir("sump_30l", rk, Vector3.ZERO)
+	sim.add_tier_channels(rk, 0, res)
+	sim.add_tier_channels(rk, 1, res)
+	sim.add_light(rk, 0, 220.0, 2)
+	sim.add_light(rk, 1, 220.0, 2)
+	sim.fill_reservoir_utility(res, 28.0)
+	sim.set_pump_on(res, true)
+	sim.dose_reservoir_from_jug(res, "part_a", 280.0)
+	sim.step_hour(0.20)
+	sim.dose_reservoir_from_jug(res, "part_b", 280.0)
+	sim.dose_reservoir_from_jug(res, "ph_down", 6.0)
+
+	var t0_chs: Array[String] = sim.get_rack_channels(rk, 0)
+	var all_chs: Array[String] = sim.get_rack_channels(rk, -1)
+	_assert(t0_chs.size() == 3 and all_chs.size() == 6, "get_rack_channels returns 3 channels for tier 0 and 6 for full 2-tier rack", failures)
+
+	# Transplant Tier 0 from side +1 (14 sites across all 3 hex lanes in one call)
+	var tr0: Dictionary = sim.transplant_rack_from_bath(rk, "", 0, "lettuce", 1)
+	_assert(bool(tr0["ok"]) and int(tr0["transplanted"]) == 14, "transplant_rack_from_bath filled all 14 sites across Tier 0's 3 lanes (moved=%d)" % int(tr0["transplanted"]), failures)
+	var tn0: Dictionary = sim.racks[rk]["tier_notes"].get(0, {})
+	_assert(int(tn0.get("side", 0)) == 1 and int(tn0.get("started_sol", 0)) == sim.get_current_sol() and String(tn0.get("crop_key", "")) == "lettuce", "Tier 0 sticky-note recorded side=+1, started_sol & crop_key", failures)
+
+	# Transplant Tier 1 from side -1 (14 sites across all 3 hex lanes in one call)
+	var tr1: Dictionary = sim.transplant_rack_from_bath(rk, "", 1, "lettuce", -1)
+	_assert(bool(tr1["ok"]) and int(tr1["transplanted"]) == 14, "transplant_rack_from_bath filled all 14 sites across Tier 1's 3 lanes (moved=%d)" % int(tr1["transplanted"]), failures)
+	var tn1: Dictionary = sim.racks[rk]["tier_notes"].get(1, {})
+	_assert(int(tn1.get("side", 0)) == -1 and int(tn1.get("started_sol", 0)) == sim.get_current_sol(), "Tier 1 sticky-note recorded side=-1 cleanly", failures)
+
+	# Emptying tray b1 clears its started_sol / started_date!
+	_assert(int(sim.germination_baths[b1]["started_sol"]) == 0 and String(sim.germination_baths[b1]["started_date"]) == "", "Emptied germination tray b1 cleared started_sol & started_date", failures)
+
+	var sum_all: Dictionary = sim.get_rack_crop_summary(rk, -1)
+	_assert(int(sum_all["total_sites"]) == 28 and int(sum_all["occupied"]) == 28 and int(sum_all["living"]) == 28 and int(sum_all["crops"]["lettuce"]) == 28, "get_rack_crop_summary aggregates all 28 sites across 2 tiers", failures)
+
+	# Mark all 14 Tier 0 plants mature & harvest Tier 0 in ONE call -> clears Tier 0 sticky note!
+	for cid in t0_chs:
+		for pid in sim.channels[cid]["site_plants"]:
+			sim.plants[pid]["dry_kg"] = 0.0075
+			sim.plants[pid]["tissue_water_kg"] = 0.138
+			sim.plants[pid]["stage"] = "harvestable"
+	var harv0: Dictionary = sim.harvest_rack_mature(rk, 0)
+	_assert(bool(harv0["ok"]) and int(harv0["harvested_count"]) == 14 and float(harv0["total_fresh_g"]) > 1500.0, "harvest_rack_mature harvested all 14 mature lettuce heads across Tier 0 in 1 call (%.0f g)" % float(harv0["total_fresh_g"]), failures)
+	_assert(not (sim.racks[rk]["tier_notes"] as Dictionary).has(0), "Harvesting Tier 0 empty cleanly cleared Tier 0 sticky-note metadata", failures)
+	_assert((sim.racks[rk]["tier_notes"] as Dictionary).has(1), "Tier 1 sticky-note remained intact when only Tier 0 was cleared", failures)
+
+	# Kill 5 plants on Tier 1 and clear_rack_dead in ONE call -> 5 dead removed, 9 living untouched, 5 plugs recycled!
+	var t1_chs: Array[String] = sim.get_rack_channels(rk, 1)
+	var killed := 0
+	for cid in t1_chs:
+		for pid in sim.channels[cid]["site_plants"]:
+			if pid != "" and killed < 5:
+				sim.plants[pid]["alive"] = false
+				sim.plants[pid]["stage"] = "dead"
+				killed += 1
+	var used_before_dead: int = sim.used_rockwool_plugs
+	var clr_dead: Dictionary = sim.clear_rack_dead(rk, 1)
+	var sum_t1_after_dead: Dictionary = sim.get_rack_crop_summary(rk, 1)
+	_assert(bool(clr_dead["ok"]) and int(clr_dead["cleared_count"]) == 5 and sim.used_rockwool_plugs == used_before_dead + 5, "clear_rack_dead removed all 5 dead plants and recovered 5 rockwool plugs", failures)
+	_assert(int(sum_t1_after_dead["living"]) == 9 and int(sum_t1_after_dead["dead"]) == 0, "clear_rack_dead left 9 living plants untouched", failures)
+
+	# clear_rack_all removes remaining 9 living plants across the entire rack & clears Tier 1 sticky-note!
+	var clr_all: Dictionary = sim.clear_rack_all(rk, -1)
+	var sum_final: Dictionary = sim.get_rack_crop_summary(rk, -1)
+	_assert(bool(clr_all["ok"]) and int(clr_all["cleared_count"]) == 9 and int(sum_final["occupied"]) == 0, "clear_rack_all wiped remaining 9 plants across rack in 1 call", failures)
+	_assert((sim.racks[rk]["tier_notes"] as Dictionary).is_empty(), "Clearing rack empty wiped all tier_notes cleanly", failures)
+
+	# 3. Multi-Harvest Red Robin Dwarf Tomato (4 successive flushes in DWC + DWC sticky-note metadata!)
+	var sim_tom = HydroSimScript.new()
+	sim_tom.sync_mars_clock(1, 540.0, 1477.0, 3.3, false)
+	var dwc_id: String = sim_tom.add_dwc_bucket("dwc_20l", Vector3.ZERO, 0.0)
+	var dwc_res := String(sim_tom.dwc_units[dwc_id]["reservoir_id"])
+	var dwc_ch := String(sim_tom.dwc_units[dwc_id]["channel_id"])
+	sim_tom.fill_reservoir_utility(dwc_res, 14.0)
+	sim_tom.set_pump_on(dwc_res, true)
+	sim_tom.dose_reservoir_from_jug(dwc_res, "part_a", 220.0)
+	sim_tom.step_hour(0.5)
+	sim_tom.dose_reservoir_from_jug(dwc_res, "part_b", 220.0)
+	sim_tom.dose_reservoir_from_jug(dwc_res, "ph_down", 6.0)
+	sim_tom.install_peristaltic(dwc_res, true)
+	sim_tom.clear_dosing_rules(dwc_res)
+	sim_tom.add_dosing_rule(dwc_res, "ec", "<", 1.75, "part_a", 20.0, 20.0, 0.0, true)
+	sim_tom.add_dosing_rule(dwc_res, "ec", "<", 1.75, "part_b", 20.0, 20.0, 6.0, true)
+	sim_tom.add_dosing_rule(dwc_res, "ph", ">", 6.10, "ph_down", 2.0, 15.0, 0.0, true)
+	sim_tom.add_dosing_rule(dwc_res, "ph", "<", 5.55, "ph_up", 2.0, 15.0, 0.0, true)
+	sim_tom.set_peristaltic_enabled(dwc_res, true)
+	sim_tom.seed_dwc_site(dwc_id, 0, "tomato")
+
+	var dwc_u: Dictionary = sim_tom.dwc_units[dwc_id]
+	_assert(int(dwc_u["started_sol"]) == 1 and String(dwc_u["started_date"]) == "Dec 17" and String(dwc_u["crop_key"]) == "tomato", "DWC unit recorded started_sol, started_date & crop_key on planting", failures)
+
+	var step_days_tom := func(n_days: int) -> void:
+		for _d in range(n_days):
+			for _h in range(24):
+				sim_tom.step_hour(1.0)
+			sim_tom.refill_all_jugs()
+			sim_tom.calibrate_inline_probes(dwc_res)
+			var w := float(sim_tom.reservoirs[dwc_res]["water_l"])
+			if w < 13.0:
+				sim_tom.fill_reservoir_utility(dwc_res, 14.0 - w)
+
+	# Grow 56 days -> Flush 1 ripe red cherry tomatoes!
+	step_days_tom.call(56)
+	var tom_pid := String(sim_tom.channels[dwc_ch]["site_plants"][0])
+	var tom_p: Dictionary = sim_tom.plants[tom_pid]
+	_assert(bool(tom_p["alive"]) and String(tom_p["stage"]) == "harvestable" and float(tom_p["fruit_fresh_g"]) >= 60.0, "Tomato reached ripe Flush 1 (%.0f g)" % float(tom_p["fruit_fresh_g"]), failures)
+
+	var h1_tom: Dictionary = sim_tom.harvest_site(dwc_ch, 0)
+	_assert(bool(h1_tom["ok"]) and bool(h1_tom["kept_alive"]) and int(h1_tom["harvest_count"]) == 1 and float(h1_tom["fresh_g"]) >= 60.0, "Flush 1 pick harvested %.0f g and kept tomato bush alive" % float(h1_tom["fresh_g"]), failures)
+	_assert(String(sim_tom.channels[dwc_ch]["site_plants"][0]) == tom_pid and bool(tom_p["alive"]) and String(tom_p["stage"]) == "flowering" and float(tom_p["fruit_fresh_g"]) == 0.0, "After Flush 1 pick, bush stayed planted in flowering stage with 0 g fruit", failures)
+	_assert(bool(sim_tom.protocols[3]["complete"]), "TIST-SOP-201 still completed cleanly on Flush 1", failures)
+
+	# Step 1 day -> verify age_days does NOT snap tomato straight back to harvestable with 0g fruit!
+	step_days_tom.call(1)
+	_assert(String(tom_p["stage"]) == "flowering", "1 day after Flush 1 pick, bush stays flowering (not snapped back to harvestable)", failures)
+
+	# Advance 14 more days -> Flush 2 regrows ripe cherry tomatoes!
+	step_days_tom.call(14)
+	_assert(bool(tom_p["alive"]) and String(tom_p["stage"]) == "harvestable" and float(tom_p["fruit_fresh_g"]) >= 60.0, "Flush 2 regrew ripe red cherry tomatoes within ~14 sols (%.0f g, stage=%s)" % [float(tom_p["fruit_fresh_g"]), String(tom_p["stage"])], failures)
+	var h2_tom: Dictionary = sim_tom.harvest_dwc_unit(dwc_id)
+	_assert(bool(h2_tom["ok"]) and int(h2_tom["harvested_count"]) == 1 and int(tom_p["harvest_count"]) == 2 and String(tom_p["stage"]) == "flowering", "Flush 2 picked %.0f g via harvest_dwc_unit (harvest_count=2, still flowering)" % float(h2_tom["total_fresh_g"]), failures)
+
+	# Advance through Flush 3 and Flush 4 -> Flush 4 marks bush senescent!
+	step_days_tom.call(15)
+	var h3_tom: Dictionary = sim_tom.harvest_site(dwc_ch, 0)
+	_assert(bool(h3_tom["ok"]) and int(tom_p["harvest_count"]) == 3 and String(tom_p["stage"]) == "flowering", "Flush 3 picked %.0f g (harvest_count=3)" % float(h3_tom["fresh_g"]), failures)
+	step_days_tom.call(15)
+	var h4_tom: Dictionary = sim_tom.harvest_site(dwc_ch, 0)
+	_assert(bool(h4_tom["ok"]) and int(tom_p["harvest_count"]) == HydroSimScript.TOMATO_MAX_FLUSHES and String(tom_p["stage"]) == "senescent", "Flush 4 picked %.0f g and marked bush senescent (harvest_count=%d)" % [float(h4_tom["fresh_g"]), int(tom_p["harvest_count"])], failures)
+	_assert(float(tom_p["total_harvested_g"]) > 260.0, "4-flush Red Robin bush delivered %.0f g cumulative cherry tomatoes" % float(tom_p["total_harvested_g"]), failures)
+
+	# Clear spent bush via clear_dwc_unit -> removes bush & clears DWC sticky-note metadata!
+	var clr_dwc: Dictionary = sim_tom.clear_dwc_unit(dwc_id)
+	_assert(bool(clr_dwc["ok"]) and String(sim_tom.channels[dwc_ch]["site_plants"][0]) == "" and int(dwc_u["started_sol"]) == 0 and String(dwc_u["started_date"]) == "", "clear_dwc_unit removed spent bush and cleared DWC sticky-note metadata", failures)
+
 
 
 

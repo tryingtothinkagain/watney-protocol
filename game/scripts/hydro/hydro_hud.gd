@@ -17,6 +17,7 @@ var sim: HydroSimScript = null
 var _bunk_skip_cb: Callable = Callable()
 var _clock_rate_cb: Callable = Callable()
 var _clock_pause_cb: Callable = Callable()
+var _rack_side_cb: Callable = Callable()
 
 # Always-visible compact bottom-left physical carry strip (zero top-of-screen alerts or magic summaries)
 var _carboy_lbl: Label = null
@@ -48,6 +49,10 @@ var _photometer_res_id: String = ""
 var _photometer_note: String = ""
 var _res_ion_note: String = ""
 var _dwc_ion_note: String = ""
+var _rack_scope_tier: int = -1
+var _rack_note: String = ""
+var _rack_inspect_expanded: bool = false
+var _rack_inspect_site_flat: int = 0
 var _build_icon_cache: Dictionary = {}
 var _last_viewed: Dictionary = {"kind": "lab_pc", "target_id": "lab_pc", "aux_idx": -1, "sop_idx": 0}
 var _autoclave_note: String = ""
@@ -75,6 +80,43 @@ func set_time_callbacks(bunk_skip_cb: Callable, clock_rate_cb: Callable, clock_p
 	_bunk_skip_cb = bunk_skip_cb
 	_clock_rate_cb = clock_rate_cb
 	_clock_pause_cb = clock_pause_cb
+
+
+func set_rack_side_callback(rack_side_cb: Callable) -> void:
+	_rack_side_cb = rack_side_cb
+
+
+func _get_rack_note_side(rack_id: String) -> int:
+	if rack_id != "" and _rack_side_cb.is_valid():
+		return int(_rack_side_cb.call(rack_id))
+	return 1
+
+
+func _format_tomato_flush_status(p: Dictionary) -> String:
+	var hc := int(p.get("harvest_count", 0))
+	var max_f := HydroSimScript.TOMATO_MAX_FLUSHES
+	var st := String(p.get("stage", ""))
+	var tot_g := float(p.get("total_harvested_g", 0.0))
+	if not bool(p.get("alive", true)):
+		return "Red Robin Tomato · Dead (Clear to replant)"
+	if st == "senescent" or hc >= max_f:
+		return "Red Robin Tomato · Spent (%d/%d flushes picked · %.0f g total — Clear to replant)" % [mini(hc, max_f), max_f, tot_g]
+	if st == "harvestable":
+		var hist := (" · %.0f g picked so far" % tot_g) if hc > 0 else ""
+		return "Red Robin Tomato · Flush %d/%d · Ready to Pick%s" % [hc + 1, max_f, hist]
+	if hc > 0:
+		return "Red Robin Tomato · Flush %d/%d · Reflowering (bush kept alive · %.0f g picked)" % [hc + 1, max_f, tot_g]
+	return "Red Robin Tomato · Flush 1/%d · %s" % [max_f, sim.describe_plant_stage_visual(p)]
+
+
+func _format_sol_date_badge(sol_num: int, date_str: String) -> String:
+	var clean_d := date_str.strip_edges()
+	if sol_num <= 0 and clean_d == "":
+		return ""
+	var s_n := maxi(1, sol_num)
+	if clean_d == "" or clean_d.to_lower() == ("sol %d" % s_n):
+		return "Sol %d" % s_n
+	return "Sol %d · %s" % [s_n, clean_d]
 
 
 func is_modal_open() -> bool:
@@ -205,6 +247,10 @@ func _open_modal_state(kind: String, target_id: String, aux_idx: int, emit_open:
 	_photometer_note = ""
 	_res_ion_note = ""
 	_dwc_ion_note = ""
+	if kind == "rack":
+		_rack_note = ""
+		_rack_scope_tier = aux_idx if aux_idx >= 0 else -1
+		_rack_inspect_site_flat = 0
 	_modal_open = true
 	_apply_modal_layout(kind)
 	_modal_bg.visible = true
@@ -1852,14 +1898,17 @@ func _build_dwc_unit_modal() -> void:
 		["Flush & Scrub Bucket", func(): sim.dump_reservoir(res_id); do_refresh.call()],
 	])
 
-	# 2. Planting Baskets & Visual Crop Inspection
+	# 2. Planting Baskets & Visual Crop Inspection (Multi-Harvest Tomato Flush + Clear Support)
 	_modal_body.add_child(HSeparator.new())
-	_add_section("2 · Upper Baskets — Plant & Inspect Crops")
+	_add_section("2 · Upper Baskets — Plant, Pick Flushes & Clear")
+	var dwc_started_lbl := _add_info("", Color(0.96, 0.88, 0.56))
 	var ch: Dictionary = sim.channels[ch_id]
 	var site_cnt := int(ch["site_count"])
 	var site_lbls: Array[Label] = []
 	var site_plant_rows: Array[HBoxContainer] = []
+	var site_action_rows: Array[HBoxContainer] = []
 	var site_harvest_btns: Array[Button] = []
+	var site_clear_btns: Array[Button] = []
 
 	for si in range(site_cnt):
 		var sidx := si
@@ -1875,25 +1924,86 @@ func _build_dwc_unit_modal() -> void:
 			b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 			b.focus_mode = Control.FOCUS_NONE
 			var ck := String(crop_pair[1])
-			b.pressed.connect(func():
+			var seed_cb := func():
 				var sres := sim.seed_dwc_site(_modal_target_id, sidx, ck)
 				_dwc_note = String(sres.get("note", sres.get("reason", "")))
 				do_refresh.call()
-			)
+			b.pressed.connect(seed_cb)
 			prow.add_child(b)
 		site_plant_rows.append(prow)
 
+		var arow := HBoxContainer.new()
+		arow.add_theme_constant_override("separation", 6)
+		_modal_body.add_child(arow)
+
 		var harvest_basket_cb := func():
-			var hres := sim.harvest_site(ch_id, sidx)
+			var cur_c: Dictionary = sim.channels[ch_id]
+			var pid := String(cur_c["site_plants"][sidx])
+			if pid == "" or not sim.plants.has(pid):
+				return
+			var hres := sim.harvest_plant(pid)
 			if bool(hres.get("ok", false)):
 				var qn := String(hres.get("quality_note", ""))
-				_dwc_note = "Weighed Harvest (%s): %.1f g fresh%s" % [
-					String(hres.get("crop_key", "")).capitalize(), float(hres.get("fresh_g", 0.0)),
-					(" — " + qn) if qn != "" else ""
+				var ck_h := String(hres.get("crop_key", ""))
+				var flush_note := ""
+				if ck_h == "tomato" and sim.plants.has(pid):
+					var p_after: Dictionary = sim.plants[pid]
+					var hc_a := int(p_after.get("harvest_count", 0))
+					if String(p_after.get("stage", "")) == "senescent":
+						flush_note = " — Flush %d/%d complete (bush spent; Pull/Clear to replant)" % [hc_a, HydroSimScript.TOMATO_MAX_FLUSHES]
+					else:
+						flush_note = " — Flush %d/%d picked (bush stays alive & reflowering!)" % [hc_a, HydroSimScript.TOMATO_MAX_FLUSHES]
+				_dwc_note = "Weighed Harvest (%s): %.1f g fresh%s%s" % [
+					ck_h.capitalize(), float(hres.get("fresh_g", 0.0)),
+					(" — " + qn) if qn != "" else "", flush_note
+				]
+			else:
+				_dwc_note = String(hres.get("reason", "Not ready to harvest yet."))
+			do_refresh.call()
+		var hbtn := Button.new()
+		hbtn.text = "Harvest & Weigh Basket #%d" % (si + 1)
+		hbtn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		hbtn.focus_mode = Control.FOCUS_NONE
+		hbtn.pressed.connect(harvest_basket_cb)
+		arow.add_child(hbtn)
+
+		var clear_basket_cb := func():
+			var cur_c: Dictionary = sim.channels[ch_id]
+			var pid := String(cur_c["site_plants"][sidx])
+			if pid == "" or not sim.plants.has(pid):
+				return
+			var cres := sim.clear_plant(pid)
+			if bool(cres.get("ok", false)):
+				_dwc_note = "Pulled & cleared Basket #%d%s." % [
+					sidx + 1, " (+1 used rockwool plug recovered)" if bool(cres.get("used_plug_recovered", false)) else ""
 				]
 			do_refresh.call()
-		var hbtn := _add_btn_row([["Harvest & Weigh Basket #%d" % (si + 1), harvest_basket_cb]])[0]
+		var cbtn := Button.new()
+		cbtn.text = "Pull / Clear Plant"
+		cbtn.custom_minimum_size = Vector2(148, 0)
+		cbtn.focus_mode = Control.FOCUS_NONE
+		cbtn.pressed.connect(clear_basket_cb)
+		arow.add_child(cbtn)
+
+		site_action_rows.append(arow)
 		site_harvest_btns.append(hbtn)
+		site_clear_btns.append(cbtn)
+
+	var dwc_bulk_row: HBoxContainer = null
+	if site_cnt > 1:
+		var bulk_harv_dwc_cb := func():
+			var hr := sim.harvest_dwc_unit(_modal_target_id)
+			_dwc_note = String(hr.get("note", ""))
+			do_refresh.call()
+		var bulk_clr_dwc_cb := func():
+			var cr := sim.clear_dwc_unit(_modal_target_id)
+			_dwc_note = String(cr.get("note", ""))
+			do_refresh.call()
+		var b_btns := _add_btn_row([
+			["Harvest All Ripe", bulk_harv_dwc_cb],
+			["Clear All Baskets", bulk_clr_dwc_cb],
+		])
+		dwc_bulk_row = b_btns[0].get_parent() as HBoxContainer
 
 	var dwc_note_lbl := _add_info("", Color(0.98, 0.84, 0.50))
 
@@ -1954,23 +2064,64 @@ func _build_dwc_unit_modal() -> void:
 		else:
 			wl_lbl.add_theme_color_override("font_color", Color(0.58, 0.88, 1.0))
 
+		var cur_u: Dictionary = sim.dwc_units[_modal_target_id]
+		var dwc_sol := int(cur_u.get("started_sol", 0))
+		var dwc_badge := _format_sol_date_badge(dwc_sol, String(cur_u.get("started_date", "")))
+		dwc_started_lbl.visible = dwc_badge != ""
+		if dwc_badge != "":
+			dwc_started_lbl.text = "Lid Tag · Started: %s" % dwc_badge
+
 		var cur_ch: Dictionary = sim.channels[ch_id]
+		var any_occ := false
 		for si in range(site_cnt):
 			var pid := String(cur_ch["site_plants"][si])
 			if pid == "" or not sim.plants.has(pid):
 				site_lbls[si].text = "Basket #%d: Empty — select a crop to plant below." % (si + 1)
 				site_lbls[si].add_theme_color_override("font_color", Color(0.84, 0.88, 0.90))
 				site_plant_rows[si].visible = true
-				site_harvest_btns[si].visible = false
+				site_action_rows[si].visible = false
 			else:
+				any_occ = true
 				var p: Dictionary = sim.plants[pid]
-				site_lbls[si].text = "Basket #%d — %s\nVisual Stage: %s\nFoliage: %s\nRoots / Upper Basket: %s" % [
-					si + 1, String(p["cultivar"]), sim.describe_plant_stage_visual(p),
-					sim.describe_plant_foliage_visual(p), sim.describe_plant_roots_visual(p)
+				var p_ck := String(p.get("crop_key", "lettuce"))
+				var p_st := String(p.get("stage", ""))
+				var p_alive := bool(p.get("alive", false))
+				var p_badge := _format_sol_date_badge(int(p.get("planted_sol", 0)), String(p.get("planted_date", "")))
+				var planted_line := ("\nPlanted: %s" % p_badge) if p_badge != "" else ""
+				var extra_line := ("\n" + _format_tomato_flush_status(p)) if p_ck == "tomato" else ""
+				site_lbls[si].text = "Basket #%d — %s%s\nVisual Stage: %s\nFoliage: %s\nRoots / Upper Basket: %s%s" % [
+					si + 1, String(p["cultivar"]), extra_line, sim.describe_plant_stage_visual(p),
+					sim.describe_plant_foliage_visual(p), sim.describe_plant_roots_visual(p), planted_line
 				]
-				site_lbls[si].add_theme_color_override("font_color", Color(0.66, 0.96, 0.72) if bool(p["alive"]) else Color(0.95, 0.42, 0.35))
+				if not p_alive:
+					site_lbls[si].add_theme_color_override("font_color", Color(0.95, 0.42, 0.35))
+				elif p_st == "senescent":
+					site_lbls[si].add_theme_color_override("font_color", Color(0.94, 0.78, 0.44))
+				else:
+					site_lbls[si].add_theme_color_override("font_color", Color(0.66, 0.96, 0.72))
 				site_plant_rows[si].visible = false
-				site_harvest_btns[si].visible = true
+				site_action_rows[si].visible = true
+				var hbtn: Button = site_harvest_btns[si]
+				if p_ck == "tomato":
+					var hc := int(p.get("harvest_count", 0))
+					var max_f := HydroSimScript.TOMATO_MAX_FLUSHES
+					if not p_alive:
+						hbtn.text = "Harvest Ripe Tomatoes (Dead)"
+						hbtn.disabled = true
+					elif p_st == "senescent" or hc >= max_f:
+						hbtn.text = "Spent (%d/%d Flushes Picked)" % [mini(hc, max_f), max_f]
+						hbtn.disabled = true
+					elif p_st == "harvestable":
+						hbtn.text = "Harvest Ripe Tomatoes (Flush %d/%d)" % [hc + 1, max_f]
+						hbtn.disabled = false
+					else:
+						hbtn.text = "Harvest Ripe Tomatoes (Flush %d/%d · Ripening)" % [hc + 1, max_f]
+						hbtn.disabled = true
+				else:
+					hbtn.text = "Harvest & Weigh Basket #%d" % (si + 1)
+					hbtn.disabled = not p_alive
+		if dwc_bulk_row != null:
+			dwc_bulk_row.visible = any_occ
 
 		dwc_note_lbl.visible = _dwc_note != ""
 		dwc_note_lbl.text = _dwc_note
@@ -2567,7 +2718,8 @@ func _build_channel_site_modal() -> void:
 
 	# Quick batch actions for this channel
 	var transplant_all_cb := func():
-		var tres := sim.transplant_all_from_bath(_modal_target_id)
+		var rid_side := _get_rack_note_side(String(ch.get("rack_id", "")))
+		var tres := sim.transplant_all_from_bath(_modal_target_id, "", rid_side)
 		if bool(tres.get("ok", false)):
 			var moved := int(tres.get("transplanted", 0))
 			_last_transplant_note = "Transplanted %d rooted plug%s from placed Mini-DWC germination trays." % [moved, ("s" if moved != 1 else "")]
@@ -2575,19 +2727,11 @@ func _build_channel_site_modal() -> void:
 			_last_transplant_note = String(tres.get("reason", "No rooted plugs ready in any placed Mini-DWC Germination Tray."))
 		do_refresh.call()
 	var harvest_all_cb := func():
-		var harvested_n := 0
-		var harvested_g := 0.0
-		for i in range(int(ch["site_count"])):
-			var spid := String(ch["site_plants"][i])
-			if spid != "" and sim.plants.has(spid) and String(sim.plants[spid]["stage"]) in ["harvestable", "bolting"]:
-				var hres := sim.harvest_site(_modal_target_id, i)
-				if bool(hres.get("ok", false)):
-					harvested_n += 1
-					harvested_g += float(hres.get("fresh_g", 0.0))
-		if harvested_n > 0:
-			_last_harvest_text = "Weighed Harvest (%d head%s): %.1f g fresh (+%d used rockwool plug%s -> Autoclave)" % [
-				harvested_n, ("s" if harvested_n != 1 else ""), harvested_g, harvested_n, ("s" if harvested_n != 1 else "")
-			]
+		var hres := sim.harvest_channel_mature(_modal_target_id)
+		if bool(hres.get("ok", false)):
+			_last_harvest_text = String(hres.get("note", ""))
+		else:
+			_last_harvest_text = String(hres.get("note", "No harvest-ready plants in this channel."))
 		do_refresh.call()
 	_add_btn_row([
 		["Transplant Rooted Plugs", transplant_all_cb],
@@ -2607,7 +2751,8 @@ func _build_channel_site_modal() -> void:
 		var idx := clampi(_modal_aux_idx, 0, int(ch["site_count"]) - 1)
 		var pid := String(ch["site_plants"][idx])
 		if pid == "" or not sim.plants.has(pid):
-			var tres := sim.transplant_from_bath(_modal_target_id, idx)
+			var rid_side := _get_rack_note_side(String(ch.get("rack_id", "")))
+			var tres := sim.transplant_from_bath(_modal_target_id, idx, "", rid_side)
 			if bool(tres.get("ok", false)):
 				_last_transplant_note = "Transplanted rooted plug from %s into Site #%d." % [
 					String(tres.get("bath_label", "Mini-DWC Tray")), idx + 1
@@ -2617,7 +2762,17 @@ func _build_channel_site_modal() -> void:
 		else:
 			var hres := sim.harvest_site(_modal_target_id, idx)
 			if bool(hres.get("ok", false)):
-				_last_harvest_text = "Weighed Harvest (Site #%d): %.1f g fresh (+1 used rockwool plug recovered)" % [idx + 1, float(hres.get("fresh_g", 0.0))]
+				_last_harvest_text = "Weighed Harvest (Site #%d): %.1f g fresh" % [idx + 1, float(hres.get("fresh_g", 0.0))]
+			else:
+				_last_harvest_text = String(hres.get("reason", "Not ready to harvest."))
+		do_refresh.call()
+	var site_clear_cb := func():
+		var idx := clampi(_modal_aux_idx, 0, int(ch["site_count"]) - 1)
+		var cres := sim.clear_site(_modal_target_id, idx)
+		if bool(cres.get("ok", false)):
+			_last_harvest_text = "Pulled & cleared Site #%d%s." % [
+				idx + 1, " (+1 used rockwool plug recovered)" if bool(cres.get("used_plug_recovered", false)) else ""
+			]
 		do_refresh.call()
 	var open_tray_cb := func():
 		var bid: String = sim.find_first_bath_with_rooted()
@@ -2628,9 +2783,11 @@ func _build_channel_site_modal() -> void:
 			do_refresh.call()
 	var site_action_row := _add_btn_row([
 		["Transplant Rooted Plug Here", site_action_cb],
+		["Pull / Clear Plant", site_clear_cb],
 		["Open Mini-DWC Tray", open_tray_cb],
 	])
 	var site_action_btn: Button = site_action_row[0]
+	var site_clear_btn: Button = site_action_row[1]
 
 	# Site selector strip for this channel
 	_modal_body.add_child(HSeparator.new())
@@ -2693,17 +2850,30 @@ func _build_channel_site_modal() -> void:
 				plant_lbl.text = "Empty net cup — NFT's thin water film requires started roots first.\nSow sterile rockwool plugs in any Mini-DWC Germination Tray and wait for white root tips."
 			plant_lbl.add_theme_color_override("font_color", Color(0.86, 0.90, 0.92))
 			site_action_btn.text = "Transplant Rooted Plug (%d Ready)" % rooted_avail
+			site_action_btn.disabled = false
+			site_clear_btn.visible = false
 		else:
 			var p: Dictionary = sim.plants[pid]
-			plant_lbl.text = "Cultivar: %s\nVisual Stage: %s\nFoliage & Turgor: %s\nRoot Inspection: %s\nPlanted: %s" % [
+			var p_ck := String(p.get("crop_key", "lettuce"))
+			var flush_line := ("\n" + _format_tomato_flush_status(p)) if p_ck == "tomato" else ""
+			plant_lbl.text = "Cultivar: %s%s\nVisual Stage: %s\nFoliage & Turgor: %s\nRoot Inspection: %s\nPlanted: %s" % [
 				p["cultivar"],
+				flush_line,
 				sim.describe_plant_stage_visual(p),
 				sim.describe_plant_foliage_visual(p),
 				sim.describe_plant_roots_visual(p),
 				String(p.get("planted_clock", "Logged")),
 			]
 			plant_lbl.add_theme_color_override("font_color", Color(0.68, 0.96, 0.72) if bool(p["alive"]) else Color(0.95, 0.42, 0.35))
-			site_action_btn.text = "Harvest & Weigh / Clear Site"
+			if p_ck == "tomato":
+				var hc := int(p.get("harvest_count", 0))
+				var max_f := HydroSimScript.TOMATO_MAX_FLUSHES
+				site_action_btn.text = "Harvest Ripe Tomatoes (Flush %d/%d)" % [mini(hc + 1, max_f), max_f]
+				site_action_btn.disabled = (not bool(p["alive"])) or (String(p.get("stage", "")) != "harvestable")
+			else:
+				site_action_btn.text = "Harvest & Weigh Site"
+				site_action_btn.disabled = not bool(p["alive"])
+			site_clear_btn.visible = true
 
 		transplant_lbl.visible = _last_transplant_note != ""
 		transplant_lbl.text = _last_transplant_note
@@ -2914,11 +3084,13 @@ func _build_germination_bath_modal() -> void:
 	])
 	var meter_lbl := _add_info("", Color(0.76, 0.82, 0.86))
 
-	# 3. Manual Seeding Count (1..15) + Rockwool Inventory
+	# 3. Manual Seeding Count (1..15) + Sowing Timestamps & Rockwool Inventory
 	_modal_body.add_child(HSeparator.new())
 	_add_section("3 · Manual Seeding & 15-Cell Propagation Tray (5×3)")
+	var started_lbl := _add_info("", Color(0.96, 0.88, 0.56))
 	var stock_lbl := _add_info("", Color(0.78, 0.92, 0.96))
 	var summary_lbl := _add_info("", Color(0.72, 0.96, 0.76))
+	var batch_lbl := _add_info("", Color(0.78, 0.94, 0.88))
 	var bath_note_lbl := _add_info("", Color(0.98, 0.80, 0.46))
 
 	var do_sow_n := func(req_n: int):
@@ -3053,16 +3225,75 @@ func _build_germination_bath_modal() -> void:
 			meter_lbl.add_theme_color_override("font_color", Color(0.76, 0.82, 0.86))
 
 		var counts := sim.count_bath_stages(target_bid)
+		var tray_start_sol := int(gb.get("started_sol", 0))
+		var tray_start_badge := _format_sol_date_badge(tray_start_sol, String(gb.get("started_date", "")))
+		if tray_start_badge != "":
+			started_lbl.text = "Tray Started: %s" % tray_start_badge
+			started_lbl.add_theme_color_override("font_color", Color(0.96, 0.88, 0.56))
+		else:
+			started_lbl.text = "Tray Started: Empty — sow sterile rockwool plugs below."
+			started_lbl.add_theme_color_override("font_color", Color(0.74, 0.80, 0.84))
+
 		stock_lbl.text = "Sterile Rockwool Available: %d plugs  ·  %d Used (Autoclave)  ·  %d Reserve Packs" % [
 			sim.sterile_rockwool_plugs, sim.used_rockwool_plugs, sim.rockwool_reserve_packs
 		]
 		summary_lbl.text = "Tray Status: %d Rooted (NFT-ready) · %d Sprouting · %d Dormant · %d Empty" % [
 			int(counts["rooted"]), int(counts["sprouting"]), int(counts["dormant"]), int(counts["empty"])
 		]
+
+		# Group active plugs by sowing batch (crop + sown_sol + sown_clock + stage) with exact planting timestamps & age!
+		var slots: Array = gb.get("slots", [])
+		var batch_order: Array[String] = []
+		var batch_map: Dictionary = {}
+		for s_it in slots:
+			var s_st := String(s_it.get("state", "empty"))
+			if s_st == "empty":
+				continue
+			var s_ck := String(s_it.get("crop_key", "lettuce"))
+			var s_sol := int(s_it.get("sown_sol", 0))
+			var s_clk := String(s_it.get("sown_clock", ""))
+			var bkey := "%s|%d|%s|%s" % [s_ck, s_sol, s_clk, s_st]
+			if not batch_map.has(bkey):
+				batch_order.append(bkey)
+				batch_map[bkey] = {
+					"crop_key": s_ck,
+					"sown_sol": s_sol,
+					"sown_clock": s_clk,
+					"sown_sim_h": float(s_it.get("sown_sim_h", sim.sim_hours)),
+					"state": s_st,
+					"count": 0,
+				}
+			batch_map[bkey]["count"] = int(batch_map[bkey]["count"]) + 1
+		if batch_order.is_empty():
+			batch_lbl.visible = false
+		else:
+			var blines: PackedStringArray = ["Planted Batches:"]
+			for bk in batch_order:
+				var bd: Dictionary = batch_map[bk]
+				var cname := String(HydroSimScript.CROP_SPECS.get(String(bd["crop_key"]), {}).get("short_name", String(bd["crop_key"]).capitalize()))
+				var age_h := maxf(0.0, sim.sim_hours - float(bd["sown_sim_h"]))
+				var st_raw := String(bd["state"])
+				var st_disp := "READY TO TRANSPLANT" if st_raw == "rooted" else ("Sprouting" if st_raw == "sprouting" else "Dormant")
+				var clk_s := String(bd["sown_clock"]).strip_edges()
+				var sol_s := int(bd["sown_sol"])
+				var when_s := clk_s
+				if sol_s > 0:
+					var hm_idx := clk_s.find("·")
+					if hm_idx >= 0:
+						when_s = "Sol %d (%s)" % [sol_s, clk_s.substr(hm_idx + 1).strip_edges()]
+					elif clk_s != "":
+						when_s = "Sol %d (%s)" % [sol_s, clk_s]
+					else:
+						when_s = "Sol %d" % sol_s
+				elif when_s == "":
+					when_s = "Logged"
+				blines.append("  • %s ×%d · Sown %s · %.1fh old · %s" % [cname, int(bd["count"]), when_s, age_h, st_disp])
+			batch_lbl.visible = true
+			batch_lbl.text = "\n".join(blines)
+
 		bath_note_lbl.visible = _bath_note != ""
 		bath_note_lbl.text = _bath_note
 
-		var slots: Array = gb.get("slots", [])
 		var idx := clampi(_bath_selected_idx, 0, slots.size() - 1)
 		for row_i in range(3):
 			for col_i in range(5):
@@ -3078,10 +3309,14 @@ func _build_germination_bath_modal() -> void:
 			sel_lbl.text = "Cell #%d: Empty tray cell — sow 1 sterile rockwool plug here." % (idx + 1)
 			cell_act_btn.text = "Sow 1 Sterile Plug in Cell #%d" % (idx + 1)
 		else:
-			sel_lbl.text = "Cell #%d (%s)\nVisual Stage: %s\nSown: %s" % [
+			var cur_age := maxf(0.0, sim.sim_hours - float(cur_s.get("sown_sim_h", sim.sim_hours)))
+			var cur_sol := int(cur_s.get("sown_sol", 0))
+			var cur_clk := String(cur_s.get("sown_clock", "Logged"))
+			var sown_disp := ("Sol %d · %s" % [cur_sol, cur_clk]) if (cur_sol > 0 and cur_clk.find("Sol") < 0) else cur_clk
+			sel_lbl.text = "Cell #%d (%s)\nVisual Stage: %s\nSown: %s  (%.1fh old)" % [
 				idx + 1, String(cur_s.get("cultivar", "Lettuce")),
 				sim.describe_bath_slot_visual(cur_s),
-				String(cur_s.get("sown_clock", "Logged")),
+				sown_disp, cur_age,
 			]
 			cell_act_btn.text = "Pull Plug from Cell #%d (-> Used Bin)" % (idx + 1)
 
@@ -3197,11 +3432,154 @@ func _build_rack_modal() -> void:
 		close_modal()
 		return
 	var rk: Dictionary = sim.racks[_modal_target_id]
+	var tiers_n := int(rk["tiers"])
+	if tiers_n <= 1:
+		_rack_scope_tier = -1
+	elif _rack_scope_tier >= tiers_n:
+		_rack_scope_tier = -1
 	_modal_title.text = String(rk["label"])
-	_add_info("Modular extruded aluminum frame (%d tier%s · %.2f m × %.2f m).\nAdd or inspect channels, LED bars, and sumps right on this frame:" % [
-		int(rk["tiers"]), ("s" if int(rk["tiers"]) > 1 else ""), float(rk["width_m"]), float(rk["depth_m"])
-	])
 
+	var refresh_holder: Array[Callable] = [Callable()]
+	var do_refresh := func():
+		refresh_status()
+		if refresh_holder[0].is_valid():
+			refresh_holder[0].call()
+
+	# 1. Unified Rack / Shelf Crop Control (All 3 hex rows managed as a single rack!)
+	_add_section("1 · Unified Rack Crop Control (All 3 Rows as One Unit)")
+
+	var scope_active_sb := _make_panel_style(Color(0.10, 0.30, 0.24, 0.96), Color(0.42, 0.94, 0.68, 1.0))
+	var scope_idle_sb := _make_panel_style(Color(0.07, 0.11, 0.15, 0.92), Color(0.24, 0.44, 0.54, 0.72))
+	var scope_btns: Array[Dictionary] = []
+	if tiers_n > 1:
+		var scope_row := HBoxContainer.new()
+		scope_row.add_theme_constant_override("separation", 6)
+		_modal_body.add_child(scope_row)
+		var scope_specs := [[-1, "Whole Rack (All Tiers)"]]
+		for ti in range(tiers_n):
+			scope_specs.append([ti, "Tier %d" % (ti + 1)])
+		for sp in scope_specs:
+			var t_val := int(sp[0])
+			var t_lbl := String(sp[1])
+			var sb := Button.new()
+			sb.text = t_lbl
+			sb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			sb.focus_mode = Control.FOCUS_NONE
+			var set_scope_cb := func():
+				_rack_scope_tier = t_val
+				_rack_inspect_site_flat = 0
+				do_refresh.call()
+			sb.pressed.connect(set_scope_cb)
+			scope_row.add_child(sb)
+			scope_btns.append({"tier": t_val, "label": t_lbl, "btn": sb})
+
+	var crop_summary_lbl := _add_info("", Color(0.76, 0.95, 0.82))
+	var flow_summary_lbl := _add_info("", Color(0.62, 0.88, 1.0))
+
+	var do_rack_transplant := func():
+		var side := _get_rack_note_side(_modal_target_id)
+		var res := sim.transplant_rack_from_bath(_modal_target_id, "", _rack_scope_tier, "", side)
+		_rack_note = String(res.get("note", ""))
+		do_refresh.call()
+	var do_rack_harvest := func():
+		var res := sim.harvest_rack_mature(_modal_target_id, _rack_scope_tier)
+		_rack_note = String(res.get("note", ""))
+		do_refresh.call()
+	var do_rack_clear_dead := func():
+		var res := sim.clear_rack_dead(_modal_target_id, _rack_scope_tier)
+		_rack_note = String(res.get("note", ""))
+		do_refresh.call()
+	var do_rack_clear_all := func():
+		var res := sim.clear_rack_all(_modal_target_id, _rack_scope_tier)
+		_rack_note = String(res.get("note", ""))
+		do_refresh.call()
+
+	var bulk_row1 := _add_btn_row([
+		["Transplant Ready Seedlings", do_rack_transplant],
+		["Harvest All Mature (0 ready)", do_rack_harvest],
+	])
+	var transplant_btn: Button = bulk_row1[0]
+	var harvest_btn: Button = bulk_row1[1]
+
+	var bulk_row2 := _add_btn_row([
+		["Clear All Dead (0 dead)", do_rack_clear_dead],
+		["Clear All Plants (0 total)", do_rack_clear_all],
+	])
+	var clear_dead_btn: Button = bulk_row2[0]
+	var clear_all_btn: Button = bulk_row2[1]
+
+	var rack_note_lbl := _add_info("", Color(0.98, 0.84, 0.48))
+
+	# 2. Collapsible Per-Plant Symptom Inspector (inspect any site across all 3 rows in place!)
+	_modal_body.add_child(HSeparator.new())
+	var toggle_insp_cb := func():
+		_rack_inspect_expanded = not _rack_inspect_expanded
+		do_refresh.call()
+	var insp_toggle_btn: Button = _add_btn_row([["Show Per-Plant Symptom Inspector", toggle_insp_cb]])[0]
+
+	var insp_box := VBoxContainer.new()
+	insp_box.add_theme_constant_override("separation", 6)
+	insp_box.visible = _rack_inspect_expanded
+	_modal_body.add_child(insp_box)
+
+	var nav_row := HBoxContainer.new()
+	nav_row.add_theme_constant_override("separation", 6)
+	insp_box.add_child(nav_row)
+	var prev_site_btn := Button.new()
+	prev_site_btn.text = "< Prev Plant"
+	prev_site_btn.focus_mode = Control.FOCUS_NONE
+	var prev_cb := func():
+		_rack_inspect_site_flat -= 1
+		do_refresh.call()
+	prev_site_btn.pressed.connect(prev_cb)
+	nav_row.add_child(prev_site_btn)
+
+	var insp_pos_lbl := Label.new()
+	insp_pos_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	insp_pos_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	insp_pos_lbl.add_theme_font_size_override("font_size", 13)
+	insp_pos_lbl.add_theme_color_override("font_color", Color(0.76, 0.90, 0.96))
+	nav_row.add_child(insp_pos_lbl)
+
+	var next_site_btn := Button.new()
+	next_site_btn.text = "Next Plant >"
+	next_site_btn.focus_mode = Control.FOCUS_NONE
+	var next_cb := func():
+		_rack_inspect_site_flat += 1
+		do_refresh.call()
+	next_site_btn.pressed.connect(next_cb)
+	nav_row.add_child(next_site_btn)
+
+	var insp_detail_lbl := _add_info("", Color(0.74, 0.94, 0.80), insp_box)
+	var cur_insp_pid: Array[String] = [""]
+	var insp_harv_cb := func():
+		if cur_insp_pid[0] != "" and sim.plants.has(cur_insp_pid[0]):
+			var hr := sim.harvest_plant(cur_insp_pid[0])
+			_rack_note = ("Weighed Harvest: %.1f g fresh" % float(hr.get("fresh_g", 0.0))) if bool(hr.get("ok", false)) else String(hr.get("reason", "Not ready to harvest."))
+			do_refresh.call()
+	var insp_clr_cb := func():
+		if cur_insp_pid[0] != "" and sim.plants.has(cur_insp_pid[0]):
+			var cr := sim.clear_plant(cur_insp_pid[0])
+			if bool(cr.get("ok", false)):
+				_rack_note = "Pulled & cleared plant%s." % (" (+1 used rockwool plug recovered)" if bool(cr.get("used_plug_recovered", false)) else "")
+			do_refresh.call()
+	var insp_act_row := HBoxContainer.new()
+	insp_act_row.add_theme_constant_override("separation", 6)
+	insp_box.add_child(insp_act_row)
+	var insp_harv_btn := Button.new()
+	insp_harv_btn.text = "Harvest Selected Plant"
+	insp_harv_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	insp_harv_btn.focus_mode = Control.FOCUS_NONE
+	insp_harv_btn.pressed.connect(insp_harv_cb)
+	insp_act_row.add_child(insp_harv_btn)
+	var insp_clr_btn := Button.new()
+	insp_clr_btn.text = "Pull / Clear Plant"
+	insp_clr_btn.custom_minimum_size = Vector2(148, 0)
+	insp_clr_btn.focus_mode = Control.FOCUS_NONE
+	insp_clr_btn.pressed.connect(insp_clr_cb)
+	insp_act_row.add_child(insp_clr_btn)
+
+	# 3. Rack Hardware, LEDs, Sump & Individual Lane Drill-Down
 	var default_res := ""
 	var rack_reservoirs: Array[String] = []
 	for rid: String in sim.reservoirs:
@@ -3212,26 +3590,37 @@ func _build_rack_modal() -> void:
 	if default_res == "" and not sim.reservoirs.is_empty():
 		default_res = sim.reservoirs.keys()[0]
 
-	for ti in range(int(rk["tiers"])):
+	var res_btns: Dictionary = {}
+	if not rack_reservoirs.is_empty():
 		_modal_body.add_child(HSeparator.new())
-		_add_section("Tier %d (Height %.2f m · 3-Channel Hex Shelf)" % [ti + 1, float(rk["tier_heights"][ti])])
-		var tier_channels: Array[String] = []
-		for li in range(HydroSimScript.HEX_CHANNELS_PER_TIER):
-			for cid: String in sim.channels:
-				var ch_d: Dictionary = sim.channels[cid]
-				if ch_d["rack_id"] == _modal_target_id and int(ch_d["tier_idx"]) == ti and int(ch_d.get("lane_idx", 0)) == li:
-					tier_channels.append(cid)
-					break
+		_add_section("2 · Frame Reservoirs / Sumps & Overhead LEDs")
+		for rid: String in rack_reservoirs:
+			var target_rid := rid
+			var inspect_res_cb := func(): navigate_to_station("reservoir", target_rid)
+			res_btns[target_rid] = _add_btn_row([["", inspect_res_cb]])[0]
+	else:
+		_modal_body.add_child(HSeparator.new())
+		_add_section("2 · Frame Hardware, Overhead LEDs & Individual Lanes")
+
+	for ti in range(tiers_n):
+		var tier_channels: Array[String] = sim.get_rack_channels(_modal_target_id, ti)
 		var led_id := ""
 		for lid: String in sim.lights:
 			if sim.lights[lid]["rack_id"] == _modal_target_id and int(sim.lights[lid]["tier_idx"]) == ti:
 				led_id = lid
 				break
 		var tier_i := ti
-		for cid in tier_channels:
-			var target_cid := cid
-			var inspect_ch_cb := func(): navigate_to_station("site", target_cid, 0)
-			_add_btn_row([["Inspect %s" % sim.channels[target_cid]["label"], inspect_ch_cb]])
+		_add_info("Tier %d (Height %.2f m · %d/3 Hex NFT Lanes)" % [ti + 1, float(rk["tier_heights"][ti]), tier_channels.size()], Color(0.70, 0.82, 0.88))
+		if led_id == "":
+			var add_led_cb := func():
+				sim.add_light(_modal_target_id, tier_i, 220.0, 2)
+				rebuild_visuals_requested.emit()
+				_rebuild_modal_contents()
+			_add_btn_row([["+ Hang Dual Linear LED Rig (220W)", add_led_cb]])
+		else:
+			var target_lid := led_id
+			var adjust_led_cb := func(): navigate_to_station("light", target_lid)
+			_add_btn_row([["Adjust %s" % sim.lights[target_lid]["label"], adjust_led_cb]])
 		if tier_channels.is_empty():
 			var add_all_cb := func():
 				sim.add_tier_channels(_modal_target_id, tier_i, default_res)
@@ -3244,34 +3633,130 @@ func _build_rack_modal() -> void:
 				rebuild_visuals_requested.emit()
 				_rebuild_modal_contents()
 			_add_btn_row([["+ Mount Next NFT Lane (%d/3)" % [tier_channels.size() + 1], add_lane_cb]])
-		if led_id == "":
-			var add_led_cb := func():
-				sim.add_light(_modal_target_id, tier_i, 220.0, 2)
-				rebuild_visuals_requested.emit()
-				_rebuild_modal_contents()
-			_add_btn_row([["+ Hang Dual Linear LED Rig (220W)", add_led_cb]])
-		else:
-			var target_lid := led_id
-			var adjust_led_cb := func(): navigate_to_station("light", target_lid)
-			_add_btn_row([["Adjust %s" % sim.lights[target_lid]["label"], adjust_led_cb]])
-
-	var res_btns: Dictionary = {}
-	if not rack_reservoirs.is_empty():
-		_modal_body.add_child(HSeparator.new())
-		_add_section("Frame Reservoirs / Sumps")
-		for rid: String in rack_reservoirs:
-			var target_rid := rid
-			var inspect_res_cb := func(): navigate_to_station("reservoir", target_rid)
-			res_btns[target_rid] = _add_btn_row([["", inspect_res_cb]])[0]
+		if not tier_channels.is_empty():
+			var lane_row_specs: Array = []
+			for cid in tier_channels:
+				var target_cid := cid
+				var inspect_ch_cb := func(): navigate_to_station("site", target_cid, 0)
+				lane_row_specs.append(["Inspect %s" % sim.channels[target_cid]["label"], inspect_ch_cb])
+			_add_btn_row(lane_row_specs)
 
 	var update_fn := func():
 		if not sim.racks.has(_modal_target_id):
 			close_modal()
 			return
+		for sb_e in scope_btns:
+			var is_sel := int(sb_e["tier"]) == _rack_scope_tier
+			var sb: Button = sb_e["btn"]
+			sb.text = ("▸ " + String(sb_e["label"])) if is_sel else String(sb_e["label"])
+			sb.add_theme_stylebox_override("normal", scope_active_sb if is_sel else scope_idle_sb)
+
+		var summ: Dictionary = sim.get_rack_crop_summary(_modal_target_id, _rack_scope_tier)
+		var total_s := int(summ["total_sites"])
+		var occ := int(summ["occupied"])
+		var empty_s := int(summ["empty"])
+		var living := int(summ["living"])
+		var dead := int(summ["dead"])
+		var mature := int(summ["mature"])
+		var senescent := int(summ["senescent"])
+		var crops: Dictionary = summ["crops"]
+		var started_badge := _format_sol_date_badge(int(summ["started_sol"]), String(summ["started_date"]))
+		var ready_plugs := sim.count_rooted_bath_plugs()
+
+		var crop_parts: PackedStringArray = []
+		for ck_k: String in crops:
+			var cname := String(HydroSimScript.CROP_SPECS.get(ck_k, {}).get("short_name", ck_k.capitalize()))
+			crop_parts.append("%s ×%d" % [cname, int(crops[ck_k])])
+		var crop_line := ("Crops: " + " · ".join(crop_parts)) if not crop_parts.is_empty() else "Crops: None planted"
+		var start_line := ("  ·  Started: %s" % started_badge) if started_badge != "" else ""
+		var spent_part := (" · Spent: %d" % senescent) if senescent > 0 else ""
+
+		# Show tomato multi-harvest flush summary when tomatoes are present on this rack
+		var ch_ids := sim.get_rack_channels(_modal_target_id, _rack_scope_tier)
+		var tom_flush_note := ""
+		var flow_str := "No NFT channels mounted"
+		var plumbed_res_name := "Unconnected"
+		var occupied_list: Array[Dictionary] = []
+		for cid in ch_ids:
+			var ch_d: Dictionary = sim.channels[cid]
+			if flow_str == "No NFT channels mounted":
+				flow_str = sim.describe_root_film_visual(ch_d)
+				var ch_rid := String(ch_d.get("reservoir_id", ""))
+				if ch_rid != "" and sim.reservoirs.has(ch_rid):
+					plumbed_res_name = String(sim.reservoirs[ch_rid]["label"])
+			for si in range(int(ch_d["site_count"])):
+				var pid := String(ch_d["site_plants"][si])
+				if pid != "" and sim.plants.has(pid):
+					var pl: Dictionary = sim.plants[pid]
+					occupied_list.append({"ch_label": String(ch_d["label"]), "site_idx": si, "pid": pid})
+					if tom_flush_note == "" and String(pl.get("crop_key", "")) == "tomato":
+						tom_flush_note = "\n" + _format_tomato_flush_status(pl)
+
+		crop_summary_lbl.text = "Sites: %d / %d occupied (%d empty)%s\nLiving: %d · Mature: %d · Dead: %d%s\n%s%s" % [
+			occ, total_s, empty_s, start_line, living, mature, dead, spent_part, crop_line, tom_flush_note
+		]
+		flow_summary_lbl.text = "Channels: %d lanes · Flow: %s · Sump: %s" % [ch_ids.size(), flow_str, plumbed_res_name]
+
+		transplant_btn.text = "Transplant Ready Seedlings (+fill %d empty · %d ready)" % [empty_s, ready_plugs]
+		transplant_btn.disabled = (empty_s <= 0) or (ready_plugs <= 0)
+		harvest_btn.text = "Harvest All Mature (%d ready)" % mature
+		harvest_btn.disabled = (mature <= 0)
+		clear_dead_btn.text = "Clear All Dead (%d dead)" % dead
+		clear_dead_btn.disabled = (dead <= 0)
+		clear_all_btn.text = "Clear All Plants (%d total)" % occ
+		clear_all_btn.disabled = (occ <= 0)
+
+		rack_note_lbl.visible = _rack_note != ""
+		rack_note_lbl.text = _rack_note
+
+		insp_toggle_btn.text = ("%s Per-Plant Symptom Inspector (%d occupied)" % [("Hide" if _rack_inspect_expanded else "Show"), occupied_list.size()])
+		insp_box.visible = _rack_inspect_expanded
+		if _rack_inspect_expanded:
+			if occupied_list.is_empty():
+				cur_insp_pid[0] = ""
+				insp_pos_lbl.text = "0 / 0 plants"
+				insp_detail_lbl.text = "No plants in selected scope. Transplant rooted seedlings from a Mini-DWC tray above."
+				insp_detail_lbl.add_theme_color_override("font_color", Color(0.76, 0.82, 0.86))
+				prev_site_btn.disabled = true
+				next_site_btn.disabled = true
+				insp_act_row.visible = false
+			else:
+				var n_occ := occupied_list.size()
+				_rack_inspect_site_flat = posmod(_rack_inspect_site_flat, n_occ)
+				var entry: Dictionary = occupied_list[_rack_inspect_site_flat]
+				var pid := String(entry["pid"])
+				cur_insp_pid[0] = pid
+				var p: Dictionary = sim.plants[pid]
+				var p_ck := String(p.get("crop_key", "lettuce"))
+				var p_alive := bool(p.get("alive", false))
+				var p_flush := ("\n" + _format_tomato_flush_status(p)) if p_ck == "tomato" else ""
+				insp_pos_lbl.text = "Plant %d / %d · %s Site #%d" % [_rack_inspect_site_flat + 1, n_occ, String(entry["ch_label"]), int(entry["site_idx"]) + 1]
+				insp_detail_lbl.text = "Cultivar: %s%s\nVisual Stage: %s\nFoliage: %s\nRoots: %s\nPlanted: %s" % [
+					String(p["cultivar"]), p_flush,
+					sim.describe_plant_stage_visual(p),
+					sim.describe_plant_foliage_visual(p),
+					sim.describe_plant_roots_visual(p),
+					String(p.get("planted_clock", "Logged")),
+				]
+				insp_detail_lbl.add_theme_color_override("font_color", Color(0.68, 0.96, 0.74) if p_alive else Color(0.95, 0.42, 0.35))
+				prev_site_btn.disabled = n_occ <= 1
+				next_site_btn.disabled = n_occ <= 1
+				insp_act_row.visible = true
+				if p_ck == "tomato":
+					var hc := int(p.get("harvest_count", 0))
+					var max_f := HydroSimScript.TOMATO_MAX_FLUSHES
+					insp_harv_btn.text = "Harvest Ripe Tomatoes (Flush %d/%d)" % [mini(hc + 1, max_f), max_f]
+					insp_harv_btn.disabled = (not p_alive) or (String(p.get("stage", "")) != "harvestable")
+				else:
+					insp_harv_btn.text = "Harvest Selected Plant"
+					insp_harv_btn.disabled = not p_alive
+
 		for rid: String in res_btns:
 			if sim.reservoirs.has(rid):
 				var rr: Dictionary = sim.reservoirs[rid]
 				(res_btns[rid] as Button).text = "Inspect " + _format_reservoir_summary(rr)
+
+	refresh_holder[0] = update_fn
 	_modal_refresh_fn = update_fn
 	update_fn.call()
 

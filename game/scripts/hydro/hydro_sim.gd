@@ -282,6 +282,10 @@ func get_all_crop_references() -> Array[Dictionary]:
 
 # Clock & time control
 const MARS_SOL_HOURS := 1477.0 / 60.0 # Exact 24h 37m Martian sol (24.616667 h)
+const ARRIVAL_JD_UTC := 2465409.5 # Sol 1 = 2037-12-17 00:00:00 UTC (matches MarsClock)
+const MARS_SOL_EARTH_DAYS := 1.0274912517
+const SHORT_MONTH_NAMES: Array[String] = ["", "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
+const TOMATO_MAX_FLUSHES: int = 4 # Red Robin dwarf tomato produces up to 4 successive cherry fruit flushes per bush
 var sim_hours: float = 0.0
 var paused: bool = false
 var time_scale: float = 1.0 # 1.0 = real-time, 60.0 = 1 min/s, 600.0 = 10 min/s, 3600.0 = 1 hr/s
@@ -454,7 +458,10 @@ func add_germination_bath(
 			"cultivar": "Waldmann's Green Lettuce",
 			"age_h": 0.0,
 			"progress_h": 0.0,
+			"sown_sol": 0,
 			"sown_clock": "",
+			"sown_date": "",
+			"sown_sim_h": -1.0,
 		})
 	var bath := {
 		"id": id,
@@ -475,6 +482,8 @@ func add_germination_bath(
 		"light_watts": 12.0,
 		"slot_count": 15,
 		"slots": slots,
+		"started_sol": 0,
+		"started_date": "",
 		# Frozen manual handheld probe snapshot (no magic live numbers)
 		"has_manual_reading": false,
 		"last_measured_ec": -1.0,
@@ -543,6 +552,7 @@ func add_rack(rack_type: String, pos: Vector3, yaw: float) -> String:
 		"depth_m": depth_m,
 		"height_m": height_m,
 		"tier_heights": tier_heights,
+		"tier_notes": {}, # tier_idx (int) -> {started_sol, started_date, crop_key, side (+1/-1)}
 	}
 	return id
 
@@ -876,6 +886,9 @@ func add_dwc_bucket(dwc_type: String, pos: Vector3, yaw: float = 0.0) -> String:
 		"reservoir_id": res_id,
 		"channel_id": ch_id,
 		"light_id": led_id,
+		"started_sol": 0,
+		"started_date": "",
+		"crop_key": "",
 	}
 	invalidate_ppfd_cache()
 	_recompute_instant_power()
@@ -976,11 +989,19 @@ func remove_channel(ch_id: String) -> void:
 	if not channels.has(ch_id):
 		return
 	var ch: Dictionary = channels[ch_id]
+	var is_dwc_c := bool(ch.get("is_dwc", false))
+	var rack_id := String(ch.get("rack_id", ""))
+	var tier_idx := int(ch.get("tier_idx", 0))
+	var dwc_id := String(ch.get("dwc_id", ""))
 	for pid: String in ch["site_plants"]:
 		if pid != "" and plants.has(pid):
 			plants.erase(pid)
 			used_rockwool_plugs += 1
 	channels.erase(ch_id)
+	if is_dwc_c and dwc_id != "":
+		_refresh_dwc_started_meta(dwc_id)
+	elif rack_id != "":
+		_refresh_rack_tier_note(rack_id, tier_idx)
 	invalidate_ppfd_cache()
 
 
@@ -1732,7 +1753,81 @@ func _normalize_crop_key(crop_key: String) -> String:
 	return "lettuce"
 
 
-func seed_site(ch_id: String, site_idx: int, crop_key: String = "lettuce") -> String:
+func _tier_has_any_plants(rack_id: String, tier_idx: int) -> bool:
+	for ch_id: String in channels:
+		var ch: Dictionary = channels[ch_id]
+		if bool(ch.get("is_dwc", false)):
+			continue
+		if String(ch.get("rack_id", "")) != rack_id or int(ch.get("tier_idx", 0)) != tier_idx:
+			continue
+		for pid: String in ch["site_plants"]:
+			if pid != "" and plants.has(pid):
+				return true
+	return false
+
+
+func _set_tier_note_if_needed(rack_id: String, tier_idx: int, crop_key: String, note_side: int = 1, was_empty: bool = false) -> void:
+	if not racks.has(rack_id):
+		return
+	var rk: Dictionary = racks[rack_id]
+	var notes: Dictionary = rk.get("tier_notes", {})
+	var side := -1 if note_side < 0 else 1
+	if was_empty or not notes.has(tier_idx) or (notes[tier_idx] as Dictionary).is_empty():
+		notes[tier_idx] = {
+			"started_sol": get_current_sol(),
+			"started_date": format_short_date(),
+			"crop_key": _normalize_crop_key(crop_key),
+			"side": side,
+		}
+		rk["tier_notes"] = notes
+
+
+func _refresh_rack_tier_note(rack_id: String, tier_idx: int) -> void:
+	if not racks.has(rack_id):
+		return
+	var rk: Dictionary = racks[rack_id]
+	var notes: Dictionary = rk.get("tier_notes", {})
+	if not _tier_has_any_plants(rack_id, tier_idx):
+		notes.erase(tier_idx)
+		rk["tier_notes"] = notes
+
+
+func _refresh_dwc_started_meta(dwc_id: String) -> void:
+	if not dwc_units.has(dwc_id):
+		return
+	var u: Dictionary = dwc_units[dwc_id]
+	var ch_id := String(u.get("channel_id", ""))
+	if ch_id == "" or not channels.has(ch_id):
+		u["started_sol"] = 0
+		u["started_date"] = ""
+		u["crop_key"] = ""
+		return
+	var ch: Dictionary = channels[ch_id]
+	var earliest_sol := 0
+	var earliest_date := ""
+	var earliest_crop := ""
+	var earliest_age := -1.0
+	for pid: String in ch["site_plants"]:
+		if pid != "" and plants.has(pid):
+			var pl: Dictionary = plants[pid]
+			var age := float(pl.get("age_h", 0.0))
+			if earliest_sol == 0 or age > earliest_age:
+				earliest_age = age
+				earliest_sol = int(pl.get("planted_sol", get_current_sol()))
+				earliest_date = String(pl.get("planted_date", format_short_date()))
+				earliest_crop = String(pl.get("crop_key", "lettuce"))
+	if earliest_sol == 0:
+		u["started_sol"] = 0
+		u["started_date"] = ""
+		u["crop_key"] = ""
+	else:
+		if int(u.get("started_sol", 0)) <= 0:
+			u["started_sol"] = earliest_sol
+			u["started_date"] = earliest_date
+		u["crop_key"] = earliest_crop
+
+
+func seed_site(ch_id: String, site_idx: int, crop_key: String = "lettuce", note_side: int = 1) -> String:
 	if not channels.has(ch_id):
 		return ""
 	var ch: Dictionary = channels[ch_id]
@@ -1740,6 +1835,15 @@ func seed_site(ch_id: String, site_idx: int, crop_key: String = "lettuce") -> St
 		return ""
 	if String(ch["site_plants"][site_idx]) != "":
 		return ""
+	var is_dwc_c := bool(ch.get("is_dwc", false))
+	var rack_id := String(ch.get("rack_id", ""))
+	var tier_idx := int(ch.get("tier_idx", 0))
+	var dwc_id := String(ch.get("dwc_id", ""))
+	var tier_was_empty := (not is_dwc_c and rack_id != "" and not _tier_has_any_plants(rack_id, tier_idx))
+	var dwc_was_empty := false
+	if is_dwc_c and dwc_id != "" and dwc_units.has(dwc_id):
+		dwc_was_empty = int(dwc_units[dwc_id].get("started_sol", 0)) <= 0
+
 	var ck := _normalize_crop_key(crop_key)
 	var spec: Dictionary = CROP_SPECS[ck]
 	var pid := _gen_id("plt")
@@ -1750,6 +1854,8 @@ func seed_site(ch_id: String, site_idx: int, crop_key: String = "lettuce") -> St
 	var leaf_f := 0.86 if ck == "lettuce" else (0.58 if ck == "tomato" else 0.50)
 	var root_f := 0.10 if ck == "lettuce" else (0.20 if ck == "tomato" else 0.16)
 	var stem_f := 0.04 if ck == "lettuce" else (0.22 if ck == "tomato" else 0.34)
+	var cur_sol := get_current_sol()
+	var cur_date := format_short_date()
 	plants[pid] = {
 		"id": pid,
 		"channel_id": ch_id,
@@ -1758,8 +1864,11 @@ func seed_site(ch_id: String, site_idx: int, crop_key: String = "lettuce") -> St
 		"cultivar": String(spec["cultivar"]),
 		"alive": true,
 		"age_h": 0.0,
-		"gdd_c_h": 0.0,        # thermal time degree-hours above 4 C base
-		"dli_24h": 0.0,        # rolling 24h Daily Light Integral (mol/m2/d)
+		"flush_age_h": 0.0,         # Hours elapsed in current tomato fruiting flush
+		"harvest_count": 0,         # Number of completed harvest flushes (multi-harvest tomatoes up to 4)
+		"total_harvested_g": 0.0,   # Cumulative fresh yield harvested from this plant (g)
+		"gdd_c_h": 0.0,             # thermal time degree-hours above 4 C base
+		"dli_24h": 0.0,             # rolling 24h Daily Light Integral (mol/m2/d)
 		"stage": "germinating",
 		"dry_kg": init_dry_kg,
 		"leaf_frac": leaf_f,
@@ -1790,8 +1899,19 @@ func seed_site(ch_id: String, site_idx: int, crop_key: String = "lettuce") -> St
 		"last_transp_l_h": 0.0,
 		"limiting_factor": "germinating",
 		"planted_clock": format_clock(),
+		"planted_sol": cur_sol,
+		"planted_date": cur_date,
 	}
 	ch["site_plants"][site_idx] = pid
+	if is_dwc_c and dwc_id != "" and dwc_units.has(dwc_id):
+		if dwc_was_empty:
+			dwc_units[dwc_id]["started_sol"] = cur_sol
+			dwc_units[dwc_id]["started_date"] = cur_date
+			dwc_units[dwc_id]["crop_key"] = ck
+		else:
+			_refresh_dwc_started_meta(dwc_id)
+	elif rack_id != "":
+		_set_tier_note_if_needed(rack_id, tier_idx, ck, note_side, tier_was_empty)
 	_evaluate_protocols()
 	return pid
 
@@ -1873,28 +1993,79 @@ func harvest_site(ch_id: String, site_idx: int) -> Dictionary:
 	else:
 		var fresh_g := (float(p["dry_kg"]) + float(p["tissue_water_kg"])) * 1000.0
 		edible_fresh_g = fresh_g * (1.0 - float(p["damage"]) * 0.7) if alive else 0.0
+
+	var hc_before := int(p.get("harvest_count", 0))
+	var is_multi_tomato_pick := (ck == "tomato" and alive and edible_fresh_g >= 5.0 and hc_before < TOMATO_MAX_FLUSHES and String(p.get("stage", "")) != "senescent")
+
 	if alive and edible_fresh_g >= 5.0:
 		total_harvest_fresh_g += edible_fresh_g
 		total_harvest_dry_g += dry_g
 		total_harvest_count += 1
 		harvest_by_crop[ck] = float(harvest_by_crop.get(ck, 0.0)) + edible_fresh_g
-	if alive:
+		p["harvest_count"] = hc_before + 1
+		p["total_harvested_g"] = float(p.get("total_harvested_g", 0.0)) + edible_fresh_g
+
+	if alive and (edible_fresh_g >= 5.0 or ck != "tomato"):
 		var cult := String(p.get("cultivar", CROP_SPECS.get(ck, {}).get("cultivar", ck)))
+		var flush_tag := (" [Flush %d/%d]" % [int(p["harvest_count"]), TOMATO_MAX_FLUSHES]) if is_multi_tomato_pick else ""
 		var q_suffix := (" · " + quality_note) if quality_note != "" else ""
 		_append_sample_log(
 			"harvest",
 			String(ch["label"]),
-			"%s — %.1f g fresh (%.2f g dry)%s" % [cult, edible_fresh_g, dry_g, q_suffix],
+			"%s%s — %.1f g fresh (%.2f g dry)%s" % [cult, flush_tag, edible_fresh_g, dry_g, q_suffix],
 			-1.0,
 			-1.0,
 			-1.0,
-			{"crop_key": ck, "cultivar": cult, "fresh_g": edible_fresh_g, "dry_g": dry_g, "quality_note": quality_note}
+			{
+				"crop_key": ck,
+				"cultivar": cult,
+				"fresh_g": edible_fresh_g,
+				"dry_g": dry_g,
+				"quality_note": quality_note,
+				"harvest_count": int(p.get("harvest_count", 0)),
+			}
 		)
+
+	# Multi-harvest Red Robin Dwarf Tomato: pick cherry fruit while keeping bush alive for up to 4 flushes!
+	if is_multi_tomato_pick:
+		var hc_now := int(p["harvest_count"])
+		var picked_fruit_dry := float(p.get("fruit_dry_kg", 0.0))
+		p["dry_kg"] = maxf(0.010, float(p["dry_kg"]) - picked_fruit_dry)
+		var spec_t: Dictionary = CROP_SPECS["tomato"]
+		p["tissue_water_kg"] = minf(float(p["tissue_water_kg"]), float(p["dry_kg"]) * float(spec_t["turgor_water"]))
+		p["fruit_dry_kg"] = 0.0
+		p["fruit_fresh_g"] = 0.0
+		p["blossom_end_rot"] = 0.0
+		p["flush_age_h"] = 0.0
+		if hc_now >= TOMATO_MAX_FLUSHES:
+			p["stage"] = "senescent"
+		else:
+			p["stage"] = "flowering"
+		_evaluate_protocols()
+		return {
+			"ok": true,
+			"crop_key": ck,
+			"fresh_g": edible_fresh_g,
+			"dry_g": dry_g,
+			"alive": true,
+			"kept_alive": true,
+			"harvest_count": hc_now,
+			"max_flushes": TOMATO_MAX_FLUSHES,
+			"stage": String(p["stage"]),
+			"used_plug_recovered": false,
+			"quality_note": quality_note,
+		}
+
+	# Destructive harvest (Lettuce / Potato) or pulling dead / spent / zero-fruit plant
 	ch["site_plants"][site_idx] = ""
 	plants.erase(pid)
 	var recovered_plug := bool(CROP_SPECS.get(ck, {}).get("uses_plug", true))
 	if recovered_plug:
 		used_rockwool_plugs += 1
+	if bool(ch.get("is_dwc", false)):
+		_refresh_dwc_started_meta(String(ch.get("dwc_id", "")))
+	else:
+		_refresh_rack_tier_note(String(ch.get("rack_id", "")), int(ch.get("tier_idx", 0)))
 	_evaluate_protocols()
 	return {
 		"ok": true,
@@ -1902,8 +2073,321 @@ func harvest_site(ch_id: String, site_idx: int) -> Dictionary:
 		"fresh_g": edible_fresh_g,
 		"dry_g": dry_g,
 		"alive": alive,
+		"kept_alive": false,
+		"harvest_count": int(p.get("harvest_count", 0)),
 		"used_plug_recovered": recovered_plug,
 		"quality_note": quality_note,
+	}
+
+
+func harvest_plant(plant_id: String) -> Dictionary:
+	if not plants.has(plant_id):
+		return {"ok": false}
+	var p: Dictionary = plants[plant_id]
+	return harvest_site(String(p["channel_id"]), int(p["site_idx"]))
+
+
+func clear_site(ch_id: String, site_idx: int) -> Dictionary:
+	## Pull and remove any plant (living, senescent, or dead) from a site, recycling its rockwool plug
+	## and clearing tier / DWC sticky-note metadata when the shelf or vessel becomes empty.
+	if not channels.has(ch_id):
+		return {"ok": false, "reason": "Channel not found."}
+	var ch: Dictionary = channels[ch_id]
+	if site_idx < 0 or site_idx >= int(ch["site_count"]):
+		return {"ok": false, "reason": "Invalid site index."}
+	var pid := String(ch["site_plants"][site_idx])
+	if pid == "" or not plants.has(pid):
+		return {"ok": false, "reason": "Site is already empty."}
+	var p: Dictionary = plants[pid]
+	var ck := String(p.get("crop_key", "lettuce"))
+	var was_alive := bool(p.get("alive", false))
+	ch["site_plants"][site_idx] = ""
+	plants.erase(pid)
+	var recovered_plug := bool(CROP_SPECS.get(ck, {}).get("uses_plug", true))
+	if recovered_plug:
+		used_rockwool_plugs += 1
+	if bool(ch.get("is_dwc", false)):
+		_refresh_dwc_started_meta(String(ch.get("dwc_id", "")))
+	else:
+		_refresh_rack_tier_note(String(ch.get("rack_id", "")), int(ch.get("tier_idx", 0)))
+	_evaluate_protocols()
+	return {
+		"ok": true,
+		"crop_key": ck,
+		"was_alive": was_alive,
+		"used_plug_recovered": recovered_plug,
+	}
+
+
+func clear_plant(plant_id: String) -> Dictionary:
+	if not plants.has(plant_id):
+		return {"ok": false, "reason": "Plant not found."}
+	var p: Dictionary = plants[plant_id]
+	return clear_site(String(p["channel_id"]), int(p["site_idx"]))
+
+
+func harvest_channel_mature(ch_id: String) -> Dictionary:
+	if not channels.has(ch_id):
+		return {"ok": false, "harvested_count": 0, "total_fresh_g": 0.0, "by_crop": {}, "note": "Channel not found."}
+	var ch: Dictionary = channels[ch_id]
+	var count := 0
+	var total_g := 0.0
+	var by_crop := {}
+	for i in range(int(ch["site_count"])):
+		var pid := String(ch["site_plants"][i])
+		if pid == "" or not plants.has(pid):
+			continue
+		var pl: Dictionary = plants[pid]
+		if bool(pl["alive"]) and String(pl.get("stage", "")) == "harvestable":
+			var res := harvest_site(ch_id, i)
+			if bool(res.get("ok", false)):
+				count += 1
+				var fg := float(res.get("fresh_g", 0.0))
+				var ck := String(res.get("crop_key", "lettuce"))
+				total_g += fg
+				by_crop[ck] = float(by_crop.get(ck, 0.0)) + fg
+	if count == 0:
+		return {"ok": false, "harvested_count": 0, "total_fresh_g": 0.0, "by_crop": {}, "note": "No harvest-ready plants in this channel."}
+	return {
+		"ok": true,
+		"harvested_count": count,
+		"total_fresh_g": total_g,
+		"by_crop": by_crop,
+		"note": "Harvested %d plant%s (%.1f g fresh)." % [count, "s" if count != 1 else "", total_g],
+	}
+
+
+func harvest_dwc_unit(dwc_id: String) -> Dictionary:
+	if not dwc_units.has(dwc_id):
+		return {"ok": false, "harvested_count": 0, "total_fresh_g": 0.0, "by_crop": {}, "note": "DWC unit not found."}
+	return harvest_channel_mature(String(dwc_units[dwc_id]["channel_id"]))
+
+
+func clear_dwc_unit(dwc_id: String) -> Dictionary:
+	if not dwc_units.has(dwc_id):
+		return {"ok": false, "cleared_count": 0, "note": "DWC unit not found."}
+	var ch_id := String(dwc_units[dwc_id]["channel_id"])
+	if not channels.has(ch_id):
+		return {"ok": false, "cleared_count": 0, "note": "DWC planting collar not found."}
+	var ch: Dictionary = channels[ch_id]
+	var cleared := 0
+	for i in range(int(ch["site_count"])):
+		if String(ch["site_plants"][i]) != "":
+			if bool(clear_site(ch_id, i).get("ok", false)):
+				cleared += 1
+	return {
+		"ok": cleared > 0,
+		"cleared_count": cleared,
+		"note": ("Cleared %d site%s." % [cleared, "s" if cleared != 1 else ""]) if cleared > 0 else "DWC unit is already empty.",
+	}
+
+
+# ==============================================================================
+# UNIFIED RACK / SHELF BULK OPERATIONS (ALL 3 HEX CHANNELS AS ONE UNIT)
+# ==============================================================================
+
+func get_rack_channels(rack_id: String, tier_idx: int = -1) -> Array[String]:
+	## Return all NFT channel IDs belonging to rack_id (filtered by tier_idx when tier_idx >= 0),
+	## ordered cleanly by tier ascending then lane ascending (Rear, Center, Front).
+	var entries: Array[Dictionary] = []
+	for ch_id: String in channels:
+		var ch: Dictionary = channels[ch_id]
+		if bool(ch.get("is_dwc", false)):
+			continue
+		if String(ch.get("rack_id", "")) != rack_id:
+			continue
+		var ti := int(ch.get("tier_idx", 0))
+		if tier_idx >= 0 and ti != tier_idx:
+			continue
+		entries.append({"id": ch_id, "tier": ti, "lane": int(ch.get("lane_idx", 0))})
+	entries.sort_custom(func(a: Dictionary, b: Dictionary) -> bool:
+		if int(a["tier"]) != int(b["tier"]):
+			return int(a["tier"]) < int(b["tier"])
+		if int(a["lane"]) != int(b["lane"]):
+			return int(a["lane"]) < int(b["lane"])
+		return String(a["id"]) < String(b["id"])
+	)
+	var out: Array[String] = []
+	for e in entries:
+		out.append(String(e["id"]))
+	return out
+
+
+func get_rack_crop_summary(rack_id: String, tier_idx: int = -1) -> Dictionary:
+	## Aggregate occupancy, health, maturity, crop counts & sticky-note metadata across all 3 hex lanes
+	## of a tier (or across all tiers of a rack when tier_idx == -1).
+	var ch_ids := get_rack_channels(rack_id, tier_idx)
+	var total_sites := 0
+	var occupied := 0
+	var living := 0
+	var dead := 0
+	var mature := 0
+	var senescent := 0
+	var crops := {}
+	for cid in ch_ids:
+		var ch: Dictionary = channels[cid]
+		total_sites += int(ch["site_count"])
+		for pid: String in ch["site_plants"]:
+			if pid != "" and plants.has(pid):
+				occupied += 1
+				var pl: Dictionary = plants[pid]
+				var ck := String(pl.get("crop_key", "lettuce"))
+				crops[ck] = int(crops.get(ck, 0)) + 1
+				if bool(pl["alive"]):
+					living += 1
+					var st := String(pl.get("stage", ""))
+					if st == "harvestable":
+						mature += 1
+					elif st == "senescent":
+						senescent += 1
+				else:
+					dead += 1
+	var started_sol := 0
+	var started_date := ""
+	var note_side := 1
+	if racks.has(rack_id):
+		var notes: Dictionary = racks[rack_id].get("tier_notes", {})
+		if tier_idx >= 0:
+			var tn: Dictionary = notes.get(tier_idx, {})
+			if not tn.is_empty():
+				started_sol = int(tn.get("started_sol", 0))
+				started_date = String(tn.get("started_date", ""))
+				note_side = int(tn.get("side", 1))
+		else:
+			var keys := notes.keys()
+			keys.sort()
+			for tk in keys:
+				var tn: Dictionary = notes[tk]
+				if tn.is_empty():
+					continue
+				var s_sol := int(tn.get("started_sol", 0))
+				if s_sol > 0 and (started_sol == 0 or s_sol < started_sol):
+					started_sol = s_sol
+					started_date = String(tn.get("started_date", ""))
+					note_side = int(tn.get("side", 1))
+	return {
+		"total_sites": total_sites,
+		"occupied": occupied,
+		"empty": maxi(0, total_sites - occupied),
+		"living": living,
+		"dead": dead,
+		"mature": mature,
+		"senescent": senescent,
+		"crops": crops,
+		"started_sol": started_sol,
+		"started_date": started_date,
+		"note_side": note_side,
+	}
+
+
+func transplant_rack_from_bath(rack_id: String, bath_id: String = "", tier_idx: int = -1, crop_filter: String = "", note_side: int = 1) -> Dictionary:
+	## Fill empty sites across all 3 hex channels of a tier (or all tiers of a rack when tier_idx == -1)
+	## from ready rooted seedlings in bath_id (or automatically scanning all ready trays when bath_id == "").
+	## Records tier sticky-note metadata (started_sol, started_date, crop_key, side) whenever a previously empty tier receives plants.
+	if not racks.has(rack_id):
+		return {"ok": false, "transplanted": 0, "note": "Rack not found."}
+	var ch_ids := get_rack_channels(rack_id, tier_idx)
+	if ch_ids.is_empty():
+		return {"ok": false, "transplanted": 0, "note": "No NFT channels installed on this rack/tier."}
+	var req_crop := _normalize_crop_key(crop_filter) if crop_filter.strip_edges() != "" else ""
+	var empty_sites := 0
+	var moved := 0
+	for cid in ch_ids:
+		var ch: Dictionary = channels[cid]
+		for i in range(int(ch["site_count"])):
+			if String(ch["site_plants"][i]) != "":
+				continue
+			empty_sites += 1
+			var plug := take_rooted_plug_from_bath(bath_id, req_crop)
+			if not bool(plug.get("ok", false)):
+				break
+			var ck := String(plug.get("crop_key", "lettuce"))
+			if seed_site(cid, i, ck, note_side) != "":
+				moved += 1
+	if moved == 0:
+		if empty_sites == 0:
+			return {"ok": false, "transplanted": 0, "note": "All planting sites on this shelf are already occupied."}
+		return {"ok": false, "transplanted": 0, "note": "No rooted seedlings ready in placed Mini-DWC Germination Trays."}
+	return {
+		"ok": true,
+		"transplanted": moved,
+		"note": "Transplanted %d rooted seedling%s across rack." % [moved, "s" if moved != 1 else ""],
+	}
+
+
+func harvest_rack_mature(rack_id: String, tier_idx: int = -1) -> Dictionary:
+	## Harvest ALL harvest-ready plants across all 3 hex channels on a tier (or across the entire rack when tier_idx == -1) in one call.
+	## Respects multi-harvest tomatoes and clears tier sticky-note metadata when a tier becomes empty.
+	if not racks.has(rack_id):
+		return {"ok": false, "harvested_count": 0, "total_fresh_g": 0.0, "by_crop": {}, "note": "Rack not found."}
+	var ch_ids := get_rack_channels(rack_id, tier_idx)
+	if ch_ids.is_empty():
+		return {"ok": false, "harvested_count": 0, "total_fresh_g": 0.0, "by_crop": {}, "note": "No NFT channels on this rack."}
+	var count := 0
+	var total_g := 0.0
+	var by_crop := {}
+	for cid in ch_ids:
+		var ch: Dictionary = channels[cid]
+		for i in range(int(ch["site_count"])):
+			var pid := String(ch["site_plants"][i])
+			if pid == "" or not plants.has(pid):
+				continue
+			var pl: Dictionary = plants[pid]
+			if bool(pl["alive"]) and String(pl.get("stage", "")) == "harvestable":
+				var res := harvest_site(cid, i)
+				if bool(res.get("ok", false)):
+					count += 1
+					var fg := float(res.get("fresh_g", 0.0))
+					var ck := String(res.get("crop_key", "lettuce"))
+					total_g += fg
+					by_crop[ck] = float(by_crop.get(ck, 0.0)) + fg
+	if count == 0:
+		return {"ok": false, "harvested_count": 0, "total_fresh_g": 0.0, "by_crop": {}, "note": "No mature plants ready to harvest on this rack."}
+	return {
+		"ok": true,
+		"harvested_count": count,
+		"total_fresh_g": total_g,
+		"by_crop": by_crop,
+		"note": "Harvested %d mature plant%s (%.1f g fresh)." % [count, "s" if count != 1 else "", total_g],
+	}
+
+
+func clear_rack_dead(rack_id: String, tier_idx: int = -1) -> Dictionary:
+	## Remove ALL dead plants across all 3 hex channels on a tier (or across the entire rack when tier_idx == -1) in one call.
+	if not racks.has(rack_id):
+		return {"ok": false, "cleared_count": 0, "note": "Rack not found."}
+	var ch_ids := get_rack_channels(rack_id, tier_idx)
+	var cleared := 0
+	for cid in ch_ids:
+		var ch: Dictionary = channels[cid]
+		for i in range(int(ch["site_count"])):
+			var pid := String(ch["site_plants"][i])
+			if pid != "" and plants.has(pid) and not bool(plants[pid]["alive"]):
+				if bool(clear_site(cid, i).get("ok", false)):
+					cleared += 1
+	return {
+		"ok": cleared > 0,
+		"cleared_count": cleared,
+		"note": ("Cleared %d dead plant%s and recovered rockwool plugs." % [cleared, "s" if cleared != 1 else ""]) if cleared > 0 else "No dead plants to clear on this rack.",
+	}
+
+
+func clear_rack_all(rack_id: String, tier_idx: int = -1) -> Dictionary:
+	## Clear ALL plants (living, senescent, and dead) across all 3 hex channels on a tier (or entire rack) in one call.
+	if not racks.has(rack_id):
+		return {"ok": false, "cleared_count": 0, "note": "Rack not found."}
+	var ch_ids := get_rack_channels(rack_id, tier_idx)
+	var cleared := 0
+	for cid in ch_ids:
+		var ch: Dictionary = channels[cid]
+		for i in range(int(ch["site_count"])):
+			if String(ch["site_plants"][i]) != "":
+				if bool(clear_site(cid, i).get("ok", false)):
+					cleared += 1
+	return {
+		"ok": cleared > 0,
+		"cleared_count": cleared,
+		"note": ("Cleared all %d plant%s and recycled rockwool plugs." % [cleared, "s" if cleared != 1 else ""]) if cleared > 0 else "Rack is already empty.",
 	}
 
 
@@ -1920,6 +2404,23 @@ func _resolve_bath(bath_id: String = "") -> Dictionary:
 		_sync_primary_bath_alias()
 		return germination_bath
 	return {}
+
+
+func _refresh_bath_started_meta(gb: Dictionary) -> void:
+	var earliest_sim := 1.0e18
+	var earliest_sol := 0
+	var earliest_date := ""
+	for s: Dictionary in gb.get("slots", []):
+		if String(s.get("state", "empty")) == "empty":
+			continue
+		var sh := float(s.get("sown_sim_h", -1.0))
+		var ssol := int(s.get("sown_sol", 0))
+		if earliest_sol == 0 or (sh >= 0.0 and sh < earliest_sim):
+			earliest_sim = sh if sh >= 0.0 else 0.0
+			earliest_sol = ssol if ssol > 0 else get_current_sol()
+			earliest_date = String(s.get("sown_date", ""))
+	gb["started_sol"] = earliest_sol
+	gb["started_date"] = earliest_date
 
 
 func sow_bath_slot(slot_idx: int, bath_id: String = "", crop_key: String = "lettuce") -> bool:
@@ -1941,7 +2442,11 @@ func sow_bath_slot(slot_idx: int, bath_id: String = "", crop_key: String = "lett
 	s["cultivar"] = String(CROP_SPECS[ck]["cultivar"])
 	s["age_h"] = 0.0
 	s["progress_h"] = 0.0
+	s["sown_sol"] = get_current_sol()
 	s["sown_clock"] = format_clock()
+	s["sown_date"] = format_short_date()
+	s["sown_sim_h"] = sim_hours
+	_refresh_bath_started_meta(gb)
 	return true
 
 
@@ -1980,7 +2485,11 @@ func clear_bath_slot(slot_idx: int, bath_id: String = "", return_used_plug: bool
 	s["state"] = "empty"
 	s["age_h"] = 0.0
 	s["progress_h"] = 0.0
+	s["sown_sol"] = 0
 	s["sown_clock"] = ""
+	s["sown_date"] = ""
+	s["sown_sim_h"] = -1.0
+	_refresh_bath_started_meta(gb)
 
 
 func fill_bath_utility(liters: float, bath_id: String = "") -> float:
@@ -2139,7 +2648,7 @@ func take_rooted_plug_from_bath(preferred_bath_id: String = "", required_crop_ke
 	return {"ok": false}
 
 
-func transplant_from_bath(ch_id: String, site_idx: int, preferred_bath_id: String = "") -> Dictionary:
+func transplant_from_bath(ch_id: String, site_idx: int, preferred_bath_id: String = "", note_side: int = 1) -> Dictionary:
 	if not channels.has(ch_id):
 		return {"ok": false, "reason": "Channel not found."}
 	var ch: Dictionary = channels[ch_id]
@@ -2154,7 +2663,7 @@ func transplant_from_bath(ch_id: String, site_idx: int, preferred_bath_id: Strin
 			"reason": "No rooted plugs ready in any placed Mini-DWC Germination Tray. Place a tray via Build Mode [B], sow seeds, and wait for white root tips before transplanting.",
 		}
 	var ck := String(plug.get("crop_key", "lettuce"))
-	var pid := seed_site(ch_id, site_idx, ck)
+	var pid := seed_site(ch_id, site_idx, ck, note_side)
 	return {
 		"ok": pid != "",
 		"plant_id": pid,
@@ -2165,7 +2674,7 @@ func transplant_from_bath(ch_id: String, site_idx: int, preferred_bath_id: Strin
 	}
 
 
-func transplant_all_from_bath(ch_id: String, preferred_bath_id: String = "") -> Dictionary:
+func transplant_all_from_bath(ch_id: String, preferred_bath_id: String = "", note_side: int = 1) -> Dictionary:
 	if not channels.has(ch_id):
 		return {"ok": false, "transplanted": 0, "reason": "Channel not found."}
 	var ch: Dictionary = channels[ch_id]
@@ -2174,7 +2683,7 @@ func transplant_all_from_bath(ch_id: String, preferred_bath_id: String = "") -> 
 	for i in range(int(ch["site_count"])):
 		if String(ch["site_plants"][i]) == "":
 			empty_sites += 1
-			var res := transplant_from_bath(ch_id, i, preferred_bath_id)
+			var res := transplant_from_bath(ch_id, i, preferred_bath_id, note_side)
 			if bool(res.get("ok", false)):
 				moved += 1
 			else:
@@ -2186,6 +2695,10 @@ func transplant_all_from_bath(ch_id: String, preferred_bath_id: String = "") -> 
 			"reason": "No rooted plugs ready in any placed Mini-DWC Germination Tray. Start seeds in a germination tray until white root tips emerge before loading NFT channels.",
 		}
 	return {"ok": moved > 0, "transplanted": moved, "reason": ""}
+
+
+func transplant_to_channel(ch_id: String, preferred_bath_id: String = "", note_side: int = 1) -> Dictionary:
+	return transplant_all_from_bath(ch_id, preferred_bath_id, note_side)
 
 
 func describe_bath_water_visual(bath_id: String = "") -> String:
@@ -2777,12 +3290,15 @@ func describe_plant_stage_visual(p: Dictionary) -> String:
 	var ck := String(p.get("crop_key", "lettuce"))
 	var st := String(p.get("stage", "germinating"))
 	if ck == "tomato":
+		var hc := int(p.get("harvest_count", 0))
+		var flush_sfx := (" (Flush %d/%d)" % [mini(hc + 1, TOMATO_MAX_FLUSHES), TOMATO_MAX_FLUSHES]) if hc > 0 else ""
 		match st:
 			"germinating": return "Tomato seedling plug"
 			"vegetative": return "Bushy dwarf tomato foliage"
-			"flowering": return "Yellow tomato blossoms open"
-			"fruiting": return "Green cherry tomatoes swelling on trusses"
-			"harvestable": return "Ripe red Red Robin tomatoes ready to pick"
+			"flowering": return "Yellow tomato blossoms open" + flush_sfx
+			"fruiting": return "Green cherry tomatoes swelling on trusses" + flush_sfx
+			"harvestable": return "Ripe red Red Robin tomatoes ready to pick" + flush_sfx
+			"senescent": return "Spent dwarf tomato bush (all %d flushes harvested)" % TOMATO_MAX_FLUSHES
 	elif ck == "potato":
 		match st:
 			"germinating": return "Sprouting seed-potato eye"
@@ -2879,6 +3395,8 @@ func describe_plant_short(p: Dictionary) -> String:
 			return "Bulking"
 		"harvestable":
 			return "Mature"
+		"senescent":
+			return "Spent"
 		"bolting":
 			return "Bolting"
 	return "Plant"
@@ -3917,10 +4435,23 @@ func _step_plant(p: Dictionary, ch: Dictionary, r: Dictionary, dt_h: float, ph_a
 	# 9. Crop-Specific Organ Partitioning & Real-World Physiological Failure Modes
 	var prev_stage := String(p["stage"])
 	if crop_key == "tomato":
-		# Dwarf Tomato: vegetative -> flowering -> fruiting -> harvestable, with Blossom-End Rot (BER)
-		if net_dry > 0.0 and (prev_stage == "fruiting" or prev_stage == "harvestable" or age_days >= 28.0):
-			var part_fruit := 0.52 if (prev_stage == "fruiting" or prev_stage == "harvestable") else 0.25
-			p["fruit_dry_kg"] = float(p.get("fruit_dry_kg", 0.0)) + net_dry * part_fruit
+		# Dwarf Tomato: vegetative -> flowering -> fruiting -> harvestable (up to 4 flushes!), with Blossom-End Rot (BER)
+		var hc := int(p.get("harvest_count", 0))
+		if hc >= TOMATO_MAX_FLUSHES:
+			p["stage"] = "senescent"
+			return
+		p["flush_age_h"] = float(p.get("flush_age_h", 0.0)) + dt_h
+		var flush_days := float(p["flush_age_h"]) / 24.0
+		var is_regrowth := hc >= 1
+		if is_regrowth:
+			# Mature bush regrows fresh truss: ~3d flowering -> ~10-11d fruit filling -> ripe red cherry harvest!
+			if net_dry > 0.0 and (prev_stage == "fruiting" or prev_stage == "harvestable" or flush_days >= 2.5):
+				var part_regrow := 0.68 if (prev_stage == "fruiting" or prev_stage == "harvestable") else 0.35
+				p["fruit_dry_kg"] = float(p.get("fruit_dry_kg", 0.0)) + net_dry * part_regrow
+		else:
+			if net_dry > 0.0 and (prev_stage == "fruiting" or prev_stage == "harvestable" or age_days >= 28.0):
+				var part_fruit := 0.52 if (prev_stage == "fruiting" or prev_stage == "harvestable") else 0.25
+				p["fruit_dry_kg"] = float(p.get("fruit_dry_kg", 0.0)) + net_dry * part_fruit
 		# Cherry tomato is ~93% moisture (~14.3x dry mass)
 		p["fruit_fresh_g"] = float(p.get("fruit_dry_kg", 0.0)) * 14.3 * 1000.0
 		# Blossom-End Rot (BER): Ca xylem starvation into expanding fruit under low VPD, low Ca, or high EC!
@@ -3935,18 +4466,27 @@ func _step_plant(p: Dictionary, ch: Dictionary, r: Dictionary, dt_h: float, ph_a
 		if ber_pressure > 0.06:
 			p["blossom_end_rot"] = minf(1.0, float(p.get("blossom_end_rot", 0.0)) + dt_h * 0.012 * ber_pressure)
 		var fg := float(p["fruit_fresh_g"])
-		if fg >= 140.0 or (fg >= 65.0 and age_days >= 46.0):
-			p["stage"] = "harvestable"
-		elif fg >= 10.0 or age_days >= 30.0:
-			p["stage"] = "fruiting"
-		elif age_days >= 18.0 or float(p["dry_kg"]) >= 0.006:
-			p["stage"] = "flowering"
-		elif age_days >= 6.0 or float(p["dry_kg"]) >= 0.0012:
-			p["stage"] = "vegetative"
+		if is_regrowth:
+			if fg >= 115.0 or (fg >= 65.0 and flush_days >= 11.0):
+				p["stage"] = "harvestable"
+			elif fg >= 8.0 or flush_days >= 3.5:
+				p["stage"] = "fruiting"
+			else:
+				p["stage"] = "flowering"
 		else:
-			p["stage"] = "germinating"
+			if fg >= 140.0 or (fg >= 65.0 and age_days >= 46.0):
+				p["stage"] = "harvestable"
+			elif fg >= 10.0 or age_days >= 30.0:
+				p["stage"] = "fruiting"
+			elif age_days >= 18.0 or float(p["dry_kg"]) >= 0.006:
+				p["stage"] = "flowering"
+			elif age_days >= 6.0 or float(p["dry_kg"]) >= 0.0012:
+				p["stage"] = "vegetative"
+			else:
+				p["stage"] = "germinating"
 		if prev_stage != "harvestable" and String(p["stage"]) == "harvestable":
-			_push_alert("harvest_ready", "%s Red Robin dwarf tomatoes ripened (%.0f g fruit)!" % [ch["label"], fg], true, ch["id"])
+			var f_lbl := (" (Flush %d/%d)" % [hc + 1, TOMATO_MAX_FLUSHES]) if hc > 0 else ""
+			_push_alert("harvest_ready", "%s Red Robin dwarf tomatoes ripened%s (%.0f g fruit)!" % [ch["label"], f_lbl, fg], true, ch["id"])
 		return
 
 	if crop_key == "potato":
@@ -4324,6 +4864,33 @@ func _all_steps_done(steps: Array) -> bool:
 		if not bool(st["done"]):
 			return false
 	return true
+
+
+func get_current_sol() -> int:
+	if mars_clock_linked:
+		return maxi(1, world_sol)
+	return int(floor(sim_hours / MARS_SOL_HOURS)) + 1
+
+
+func format_short_date() -> String:
+	## Return compact Earth calendar date (e.g. "Dec 17") matching MarsClock when linked,
+	## or "Sol N" fallback when running standalone without MarsClock.
+	if not mars_clock_linked:
+		return "Sol %d" % get_current_sol()
+	var elapsed_sols := float(maxi(1, world_sol) - 1) + (world_minutes_in_sol / maxf(world_sol_length_min, 1.0))
+	var jd := ARRIVAL_JD_UTC + elapsed_sols * MARS_SOL_EARTH_DAYS
+	var z := int(floor(jd + 0.5))
+	var a := z
+	if z >= 2299161:
+		var alpha := int(floor((float(z) - 1867216.25) / 36524.25))
+		a = z + 1 + alpha - int(floor(float(alpha) / 4.0))
+	var b := a + 1524
+	var c := int(floor((float(b) - 122.1) / 365.25))
+	var d := int(floor(365.25 * float(c)))
+	var e := int(floor(float(b - d) / 30.6001))
+	var day := b - d - int(floor(30.6001 * float(e)))
+	var month := clampi((e - 1) if e < 14 else (e - 13), 1, 12)
+	return "%s %d" % [SHORT_MONTH_NAMES[month], day]
 
 
 func format_clock() -> String:

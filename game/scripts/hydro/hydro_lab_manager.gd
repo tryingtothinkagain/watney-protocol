@@ -33,6 +33,9 @@ var _res_visuals: Dictionary = {}  # res_id -> dict
 var _ch_visuals: Dictionary = {}   # ch_id -> dict
 var _led_visuals: Dictionary = {}  # led_id -> dict
 var _bath_visuals: Dictionary = {} # bath_id -> visuals dict (multiple placeable trays!)
+var _rack_sticky_notes: Dictionary = {} # rack_id -> Array[Node3D]
+var _bath_sticky_notes: Dictionary = {} # bath_id -> Node3D
+var _dwc_sticky_notes: Dictionary = {}  # dwc_id -> Node3D
 var _autoclave_visuals: Dictionary = {} # Benchtop steam autoclave visuals
 var _pc_visuals: Dictionary = {}   # Full-size 24" Lab Workstation PC live screen visuals
 var _rockwool_stack_root: Node3D = null
@@ -95,6 +98,8 @@ func _ready() -> void:
 	add_child(hud)
 	hud.setup(sim)
 	hud.set_time_callbacks(bunk_skip_synced, set_world_clock_rate, set_world_clock_paused)
+	if hud.has_method("set_rack_side_callback"):
+		hud.call("set_rack_side_callback", compute_rack_player_side)
 	hud.build_mode_requested.connect(func(active: bool):
 		if active:
 			hud.open_build_catalog()
@@ -320,16 +325,26 @@ func rebuild_all_hardware_visuals() -> void:
 	_ch_visuals.clear()
 	_led_visuals.clear()
 	_bath_visuals.clear()
+	_rack_sticky_notes.clear()
+	_bath_sticky_notes.clear()
+	_dwc_sticky_notes.clear()
 
-	# 1. Build Racks
+	# 1. Build Racks (+ per-tier hand-drawn sticky notes aligned to whichever side the player plants from)
 	for rack_id: String in sim.racks:
 		var rk: Dictionary = sim.racks[rack_id]
 		var rnode := factory.build_rack_visual(_hardware_root, rk, _get_prompt, _on_interact)
 		rnode.position = rk["pos"]
 		rnode.rotation.y = float(rk["yaw"])
 		_rack_nodes[rack_id] = rnode
+		var tier_notes_arr: Array[Node3D] = []
+		var tiers_n := int(rk.get("tiers", 1))
+		for ti in range(tiers_n):
+			var sn := HydroMeshFactoryScript.build_sticky_note_node("StickyNote_T%d" % ti, Vector2(0.092, 0.092))
+			rnode.add_child(sn)
+			tier_notes_arr.append(sn)
+		_rack_sticky_notes[rack_id] = tier_notes_arr
 
-	# 1B. Build Aerated DWC Buckets & Dual DWC Tubs (registering their backing reservoir, sites & overhead LED!)
+	# 1B. Build Aerated DWC Buckets & Dual DWC Tubs (+ flat top-lid peach sticky note beside upper basket)
 	for dwc_id: String in sim.dwc_units:
 		var u: Dictionary = sim.dwc_units[dwc_id]
 		var rid := String(u["reservoir_id"])
@@ -345,6 +360,14 @@ func rebuild_all_hardware_visuals() -> void:
 		_res_visuals[rid] = dvis
 		_ch_visuals[cid] = dvis
 		_led_visuals[lid] = dvis["led_vis"]
+		var is_dual := String(u.get("type", "dwc_20l")) == "dwc_40l"
+		var dwc_note_sz := Vector2(0.088, 0.088) if is_dual else Vector2(0.084, 0.084)
+		var dwc_sn := HydroMeshFactoryScript.build_sticky_note_node("StickyNote_DWC", dwc_note_sz)
+		# Flat on top of bucket lid (y = 0.419, front +Z rotated straight UP +Y so text reads right-side up from front +Z)
+		dwc_sn.position = Vector3(0.0, 0.419, 0.065) if is_dual else Vector3(-0.108, 0.419, 0.098)
+		dwc_sn.rotation = Vector3(-PI * 0.5, 0.0, 0.0)
+		droot.add_child(dwc_sn)
+		_dwc_sticky_notes[dwc_id] = dwc_sn
 
 	# 2. Build Reservoirs (either mounted on their rack's sump deck or standalone on the floor; skip DWC-backed ones)
 	for res_id: String in sim.reservoirs:
@@ -413,6 +436,13 @@ func rebuild_all_hardware_visuals() -> void:
 		broot.position = local_pos
 		broot.rotation.y = local_yaw
 		_bath_visuals[bath_id] = bvis
+		var stand_h := 0.72 if mount_kind == "floor" else 0.0
+		var tray_sn := HydroMeshFactoryScript.build_sticky_note_node("StickyNote_Tray", Vector2(0.082, 0.082))
+		# Front rim of translucent tub (tub_d=0.25 -> front wall z=+0.125), tilted 15 deg upward for effortless reading
+		tray_sn.position = Vector3(0.085, stand_h + 0.043, 0.134)
+		tray_sn.rotation = Vector3(deg_to_rad(-15.0), 0.0, 0.0)
+		broot.add_child(tray_sn)
+		_bath_sticky_notes[bath_id] = tray_sn
 
 	# 5. Auto-render tidy black silicone supply & gravity-return hoses from every channel to its assigned reservoir
 	_rebuild_auto_hoses()
@@ -912,8 +942,157 @@ func _sync_all_visuals(dt: float) -> void:
 	# 6. Sync Dynamic 30-Pack Rockwool Tray Stack on Prep Bench (rebuilds only when sterile plug count changes)
 	_sync_rockwool_pack_stack(false)
 
+	# 6B. Sync Hand-Drawn 3D Sticky Notes on NFT Rack Tiers, Germination Trays & DWC Bucket Lids (O(1) cached!)
+	_sync_sticky_notes()
+
 	# 7. Sync Live 24" Desk PC Screen (re-renders SubViewport only when text changes!)
 	_sync_pc_screen(false)
+
+
+func compute_rack_player_side(rack_id: String) -> int:
+	## Determine which side (+1 = front +Z, -1 = rear -Z) of a rack the active camera is standing on
+	## so hand-drawn tier sticky notes stick to the exact side the player planted from!
+	if not _rack_nodes.has(rack_id):
+		return 1
+	var rnode: Node3D = _rack_nodes[rack_id]
+	if rnode == null or not is_instance_valid(rnode) or not rnode.is_inside_tree():
+		return 1
+	var vp := get_viewport()
+	if vp == null:
+		return 1
+	var cam := vp.get_camera_3d()
+	if cam == null or not is_instance_valid(cam):
+		return 1
+	var local_cam := rnode.to_local(cam.global_position)
+	return 1 if local_cam.z >= 0.0 else -1
+
+
+func _format_sticky_crop_header(crops: Dictionary, fallback: String = "") -> String:
+	if crops.is_empty():
+		return fallback
+	if crops.size() > 1:
+		return "MIXED"
+	var ck := String(crops.keys()[0]).to_lower()
+	match ck:
+		"lettuce":
+			return "LETTUCE"
+		"tomato":
+			return "TOMATO"
+		"potato":
+			return "POTATO"
+	return ck.to_upper()
+
+
+func _format_sticky_date(sol_num: int, date_str: String) -> String:
+	var clean_d := date_str.strip_edges()
+	if sol_num <= 0 and clean_d == "":
+		return ""
+	var s_n := maxi(1, sol_num)
+	if clean_d == "" or clean_d.to_lower() == ("sol %d" % s_n):
+		return "SOL %d" % s_n
+	return "SOL %d · %s" % [s_n, clean_d.to_upper()]
+
+
+func _sync_sticky_notes() -> void:
+	if sim == null:
+		return
+	# 1. NFT Rack Tier Sticky Notes (yellow, aligned to player's planting side +Z / -Z on the tier rail)
+	for rack_id: String in _rack_sticky_notes:
+		if not sim.racks.has(rack_id):
+			continue
+		var rk: Dictionary = sim.racks[rack_id]
+		var w := float(rk.get("width_m", 1.50))
+		var d := float(rk.get("depth_m", 0.76))
+		var tier_hs: Array = rk.get("tier_heights", [0.76])
+		var notes_arr: Array = _rack_sticky_notes[rack_id]
+		for ti in range(notes_arr.size()):
+			var sn: Node3D = notes_arr[ti]
+			if sn == null or not is_instance_valid(sn):
+				continue
+			var summ: Dictionary = sim.get_rack_crop_summary(rack_id, ti)
+			var occ := int(summ.get("occupied", 0))
+			if occ <= 0:
+				HydroMeshFactoryScript.update_sticky_note_node(sn, "", "")
+				continue
+			var side := int(summ.get("note_side", 1))
+			var th := float(tier_hs[ti]) if ti < tier_hs.size() else 0.76
+			var note_x := maxf(0.20, w * 0.5 - 0.16)
+			var note_y := th - 0.068
+			var note_z := d * 0.5 - 0.007 # 8 mm proud of outer horizontal frame rail (z = d/2 - 0.015)
+			if side >= 0:
+				sn.position = Vector3(note_x, note_y, note_z)
+				sn.rotation = Vector3.ZERO
+			else:
+				sn.position = Vector3(-note_x, note_y, -note_z)
+				sn.rotation = Vector3(0.0, PI, 0.0)
+			var crops: Dictionary = summ.get("crops", {})
+			var hdr := _format_sticky_crop_header(crops, "RACK")
+			var dt_txt := _format_sticky_date(int(summ.get("started_sol", 0)), String(summ.get("started_date", "")))
+			var sub_txt := "%d SITES" % occ
+			if hdr == "TOMATO":
+				var max_flush := 1
+				for cid in sim.get_rack_channels(rack_id, ti):
+					for pid: String in sim.channels[cid]["site_plants"]:
+						if pid != "" and sim.plants.has(pid):
+							var pl: Dictionary = sim.plants[pid]
+							if String(pl.get("crop_key", "")) == "tomato":
+								var fl := mini(HydroSimScript.TOMATO_MAX_FLUSHES, int(pl.get("harvest_count", 0)) + 1)
+								max_flush = maxi(max_flush, fl)
+				sub_txt = "FLUSH #%d" % max_flush
+			HydroMeshFactoryScript.update_sticky_note_node(sn, hdr, dt_txt, sub_txt, "yellow", "%s_t%d" % [rack_id, ti])
+
+	# 2. Mini-DWC Germination Tray Sticky Notes (mint, stuck on front rim tilted 15 deg upward)
+	for bath_id: String in _bath_sticky_notes:
+		var sn: Node3D = _bath_sticky_notes[bath_id]
+		if sn == null or not is_instance_valid(sn) or not sim.germination_baths.has(bath_id):
+			continue
+		var gb: Dictionary = sim.germination_baths[bath_id]
+		var slots: Array = gb.get("slots", [])
+		var occ := 0
+		var crops := {}
+		for s in slots:
+			if String(s.get("state", "empty")) != "empty":
+				occ += 1
+				var ck := String(s.get("crop_key", "lettuce"))
+				crops[ck] = int(crops.get(ck, 0)) + 1
+		if occ <= 0:
+			HydroMeshFactoryScript.update_sticky_note_node(sn, "", "")
+			continue
+		var hdr := _format_sticky_crop_header(crops, "TRAY")
+		var dt_txt := _format_sticky_date(int(gb.get("started_sol", 0)), String(gb.get("started_date", "")))
+		var sub_txt := "%d PLUG%s" % [occ, "S" if occ != 1 else ""]
+		HydroMeshFactoryScript.update_sticky_note_node(sn, hdr, dt_txt, sub_txt, "mint", bath_id)
+
+	# 3. 20L / 40L DWC Bucket Lid Sticky Notes (peach, flat on top of bucket lid beside basket)
+	for dwc_id: String in _dwc_sticky_notes:
+		var sn: Node3D = _dwc_sticky_notes[dwc_id]
+		if sn == null or not is_instance_valid(sn) or not sim.dwc_units.has(dwc_id):
+			continue
+		var u: Dictionary = sim.dwc_units[dwc_id]
+		var ch_id := String(u.get("channel_id", ""))
+		if not sim.channels.has(ch_id):
+			HydroMeshFactoryScript.update_sticky_note_node(sn, "", "")
+			continue
+		var ch: Dictionary = sim.channels[ch_id]
+		var occ := 0
+		var crops := {}
+		var max_flush := 1
+		for pid: String in ch.get("site_plants", []):
+			if pid != "" and sim.plants.has(pid):
+				occ += 1
+				var pl: Dictionary = sim.plants[pid]
+				var ck := String(pl.get("crop_key", "lettuce"))
+				crops[ck] = int(crops.get(ck, 0)) + 1
+				if ck == "tomato":
+					max_flush = maxi(max_flush, mini(HydroSimScript.TOMATO_MAX_FLUSHES, int(pl.get("harvest_count", 0)) + 1))
+		if occ <= 0:
+			HydroMeshFactoryScript.update_sticky_note_node(sn, "", "")
+			continue
+		var hdr := _format_sticky_crop_header(crops, "DWC")
+		var dt_txt := _format_sticky_date(int(u.get("started_sol", 0)), String(u.get("started_date", "")))
+		var is_dual := String(u.get("type", "dwc_20l")) == "dwc_40l"
+		var sub_txt := ("FLUSH #%d" % max_flush) if hdr == "TOMATO" else ("DWC 40L" if is_dual else "DWC 20L")
+		HydroMeshFactoryScript.update_sticky_note_node(sn, hdr, dt_txt, sub_txt, "peach", dwc_id)
 
 
 func _sync_rockwool_pack_stack(force: bool = false) -> void:
@@ -996,7 +1175,14 @@ func _get_prompt(kind: String, target_id: String, aux_index: int) -> String:
 				return String(sim.reservoirs[target_id]["label"])
 		"site":
 			if sim.channels.has(target_id):
-				return "%s · Site #%d" % [String(sim.channels[target_id]["label"]), aux_index + 1]
+				var ch_p: Dictionary = sim.channels[target_id]
+				var rid_p := String(ch_p.get("rack_id", ""))
+				if rid_p != "" and sim.racks.has(rid_p):
+					var rk_p: Dictionary = sim.racks[rid_p]
+					if int(rk_p.get("tiers", 1)) > 1:
+						return "%s · Tier %d" % [String(rk_p["label"]), int(ch_p.get("tier_idx", 0)) + 1]
+					return String(rk_p["label"])
+				return "%s · Site #%d" % [String(ch_p["label"]), aux_index + 1]
 		"light":
 			if sim.lights.has(target_id):
 				return String(sim.lights[target_id]["label"])
@@ -1009,6 +1195,13 @@ func _get_prompt(kind: String, target_id: String, aux_index: int) -> String:
 func _on_interact(kind: String, target_id: String, aux_index: int) -> void:
 	if build_mode:
 		return
+	# Unify all 3 hex NFT rows on a rack into a single rack interaction so planting, harvesting & clearing take 1 click!
+	if kind == "site" and sim.channels.has(target_id):
+		var ch_i: Dictionary = sim.channels[target_id]
+		var rid_i := String(ch_i.get("rack_id", ""))
+		if rid_i != "" and sim.racks.has(rid_i):
+			hud.open_station("rack", rid_i, -1)
+			return
 	hud.open_station(kind, target_id, aux_index)
 
 

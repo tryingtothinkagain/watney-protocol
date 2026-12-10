@@ -34,9 +34,11 @@ var _potato_eyes_mesh: ArrayMesh = null
 var _potato_lenticels_mesh: ArrayMesh = null
 var _potato_seed_tuber_mesh: ArrayMesh = null
 
-# Static caches for standalone static prop builders (rockwool pack stack & ion photometer)
+# Static caches for standalone static prop builders (rockwool pack stack, ion photometer & sticky notes)
 static var _static_mats: Dictionary = {}
 static var _static_tex: Dictionary = {}
+static var _sticky_note_tex_cache: Dictionary = {}
+static var _sticky_note_mesh_cache: Dictionary = {}
 
 
 func _make_tex_set(kind: String) -> Dictionary:
@@ -1005,6 +1007,847 @@ static func build_ion_photometer_mesh() -> Node3D:
 		_static_add_cyl(root, 0.0105, 0.0105, 0.016, Vector3(rack_x, 0.116, vz), cap_mat, Vector3.ZERO, 12)
 
 	return root
+
+
+# ==============================================================================
+# STYLIZED HAND-DRAWN LAB STICKY NOTES (CURLED POST-IT + SHARPIE MARKER ART)
+# ==============================================================================
+
+static func _sticky_tint_color(tint_key: String) -> Color:
+	match tint_key.strip_edges().to_lower():
+		"mint":
+			return Color(0.867, 0.941, 0.604, 1.0) # #ddf09a — starter germination trays
+		"peach":
+			return Color(0.973, 0.847, 0.533, 1.0) # #f8d888 — DWC buckets & tubs
+		"blue", "cyan":
+			return Color(0.765, 0.902, 0.961, 1.0)
+		"pink", "coral":
+			return Color(0.980, 0.788, 0.824, 1.0)
+		_:
+			return Color(0.965, 0.894, 0.486, 1.0) # #f6e47c — classic Post-it canary yellow (racks)
+
+
+static func _sticky_build_curled_meshes(size_m: Vector2) -> Dictionary:
+	var key := "%d_%d" % [roundi(size_m.x * 1000.0), roundi(size_m.y * 1000.0)]
+	if _sticky_note_mesh_cache.has(key):
+		return _sticky_note_mesh_cache[key]
+
+	# 4x4 gently curled Post-it sheet: top adhered flat at z=0.0005, bottom lifts gracefully toward +Z (~1 mm thick)
+	var segs := 4
+	var w := maxf(0.02, size_m.x)
+	var h := maxf(0.02, size_m.y)
+	var thick := 0.0011
+	var curl_max := h * 0.112
+	var front_grid: Array = []
+	var back_grid: Array = []
+	var uv_grid: Array = []
+
+	for iy in range(segs + 1):
+		var v := float(iy) / float(segs) # 0 = top adhered edge, 1 = curled bottom edge
+		var py := lerpf(h * 0.5, -h * 0.5, v)
+		var lift_t := clampf((v - 0.30) / 0.70, 0.0, 1.0)
+		var base_curl := pow(lift_t, 2.05) * curl_max
+		var f_row: Array[Vector3] = []
+		var b_row: Array[Vector3] = []
+		var uv_row: Array[Vector2] = []
+		for ix in range(segs + 1):
+			var u := float(ix) / float(segs) # 0 = left (-X), 1 = right (+X)
+			var px := lerpf(-w * 0.5, w * 0.5, u)
+			var edge_s := absf(u - 0.5) * 2.0
+			# Subtle extra corner lift (slightly stronger on bottom-right corner like a finger peeled it)
+			var corner_lift := pow(edge_s, 1.7) * lift_t * (h * 0.026) + (u * lift_t * h * 0.014)
+			var pz := 0.0012 + base_curl + corner_lift
+			f_row.append(Vector3(px, py, pz))
+			b_row.append(Vector3(px, py, pz - thick))
+			uv_row.append(Vector2(u, v))
+		front_grid.append(f_row)
+		back_grid.append(b_row)
+		uv_grid.append(uv_row)
+
+	var st_front := SurfaceTool.new()
+	st_front.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var st_back := SurfaceTool.new()
+	st_back.begin(Mesh.PRIMITIVE_TRIANGLES)
+
+	for iy in range(segs):
+		for ix in range(segs):
+			var f00: Vector3 = front_grid[iy][ix]
+			var f10: Vector3 = front_grid[iy][ix + 1]
+			var f11: Vector3 = front_grid[iy + 1][ix + 1]
+			var f01: Vector3 = front_grid[iy + 1][ix]
+			var u00: Vector2 = uv_grid[iy][ix]
+			var u10: Vector2 = uv_grid[iy][ix + 1]
+			var u11: Vector2 = uv_grid[iy + 1][ix + 1]
+			var u01: Vector2 = uv_grid[iy + 1][ix]
+			_st_add_quad(st_front, f00, f10, f11, f01, Vector3.BACK, false, u00, u10, u11, u01)
+
+			var b00: Vector3 = back_grid[iy][ix]
+			var b10: Vector3 = back_grid[iy][ix + 1]
+			var b11: Vector3 = back_grid[iy + 1][ix + 1]
+			var b01: Vector3 = back_grid[iy + 1][ix]
+			_st_add_quad(st_back, b10, b00, b01, b11, Vector3.FORWARD, false, u10, u00, u01, u11)
+
+	# 4 thin paper edges (~1.1 mm cardstock thickness) so the curled note reads cleanly from side angles
+	for ix in range(segs):
+		_st_add_quad(st_back, back_grid[0][ix], back_grid[0][ix + 1], front_grid[0][ix + 1], front_grid[0][ix], Vector3.UP, false)
+		_st_add_quad(st_back, front_grid[segs][ix], front_grid[segs][ix + 1], back_grid[segs][ix + 1], back_grid[segs][ix], Vector3.DOWN, false)
+	for iy in range(segs):
+		_st_add_quad(st_back, back_grid[iy][0], front_grid[iy][0], front_grid[iy + 1][0], back_grid[iy + 1][0], Vector3.LEFT, false)
+		_st_add_quad(st_back, front_grid[iy][segs], back_grid[iy][segs], back_grid[iy + 1][segs], front_grid[iy + 1][segs], Vector3.RIGHT, false)
+
+	st_front.generate_normals()
+	st_back.generate_normals()
+	var res := {
+		"front": st_front.commit(),
+		"back": st_back.commit(),
+	}
+	_sticky_note_mesh_cache[key] = res
+	return res
+
+
+static func _sn_blend_px(img: Image, x: int, y: int, col: Color, alpha: float) -> void:
+	if x < 0 or x >= 256 or y < 0 or y >= 256 or alpha <= 0.004:
+		return
+	var a := clampf(alpha * col.a, 0.0, 1.0)
+	var dst := img.get_pixel(x, y)
+	var out := Color(
+		dst.r + (col.r - dst.r) * a,
+		dst.g + (col.g - dst.g) * a,
+		dst.b + (col.b - dst.b) * a,
+		1.0
+	)
+	img.set_pixel(x, y, out)
+
+
+static func _sn_draw_disc(img: Image, c: Vector2, r: float, col: Color, alpha_mult: float = 1.0) -> void:
+	var x0 := maxi(0, int(floorf(c.x - r - 1.5)))
+	var x1 := mini(255, int(ceilf(c.x + r + 1.5)))
+	var y0 := maxi(0, int(floorf(c.y - r - 1.5)))
+	var y1 := mini(255, int(ceilf(c.y + r + 1.5)))
+	for y in range(y0, y1 + 1):
+		var dy := float(y) + 0.5 - c.y
+		for x in range(x0, x1 + 1):
+			var dx := float(x) + 0.5 - c.x
+			var dist := sqrt(dx * dx + dy * dy)
+			if dist < r + 1.0:
+				var cov := clampf((r + 0.65 - dist) / 1.25, 0.0, 1.0) * alpha_mult
+				if cov > 0.004:
+					_sn_blend_px(img, x, y, col, cov)
+
+
+static func _sn_smooth_polyline(pts: Array[Vector2], closed: bool = false) -> Array[Vector2]:
+	## Single Chaikin corner-smoothing pass so hand-drawn Sharpie curves & doodles stay silky organic!
+	if pts.size() < 3:
+		return pts
+	var out: Array[Vector2] = []
+	if closed:
+		var n := pts.size() - 1
+		if n < 3:
+			return pts
+		for i in range(n):
+			var a: Vector2 = pts[i]
+			var b: Vector2 = pts[(i + 1) % n]
+			out.append(a.lerp(b, 0.24))
+			out.append(a.lerp(b, 0.76))
+		out.append(out[0])
+		return out
+	out.append(pts[0])
+	for i in range(pts.size() - 1):
+		var a: Vector2 = pts[i]
+		var b: Vector2 = pts[i + 1]
+		if i > 0:
+			out.append(a.lerp(b, 0.25))
+		if i < pts.size() - 2:
+			out.append(a.lerp(b, 0.75))
+	out.append(pts[pts.size() - 1])
+	return out
+
+
+static func _sn_draw_stroke(img: Image, p0: Vector2, p1: Vector2, radius: float, col: Color, seed_f: float, wobble: float = 0.70) -> void:
+	## Smooth anti-aliased felt-tip Sharpie stroke with organic hand curvature & rich even ink saturation.
+	var diff := p1 - p0
+	var length := diff.length()
+	if length < 0.25:
+		_sn_draw_disc(img, p0, radius, col, 0.98)
+		return
+	var perp := Vector2(-diff.y, diff.x) / length
+	var bow := sin(seed_f * 7.31 + p0.x * 0.19 + p0.y * 0.13) * wobble * minf(1.25, length / 16.0)
+	var mid := (p0 + p1) * 0.5 + perp * bow
+	var x0 := maxi(0, int(floorf(minf(minf(p0.x, p1.x), mid.x) - radius - 2.0)))
+	var x1 := mini(255, int(ceilf(maxf(maxf(p0.x, p1.x), mid.x) + radius + 2.0)))
+	var y0 := maxi(0, int(floorf(minf(minf(p0.y, p1.y), mid.y) - radius - 2.0)))
+	var y1 := mini(255, int(ceilf(maxf(maxf(p0.y, p1.y), mid.y) + radius + 2.0)))
+
+	var segs: Array[Vector2] = [p0, p0.lerp(mid, 0.5).lerp(mid.lerp(p1, 0.5), 0.5), p1]
+	for y in range(y0, y1 + 1):
+		var py := float(y) + 0.5
+		for x in range(x0, x1 + 1):
+			var px := float(x) + 0.5
+			var pt := Vector2(px, py)
+			var best_d := 9999.0
+			var best_t := 0.5
+			for si in range(2):
+				var sa: Vector2 = segs[si]
+				var sb: Vector2 = segs[si + 1]
+				var ab := sb - sa
+				var ab_len2 := maxf(0.001, ab.length_squared())
+				var t := clampf((pt - sa).dot(ab) / ab_len2, 0.0, 1.0)
+				var d := pt.distance_to(sa + ab * t)
+				if d < best_d:
+					best_d = d
+					best_t = (float(si) + t) * 0.5
+			var local_r := radius * (0.97 + 0.06 * sin(best_t * PI))
+			if best_d < local_r + 1.05:
+				var cov := clampf((local_r + 0.62 - best_d) / 1.25, 0.0, 1.0)
+				_sn_blend_px(img, x, y, col, cov)
+
+
+static func _sn_draw_polyline(img: Image, pts: Array[Vector2], radius: float, col: Color, seed_f: float, wobble: float = 0.55, smooth: bool = false) -> void:
+	var use_pts := pts
+	if smooth and pts.size() >= 3:
+		var is_closed := pts[0].distance_to(pts[pts.size() - 1]) < 1.5
+		use_pts = _sn_smooth_polyline(pts, is_closed)
+	# Single-pass distance-to-polyline rendering eliminates any joint-overlap darkening spots!
+	if use_pts.size() < 2:
+		return
+	var min_x := 256.0
+	var max_x := 0.0
+	var min_y := 256.0
+	var max_y := 0.0
+	for p in use_pts:
+		min_x = minf(min_x, p.x)
+		max_x = maxf(max_x, p.x)
+		min_y = minf(min_y, p.y)
+		max_y = maxf(max_y, p.y)
+	# Apply gentle deterministic felt-tip hand wobble to intermediate points
+	var jpts: Array[Vector2] = []
+	for i in range(use_pts.size()):
+		var p: Vector2 = use_pts[i]
+		if wobble > 0.01 and i > 0 and i < use_pts.size() - 1:
+			var jx := sin(seed_f * 5.13 + float(i) * 2.41) * wobble * 0.55
+			var jy := cos(seed_f * 3.77 + float(i) * 1.93) * wobble * 0.55
+			p += Vector2(jx, jy)
+		jpts.append(p)
+	var x0 := maxi(0, int(floorf(min_x - radius - 2.0)))
+	var x1 := mini(255, int(ceilf(max_x + radius + 2.0)))
+	var y0 := maxi(0, int(floorf(min_y - radius - 2.0)))
+	var y1 := mini(255, int(ceilf(max_y + radius + 2.0)))
+	var n_segs := jpts.size() - 1
+	for y in range(y0, y1 + 1):
+		var py := float(y) + 0.5
+		for x in range(x0, x1 + 1):
+			var px := float(x) + 0.5
+			var pt := Vector2(px, py)
+			var best_d := 9999.0
+			for si in range(n_segs):
+				var sa: Vector2 = jpts[si]
+				var sb: Vector2 = jpts[si + 1]
+				var ab := sb - sa
+				var ab_len2 := maxf(0.0001, ab.length_squared())
+				var t := clampf((pt - sa).dot(ab) / ab_len2, 0.0, 1.0)
+				var d := pt.distance_to(sa + ab * t)
+				if d < best_d:
+					best_d = d
+			if best_d < radius + 1.05:
+				var cov := clampf((radius + 0.60 - best_d) / 1.20, 0.0, 1.0)
+				_sn_blend_px(img, x, y, col, cov)
+
+
+static func _sn_glyph_strokes(ch: String) -> Array:
+	## Hand-lettered rounded Sharpie marker strokes in normalized [0..1] x [0..1] (y=0 top, y=1 bottom).
+	match ch:
+		"A":
+			return [
+				[Vector2(0.08, 0.98), Vector2(0.48, 0.04), Vector2(0.92, 0.98)],
+				[Vector2(0.22, 0.64), Vector2(0.78, 0.60)],
+			]
+		"B":
+			return [
+				[Vector2(0.14, 0.05), Vector2(0.14, 0.96)],
+				[Vector2(0.14, 0.06), Vector2(0.66, 0.06), Vector2(0.84, 0.18), Vector2(0.80, 0.38), Vector2(0.62, 0.48), Vector2(0.14, 0.49)],
+				[Vector2(0.58, 0.48), Vector2(0.84, 0.58), Vector2(0.88, 0.78), Vector2(0.72, 0.95), Vector2(0.14, 0.96)],
+			]
+		"C":
+			return [
+				[Vector2(0.88, 0.22), Vector2(0.68, 0.05), Vector2(0.36, 0.06), Vector2(0.14, 0.26), Vector2(0.12, 0.72), Vector2(0.34, 0.95), Vector2(0.68, 0.95), Vector2(0.90, 0.78)],
+			]
+		"D":
+			return [
+				[Vector2(0.14, 0.05), Vector2(0.14, 0.96)],
+				[Vector2(0.14, 0.06), Vector2(0.60, 0.08), Vector2(0.86, 0.28), Vector2(0.88, 0.68), Vector2(0.64, 0.93), Vector2(0.14, 0.96)],
+			]
+		"E":
+			return [
+				[Vector2(0.84, 0.06), Vector2(0.16, 0.07), Vector2(0.15, 0.95), Vector2(0.86, 0.94)],
+				[Vector2(0.16, 0.49), Vector2(0.72, 0.48)],
+			]
+		"F":
+			return [
+				[Vector2(0.86, 0.06), Vector2(0.16, 0.07), Vector2(0.15, 0.96)],
+				[Vector2(0.16, 0.49), Vector2(0.72, 0.48)],
+			]
+		"G":
+			return [
+				[Vector2(0.86, 0.20), Vector2(0.64, 0.05), Vector2(0.32, 0.07), Vector2(0.12, 0.30), Vector2(0.12, 0.72), Vector2(0.34, 0.95), Vector2(0.70, 0.94), Vector2(0.88, 0.76), Vector2(0.88, 0.52), Vector2(0.54, 0.52)],
+			]
+		"H":
+			return [
+				[Vector2(0.15, 0.05), Vector2(0.15, 0.96)],
+				[Vector2(0.85, 0.05), Vector2(0.85, 0.96)],
+				[Vector2(0.15, 0.50), Vector2(0.85, 0.48)],
+			]
+		"I":
+			return [
+				[Vector2(0.24, 0.07), Vector2(0.76, 0.06)],
+				[Vector2(0.50, 0.07), Vector2(0.50, 0.94)],
+				[Vector2(0.22, 0.95), Vector2(0.78, 0.94)],
+			]
+		"J":
+			return [
+				[Vector2(0.26, 0.07), Vector2(0.82, 0.06)],
+				[Vector2(0.64, 0.07), Vector2(0.64, 0.74), Vector2(0.48, 0.95), Vector2(0.24, 0.92), Vector2(0.12, 0.74)],
+			]
+		"K":
+			return [
+				[Vector2(0.16, 0.05), Vector2(0.16, 0.96)],
+				[Vector2(0.84, 0.06), Vector2(0.18, 0.54)],
+				[Vector2(0.36, 0.44), Vector2(0.88, 0.96)],
+			]
+		"L":
+			return [
+				[Vector2(0.18, 0.05), Vector2(0.17, 0.94), Vector2(0.86, 0.93)],
+			]
+		"M":
+			return [
+				[Vector2(0.10, 0.96), Vector2(0.14, 0.06), Vector2(0.50, 0.58), Vector2(0.86, 0.06), Vector2(0.90, 0.96)],
+			]
+		"N":
+			return [
+				[Vector2(0.15, 0.96), Vector2(0.15, 0.06), Vector2(0.84, 0.95), Vector2(0.85, 0.05)],
+			]
+		"O":
+			return [
+				[Vector2(0.50, 0.05), Vector2(0.80, 0.14), Vector2(0.90, 0.48), Vector2(0.80, 0.85), Vector2(0.50, 0.96), Vector2(0.20, 0.85), Vector2(0.10, 0.48), Vector2(0.20, 0.14), Vector2(0.50, 0.05)],
+			]
+		"P":
+			return [
+				[Vector2(0.16, 0.96), Vector2(0.16, 0.06), Vector2(0.66, 0.06), Vector2(0.86, 0.20), Vector2(0.84, 0.42), Vector2(0.64, 0.54), Vector2(0.16, 0.55)],
+			]
+		"Q":
+			return [
+				[Vector2(0.50, 0.05), Vector2(0.80, 0.15), Vector2(0.88, 0.50), Vector2(0.76, 0.84), Vector2(0.48, 0.95), Vector2(0.18, 0.83), Vector2(0.10, 0.48), Vector2(0.20, 0.15), Vector2(0.50, 0.05)],
+				[Vector2(0.58, 0.72), Vector2(0.92, 0.99)],
+			]
+		"R":
+			return [
+				[Vector2(0.16, 0.96), Vector2(0.16, 0.06), Vector2(0.66, 0.06), Vector2(0.86, 0.20), Vector2(0.82, 0.42), Vector2(0.62, 0.52), Vector2(0.16, 0.53)],
+				[Vector2(0.48, 0.52), Vector2(0.88, 0.96)],
+			]
+		"S":
+			return [
+				[Vector2(0.84, 0.18), Vector2(0.64, 0.05), Vector2(0.32, 0.06), Vector2(0.14, 0.22), Vector2(0.22, 0.42), Vector2(0.74, 0.55), Vector2(0.88, 0.74), Vector2(0.70, 0.94), Vector2(0.32, 0.95), Vector2(0.12, 0.80)],
+			]
+		"T":
+			return [
+				[Vector2(0.08, 0.07), Vector2(0.92, 0.06)],
+				[Vector2(0.50, 0.07), Vector2(0.49, 0.96)],
+			]
+		"U":
+			return [
+				[Vector2(0.14, 0.06), Vector2(0.14, 0.72), Vector2(0.32, 0.94), Vector2(0.68, 0.94), Vector2(0.86, 0.72), Vector2(0.86, 0.06)],
+			]
+		"V":
+			return [
+				[Vector2(0.10, 0.06), Vector2(0.50, 0.96), Vector2(0.90, 0.06)],
+			]
+		"W":
+			return [
+				[Vector2(0.06, 0.06), Vector2(0.26, 0.95), Vector2(0.50, 0.44), Vector2(0.74, 0.95), Vector2(0.94, 0.06)],
+			]
+		"X":
+			return [
+				[Vector2(0.12, 0.06), Vector2(0.88, 0.96)],
+				[Vector2(0.88, 0.06), Vector2(0.12, 0.96)],
+			]
+		"Y":
+			return [
+				[Vector2(0.10, 0.06), Vector2(0.50, 0.52), Vector2(0.90, 0.06)],
+				[Vector2(0.50, 0.52), Vector2(0.49, 0.96)],
+			]
+		"Z":
+			return [
+				[Vector2(0.12, 0.07), Vector2(0.88, 0.06), Vector2(0.12, 0.94), Vector2(0.90, 0.94)],
+			]
+		"0":
+			return [
+				[Vector2(0.50, 0.05), Vector2(0.78, 0.16), Vector2(0.86, 0.50), Vector2(0.78, 0.84), Vector2(0.50, 0.95), Vector2(0.22, 0.84), Vector2(0.14, 0.50), Vector2(0.22, 0.16), Vector2(0.50, 0.05)],
+				[Vector2(0.26, 0.78), Vector2(0.74, 0.22)],
+			]
+		"1":
+			return [
+				[Vector2(0.26, 0.24), Vector2(0.52, 0.06), Vector2(0.52, 0.95)],
+				[Vector2(0.24, 0.95), Vector2(0.80, 0.95)],
+			]
+		"2":
+			return [
+				[Vector2(0.16, 0.26), Vector2(0.36, 0.06), Vector2(0.70, 0.07), Vector2(0.86, 0.24), Vector2(0.78, 0.48), Vector2(0.14, 0.94), Vector2(0.88, 0.94)],
+			]
+		"3":
+			return [
+				[Vector2(0.18, 0.16), Vector2(0.44, 0.05), Vector2(0.76, 0.12), Vector2(0.84, 0.30), Vector2(0.64, 0.46), Vector2(0.38, 0.48)],
+				[Vector2(0.62, 0.48), Vector2(0.86, 0.62), Vector2(0.82, 0.84), Vector2(0.54, 0.96), Vector2(0.24, 0.92), Vector2(0.14, 0.80)],
+			]
+		"4":
+			return [
+				[Vector2(0.70, 0.96), Vector2(0.70, 0.06), Vector2(0.12, 0.64), Vector2(0.90, 0.62)],
+			]
+		"5":
+			return [
+				[Vector2(0.82, 0.06), Vector2(0.22, 0.07), Vector2(0.18, 0.44), Vector2(0.58, 0.40), Vector2(0.84, 0.56), Vector2(0.82, 0.82), Vector2(0.54, 0.96), Vector2(0.22, 0.92), Vector2(0.14, 0.80)],
+			]
+		"6":
+			return [
+				[Vector2(0.78, 0.12), Vector2(0.46, 0.06), Vector2(0.20, 0.26), Vector2(0.14, 0.64), Vector2(0.30, 0.94), Vector2(0.68, 0.94), Vector2(0.86, 0.74), Vector2(0.74, 0.50), Vector2(0.38, 0.48), Vector2(0.16, 0.62)],
+			]
+		"7":
+			return [
+				[Vector2(0.14, 0.07), Vector2(0.88, 0.06), Vector2(0.36, 0.96)],
+			]
+		"8":
+			return [
+				[Vector2(0.50, 0.48), Vector2(0.22, 0.36), Vector2(0.20, 0.16), Vector2(0.50, 0.05), Vector2(0.80, 0.16), Vector2(0.78, 0.36), Vector2(0.50, 0.48), Vector2(0.18, 0.62), Vector2(0.16, 0.84), Vector2(0.50, 0.96), Vector2(0.84, 0.84), Vector2(0.82, 0.62), Vector2(0.50, 0.48)],
+			]
+		"9":
+			return [
+				[Vector2(0.84, 0.38), Vector2(0.62, 0.52), Vector2(0.26, 0.48), Vector2(0.14, 0.28), Vector2(0.30, 0.06), Vector2(0.68, 0.06), Vector2(0.86, 0.28), Vector2(0.82, 0.72), Vector2(0.56, 0.95), Vector2(0.24, 0.92)],
+			]
+		"#":
+			return [
+				[Vector2(0.34, 0.08), Vector2(0.24, 0.94)],
+				[Vector2(0.74, 0.08), Vector2(0.64, 0.94)],
+				[Vector2(0.10, 0.36), Vector2(0.90, 0.34)],
+				[Vector2(0.08, 0.68), Vector2(0.88, 0.66)],
+			]
+		"-":
+			return [
+				[Vector2(0.18, 0.52), Vector2(0.82, 0.50)],
+			]
+		"+":
+			return [
+				[Vector2(0.16, 0.52), Vector2(0.84, 0.50)],
+				[Vector2(0.50, 0.20), Vector2(0.50, 0.84)],
+			]
+		"/":
+			return [
+				[Vector2(0.82, 0.08), Vector2(0.18, 0.94)],
+			]
+		":":
+			return [
+				[Vector2(0.48, 0.28), Vector2(0.52, 0.32)],
+				[Vector2(0.48, 0.74), Vector2(0.52, 0.78)],
+			]
+		".":
+			return [
+				[Vector2(0.46, 0.86), Vector2(0.54, 0.90)],
+			]
+		"·", "•":
+			return [
+				[Vector2(0.46, 0.48), Vector2(0.54, 0.52)],
+			]
+		"!":
+			return [
+				[Vector2(0.50, 0.06), Vector2(0.50, 0.68)],
+				[Vector2(0.48, 0.88), Vector2(0.52, 0.92)],
+			]
+		"(":
+			return [
+				[Vector2(0.68, 0.06), Vector2(0.36, 0.30), Vector2(0.34, 0.70), Vector2(0.68, 0.95)],
+			]
+		")":
+			return [
+				[Vector2(0.32, 0.06), Vector2(0.64, 0.30), Vector2(0.66, 0.70), Vector2(0.32, 0.95)],
+			]
+		"&":
+			return [
+				[Vector2(0.84, 0.92), Vector2(0.24, 0.32), Vector2(0.26, 0.12), Vector2(0.54, 0.06), Vector2(0.68, 0.22), Vector2(0.16, 0.66), Vector2(0.28, 0.92), Vector2(0.62, 0.90), Vector2(0.88, 0.58)],
+			]
+		_:
+			return []
+
+
+static func _sn_char_width_ratio(ch: String) -> float:
+	match ch:
+		" ":
+			return 0.52
+		"I", "1", "!", ".", ":", "·", "•":
+			return 0.58
+		"M", "W":
+			return 1.12
+		"-", "(", ")":
+			return 0.64
+		_:
+			return 0.86
+
+
+static func _sn_draw_marker_text(
+	img: Image,
+	text_raw: String,
+	center_x: float,
+	top_y: float,
+	char_h: float,
+	max_w: float,
+	stroke_r: float,
+	ink_col: Color,
+	align_left: bool = false,
+	left_x: float = 16.0,
+	seed_base: float = 1.0
+) -> float:
+	## Renders organic hand-lettered Sharpie marker text and returns total rendered pixel width.
+	var txt := text_raw.strip_edges().to_upper()
+	if txt == "":
+		return 0.0
+	var gap_ratio := 0.22
+	var total_units := 0.0
+	for i in range(txt.length()):
+		var ch := txt.substr(i, 1)
+		total_units += _sn_char_width_ratio(ch)
+		if i < txt.length() - 1:
+			total_units += gap_ratio
+
+	var base_char_w := char_h * 0.64
+	var raw_w := total_units * base_char_w
+	var scale_x := 1.0
+	if raw_w > max_w and raw_w > 1.0:
+		scale_x = max_w / raw_w
+	var eff_h := char_h * clampf(lerpf(scale_x, 1.0, 0.45), 0.62, 1.0)
+	var eff_w := base_char_w * scale_x
+	var eff_r := maxf(1.85, stroke_r * clampf(lerpf(scale_x, 1.0, 0.55), 0.68, 1.0))
+	var actual_w := total_units * eff_w
+	var cur_x := left_x if align_left else (center_x - actual_w * 0.5)
+	var y_center_off := (char_h - eff_h) * 0.5
+
+	for i in range(txt.length()):
+		var ch := txt.substr(i, 1)
+		var cw := _sn_char_width_ratio(ch) * eff_w
+		var strokes := _sn_glyph_strokes(ch)
+		if not strokes.is_empty():
+			# Subtle hand-written baseline bounce & gentle per-letter slant
+			var ch_seed := seed_base + float(i) * 3.17 + float(ch.unicode_at(0)) * 0.13
+			var y_bounce := sin(ch_seed * 2.4) * 1.65
+			var slant := sin(ch_seed * 1.7 + 0.5) * 0.055
+			var gy := top_y + y_center_off + y_bounce
+			if ch == "·" or ch == "•":
+				_sn_draw_disc(img, Vector2(cur_x + cw * 0.5, gy + eff_h * 0.50), eff_r * 1.25, ink_col, 0.95)
+			elif ch == ".":
+				_sn_draw_disc(img, Vector2(cur_x + cw * 0.5, gy + eff_h * 0.88), eff_r * 1.15, ink_col, 0.95)
+			elif ch == ":":
+				_sn_draw_disc(img, Vector2(cur_x + cw * 0.5, gy + eff_h * 0.30), eff_r * 1.05, ink_col, 0.95)
+				_sn_draw_disc(img, Vector2(cur_x + cw * 0.5, gy + eff_h * 0.78), eff_r * 1.05, ink_col, 0.95)
+			else:
+				for si in range(strokes.size()):
+					var raw_pts: Array = strokes[si]
+					var pts: Array[Vector2] = []
+					for p_v in raw_pts:
+						var p: Vector2 = p_v
+						var sx := cur_x + p.x * cw + (0.5 - p.y) * eff_h * slant
+						var sy := gy + p.y * eff_h
+						pts.append(Vector2(sx, sy))
+					var is_curved_glyph := ch in ["B", "C", "D", "G", "J", "O", "P", "Q", "R", "S", "U", "0", "2", "3", "5", "6", "8", "9", "(", ")", "&"]
+					_sn_draw_polyline(img, pts, eff_r, ink_col, ch_seed + float(si) * 2.1, 0.50, is_curved_glyph)
+		cur_x += cw + gap_ratio * eff_w
+	return actual_w
+
+
+static func _sn_draw_botanical_doodle(img: Image, header_upper: String, tint_key: String, ink: Color) -> void:
+	## Charming hand-sketched corner botanical icon in upper-right corner (cx=216, cy=59).
+	var cx := 214.0
+	var cy := 58.0
+	if header_upper.find("TOMATO") >= 0:
+		# Hand-sketched plump cherry tomato with red marker wash + dark Sharpie outline + green 5-pt star calyx!
+		var red_wash := Color(0.86, 0.22, 0.16, 0.72)
+		var grn_cal := Color(0.16, 0.48, 0.18, 0.95)
+		_sn_draw_disc(img, Vector2(cx, cy + 5.0), 17.5, red_wash, 0.80)
+		var ring: Array[Vector2] = []
+		for k in range(13):
+			var a := (float(k) / 12.0) * TAU
+			var rx := 18.5 + sin(a * 2.0) * 1.0
+			var ry := 16.5
+			ring.append(Vector2(cx + cos(a) * rx, cy + 5.0 + sin(a) * ry))
+		_sn_draw_polyline(img, ring, 2.3, ink, 4.1, 0.4, true)
+		# Cute specular highlight crescent
+		_sn_draw_polyline(img, [Vector2(cx - 10.0, cy - 1.0), Vector2(cx - 7.0, cy - 6.0), Vector2(cx - 1.0, cy - 7.5)], 1.9, Color(0.99, 0.96, 0.88, 0.85), 2.2, 0.2, true)
+		# Tiny green star calyx & curved stem
+		var ctop := Vector2(cx, cy - 10.0)
+		_sn_draw_stroke(img, ctop, ctop + Vector2(2.0, -10.0), 2.2, grn_cal, 1.1, 0.5)
+		for sa in [-2.6, -1.9, -1.2, -0.5, 0.2]:
+			_sn_draw_stroke(img, ctop, ctop + Vector2(cos(sa) * 10.0, sin(sa) * 5.0 + 3.0), 1.9, grn_cal, sa, 0.3)
+	elif header_upper.find("POTATO") >= 0:
+		# Hand-sketched lumpy Norland potato with warm earthy-rose wash + dark Sharpie outline + curved eye dimples!
+		var pot_wash := Color(0.74, 0.38, 0.28, 0.70)
+		_sn_draw_disc(img, Vector2(cx - 6.0, cy + 3.0), 14.0, pot_wash, 0.78)
+		_sn_draw_disc(img, Vector2(cx + 7.0, cy + 5.0), 13.0, pot_wash, 0.78)
+		var ring: Array[Vector2] = [
+			Vector2(cx - 21.0, cy + 3.0),
+			Vector2(cx - 16.0, cy - 10.0),
+			Vector2(cx - 2.0, cy - 12.0),
+			Vector2(cx + 13.0, cy - 8.0),
+			Vector2(cx + 21.0, cy + 5.0),
+			Vector2(cx + 14.0, cy + 16.0),
+			Vector2(cx - 3.0, cy + 17.0),
+			Vector2(cx - 17.0, cy + 13.0),
+			Vector2(cx - 21.0, cy + 3.0),
+		]
+		_sn_draw_polyline(img, ring, 2.3, ink, 5.2, 0.4, true)
+		# Cute little potato "eye" crescents
+		for ep in [Vector2(cx - 9.0, cy - 1.0), Vector2(cx + 4.0, cy + 1.0), Vector2(cx - 2.0, cy + 9.0), Vector2(cx + 10.0, cy + 9.0)]:
+			_sn_draw_polyline(img, [ep + Vector2(-3.5, 1.0), ep + Vector2(0.0, -1.5), ep + Vector2(3.5, 1.0)], 1.6, ink, ep.x, 0.15, true)
+	elif header_upper.find("LETTUCE") >= 0:
+		# Hand-sketched ruffled butterhead lettuce leaf with green wash + curved midrib & lateral veins!
+		var grn_wash := Color(0.32, 0.68, 0.26, 0.68)
+		_sn_draw_disc(img, Vector2(cx, cy + 1.0), 15.5, grn_wash, 0.76)
+		_sn_draw_disc(img, Vector2(cx - 8.0, cy - 4.0), 10.0, grn_wash, 0.68)
+		_sn_draw_disc(img, Vector2(cx + 8.0, cy - 3.0), 10.0, grn_wash, 0.68)
+		var leaf_out: Array[Vector2] = [
+			Vector2(cx - 2.0, cy + 19.0),
+			Vector2(cx - 16.0, cy + 10.0),
+			Vector2(cx - 19.0, cy - 5.0),
+			Vector2(cx - 9.0, cy - 16.0),
+			Vector2(cx + 2.0, cy - 18.0),
+			Vector2(cx + 14.0, cy - 12.0),
+			Vector2(cx + 19.0, cy + 2.0),
+			Vector2(cx + 11.0, cy + 15.0),
+			Vector2(cx - 2.0, cy + 19.0),
+		]
+		_sn_draw_polyline(img, leaf_out, 2.2, ink, 3.1, 0.4, true)
+		_sn_draw_stroke(img, Vector2(cx - 2.0, cy + 20.0), Vector2(cx + 1.0, cy - 11.0), 2.1, ink, 1.3, 0.4)
+		_sn_draw_stroke(img, Vector2(cx - 1.0, cy + 8.0), Vector2(cx - 11.0, cy + 1.0), 1.6, ink, 2.3, 0.3)
+		_sn_draw_stroke(img, Vector2(cx - 0.5, cy + 5.0), Vector2(cx + 10.0, cy - 2.0), 1.6, ink, 3.3, 0.3)
+		_sn_draw_stroke(img, Vector2(cx + 0.0, cy - 2.0), Vector2(cx - 9.0, cy - 9.0), 1.5, ink, 4.3, 0.3)
+	elif header_upper.find("TRAY") >= 0 or header_upper.find("PLUG") >= 0 or header_upper.find("GERM") >= 0 or header_upper.find("SEED") >= 0 or tint_key == "mint":
+		# Hand-sketched cute baby two-leaf sprout emerging from a little square rockwool plug!
+		var grn_wash := Color(0.24, 0.62, 0.24, 0.78)
+		var plug_wash := Color(0.62, 0.52, 0.34, 0.65)
+		# Tiny rockwool cube base
+		for py in range(int(cy + 8.0), int(cy + 20.0)):
+			for px in range(int(cx - 10.0), int(cx + 10.0)):
+				_sn_blend_px(img, px, py, plug_wash, 0.65)
+		_sn_draw_polyline(img, [
+			Vector2(cx - 10.0, cy + 8.0),
+			Vector2(cx + 10.0, cy + 8.0),
+			Vector2(cx + 9.0, cy + 20.0),
+			Vector2(cx - 9.0, cy + 20.0),
+			Vector2(cx - 10.0, cy + 8.0),
+		], 2.0, ink, 6.2, 0.3, false)
+		# Stem & twin rounded cotyledon leaves
+		_sn_draw_stroke(img, Vector2(cx, cy + 8.0), Vector2(cx, cy - 8.0), 2.3, ink, 1.4, 0.4)
+		_sn_draw_disc(img, Vector2(cx - 10.0, cy - 10.0), 7.5, grn_wash, 0.85)
+		_sn_draw_disc(img, Vector2(cx + 10.0, cy - 11.0), 7.5, grn_wash, 0.85)
+		_sn_draw_polyline(img, [Vector2(cx, cy - 6.0), Vector2(cx - 12.0, cy - 16.0), Vector2(cx - 18.0, cy - 8.0), Vector2(cx - 6.0, cy - 3.0), Vector2(cx, cy - 6.0)], 2.0, ink, 2.2, 0.3, true)
+		_sn_draw_polyline(img, [Vector2(cx, cy - 7.0), Vector2(cx + 12.0, cy - 17.0), Vector2(cx + 18.0, cy - 9.0), Vector2(cx + 6.0, cy - 4.0), Vector2(cx, cy - 7.0)], 2.0, ink, 3.2, 0.3, true)
+	else:
+		# Generic charming botanical 3-leaf sprig doodle (for MIXED / custom notes)
+		var grn_wash := Color(0.28, 0.64, 0.28, 0.72)
+		_sn_draw_stroke(img, Vector2(cx - 2.0, cy + 18.0), Vector2(cx + 2.0, cy - 14.0), 2.2, ink, 1.9, 0.6)
+		_sn_draw_disc(img, Vector2(cx + 2.0, cy - 13.0), 7.5, grn_wash, 0.80)
+		_sn_draw_disc(img, Vector2(cx - 10.0, cy - 1.0), 7.0, grn_wash, 0.76)
+		_sn_draw_disc(img, Vector2(cx + 12.0, cy + 2.0), 7.0, grn_wash, 0.76)
+		_sn_draw_polyline(img, [Vector2(cx + 2.0, cy - 6.0), Vector2(cx - 4.0, cy - 15.0), Vector2(cx + 3.0, cy - 21.0), Vector2(cx + 9.0, cy - 14.0), Vector2(cx + 2.0, cy - 6.0)], 1.9, ink, 2.7, 0.3, true)
+		_sn_draw_polyline(img, [Vector2(cx, cy + 3.0), Vector2(cx - 12.0, cy - 7.0), Vector2(cx - 16.0, cy + 2.0), Vector2(cx - 5.0, cy + 6.0), Vector2(cx, cy + 3.0)], 1.9, ink, 3.7, 0.3, true)
+		_sn_draw_polyline(img, [Vector2(cx + 1.0, cy + 5.0), Vector2(cx + 14.0, cy - 4.0), Vector2(cx + 17.0, cy + 5.0), Vector2(cx + 6.0, cy + 9.0), Vector2(cx + 1.0, cy + 5.0)], 1.9, ink, 4.7, 0.3, true)
+
+
+static func _render_sticky_note_image(header_text: String, date_text: String, sub_text: String, tint_key: String) -> Image:
+	var sz := 256
+	var img := Image.create(sz, sz, false, Image.FORMAT_RGBA8)
+	var base := _sticky_tint_color(tint_key)
+
+	# 1. Warm tactile Post-it paper background: subtle fiber grain, adhesive top band & soft edge vignette
+	for y in range(sz):
+		var fy := float(y) / float(sz)
+		var adh_dim := 0.935 if y < 28 else (0.90 if y == 28 else 1.0)
+		# Subtle bottom-curl lighting gradient
+		var curl_shade := 1.0 - maxf(0.0, (fy - 0.72) / 0.28) * 0.055
+		var edge_y := minf(float(y), float(sz - 1 - y))
+		for x in range(sz):
+			var edge_x := minf(float(x), float(sz - 1 - x))
+			var edge_d := minf(edge_x, edge_y)
+			var vig := 1.0 if edge_d >= 10.0 else lerpf(0.89, 1.0, edge_d / 10.0)
+			var h := sin(float(x) * 12.9898 + float(y) * 78.233) * 43758.5453
+			var g := h - floorf(h)
+			var grain := 0.975 + g * 0.045
+			var m := adh_dim * curl_shade * vig * grain
+			img.set_pixel(x, y, Color(
+				clampf(base.r * m, 0.0, 1.0),
+				clampf(base.g * m, 0.0, 1.0),
+				clampf(base.b * m, 0.0, 1.0),
+				1.0
+			))
+
+	var ink_main := Color(0.102, 0.133, 0.204, 0.96) # #1a2234 deep navy-charcoal Sharpie
+	var ink_sub := Color(0.155, 0.205, 0.305, 0.92)  # slightly softer slate-navy Sharpie
+	var ink_accent := Color(0.16, 0.34, 0.44, 0.84)  # hand-drawn squiggle underline ink
+
+	var hdr := header_text.strip_edges()
+	var dt := date_text.strip_edges()
+	var sub := sub_text.strip_edges()
+
+	# 2. Top Line: Bold Hand-Lettered Header + Squiggly Underline + Corner Botanical Doodle
+	if hdr != "":
+		var hdr_w := _sn_draw_marker_text(img, hdr, 100.0, 38.0, 34.0, 162.0, 2.9, ink_main, true, 16.0, 1.3)
+		# Hand-drawn squiggly marker underline beneath the header
+		var sq_x0 := 16.0
+		var sq_x1 := clampf(sq_x0 + hdr_w + 6.0, 74.0, 182.0)
+		var sq_pts: Array[Vector2] = []
+		var sq_steps := 14
+		for si in range(sq_steps + 1):
+			var t := float(si) / float(sq_steps)
+			var sx := lerpf(sq_x0, sq_x1, t)
+			var sy := 81.0 + sin(t * TAU * 3.0 + 0.4) * 2.4 + t * 1.1
+			sq_pts.append(Vector2(sx, sy))
+		_sn_draw_polyline(img, sq_pts, 2.2, ink_accent, 7.1, 0.35)
+		_sn_draw_botanical_doodle(img, hdr.to_upper(), tint_key, ink_main)
+
+	# 3. Middle Hero Line: Bold Easy-to-Read Start Date / Sol Stamp (auto-sized for 1-2m readability!)
+	if dt != "":
+		var dlen := dt.length()
+		var hero_h := 56.0
+		var hero_r := 3.9
+		var hero_y := 112.0 if sub != "" else 124.0
+		if dlen > 12:
+			hero_h = 34.0
+			hero_r = 2.8
+			hero_y = 122.0 if sub != "" else 132.0
+		elif dlen > 7:
+			hero_h = 44.0
+			hero_r = 3.3
+			hero_y = 116.0 if sub != "" else 128.0
+		_sn_draw_marker_text(img, dt, 128.0, hero_y, hero_h, 224.0, hero_r, ink_main, false, 16.0, 3.9)
+
+	# 4. Bottom Line: Smaller Sharpie Context Note (e.g. "14 SITES", "14 PLUGS", "FLUSH #2")
+	if sub != "":
+		# Faint hand-drawn divider dash above subtext
+		_sn_draw_stroke(img, Vector2(56.0, 184.0), Vector2(200.0, 183.0), 1.4, Color(ink_sub.r, ink_sub.g, ink_sub.b, 0.34), 9.2, 0.6)
+		var sub_col := Color(0.68, 0.16, 0.14, 0.94) if sub.to_upper().find("FLUSH") >= 0 else ink_sub
+		_sn_draw_marker_text(img, sub, 128.0, 194.0, 30.0, 222.0, 2.55, sub_col, false, 16.0, 6.7)
+
+	img.generate_mipmaps()
+	return img
+
+
+static func build_sticky_note_node(note_name: String = "StickyNote", size_m: Vector2 = Vector2(0.088, 0.088)) -> Node3D:
+	## Builds a physical 3D curled lab Post-it sticky note (origin at note center, front face +Z,
+	## ~1.1 mm thick with a gently curled bottom edge + translucent frosted top lab masking tape).
+	## Zero shadow-atlas & GI cost; starts visible=false until populated via update_sticky_note_node().
+	var root := Node3D.new()
+	root.name = note_name
+	root.visible = false
+
+	var paper_pivot := Node3D.new()
+	paper_pivot.name = "PaperPivot"
+	root.add_child(paper_pivot)
+
+	var meshes := _sticky_build_curled_meshes(size_m)
+
+	var front_mat := StandardMaterial3D.new()
+	front_mat.albedo_color = Color.WHITE
+	front_mat.roughness = 0.86
+	front_mat.metallic = 0.0
+	front_mat.specular_mode = BaseMaterial3D.SPECULAR_SCHLICK_GGX
+
+	var back_mat := StandardMaterial3D.new()
+	back_mat.albedo_color = _sticky_tint_color("yellow")
+	back_mat.roughness = 0.88
+	back_mat.metallic = 0.0
+
+	var front_mi := MeshInstance3D.new()
+	front_mi.name = "PaperFront"
+	front_mi.mesh = meshes["front"]
+	front_mi.material_override = front_mat
+	front_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	front_mi.gi_mode = GeometryInstance3D.GI_MODE_DISABLED
+	paper_pivot.add_child(front_mi)
+
+	var back_mi := MeshInstance3D.new()
+	back_mi.name = "PaperBack"
+	back_mi.mesh = meshes["back"]
+	back_mi.material_override = back_mat
+	back_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	back_mi.gi_mode = GeometryInstance3D.GI_MODE_DISABLED
+	paper_pivot.add_child(back_mi)
+
+	# Translucent frosted lab masking-tape strip holding the top edge onto Martian lab gear
+	var tape_mat: StandardMaterial3D
+	if _static_mats.has("sticky_masking_tape"):
+		tape_mat = _static_mats["sticky_masking_tape"]
+	else:
+		tape_mat = StandardMaterial3D.new()
+		tape_mat.albedo_color = Color(0.95, 0.94, 0.87, 0.54)
+		tape_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		tape_mat.roughness = 0.34
+		tape_mat.metallic = 0.02
+		tape_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+		_static_mats["sticky_masking_tape"] = tape_mat
+
+	var tape_mi := MeshInstance3D.new()
+	tape_mi.name = "MaskingTape"
+	var tbm := BoxMesh.new()
+	tbm.size = Vector3(size_m.x * 0.46, size_m.y * 0.145, 0.0007)
+	tape_mi.mesh = tbm
+	tape_mi.material_override = tape_mat
+	tape_mi.position = Vector3(size_m.x * 0.015, size_m.y * 0.485, 0.0018)
+	tape_mi.rotation_degrees = Vector3(0.0, 0.0, 2.6)
+	tape_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	tape_mi.gi_mode = GeometryInstance3D.GI_MODE_DISABLED
+	paper_pivot.add_child(tape_mi)
+
+	return root
+
+
+static func update_sticky_note_node(
+	note: Node3D,
+	header_text: String,
+	date_text: String,
+	sub_text: String = "",
+	tint_key: String = "yellow",
+	seed_id: String = ""
+) -> void:
+	## Populates a sticky note with a cached 256x256 hand-drawn Sharpie texture + organic +/-4.5 deg Z-tilt.
+	## Calling repeatedly with unchanged text/tint is an O(1) instant no-op (zero allocations!).
+	if note == null:
+		return
+	var hdr := header_text.strip_edges()
+	var dt := date_text.strip_edges()
+	if hdr == "" and dt == "":
+		note.visible = false
+		return
+	note.visible = true
+
+	var pivot := note.get_node_or_null("PaperPivot") as Node3D
+	if pivot != null:
+		var eff_seed := seed_id if seed_id != "" else (hdr + "|" + dt)
+		if String(note.get_meta("sticky_seed_id", "__unset__")) != eff_seed:
+			var h01 := _pheno_hash01(eff_seed, 31)
+			pivot.rotation_degrees.z = lerpf(-4.5, 4.5, h01)
+			note.set_meta("sticky_seed_id", eff_seed)
+
+	var key := "%s|%s|%s|%s" % [tint_key, hdr, dt, sub_text.strip_edges()]
+	if String(note.get_meta("sticky_last_key", "")) == key:
+		return
+
+	var tex: ImageTexture = _sticky_note_tex_cache.get(key, null) as ImageTexture
+	if tex == null:
+		var img := _render_sticky_note_image(hdr, dt, sub_text, tint_key)
+		tex = ImageTexture.create_from_image(img)
+		_sticky_note_tex_cache[key] = tex
+
+	if pivot != null:
+		var front_mi := pivot.get_node_or_null("PaperFront") as MeshInstance3D
+		if front_mi != null and front_mi.material_override is StandardMaterial3D:
+			(front_mi.material_override as StandardMaterial3D).albedo_texture = tex
+		var back_mi := pivot.get_node_or_null("PaperBack") as MeshInstance3D
+		if back_mi != null and back_mi.material_override is StandardMaterial3D:
+			(back_mi.material_override as StandardMaterial3D).albedo_color = _sticky_tint_color(tint_key)
+	note.set_meta("sticky_last_key", key)
 
 
 func _ensure_leaf_mesh() -> ArrayMesh:
@@ -3612,9 +4455,18 @@ func update_plant_visual(p_root: Node3D, pvis: Dictionary, plant: Dictionary, en
 	var pheno: Dictionary = _get_cached_phenotype(pvis, plant)
 
 	# Nonlinear canopy scaling tailored to crop species (~0.28-0.36 m mature dwarf tomato & potato haulm)
+	var harvest_count := int(plant.get("harvest_count", 0))
 	var s := 0.25
 	if crop_key == "tomato":
-		s = clampf(0.24 + pow(maxf(float(plant["dry_kg"]) * 1000.0, 0.2) / 28.0, 0.34) * 0.96, 0.24, 1.24)
+		# Multi-harvest Red Robin bush stays full-sized & lush across Flush 1..4 reflowering (never shrinks back to a seedling!)
+		var veg_dry_kg := maxf(
+			float(plant["dry_kg"]),
+			float(plant.get("leaf_dry_kg", 0.0)) + float(plant.get("stem_dry_kg", 0.0))
+		)
+		var veg_dry_g := veg_dry_kg * 1000.0
+		if harvest_count >= 1 or stage == "senescent":
+			veg_dry_g = maxf(veg_dry_g, 22.0)
+		s = clampf(0.24 + pow(maxf(veg_dry_g, 0.2) / 28.0, 0.34) * 0.96, 0.24, 1.24)
 	elif crop_key == "potato":
 		s = clampf(0.26 + pow(maxf(float(plant["dry_kg"]) * 1000.0, 1.5) / 55.0, 0.35) * 0.96, 0.26, 1.24)
 	else:
@@ -3644,6 +4496,12 @@ func update_plant_visual(p_root: Node3D, pvis: Dictionary, plant: Dictionary, en
 	inner_col = inner_col.lerp(Color(0.92, 0.88, 0.24), clampf(new_chlor * 0.95, 0.0, 1.0))
 	inner_col = inner_col.lerp(Color(0.48, 0.34, 0.18), clampf(damage * 0.80, 0.0, 1.0))
 
+	# Senescent end-of-life warming on multi-harvest tomatoes after final Flush 4
+	var is_senescent := (crop_key == "tomato" and stage == "senescent" and alive)
+	if is_senescent:
+		outer_col = outer_col.lerp(Color(0.68, 0.61, 0.22), 0.56)
+		inner_col = inner_col.lerp(Color(0.48, 0.54, 0.23), 0.24)
+
 	# 3. INNER HEART TIPS (Immobile Ca xylem tipburn: distinct necrotic dark brown/black heart leaf tips!)
 	var tip_col := inner_col.lerp(Color(0.20, 0.11, 0.06), clampf(tipburn * 1.15, 0.0, 1.0))
 
@@ -3664,24 +4522,30 @@ func update_plant_visual(p_root: Node3D, pvis: Dictionary, plant: Dictionary, en
 	(pvis["inner_mat"] as StandardMaterial3D).albedo_color = inner_col
 	(pvis["tip_mat"] as StandardMaterial3D).albedo_color = tip_col
 	if pvis.has("tomato_stem_mat"):
-		(pvis["tomato_stem_mat"] as StandardMaterial3D).albedo_color = Color(0.18, 0.41, 0.14) if alive else Color(0.36, 0.28, 0.17)
+		var t_stem_col := Color(0.30, 0.36, 0.17) if is_senescent else Color(0.18, 0.41, 0.14)
+		(pvis["tomato_stem_mat"] as StandardMaterial3D).albedo_color = t_stem_col if alive else Color(0.36, 0.28, 0.17)
 	if pvis.has("potato_stem_mat"):
 		(pvis["potato_stem_mat"] as StandardMaterial3D).albedo_color = Color(0.24, 0.52, 0.18) if alive else Color(0.38, 0.30, 0.18)
 	var rmat: StandardMaterial3D = pvis["root_mat"]
 	rmat.albedo_color = root_col
 	rmat.roughness = lerpf(0.75, 0.22, clampf(root_rot, 0.0, 1.0))
 
-	# Red Robin Dwarf Tomato: 5-petal yellow star flowers + glossy cherry tomato trusses + Blossom-End Rot
+	# Red Robin Dwarf Tomato: multi-flush 5-petal yellow star flowers + regrowing glossy cherry tomato trusses + BER
 	if crop_key == "tomato" and pvis.has("fruit_grp"):
 		var f_grp: Node3D = pvis["flower_grp"]
 		var fr_grp: Node3D = pvis["fruit_grp"]
-		f_grp.visible = alive and (stage == "flowering" or stage == "fruiting" or stage == "harvestable" or age_days >= 18.0)
+		# Yellow 5-petal blossoms shine during initial flowering & reflowering between flushes, fade when senescent
+		f_grp.visible = alive and stage != "senescent" and (stage == "flowering" or stage == "fruiting" or stage == "harvestable" or age_days >= 18.0)
 		var fg := float(plant.get("fruit_fresh_g", 0.0))
-		fr_grp.visible = (stage == "fruiting" or stage == "harvestable" or fg >= 6.0)
-		var f_scale := clampf(0.42 + (fg / 145.0) * 0.72, 0.42, 1.18) * float(pheno["fruit_scale_mult"])
-		fr_grp.scale = Vector3.ONE * f_scale
-		# Realistic cherry tomato ripeness progression: pale lime-green -> amber-orange breaker -> glossy scarlet-red!
-		var ripe_t := clampf((fg - 12.0) / 105.0, 0.0, 1.0)
+		# Hide fruits cleanly right after harvest (fruit_fresh_g < 1.0) while reflowering, then regrow smoothly!
+		var show_fruits := (fg >= 1.0) and (stage == "fruiting" or stage == "harvestable" or fg >= 4.0)
+		fr_grp.visible = show_fruits
+		var f_scale := clampf(0.26 + pow(clampf(fg / 140.0, 0.0, 1.15), 0.72) * 0.90, 0.26, 1.18)
+		if stage == "harvestable" and show_fruits:
+			f_scale = maxf(f_scale, 0.86)
+		fr_grp.scale = Vector3.ONE * (f_scale * float(pheno["fruit_scale_mult"]))
+		# Realistic cherry tomato ripeness progression: tiny pale lime-green -> amber-orange breaker -> glossy scarlet-red!
+		var ripe_t := clampf((fg - 10.0) / 100.0, 0.0, 1.0)
 		if stage == "harvestable":
 			ripe_t = maxf(ripe_t, 0.94)
 		var fcol: Color
@@ -3695,7 +4559,7 @@ func update_plant_visual(p_root: Node3D, pvis: Dictionary, plant: Dictionary, en
 		fmat.roughness = lerpf(0.28, 0.15, ripe_t)
 		var ber := float(plant.get("blossom_end_rot", 0.0))
 		if pvis.has("ber_mi") and pvis["ber_mi"] != null:
-			(pvis["ber_mi"] as MeshInstance3D).visible = (ber > 0.12)
+			(pvis["ber_mi"] as MeshInstance3D).visible = (show_fruits and ber > 0.12)
 		(pvis["ber_mat"] as StandardMaterial3D).albedo_color = Color(0.30, 0.20, 0.12).lerp(Color(0.10, 0.06, 0.045), clampf((ber - 0.12) / 0.55, 0.0, 1.0))
 
 	# Norland Potato: lavender-white star blossoms + visible upper-basket rose-red tubers + lenticel/soft-rot symptoms
