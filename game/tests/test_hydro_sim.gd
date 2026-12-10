@@ -39,6 +39,7 @@ func _init() -> void:
 	_test_benchtop_ion_assay(failures)
 	_test_2tier_sump_hydraulic_sizing(failures)
 	_test_plant_circadian_breathing(failures)
+	_test_plant_phenotype_variation_and_crop_rigs(failures)
 
 	if failures.is_empty():
 		print("PASS: all HydroSim verification checks succeeded.")
@@ -2255,6 +2256,70 @@ func _test_plant_circadian_breathing(failures: Array[String]) -> void:
 	var pot_tubers: Node3D = pvis["tuber_grp"]
 	_assert(pot_canopy.rotation.length() > 0.001 and pot_tubers.rotation == Vector3.ZERO, "Potato haulm canopy breathes/nutates while basket tubers stay rock-steady", failures)
 	holder.free()
+
+
+func _test_plant_phenotype_variation_and_crop_rigs(failures: Array[String]) -> void:
+	print("[Test 31] Deterministic per-plant phenotype variation across Lettuce, Tomato, Potato & unified crop_rigs...")
+	# 1. Verify 14 shelf plants all receive distinct deterministic phenotypes (zero clones!)
+	var seen_yaws: Array[float] = []
+	var seen_aspects: Array[Vector3] = []
+	for i in range(1, 15):
+		var ph: Dictionary = HydroMeshFactoryScript.compute_plant_phenotype({"id": "plant_%d" % i, "crop_key": "lettuce"})
+		var ph_again: Dictionary = HydroMeshFactoryScript.compute_plant_phenotype({"id": "plant_%d" % i, "crop_key": "lettuce"})
+		if i == 1:
+			_assert(bool(ph["has_variation"]) and absf(float(ph["yaw_rad"]) - float(ph_again["yaw_rad"])) < 1e-6 and absf(float(ph["vigor_scale"]) - float(ph_again["vigor_scale"])) < 1e-6, "Phenotype is strictly deterministic for a given plant ID", failures)
+		seen_yaws.append(float(ph["yaw_rad"]))
+		seen_aspects.append(Vector3(float(ph["aspect_x"]), float(ph["height_y"]), float(ph["aspect_z"])))
+
+	var distinct_pairs := true
+	for a in range(seen_yaws.size()):
+		for b in range(a + 1, seen_yaws.size()):
+			if absf(seen_yaws[a] - seen_yaws[b]) < 0.0001 and seen_aspects[a].distance_to(seen_aspects[b]) < 0.0001:
+				distinct_pairs = false
+	_assert(distinct_pairs, "All 14 plants on a full NFT shelf have unique orientations & proportions (zero clones)", failures)
+
+	# 2. Verify unified crop_rigs registry covers all crops and produces distinct 3D visuals for identical-age twins
+	var fac := HydroMeshFactoryScript.new()
+	var h1 := Node3D.new()
+	var h2 := Node3D.new()
+	var pv1: Dictionary = fac._populate_lettuce_rosette(h1)
+	var pv2: Dictionary = fac._populate_lettuce_rosette(h2)
+	var rigs: Dictionary = pv1.get("crop_rigs", {})
+	_assert(rigs.has("lettuce") and rigs.has("tomato") and rigs.has("potato"), "All crops registered in unified crop_rigs for automatic variation & breathing", failures)
+
+	var env := {"sim_hours": 100.0, "cycle_hour": 3.0, "cycle_len_h": 24.6167, "photoperiod_h": 16.0, "light_enabled": true, "light_dimmer_frac": 1.0, "vpd_kpa": 0.85, "root_wetness": 1.0, "site_seed": 0.0}
+	var l1 := {"id": "plant_101", "crop_key": "lettuce", "alive": true, "wilt": 0.0, "ec_claw": 0.0, "dry_kg": 0.004, "tissue_water_kg": 0.08, "stage": "rosette", "age_h": 360.0}
+	var l2 := l1.duplicate()
+	l2["id"] = "plant_102"
+	fac.update_plant_visual(h1, pv1, l1, env)
+	fac.update_plant_visual(h2, pv2, l2, env)
+	_assert(absf((pv1["lettuce_grp"] as Node3D).rotation.y - (pv2["lettuce_grp"] as Node3D).rotation.y) > 0.05, "Identical-age lettuce twins face distinct compass azimuths", failures)
+	_assert(absf((pv1["inner_mi"] as Node3D).rotation.y - (pv2["inner_mi"] as Node3D).rotation.y) > 0.05, "Lettuce twins have independent inner-heart azimuth rotation", failures)
+	_assert((pv1["inner_mi"] as Node3D).rotation.y == (pv1["tip_mi"] as Node3D).rotation.y, "Lettuce inner tips stay locked to inner leaves", failures)
+	_assert((pv1["outer_mi"] as Node3D).scale.distance_to((pv2["outer_mi"] as Node3D).scale) > 0.01, "Lettuce twins have distinct organic fullness & aspect proportions", failures)
+	_assert((pv1["outer_mat"] as StandardMaterial3D).albedo_color != (pv2["outer_mat"] as StandardMaterial3D).albedo_color, "Lettuce twins have subtle distinct natural leaf chlorophyll tint", failures)
+
+	# Tomato twins
+	var t1 := {"id": "plant_201", "crop_key": "tomato", "alive": true, "wilt": 0.0, "ec_claw": 0.0, "dry_kg": 0.018, "tissue_water_kg": 0.12, "fruit_fresh_g": 95.0, "stage": "fruiting", "age_h": 950.0}
+	var t2 := t1.duplicate()
+	t2["id"] = "plant_202"
+	fac.update_plant_visual(h1, pv1, t1, env)
+	fac.update_plant_visual(h2, pv2, t2, env)
+	_assert(absf((pv1["tomato_grp"] as Node3D).rotation.y - (pv2["tomato_grp"] as Node3D).rotation.y) > 0.05 and (pv1["fruit_grp"] as Node3D).scale.distance_to((pv2["fruit_grp"] as Node3D).scale) > 0.01, "Tomato twins have distinct bush orientation & cherry-truss proportions", failures)
+
+	# Potato twins (haulm varies + tubers have unique compass layout while remaining strictly level!)
+	var p1 := {"id": "plant_301", "crop_key": "potato", "alive": true, "wilt": 0.0, "ec_claw": 0.0, "dry_kg": 0.035, "tissue_water_kg": 0.14, "tuber_fresh_g": 180.0, "stage": "bulking", "age_h": 900.0}
+	var p2 := p1.duplicate()
+	p2["id"] = "plant_302"
+	fac.update_plant_visual(h1, pv1, p1, env)
+	fac.update_plant_visual(h2, pv2, p2, env)
+	var tg1: Node3D = pv1["tuber_grp"]
+	var tg2: Node3D = pv2["tuber_grp"]
+	_assert(absf((pv1["potato_canopy_grp"] as Node3D).rotation.y - (pv2["potato_canopy_grp"] as Node3D).rotation.y) > 0.05, "Potato twins have distinct haulm canopy orientations", failures)
+	_assert(absf(tg1.rotation.y - tg2.rotation.y) > 0.05 and is_zero_approx(tg1.rotation.x) and is_zero_approx(tg1.rotation.z), "Potato twins have unique level basket tuber layouts with zero tilt/sway", failures)
+
+	h1.free()
+	h2.free()
 
 
 

@@ -864,8 +864,10 @@ func _sync_all_visuals(dt: float) -> void:
 				sp.visible = sp_vis
 			if sp.visible:
 				var sc := 1.25 if st == "rooted" else 0.78
-				if absf(sp.scale.x - sc) > 0.001:
-					sp.scale = Vector3(sc, sc, sc)
+				var base_sc: Vector3 = sn.get("base_scale_v", Vector3.ONE)
+				var target_sc := base_sc * sc
+				if sp.scale.distance_squared_to(target_sc) > 0.000004:
+					sp.scale = target_sc
 			var roots_n: Node3D = sn["roots"]
 			var roots_vis := st == "rooted"
 			if roots_n.visible != roots_vis:

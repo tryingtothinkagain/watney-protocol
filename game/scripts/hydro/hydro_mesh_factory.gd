@@ -2139,23 +2139,36 @@ func build_germination_bath_visual(parent: Node3D, bath_data: Dictionary, prompt
 			var pz := -0.070 + float(iz) * 0.070
 			add_cyl(bath, 0.020, 0.018, 0.014, Vector3(px, tray_y + 0.002, pz), pbr_mat("rubber", Color(0.10, 0.11, 0.13)), Vector3.ZERO, 12)
 			var plug := add_cyl(bath, 0.016, 0.014, 0.028, Vector3(px, tray_y + 0.011, pz), plug_mat, Vector3.ZERO, 10)
+			var cell_key := "%s_cell_%d_%d" % [bath_id, ix, iz]
+			var sp_yaw := _pheno_hash01(cell_key, 0) * TAU
+			var sp_tx := lerpf(-0.14, 0.14, _pheno_hash01(cell_key, 1))
+			var sp_tz := lerpf(-0.14, 0.14, _pheno_hash01(cell_key, 2))
+			var sp_sx := lerpf(0.86, 1.14, _pheno_hash01(cell_key, 3))
+			var sp_sy := lerpf(0.84, 1.18, _pheno_hash01(cell_key, 4))
+			var sp_sz := lerpf(0.86, 1.14, _pheno_hash01(cell_key, 5))
 			var sprout := Node3D.new()
-			sprout.position = Vector3(px, tray_y + 0.026, pz)
+			sprout.position = Vector3(
+				px + lerpf(-0.0025, 0.0025, _pheno_hash01(cell_key, 6)),
+				tray_y + 0.026,
+				pz + lerpf(-0.0025, 0.0025, _pheno_hash01(cell_key, 7))
+			)
+			sprout.rotation = Vector3(sp_tx, sp_yaw, sp_tz)
 			bath.add_child(sprout)
 			add_cyl(sprout, 0.0022, 0.0025, 0.014, Vector3(0.0, 0.007, 0.0), sprout_mat, Vector3.ZERO, 6)
 			add_extrusion(sprout, Vector3(0.016, 0.003, 0.009), Vector3(-0.008, 0.015, 0.0), sprout_mat, Vector3(0, 12, 22))
 			add_extrusion(sprout, Vector3(0.016, 0.003, 0.009), Vector3(0.008, 0.015, 0.0), sprout_mat, Vector3(0, -12, -22))
 			var roots := Node3D.new()
 			roots.position = Vector3(px, tray_y - 0.012, pz)
+			roots.rotation.y = _pheno_hash01(cell_key, 8) * TAU
 			bath.add_child(roots)
-			for ri in range(3):
-				var rx := (float(ri) - 1.0) * 0.005
-				var rz := 0.004 if ri == 1 else -0.003
-				add_cyl(roots, 0.0014, 0.0007, 0.032, Vector3(rx, -0.016, rz), root_mat, Vector3(0, 0, (ri - 1) * 8), 6)
+			for ri_t in range(3):
+				var rx := (float(ri_t) - 1.0) * 0.005
+				var rz := 0.004 if ri_t == 1 else -0.003
+				add_cyl(roots, 0.0014, 0.0007, 0.032, Vector3(rx, -0.016, rz), root_mat, Vector3(0, 0, (ri_t - 1) * 8), 6)
 			plug.visible = false
 			sprout.visible = false
 			roots.visible = false
-			slot_nodes.append({"plug": plug, "sprout": sprout, "roots": roots})
+			slot_nodes.append({"plug": plug, "sprout": sprout, "roots": roots, "base_scale_v": Vector3(sp_sx, sp_sy, sp_sz)})
 
 	# 5. Compact Micro Air-Pump beside rear-left corner of tub + clear airline tubing over rim
 	var pump_pos := Vector3(-0.145, 0.028, -0.178)
@@ -3180,6 +3193,56 @@ func _populate_lettuce_rosette(p_root: Node3D) -> Dictionary:
 	lenticel_mi.visible = false
 	tuber_grp.add_child(lenticel_mi)
 
+	# Standardized crop rig registry — GENERAL RULE FOR ALL CURRENT & FUTURE CROPS:
+	# Every crop registers its canopy pivot, outer/inner foliage meshes, optional stem,
+	# and breathing/wilt coefficients here so it AUTOMATICALLY inherits deterministic
+	# per-plant phenotype variation (unique 360-deg azimuth, proportions, lean, fullness,
+	# leaf hue nuance) AND circadian nyctinasty + transpiration turgor + circumnutation!
+	var crop_rigs := {
+		"lettuce": {
+			"canopy": lettuce_grp,
+			"outer_leaves": outer_mi,
+			"inner_leaves": [inner_mi, tip_mi],
+			"stem": null,
+			"independent_inner_yaw": true,
+			"outer_breath_y": 0.145,
+			"outer_breath_xz": 0.070,
+			"inner_breath_y": 0.095,
+			"inner_breath_xz": 0.045,
+			"stem_breath_y": 0.0,
+			"wilt_xz": 0.18,
+			"wilt_y": 0.25,
+		},
+		"tomato": {
+			"canopy": tomato_grp,
+			"outer_leaves": t_out_mi,
+			"inner_leaves": [t_in_mi],
+			"stem": t_stem_mi,
+			"independent_inner_yaw": false,
+			"outer_breath_y": 0.165,
+			"outer_breath_xz": 0.075,
+			"inner_breath_y": 0.115,
+			"inner_breath_xz": 0.050,
+			"stem_breath_y": 0.045,
+			"wilt_xz": 0.14,
+			"wilt_y": 0.22,
+		},
+		"potato": {
+			"canopy": potato_canopy_grp,
+			"outer_leaves": p_out_mi,
+			"inner_leaves": [p_in_mi],
+			"stem": p_stem_mi,
+			"independent_inner_yaw": false,
+			"outer_breath_y": 0.160,
+			"outer_breath_xz": 0.072,
+			"inner_breath_y": 0.110,
+			"inner_breath_xz": 0.048,
+			"stem_breath_y": 0.055,
+			"wilt_xz": 0.14,
+			"wilt_y": 0.22,
+		},
+	}
+
 	return {
 		"outer_mat": outer_mat,
 		"inner_mat": inner_mat,
@@ -3212,7 +3275,112 @@ func _populate_lettuce_rosette(p_root: Node3D) -> Dictionary:
 		"tuber_grp": tuber_grp,
 		"tuber_mat": tuber_mat,
 		"lenticel_mi": lenticel_mi,
+		"crop_rigs": crop_rigs,
+		"cached_pheno_key": "",
+		"cached_pheno": {},
 	}
+
+
+static func _pheno_hash01(seed_key: String, slot: int) -> float:
+	## Cross-platform deterministic [0.0, 1.0) trait hash keyed by plant ID & trait channel.
+	var h: int = (2166136261 ^ ((slot + 1) * 16777619)) & 0x7fffffff
+	for i in range(seed_key.length()):
+		h = ((h ^ seed_key.unicode_at(i)) * 16777619) & 0x7fffffff
+	h = ((h ^ (h >> 13)) * 1103515245 + 12345) & 0x7fffffff
+	h = (h ^ (h >> 16)) & 0x7fffffff
+	return float(h % 100000) / 100000.0
+
+
+static func compute_plant_phenotype(plant: Dictionary) -> Dictionary:
+	## Deterministic individual plant morphology & color nuance keyed by plant["id"]
+	## so no two plants ever look alike across any current or future crop.
+	## Keeps diagnostic nutrient/disease cues crisp while breaking up clonal symmetry.
+	var key := String(plant.get("id", ""))
+	if key == "":
+		var cid := String(plant.get("channel_id", ""))
+		if cid != "":
+			key = "%s_site_%d" % [cid, int(plant.get("site_idx", 0))]
+	if key == "":
+		return {
+			"has_variation": false,
+			"yaw_rad": 0.0,
+			"inner_yaw_rad": 0.0,
+			"outer_yaw_jitter_rad": 0.0,
+			"vigor_scale": 1.0,
+			"aspect_x": 1.0,
+			"aspect_z": 1.0,
+			"height_y": 1.0,
+			"outer_fullness": 1.0,
+			"inner_fullness": 1.0,
+			"base_tilt_rad": Vector2.ZERO,
+			"offset_xz": Vector2.ZERO,
+			"hue_shift": 0.0,
+			"sat_shift": 0.0,
+			"val_shift": 0.0,
+			"fruit_scale_mult": 1.0,
+			"fruit_hue_shift": 0.0,
+			"tuber_yaw_rad": 0.0,
+			"tuber_scale_mult": 1.0,
+			"tuber_hue_shift": 0.0,
+			"root_yaw_rad": 0.0,
+			"clock_seed": 0.0,
+		}
+
+	return {
+		"has_variation": true,
+		"yaw_rad": _pheno_hash01(key, 0) * TAU,
+		"inner_yaw_rad": _pheno_hash01(key, 1) * TAU,
+		"outer_yaw_jitter_rad": lerpf(-0.22, 0.22, _pheno_hash01(key, 2)),
+		"vigor_scale": lerpf(0.90, 1.11, _pheno_hash01(key, 3)),
+		"aspect_x": lerpf(0.91, 1.09, _pheno_hash01(key, 4)),
+		"aspect_z": lerpf(0.91, 1.09, _pheno_hash01(key, 5)),
+		"height_y": lerpf(0.90, 1.12, _pheno_hash01(key, 6)),
+		"outer_fullness": lerpf(0.91, 1.10, _pheno_hash01(key, 7)),
+		"inner_fullness": lerpf(0.90, 1.12, _pheno_hash01(key, 8)),
+		"base_tilt_rad": Vector2(
+			lerpf(-0.072, 0.072, _pheno_hash01(key, 9)),
+			lerpf(-0.072, 0.072, _pheno_hash01(key, 10))
+		),
+		"offset_xz": Vector2(
+			lerpf(-0.007, 0.007, _pheno_hash01(key, 11)),
+			lerpf(-0.007, 0.007, _pheno_hash01(key, 12))
+		),
+		"hue_shift": lerpf(-0.016, 0.016, _pheno_hash01(key, 13)),
+		"sat_shift": lerpf(-0.050, 0.050, _pheno_hash01(key, 14)),
+		"val_shift": lerpf(-0.045, 0.045, _pheno_hash01(key, 15)),
+		"fruit_scale_mult": lerpf(0.89, 1.13, _pheno_hash01(key, 16)),
+		"fruit_hue_shift": lerpf(-0.014, 0.014, _pheno_hash01(key, 17)),
+		"tuber_yaw_rad": _pheno_hash01(key, 18) * TAU,
+		"tuber_scale_mult": lerpf(0.90, 1.12, _pheno_hash01(key, 19)),
+		"tuber_hue_shift": lerpf(-0.015, 0.015, _pheno_hash01(key, 20)),
+		"root_yaw_rad": _pheno_hash01(key, 21) * TAU,
+		"clock_seed": _pheno_hash01(key, 22) * 100.0,
+	}
+
+
+static func _get_cached_phenotype(pvis: Dictionary, plant: Dictionary) -> Dictionary:
+	var key := String(plant.get("id", ""))
+	if key == "":
+		var cid := String(plant.get("channel_id", ""))
+		if cid != "":
+			key = "%s_site_%d" % [cid, int(plant.get("site_idx", 0))]
+	if String(pvis.get("cached_pheno_key", "")) == key and not (pvis.get("cached_pheno", {}) as Dictionary).is_empty():
+		return pvis["cached_pheno"] as Dictionary
+	var ph := compute_plant_phenotype(plant)
+	pvis["cached_pheno_key"] = key
+	pvis["cached_pheno"] = ph
+	return ph
+
+
+static func _apply_hsv_nuance(col: Color, dh: float, ds: float, dv: float) -> Color:
+	if is_zero_approx(dh) and is_zero_approx(ds) and is_zero_approx(dv):
+		return col
+	return Color.from_hsv(
+		fposmod(col.h + dh, 1.0),
+		clampf(col.s + ds, 0.05, 0.98),
+		clampf(col.v + dv, 0.08, 0.98),
+		col.a
+	)
 
 
 static func _smoothstep01(x: float) -> float:
@@ -3282,6 +3450,9 @@ static func compute_plant_breathing_state(plant: Dictionary, env: Dictionary) ->
 	var vpd_kpa := clampf(float(env.get("vpd_kpa", 0.85)), 0.1, 3.0)
 	var root_wet := clampf(float(env.get("root_wetness", 1.0)), 0.0, 1.0)
 	var seed_v := float(env.get("site_seed", 0.0))
+	var pid_str := String(plant.get("id", ""))
+	if pid_str != "":
+		seed_v += _pheno_hash01(pid_str, 22) * 37.0
 
 	# Small per-plant biological clock phase jitter (+/- 12 min) so shelf neighbors wake organically
 	var plant_jitter_h := sin(seed_v * 3.17 + 0.42) * 0.20
@@ -3341,11 +3512,16 @@ static func compute_plant_breathing_state(plant: Dictionary, env: Dictionary) ->
 
 
 func apply_plant_breathing(p_root: Node3D, pvis: Dictionary, plant: Dictionary, env: Dictionary) -> void:
-	## Lightweight per-frame transform update for smooth circadian leaf posture & circumnutation
-	## (keeps roots and potato tubers anchored; zero draw-call or allocation overhead).
+	## Lightweight per-frame transform update combining every crop's unique phenotype posture
+	## with live circadian leaf rigidity & circumnutation (keeps roots & potato tubers anchored).
 	if not p_root.visible or plant.is_empty():
 		return
 	var crop_key := String(plant.get("crop_key", "lettuce"))
+	var rigs: Dictionary = pvis.get("crop_rigs", {})
+	if not rigs.has(crop_key):
+		return
+	var rig_cfg: Dictionary = rigs[crop_key]
+	var pheno: Dictionary = _get_cached_phenotype(pvis, plant)
 	var wilt := clampf(float(plant.get("wilt", 0.0)), 0.0, 1.0)
 	var br := compute_plant_breathing_state(plant, env)
 	var rig := float(br["rigidity"])
@@ -3353,56 +3529,49 @@ func apply_plant_breathing(p_root: Node3D, pvis: Dictionary, plant: Dictionary, 
 	var nut: Vector2 = br["nutation_rad"]
 	var twist := float(br["twist_rad"])
 
-	if crop_key == "lettuce":
-		var outer_mi: MeshInstance3D = pvis["outer_mi"]
-		var w_xz := 1.0 + wilt * 0.18
-		var w_y := 1.0 - wilt * 0.25
-		var b_y := 1.0 + rig * 0.145
-		var b_xz := 1.0 - rig * 0.070
-		outer_mi.scale = Vector3(w_xz * b_xz, w_y * b_y, w_xz * b_xz)
+	var ax := float(pheno["aspect_x"])
+	var az := float(pheno["aspect_z"])
+	var hy := float(pheno["height_y"])
+	var out_full := float(pheno["outer_fullness"])
+	var in_full := float(pheno["inner_fullness"])
+	var base_tilt: Vector2 = pheno["base_tilt_rad"]
+	var off_xz: Vector2 = pheno["offset_xz"]
 
-		var in_y := 1.0 + inner_rig * 0.095
-		var in_xz := 1.0 - inner_rig * 0.045
-		var in_sc := Vector3(in_xz, in_y, in_xz)
-		(pvis["inner_mi"] as MeshInstance3D).scale = in_sc
-		(pvis["tip_mi"] as MeshInstance3D).scale = in_sc
+	var outer_n: Node3D = rig_cfg.get("outer_leaves", null)
+	if outer_n != null:
+		var w_xz := 1.0 + wilt * float(rig_cfg["wilt_xz"])
+		var w_y := 1.0 - wilt * float(rig_cfg["wilt_y"])
+		var b_y := 1.0 + rig * float(rig_cfg["outer_breath_y"])
+		var b_xz := 1.0 - rig * float(rig_cfg["outer_breath_xz"])
+		outer_n.scale = Vector3(w_xz * b_xz * ax * out_full, w_y * b_y * hy, w_xz * b_xz * az * out_full)
+		if not bool(rig_cfg.get("independent_inner_yaw", false)):
+			outer_n.rotation.y = float(pheno["outer_yaw_jitter_rad"])
 
-		if pvis.has("lettuce_grp"):
-			(pvis["lettuce_grp"] as Node3D).rotation = Vector3(nut.x, twist, nut.y)
-	elif crop_key == "tomato":
-		if pvis.has("t_out_mi"):
-			var t_by := 1.0 + rig * 0.165
-			var t_bxz := 1.0 - rig * 0.075
-			(pvis["t_out_mi"] as MeshInstance3D).scale = Vector3(
-				(1.0 + wilt * 0.14) * t_bxz,
-				(1.0 - wilt * 0.22) * t_by,
-				(1.0 + wilt * 0.14) * t_bxz
-			)
-		if pvis.has("t_in_mi"):
-			var ti_by := 1.0 + inner_rig * 0.115
-			var ti_bxz := 1.0 - inner_rig * 0.050
-			(pvis["t_in_mi"] as MeshInstance3D).scale = Vector3(ti_bxz, ti_by, ti_bxz)
-		if pvis.has("t_stem_mi"):
-			(pvis["t_stem_mi"] as MeshInstance3D).scale = Vector3(1.0, 1.0 + rig * 0.045, 1.0)
-		if pvis.has("tomato_grp"):
-			(pvis["tomato_grp"] as Node3D).rotation = Vector3(nut.x, twist, nut.y)
-	elif crop_key == "potato":
-		if pvis.has("p_out_mi"):
-			var p_by := 1.0 + rig * 0.160
-			var p_bxz := 1.0 - rig * 0.072
-			(pvis["p_out_mi"] as MeshInstance3D).scale = Vector3(
-				(1.0 + wilt * 0.14) * p_bxz,
-				(1.0 - wilt * 0.22) * p_by,
-				(1.0 + wilt * 0.14) * p_bxz
-			)
-		if pvis.has("p_in_mi"):
-			var pi_by := 1.0 + inner_rig * 0.110
-			var pi_bxz := 1.0 - inner_rig * 0.048
-			(pvis["p_in_mi"] as MeshInstance3D).scale = Vector3(pi_bxz, pi_by, pi_bxz)
-		if pvis.has("p_stem_mi"):
-			(pvis["p_stem_mi"] as MeshInstance3D).scale = Vector3(1.0, 1.0 + rig * 0.055, 1.0)
-		if pvis.has("potato_canopy_grp"):
-			(pvis["potato_canopy_grp"] as Node3D).rotation = Vector3(nut.x, twist, nut.y)
+	var inner_list: Array = rig_cfg.get("inner_leaves", [])
+	var in_y := (1.0 + inner_rig * float(rig_cfg["inner_breath_y"])) * hy
+	var in_xz_x := (1.0 - inner_rig * float(rig_cfg["inner_breath_xz"])) * ax * in_full
+	var in_xz_z := (1.0 - inner_rig * float(rig_cfg["inner_breath_xz"])) * az * in_full
+	var in_sc := Vector3(in_xz_x, in_y, in_xz_z)
+	var in_yaw := float(pheno["inner_yaw_rad"]) if bool(rig_cfg.get("independent_inner_yaw", false)) else float(pheno["outer_yaw_jitter_rad"]) * -0.75
+	for inner_n_v in inner_list:
+		var inner_n: Node3D = inner_n_v as Node3D
+		if inner_n != null:
+			inner_n.scale = in_sc
+			inner_n.rotation.y = in_yaw
+
+	var stem_n: Node3D = rig_cfg.get("stem", null)
+	if stem_n != null:
+		var stem_by := float(rig_cfg.get("stem_breath_y", 0.0))
+		stem_n.scale = Vector3(ax, (1.0 + rig * stem_by) * hy, az)
+
+	var canopy_n: Node3D = rig_cfg.get("canopy", null)
+	if canopy_n != null:
+		canopy_n.position = Vector3(off_xz.x, 0.0, off_xz.y)
+		canopy_n.rotation = Vector3(
+			base_tilt.x + nut.x,
+			float(pheno["yaw_rad"]) + twist,
+			base_tilt.y + nut.y
+		)
 
 
 func update_plant_visual(p_root: Node3D, pvis: Dictionary, plant: Dictionary, env: Dictionary = {}) -> void:
@@ -3440,6 +3609,8 @@ func update_plant_visual(p_root: Node3D, pvis: Dictionary, plant: Dictionary, en
 	if pvis.has("dwc_root_mi") and pvis["dwc_root_mi"] != null:
 		(pvis["dwc_root_mi"] as Node3D).visible = (crop_key == "tomato" or crop_key == "potato")
 
+	var pheno: Dictionary = _get_cached_phenotype(pvis, plant)
+
 	# Nonlinear canopy scaling tailored to crop species (~0.28-0.36 m mature dwarf tomato & potato haulm)
 	var s := 0.25
 	if crop_key == "tomato":
@@ -3448,13 +3619,19 @@ func update_plant_visual(p_root: Node3D, pvis: Dictionary, plant: Dictionary, en
 		s = clampf(0.26 + pow(maxf(float(plant["dry_kg"]) * 1000.0, 1.5) / 55.0, 0.35) * 0.96, 0.26, 1.24)
 	else:
 		s = clampf(0.15 + pow(maxf(fresh_g, 0.5) / 180.0, 0.36) * 0.72, 0.15, 0.90)
+	s *= float(pheno["vigor_scale"])
 	var wilt_y := 1.0 - wilt * 0.44
 	var claw_s := 1.0 - ec_claw * 0.14
 	p_root.scale = Vector3(s * claw_s, s * wilt_y, s * claw_s)
+	if pvis.has("root_mi") and pvis["root_mi"] != null:
+		(pvis["root_mi"] as Node3D).rotation.y = float(pheno["root_yaw_rad"])
+	if pvis.has("dwc_root_mi") and pvis["dwc_root_mi"] != null:
+		(pvis["dwc_root_mi"] as Node3D).rotation.y = float(pheno["root_yaw_rad"])
 
 	# 1. OUTER FOLIAGE (Mobile nutrients: N uniform yellow, Mg pale yellow, K tan/brown scorch, P dark purplish!)
-	# Distinct species hues: bright butterhead lettuce vs deep dark tomato green vs vibrant medium potato green
+	# Distinct species hues + subtle per-plant botanical chlorophyll nuance (applied BEFORE deficiency lerps!)
 	var base_leaf := Color(0.24, 0.62, 0.19) if crop_key == "lettuce" else (Color(0.15, 0.42, 0.14) if crop_key == "tomato" else Color(0.22, 0.56, 0.19))
+	base_leaf = _apply_hsv_nuance(base_leaf, float(pheno["hue_shift"]), float(pheno["sat_shift"]), float(pheno["val_shift"]))
 	var outer_col := base_leaf
 	outer_col = outer_col.lerp(Color(0.13, 0.36, 0.15), clampf(ec_claw * 0.75, 0.0, 1.0))
 	outer_col = outer_col.lerp(Color(0.32, 0.24, 0.40), clampf(p_purple * 0.80, 0.0, 1.0))
@@ -3501,7 +3678,7 @@ func update_plant_visual(p_root: Node3D, pvis: Dictionary, plant: Dictionary, en
 		f_grp.visible = alive and (stage == "flowering" or stage == "fruiting" or stage == "harvestable" or age_days >= 18.0)
 		var fg := float(plant.get("fruit_fresh_g", 0.0))
 		fr_grp.visible = (stage == "fruiting" or stage == "harvestable" or fg >= 6.0)
-		var f_scale := clampf(0.42 + (fg / 145.0) * 0.72, 0.42, 1.18)
+		var f_scale := clampf(0.42 + (fg / 145.0) * 0.72, 0.42, 1.18) * float(pheno["fruit_scale_mult"])
 		fr_grp.scale = Vector3.ONE * f_scale
 		# Realistic cherry tomato ripeness progression: pale lime-green -> amber-orange breaker -> glossy scarlet-red!
 		var ripe_t := clampf((fg - 12.0) / 105.0, 0.0, 1.0)
@@ -3512,6 +3689,7 @@ func update_plant_visual(p_root: Node3D, pvis: Dictionary, plant: Dictionary, en
 			fcol = Color(0.46, 0.74, 0.22).lerp(Color(0.95, 0.48, 0.10), ripe_t / 0.48)
 		else:
 			fcol = Color(0.95, 0.48, 0.10).lerp(Color(0.86, 0.09, 0.07), (ripe_t - 0.48) / 0.52)
+		fcol = _apply_hsv_nuance(fcol, float(pheno["fruit_hue_shift"]), 0.0, float(pheno["val_shift"]) * 0.5)
 		var fmat: StandardMaterial3D = pvis["fruit_mat"]
 		fmat.albedo_color = fcol
 		fmat.roughness = lerpf(0.28, 0.15, ripe_t)
@@ -3531,15 +3709,19 @@ func update_plant_visual(p_root: Node3D, pvis: Dictionary, plant: Dictionary, en
 		if pvis.has("potato_flower_grp") and pvis["potato_flower_grp"] != null:
 			(pvis["potato_flower_grp"] as Node3D).visible = alive and (stage == "tuber_initiation" or stage == "bulking" or stage == "harvestable")
 		# Counter-scale slightly against p_root.scale so tubers fit snugly inside the open air-gap basket while growing 3->7 cm!
-		var t_world_scale := clampf(0.55 + (tg / 260.0) * 0.72, 0.55, 1.28)
+		var t_world_scale := clampf(0.55 + (tg / 260.0) * 0.72, 0.55, 1.28) * float(pheno["tuber_scale_mult"])
 		var inv_s := 1.0 / maxf(s, 0.25)
 		t_grp.scale = Vector3.ONE * (t_world_scale * inv_s)
+		# Each potato cluster faces a unique compass layout inside the basket while staying completely level (zero sway!)
+		t_grp.rotation = Vector3(0.0, float(pheno["tuber_yaw_rad"]), 0.0)
+		if pvis.has("seed_tuber_mi") and pvis["seed_tuber_mi"] != null:
+			(pvis["seed_tuber_mi"] as Node3D).rotation.y = float(pheno["tuber_yaw_rad"])
 		var trot := float(plant.get("tuber_rot", 0.0))
 		var tsub := float(plant.get("tuber_submersion", 0.0))
 		if pvis.has("lenticel_mi") and pvis["lenticel_mi"] != null:
 			(pvis["lenticel_mi"] as MeshInstance3D).visible = (tsub > 0.15)
-		# Authentic earthy rose-red Norland skin (#a8473b) -> soggy dark-brown anaerobic soft rot when submerged!
-		var tcol := Color(0.67, 0.29, 0.24)
+		# Authentic earthy rose-red Norland skin (#a8473b) + subtle individual skin shade -> soggy anaerobic soft rot when submerged
+		var tcol := _apply_hsv_nuance(Color(0.67, 0.29, 0.24), float(pheno["tuber_hue_shift"]), 0.0, float(pheno["val_shift"]) * 0.6)
 		if tsub > 0.15 and trot < 0.30:
 			tcol = tcol.lerp(Color(0.58, 0.34, 0.26), 0.35)
 		tcol = tcol.lerp(Color(0.22, 0.14, 0.09), clampf(trot * 1.15, 0.0, 1.0))
@@ -3547,13 +3729,41 @@ func update_plant_visual(p_root: Node3D, pvis: Dictionary, plant: Dictionary, en
 		tmat.albedo_color = tcol
 		tmat.roughness = lerpf(0.80, 0.18, clampf(trot, 0.0, 1.0))
 
-	# Circadian breathing, diurnal transpiration turgor posture & circumnutation
+	# Circadian breathing, diurnal transpiration turgor posture, circumnutation & per-plant phenotype variation
 	if not env.is_empty():
 		apply_plant_breathing(p_root, pvis, plant, env)
 	else:
-		# Subtle outer splay on heavy wilt when called without diurnal environment context
-		var outer_mi: MeshInstance3D = pvis["outer_mi"]
-		outer_mi.scale = Vector3(1.0 + wilt * 0.18, 1.0 - wilt * 0.25, 1.0 + wilt * 0.18)
+		# Apply static phenotype posture & wilt splay even when called without diurnal environment context
+		var rigs: Dictionary = pvis.get("crop_rigs", {})
+		if rigs.has(crop_key):
+			var rig_cfg: Dictionary = rigs[crop_key]
+			var ax := float(pheno["aspect_x"])
+			var az := float(pheno["aspect_z"])
+			var hy := float(pheno["height_y"])
+			var out_full := float(pheno["outer_fullness"])
+			var in_full := float(pheno["inner_fullness"])
+			var base_tilt: Vector2 = pheno["base_tilt_rad"]
+			var off_xz: Vector2 = pheno["offset_xz"]
+			var outer_n: Node3D = rig_cfg.get("outer_leaves", null)
+			if outer_n != null:
+				var w_xz := 1.0 + wilt * float(rig_cfg["wilt_xz"])
+				var w_y := 1.0 - wilt * float(rig_cfg["wilt_y"])
+				outer_n.scale = Vector3(w_xz * ax * out_full, w_y * hy, w_xz * az * out_full)
+				if not bool(rig_cfg.get("independent_inner_yaw", false)):
+					outer_n.rotation.y = float(pheno["outer_yaw_jitter_rad"])
+			var in_yaw := float(pheno["inner_yaw_rad"]) if bool(rig_cfg.get("independent_inner_yaw", false)) else float(pheno["outer_yaw_jitter_rad"]) * -0.75
+			for inner_n_v in rig_cfg.get("inner_leaves", []):
+				var inner_n: Node3D = inner_n_v as Node3D
+				if inner_n != null:
+					inner_n.scale = Vector3(ax * in_full, hy, az * in_full)
+					inner_n.rotation.y = in_yaw
+			var stem_n: Node3D = rig_cfg.get("stem", null)
+			if stem_n != null:
+				stem_n.scale = Vector3(ax, hy, az)
+			var canopy_n: Node3D = rig_cfg.get("canopy", null)
+			if canopy_n != null:
+				canopy_n.position = Vector3(off_xz.x, 0.0, off_xz.y)
+				canopy_n.rotation = Vector3(base_tilt.x, float(pheno["yaw_rad"]), base_tilt.y)
 
 
 # ==============================================================================
