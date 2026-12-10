@@ -589,9 +589,61 @@ func _process(delta: float) -> void:
 	elif _lab_visuals_dirty and _is_camera_near(LAB_CENTER, LAB_VISUAL_ACTIVE_DIST_SQ):
 		_lab_visuals_dirty = false
 		_sync_all_visuals(0.0)
+	elif not sim.plants.is_empty() and _is_camera_near(LAB_CENTER, LAB_VISUAL_ACTIVE_DIST_SQ):
+		_update_plant_breathing_visuals()
 
 	if build_mode:
 		_update_build_ghost()
+
+
+func _build_channel_breathing_env(ch_id: String, ch: Dictionary, vpd_kpa: float) -> Dictionary:
+	var led: Dictionary = sim.get_light_for_channel(ch)
+	var cycle_len_h := maxf(1.0, float(sim.world_sol_length_min) / 60.0) if sim.mars_clock_linked else 24.0
+	var phase_off := float(led.get("phase_offset_h", 0.0))
+	var cycle_hour: float
+	if sim.mars_clock_linked:
+		cycle_hour = fposmod((float(sim.world_minutes_in_sol) / 60.0) - 6.0 + phase_off, cycle_len_h)
+	else:
+		cycle_hour = fposmod(float(sim.sim_hours) + phase_off, 24.0)
+	var light_en := (not led.is_empty()) and bool(led.get("enabled", false)) and float(led.get("dimmer_pct", 0.0)) > 0.1
+	var photo_h := float(led.get("photoperiod_h", 16.0)) if not led.is_empty() else 0.0
+	var dim_frac := clampf(float(led.get("dimmer_pct", 0.0)) / 100.0, 0.0, 1.0) if light_en else 0.0
+	var base_seed := float(abs(ch_id.hash()) % 997) * 0.13
+	return {
+		"sim_hours": float(sim.sim_hours),
+		"cycle_hour": cycle_hour,
+		"cycle_len_h": cycle_len_h,
+		"photoperiod_h": photo_h,
+		"light_enabled": light_en,
+		"light_dimmer_frac": dim_frac,
+		"vpd_kpa": vpd_kpa,
+		"root_wetness": clampf(float(ch.get("root_wetness", 1.0)), 0.0, 1.0),
+		"site_seed": base_seed,
+	}
+
+
+func _update_plant_breathing_visuals() -> void:
+	## Smooth per-frame circadian nyctinasty, transpiration turgor & circumnutation animation
+	## so plants breathe organically at full framerate across Normal, Fast, Sky Watch & Ultra speeds.
+	if sim == null or factory == null or _ch_visuals.is_empty():
+		return
+	var vpd_kpa := float(sim.compute_vpd_kpa())
+	for ch_id: String in _ch_visuals:
+		if not sim.channels.has(ch_id):
+			continue
+		var ch: Dictionary = sim.channels[ch_id]
+		var v: Dictionary = _ch_visuals[ch_id]
+		var pnodes: Array = v["plant_nodes"]
+		var pvis_arr: Array = v["plant_visuals"]
+		var env: Dictionary = _build_channel_breathing_env(ch_id, ch, vpd_kpa)
+		var base_seed := float(env["site_seed"])
+		for i in range(mini(pnodes.size(), int(ch["site_count"]))):
+			var pid := String(ch["site_plants"][i])
+			if pid == "" or not sim.plants.has(pid):
+				continue
+			var pdata: Dictionary = sim.plants[pid]
+			env["site_seed"] = base_seed + float(i) * 1.37
+			factory.apply_plant_breathing(pnodes[i], pvis_arr[i], pdata, env)
 
 
 func _sync_all_visuals(dt: float) -> void:
@@ -723,7 +775,8 @@ func _sync_all_visuals(dt: float) -> void:
 			drv_mat.albedo_color = dcol
 			drv_mat.emission = dcol
 
-	# 3. Sync Every Living Lettuce Plant Mesh & NFT Channel Flow Indicator
+	# 3. Sync Every Living Plant Mesh (growth, chlorosis/deficiency, circadian breathing) & NFT Flow Indicator
+	var vpd_kpa_now := float(sim.compute_vpd_kpa())
 	for ch_id: String in _ch_visuals:
 		if not sim.channels.has(ch_id):
 			continue
@@ -738,10 +791,13 @@ func _sync_all_visuals(dt: float) -> void:
 			fmat.emission_energy_multiplier = 1.6 if wet >= 0.50 else 0.7
 		var pnodes: Array = v["plant_nodes"]
 		var pvis_arr: Array = v["plant_visuals"]
+		var env: Dictionary = _build_channel_breathing_env(ch_id, ch, vpd_kpa_now)
+		var base_seed := float(env["site_seed"])
 		for i in range(mini(pnodes.size(), int(ch["site_count"]))):
 			var pid := String(ch["site_plants"][i])
 			var pdata: Dictionary = sim.plants[pid] if (pid != "" and sim.plants.has(pid)) else {}
-			factory.update_plant_visual(pnodes[i], pvis_arr[i], pdata)
+			env["site_seed"] = base_seed + float(i) * 1.37
+			factory.update_plant_visual(pnodes[i], pvis_arr[i], pdata, env)
 
 	# 4. Sync All Placed Mini-DWC Germination Trays (independent water, air bubbles, LEDs, 15 plugs)
 	_bubble_phase += dt * 3.2

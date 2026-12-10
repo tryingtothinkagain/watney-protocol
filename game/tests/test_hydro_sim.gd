@@ -4,6 +4,7 @@ extends SceneTree
 const HydroSimScript := preload("res://scripts/hydro/hydro_sim.gd")
 const HydroHudScript := preload("res://scripts/hydro/hydro_hud.gd")
 const HydroLabManagerScript := preload("res://scripts/hydro/hydro_lab_manager.gd")
+const HydroMeshFactoryScript := preload("res://scripts/hydro/hydro_mesh_factory.gd")
 const MarsClockScript := preload("res://scripts/world/mars_clock.gd")
 
 func _init() -> void:
@@ -37,6 +38,7 @@ func _init() -> void:
 	_test_sample_log_sop104_and_sol_skips(failures)
 	_test_benchtop_ion_assay(failures)
 	_test_2tier_sump_hydraulic_sizing(failures)
+	_test_plant_circadian_breathing(failures)
 
 	if failures.is_empty():
 		print("PASS: all HydroSim verification checks succeeded.")
@@ -2174,6 +2176,85 @@ func _test_2tier_sump_hydraulic_sizing(failures: Array[String]) -> void:
 	var fouled_flow: float = float(sample_ch["flow_lpm"])
 	var fouled_vis: String = sim.describe_root_film_visual(sample_ch)
 	_assert(fouled_flow < 0.45 and fouled_vis == "Weak trickle (restricted flow)", "Precipitate intake fouling drops 6-channel flow to %.2f L/min/ch ('%s')" % [fouled_flow, fouled_vis], failures)
+
+
+func _test_plant_circadian_breathing(failures: Array[String]) -> void:
+	print("[Test 30] Plant circadian nyctinasty, transpiration turgor dip, circumnutation & anchored tubers...")
+	var lettuce := {"crop_key": "lettuce", "alive": true, "wilt": 0.0, "ec_claw": 0.0, "dry_kg": 0.004, "tissue_water_kg": 0.08, "stage": "rosette", "age_h": 360.0}
+	var base_env := {
+		"sim_hours": 100.0,
+		"cycle_len_h": 24.6167,
+		"photoperiod_h": 16.0,
+		"light_enabled": true,
+		"light_dimmer_frac": 1.0,
+		"vpd_kpa": 0.85,
+		"root_wetness": 1.0,
+		"site_seed": 0.0,
+	}
+
+	# 1. Morning peak alertness vs deep-night nyctinastic sleep + pre-dawn circadian anticipation
+	var e_morn := base_env.duplicate()
+	e_morn["cycle_hour"] = 2.0
+	var s_morn: Dictionary = HydroMeshFactoryScript.compute_plant_breathing_state(lettuce, e_morn)
+
+	var e_night := base_env.duplicate()
+	e_night["cycle_hour"] = 20.0
+	var s_night: Dictionary = HydroMeshFactoryScript.compute_plant_breathing_state(lettuce, e_night)
+
+	var e_predawn := base_env.duplicate()
+	e_predawn["cycle_hour"] = 24.6167 - 0.30 # ~18 min before lights turn on!
+	var s_predawn: Dictionary = HydroMeshFactoryScript.compute_plant_breathing_state(lettuce, e_predawn)
+
+	_assert(float(s_morn["rigidity"]) > 0.65, "Morning photoperiod posture is rigid/upright (rig=%.2f)" % float(s_morn["rigidity"]), failures)
+	_assert(float(s_night["rigidity"]) < -0.75, "Nighttime dark posture relaxes into nyctinastic sleep (rig=%.2f)" % float(s_night["rigidity"]), failures)
+	_assert(float(s_predawn["nyctinasty"]) > float(s_night["nyctinasty"]) + 0.25, "Pre-dawn circadian anticipation begins lifting before lights turn on (predawn=%.2f vs night=%.2f)" % [float(s_predawn["nyctinasty"]), float(s_night["nyctinasty"])], failures)
+
+	# 2. Afternoon transpiration / xylem-tension turgor dip scales with VPD (water demand!)
+	var e_cool_pm := base_env.duplicate()
+	e_cool_pm["cycle_hour"] = 10.0
+	e_cool_pm["vpd_kpa"] = 0.55
+	var s_cool_pm: Dictionary = HydroMeshFactoryScript.compute_plant_breathing_state(lettuce, e_cool_pm)
+
+	var e_dry_pm := base_env.duplicate()
+	e_dry_pm["cycle_hour"] = 10.0
+	e_dry_pm["vpd_kpa"] = 1.65
+	var s_dry_pm: Dictionary = HydroMeshFactoryScript.compute_plant_breathing_state(lettuce, e_dry_pm)
+	_assert(float(s_dry_pm["transp_dip"]) > float(s_cool_pm["transp_dip"]) + 0.15 and float(s_dry_pm["rigidity"]) < float(s_cool_pm["rigidity"]) - 0.08, "High-VPD afternoon transpiration produces deeper turgor dip (dry=%.2f vs cool=%.2f)" % [float(s_dry_pm["transp_dip"]), float(s_cool_pm["transp_dip"])], failures)
+
+	# 3. Wilted plant loses stiffening capacity; dead plant is completely motionless
+	var wilted := lettuce.duplicate()
+	wilted["wilt"] = 0.75
+	var s_wilt: Dictionary = HydroMeshFactoryScript.compute_plant_breathing_state(wilted, e_morn)
+	_assert(float(s_wilt["rigidity"]) < 0.10, "Heavy wilt prevents hydrostatic stiffening even in morning light (rig=%.2f)" % float(s_wilt["rigidity"]), failures)
+
+	var dead := lettuce.duplicate()
+	dead["alive"] = false
+	var s_dead: Dictionary = HydroMeshFactoryScript.compute_plant_breathing_state(dead, e_morn)
+	_assert(is_zero_approx(float(s_dead["rigidity"])) and (s_dead["nutation_rad"] as Vector2).length() < 0.0001, "Dead plant has zero circadian breathing and zero circumnutation", failures)
+
+	# 4. Neighboring plants have out-of-phase circumnutation; 3D foliage scales & potato tubers stay anchored
+	var e_peer := e_morn.duplicate()
+	e_peer["site_seed"] = 1.37
+	var s_peer: Dictionary = HydroMeshFactoryScript.compute_plant_breathing_state(lettuce, e_peer)
+	_assert((s_morn["nutation_rad"] as Vector2).distance_to(s_peer["nutation_rad"] as Vector2) > 0.005, "Neighboring plants circumnutate out of phase (not robotic unison)", failures)
+
+	var fac := HydroMeshFactoryScript.new()
+	var holder := Node3D.new()
+	var pvis: Dictionary = fac._populate_lettuce_rosette(holder)
+	fac.update_plant_visual(holder, pvis, lettuce, e_morn)
+	var morn_scale: Vector3 = (pvis["outer_mi"] as MeshInstance3D).scale
+	fac.update_plant_visual(holder, pvis, lettuce, e_night)
+	var night_scale: Vector3 = (pvis["outer_mi"] as MeshInstance3D).scale
+	_assert(morn_scale.y > 1.08 and morn_scale.x < 0.96, "Morning lettuce outer whorl elevates & cups upward (scale=%s)" % str(morn_scale), failures)
+	_assert(night_scale.y < 0.90 and night_scale.x > 1.04, "Nighttime lettuce outer whorl relaxes & splays outward (scale=%s)" % str(night_scale), failures)
+
+	# Norland Potato haulm canopy sways while upper-basket tubers remain rock-steady
+	var potato := {"crop_key": "potato", "alive": true, "wilt": 0.0, "ec_claw": 0.0, "dry_kg": 0.035, "tissue_water_kg": 0.14, "tuber_fresh_g": 180.0, "stage": "bulking", "age_h": 900.0}
+	fac.update_plant_visual(holder, pvis, potato, e_morn)
+	var pot_canopy: Node3D = pvis["potato_canopy_grp"]
+	var pot_tubers: Node3D = pvis["tuber_grp"]
+	_assert(pot_canopy.rotation.length() > 0.001 and pot_tubers.rotation == Vector3.ZERO, "Potato haulm canopy breathes/nutates while basket tubers stay rock-steady", failures)
+	holder.free()
 
 
 

@@ -3094,6 +3094,12 @@ func _populate_lettuce_rosette(p_root: Node3D) -> Dictionary:
 	potato_grp.visible = false
 	p_root.add_child(potato_grp)
 
+	# Above-basket haulm canopy pivots independently for circadian breathing & circumnutation
+	# while tubers remain rock-steady inside the open air-gap basket.
+	var potato_canopy_grp := Node3D.new()
+	potato_canopy_grp.name = "PotatoHaulmCanopy"
+	potato_grp.add_child(potato_canopy_grp)
+
 	var potato_stem_mat := pbr_mat("leaf", Color(0.24, 0.52, 0.18)).duplicate() as StandardMaterial3D
 	potato_stem_mat.roughness = 0.62
 	potato_stem_mat.cull_mode = BaseMaterial3D.CULL_BACK
@@ -3101,23 +3107,23 @@ func _populate_lettuce_rosette(p_root: Node3D) -> Dictionary:
 	var p_stem_mi := MeshInstance3D.new()
 	p_stem_mi.mesh = _potato_stem_mesh
 	p_stem_mi.material_override = potato_stem_mat
-	potato_grp.add_child(p_stem_mi)
+	potato_canopy_grp.add_child(p_stem_mi)
 
 	var p_out_mi := MeshInstance3D.new()
 	p_out_mi.mesh = _potato_outer_leaves_mesh
 	p_out_mi.material_override = outer_mat
-	potato_grp.add_child(p_out_mi)
+	potato_canopy_grp.add_child(p_out_mi)
 
 	var p_in_mi := MeshInstance3D.new()
 	p_in_mi.mesh = _potato_inner_leaves_mesh
 	p_in_mi.material_override = inner_mat
-	potato_grp.add_child(p_in_mi)
+	potato_canopy_grp.add_child(p_in_mi)
 
 	# Pale lavender-white 5-pointed star potato flowers with golden yellow anther cones
 	var potato_flower_grp := Node3D.new()
 	potato_flower_grp.name = "PotatoBlossoms"
 	potato_flower_grp.visible = false
-	potato_grp.add_child(potato_flower_grp)
+	potato_canopy_grp.add_child(potato_flower_grp)
 	var p_fl_p_mat := StandardMaterial3D.new()
 	p_fl_p_mat.albedo_color = Color(0.88, 0.83, 0.96)
 	p_fl_p_mat.emission_enabled = true
@@ -3186,6 +3192,9 @@ func _populate_lettuce_rosette(p_root: Node3D) -> Dictionary:
 		"dwc_root_mi": dwc_root_mi,
 		"lettuce_grp": lettuce_grp,
 		"tomato_grp": tomato_grp,
+		"t_stem_mi": t_stem_mi,
+		"t_out_mi": t_out_mi,
+		"t_in_mi": t_in_mi,
 		"tomato_stem_mat": tomato_stem_mat,
 		"flower_grp": flower_grp,
 		"fruit_grp": fruit_grp,
@@ -3193,6 +3202,10 @@ func _populate_lettuce_rosette(p_root: Node3D) -> Dictionary:
 		"ber_mat": ber_mat,
 		"ber_mi": ber_mi,
 		"potato_grp": potato_grp,
+		"potato_canopy_grp": potato_canopy_grp,
+		"p_stem_mi": p_stem_mi,
+		"p_out_mi": p_out_mi,
+		"p_in_mi": p_in_mi,
 		"potato_stem_mat": potato_stem_mat,
 		"potato_flower_grp": potato_flower_grp,
 		"seed_tuber_mi": seed_tuber_mi,
@@ -3202,7 +3215,197 @@ func _populate_lettuce_rosette(p_root: Node3D) -> Dictionary:
 	}
 
 
-func update_plant_visual(p_root: Node3D, pvis: Dictionary, plant: Dictionary) -> void:
+static func _smoothstep01(x: float) -> float:
+	var t := clampf(x, 0.0, 1.0)
+	return t * t * (3.0 - 2.0 * t)
+
+
+static func _compute_nyctinasty_at_hour(
+	cycle_hour: float,
+	cycle_len_h: float,
+	photoperiod_h: float,
+	light_enabled: bool
+) -> float:
+	var clen := maxf(1.0, cycle_len_h)
+	var h := fposmod(cycle_hour, clen)
+	if not light_enabled or photoperiod_h <= 0.5:
+		# Free-running dampened endogenous circadian rhythm in darkness
+		return clampf(-0.55 + 0.30 * sin(TAU * (h - 2.0) / clen), -1.0, 1.0)
+	if photoperiod_h >= clen - 0.5:
+		# Free-running dampened endogenous rhythm under continuous 24h lighting
+		return clampf(0.35 + 0.35 * sin(TAU * (h - 2.0) / clen), -1.0, 1.0)
+
+	var photo := clampf(photoperiod_h, 0.5, clen - 0.5)
+	var wake_level := 0.0
+	if h < photo:
+		# Pre-dawn circadian anticipation (~50 min before lights-on) -> full alertness by +1.15h
+		var rise := _smoothstep01((h + 0.85) / 2.0)
+		# Pre-dusk anticipation (~1.0h before lights-off) -> nocturnal relaxation settles +1.4h into dark
+		var fall := 1.0 - _smoothstep01((h - (photo - 1.0)) / 2.4)
+		wake_level = minf(rise, fall)
+	else:
+		var past_dusk := h - photo
+		var to_dawn := clen - h
+		var dusk_tail := 1.0 - _smoothstep01((past_dusk + 1.0) / 2.4)
+		var predawn_head := _smoothstep01((0.85 - to_dawn) / 2.0)
+		wake_level = maxf(dusk_tail, predawn_head)
+
+	var base_nyc := lerpf(-1.0, 1.0, wake_level)
+	# Subtle endogenous circadian modulation across the sol so posture never looks frozen
+	return clampf(base_nyc + 0.06 * sin(TAU * (h / clen)), -1.0, 1.0)
+
+
+static func compute_plant_breathing_state(plant: Dictionary, env: Dictionary) -> Dictionary:
+	## Biologically grounded diurnal plant movement model combining:
+	## 1. Circadian nyctinasty (photoperiod-entrained petiole/pulvinus K+/water sleep-wake elevation + pre-dawn anticipation)
+	## 2. Diurnal transpiration / xylem-tension turgor dip (daytime photosynthesis stomatal water draw scaled by VPD & root wetness)
+	## 3. Circumnutation (slow per-plant helical growth sway, 2.4-3.5h biological period)
+	if plant.is_empty() or not bool(plant.get("alive", true)):
+		return {
+			"rigidity": 0.0,
+			"inner_lag_rigidity": 0.0,
+			"nyctinasty": 0.0,
+			"transp_dip": 0.0,
+			"nutation_rad": Vector2.ZERO,
+			"twist_rad": 0.0,
+		}
+
+	var crop_key := String(plant.get("crop_key", "lettuce"))
+	var wilt := clampf(float(plant.get("wilt", 0.0)), 0.0, 1.0)
+	var ec_claw := clampf(float(plant.get("ec_claw", 0.0)), 0.0, 1.0)
+	var sim_h := float(env.get("sim_hours", 0.0))
+	var cycle_len_h := maxf(1.0, float(env.get("cycle_len_h", 24.0)))
+	var cycle_h := fposmod(float(env.get("cycle_hour", sim_h)), cycle_len_h)
+	var photo_h := clampf(float(env.get("photoperiod_h", 16.0)), 0.0, cycle_len_h)
+	var light_en := bool(env.get("light_enabled", true))
+	var dim_frac := clampf(float(env.get("light_dimmer_frac", 1.0)), 0.0, 1.0)
+	var vpd_kpa := clampf(float(env.get("vpd_kpa", 0.85)), 0.1, 3.0)
+	var root_wet := clampf(float(env.get("root_wetness", 1.0)), 0.0, 1.0)
+	var seed_v := float(env.get("site_seed", 0.0))
+
+	# Small per-plant biological clock phase jitter (+/- 12 min) so shelf neighbors wake organically
+	var plant_jitter_h := sin(seed_v * 3.17 + 0.42) * 0.20
+	var nyc := _compute_nyctinasty_at_hour(cycle_h + plant_jitter_h, cycle_len_h, photo_h, light_en)
+	# Inner heart / young crown leaves trail outer whorl by ~22 min biologically
+	var nyc_inner := _compute_nyctinasty_at_hour(cycle_h + plant_jitter_h - 0.36, cycle_len_h, photo_h, light_en)
+
+	# 2. Diurnal transpiration / xylem-tension turgor relaxation during lit photosynthesis hours
+	#    Stomata open under light -> water drawn proportional to VPD & PPFD -> subtle afternoon turgor dip,
+	#    followed by smooth post-dusk hydraulic refill as stomata close!
+	var transp_dip := 0.0
+	if light_en and photo_h > 0.5 and dim_frac > 0.02:
+		var day_envelope := 0.0
+		if cycle_h < photo_h:
+			var f_day := clampf(cycle_h / photo_h, 0.0, 1.0)
+			# Asymmetric afternoon peak (~62% through photoperiod as cumulative xylem tension peaks)
+			day_envelope = pow(sin(f_day * PI), 1.15) * (0.68 + 0.52 * f_day)
+		else:
+			# Smooth ~1.0h hydraulic refill tail after lights-off as stomata close
+			var past_dusk := cycle_h - photo_h
+			if past_dusk < 1.0:
+				day_envelope = 0.22 * (1.0 - _smoothstep01(past_dusk / 1.0))
+		var vpd_drive := clampf((vpd_kpa - 0.30) / 1.15, 0.10, 1.35)
+		var ppfd_drive := 0.35 + 0.65 * dim_frac
+		var hydraulic_load := 1.0 + (1.0 - root_wet) * 1.45 + ec_claw * 0.35
+		transp_dip = clampf(day_envelope * vpd_drive * ppfd_drive * hydraulic_load * 0.48, 0.0, 1.0)
+
+	# Combine circadian elevation, daytime hydraulic dip, and hydrostatic turgor loss point
+	var turgor_cap := maxf(0.0, 1.0 - wilt * 1.15)
+	var rigidity := clampf(nyc * turgor_cap - transp_dip * 0.45 - wilt * 0.40, -1.0, 1.0)
+	var inner_rig := clampf(nyc_inner * turgor_cap - transp_dip * 0.32 - wilt * 0.35, -1.0, 1.0)
+
+	# 3. Slow organic circumnutation (helical shoot/crown growth oscillation, unique 2.4-3.5h period per plant)
+	var period_h := 2.4 + fposmod(absf(seed_v) * 0.713 + 0.31, 1.1)
+	var phase := (sim_h / period_h) * TAU + seed_v * 2.399963
+	var vigor := (1.0 - wilt * 0.85) * (0.42 + 0.58 * clampf((nyc + 1.0) * 0.5, 0.0, 1.0))
+	var amp := 0.032
+	var twist_amp := 0.020
+	if crop_key == "tomato":
+		amp = 0.048
+		twist_amp = 0.028
+	elif crop_key == "potato":
+		amp = 0.044
+		twist_amp = 0.024
+	var nx := (sin(phase) + 0.32 * sin(phase * 1.618 + seed_v)) * amp * vigor
+	var nz := (cos(phase * 0.94 + 0.55) + 0.28 * cos(phase * 1.414 - seed_v)) * amp * vigor
+	var twist := sin(phase * 0.58 + seed_v * 1.3) * twist_amp * vigor
+
+	return {
+		"rigidity": rigidity,
+		"inner_lag_rigidity": inner_rig,
+		"nyctinasty": nyc,
+		"transp_dip": transp_dip,
+		"nutation_rad": Vector2(nx, nz),
+		"twist_rad": twist,
+	}
+
+
+func apply_plant_breathing(p_root: Node3D, pvis: Dictionary, plant: Dictionary, env: Dictionary) -> void:
+	## Lightweight per-frame transform update for smooth circadian leaf posture & circumnutation
+	## (keeps roots and potato tubers anchored; zero draw-call or allocation overhead).
+	if not p_root.visible or plant.is_empty():
+		return
+	var crop_key := String(plant.get("crop_key", "lettuce"))
+	var wilt := clampf(float(plant.get("wilt", 0.0)), 0.0, 1.0)
+	var br := compute_plant_breathing_state(plant, env)
+	var rig := float(br["rigidity"])
+	var inner_rig := float(br["inner_lag_rigidity"])
+	var nut: Vector2 = br["nutation_rad"]
+	var twist := float(br["twist_rad"])
+
+	if crop_key == "lettuce":
+		var outer_mi: MeshInstance3D = pvis["outer_mi"]
+		var w_xz := 1.0 + wilt * 0.18
+		var w_y := 1.0 - wilt * 0.25
+		var b_y := 1.0 + rig * 0.145
+		var b_xz := 1.0 - rig * 0.070
+		outer_mi.scale = Vector3(w_xz * b_xz, w_y * b_y, w_xz * b_xz)
+
+		var in_y := 1.0 + inner_rig * 0.095
+		var in_xz := 1.0 - inner_rig * 0.045
+		var in_sc := Vector3(in_xz, in_y, in_xz)
+		(pvis["inner_mi"] as MeshInstance3D).scale = in_sc
+		(pvis["tip_mi"] as MeshInstance3D).scale = in_sc
+
+		if pvis.has("lettuce_grp"):
+			(pvis["lettuce_grp"] as Node3D).rotation = Vector3(nut.x, twist, nut.y)
+	elif crop_key == "tomato":
+		if pvis.has("t_out_mi"):
+			var t_by := 1.0 + rig * 0.165
+			var t_bxz := 1.0 - rig * 0.075
+			(pvis["t_out_mi"] as MeshInstance3D).scale = Vector3(
+				(1.0 + wilt * 0.14) * t_bxz,
+				(1.0 - wilt * 0.22) * t_by,
+				(1.0 + wilt * 0.14) * t_bxz
+			)
+		if pvis.has("t_in_mi"):
+			var ti_by := 1.0 + inner_rig * 0.115
+			var ti_bxz := 1.0 - inner_rig * 0.050
+			(pvis["t_in_mi"] as MeshInstance3D).scale = Vector3(ti_bxz, ti_by, ti_bxz)
+		if pvis.has("t_stem_mi"):
+			(pvis["t_stem_mi"] as MeshInstance3D).scale = Vector3(1.0, 1.0 + rig * 0.045, 1.0)
+		if pvis.has("tomato_grp"):
+			(pvis["tomato_grp"] as Node3D).rotation = Vector3(nut.x, twist, nut.y)
+	elif crop_key == "potato":
+		if pvis.has("p_out_mi"):
+			var p_by := 1.0 + rig * 0.160
+			var p_bxz := 1.0 - rig * 0.072
+			(pvis["p_out_mi"] as MeshInstance3D).scale = Vector3(
+				(1.0 + wilt * 0.14) * p_bxz,
+				(1.0 - wilt * 0.22) * p_by,
+				(1.0 + wilt * 0.14) * p_bxz
+			)
+		if pvis.has("p_in_mi"):
+			var pi_by := 1.0 + inner_rig * 0.110
+			var pi_bxz := 1.0 - inner_rig * 0.048
+			(pvis["p_in_mi"] as MeshInstance3D).scale = Vector3(pi_bxz, pi_by, pi_bxz)
+		if pvis.has("p_stem_mi"):
+			(pvis["p_stem_mi"] as MeshInstance3D).scale = Vector3(1.0, 1.0 + rig * 0.055, 1.0)
+		if pvis.has("potato_canopy_grp"):
+			(pvis["potato_canopy_grp"] as Node3D).rotation = Vector3(nut.x, twist, nut.y)
+
+
+func update_plant_visual(p_root: Node3D, pvis: Dictionary, plant: Dictionary, env: Dictionary = {}) -> void:
 	if plant.is_empty():
 		p_root.visible = false
 		if pvis.has("plug_node") and pvis["plug_node"] != null:
@@ -3344,9 +3547,13 @@ func update_plant_visual(p_root: Node3D, pvis: Dictionary, plant: Dictionary) ->
 		tmat.albedo_color = tcol
 		tmat.roughness = lerpf(0.80, 0.18, clampf(trot, 0.0, 1.0))
 
-	# Subtle outer splay on heavy wilt
-	var outer_mi: MeshInstance3D = pvis["outer_mi"]
-	outer_mi.scale = Vector3(1.0 + wilt * 0.18, 1.0 - wilt * 0.25, 1.0 + wilt * 0.18)
+	# Circadian breathing, diurnal transpiration turgor posture & circumnutation
+	if not env.is_empty():
+		apply_plant_breathing(p_root, pvis, plant, env)
+	else:
+		# Subtle outer splay on heavy wilt when called without diurnal environment context
+		var outer_mi: MeshInstance3D = pvis["outer_mi"]
+		outer_mi.scale = Vector3(1.0 + wilt * 0.18, 1.0 - wilt * 0.25, 1.0 + wilt * 0.18)
 
 
 # ==============================================================================
