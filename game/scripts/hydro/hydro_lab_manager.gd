@@ -6,8 +6,18 @@ const HydroSimScript := preload("res://scripts/hydro/hydro_sim.gd")
 const HydroMeshFactoryScript := preload("res://scripts/hydro/hydro_mesh_factory.gd")
 const HydroHudScript := preload("res://scripts/hydro/hydro_hud.gd")
 const HydroInteractableScript := preload("res://scripts/hydro/hydro_interactable.gd")
+const SaveManagerScript := preload("res://scripts/core/save_manager.gd")
 
 const FLOOR_Y := -2.68 # H2 basement floor top (BASEMENT_Y + FLOOR_T * 0.5)
+const EARTH_FLOOR_Y := 0.0
+const EARTH_LAB_X0 := -10.5
+const EARTH_LAB_X1 := 10.5
+const EARTH_LAB_Z0 := -6.5
+const EARTH_LAB_Z1 := 6.5
+const EARTH_LAB_CENTER := Vector3.ZERO
+const EARTH_VISUAL_ACTIVE_DIST_SQ := 28.0 * 28.0
+
+@export var earth_tutorial_mode: bool = false
 
 # H2 Player Lab accurate inner wall bounds (with small 0.14 m corner fillet clearance only at actual corners)
 const LAB_X0 := 5.78
@@ -110,6 +120,8 @@ func _ready() -> void:
 	hud.rebuild_visuals_requested.connect(func(): rebuild_all_hardware_visuals())
 	if hud.has_signal("visuals_sync_requested"):
 		hud.visuals_sync_requested.connect(func(): _sync_all_visuals(0.0))
+	if hud.has_signal("autosave_requested"):
+		hud.autosave_requested.connect(func(): request_autosave())
 	hud.station_viewed.connect(func(_k: String, _tid: String, _aux: int, _sop: int): _sync_pc_screen(true))
 
 	_try_auto_bind_mars_clock()
@@ -225,11 +237,67 @@ func bunk_skip_synced(hours: float) -> Dictionary:
 	if hud != null:
 		hud.refresh_status()
 	_sync_all_visuals(0.0)
+	if elapsed_h > 0.0:
+		res["autosaved"] = request_autosave()
 	return res
 
 
 func bunk_skip_sols_synced(sols: float) -> Dictionary:
 	return bunk_skip_synced(maxf(sols, 0.0) * HydroSimScript.MARS_SOL_HOURS)
+
+
+func request_autosave() -> bool:
+	## Trigger a rolling disk auto-save in live Mars gameplay (skipped in Earth tutorial & headless tests).
+	if earth_tutorial_mode or DisplayServer.get_name() == "headless":
+		return false
+	if not is_inside_tree():
+		return false
+	var tree := get_tree()
+	var scene_root: Node = tree.current_scene if tree != null else get_parent()
+	if scene_root == null:
+		scene_root = get_parent()
+	if scene_root == null:
+		return false
+	var res := SaveManagerScript.autosave(scene_root)
+	return bool(res.get("ok", false))
+
+
+func apply_loaded_hydro_state(state: Dictionary) -> bool:
+	## Restore HydroSim from a saved dictionary, rebuild all 3D hardware & sticky notes,
+	## refresh the 30-pack rockwool stack, re-bind MarsClock, and sync HUD + 24" desk monitor.
+	if sim == null or state.is_empty():
+		return false
+	var ok := bool(sim.deserialize_state(state))
+	if not ok:
+		return false
+	if hud != null and hud.is_modal_open():
+		hud.close_modal()
+	if build_mode:
+		set_build_mode(false)
+	_last_rendered_sterile_plugs = -1
+	_last_pc_signature = ""
+	rebuild_all_hardware_visuals()
+	if mars_clock != null and is_instance_valid(mars_clock):
+		bind_mars_clock(mars_clock)
+	else:
+		_try_auto_bind_mars_clock()
+	_sync_all_visuals(0.0)
+	_sync_pc_screen(true)
+	if hud != null:
+		hud.refresh_status()
+	return true
+
+
+func _active_floor_y() -> float:
+	return EARTH_FLOOR_Y if earth_tutorial_mode else FLOOR_Y
+
+
+func _active_lab_center() -> Vector3:
+	return EARTH_LAB_CENTER if earth_tutorial_mode else LAB_CENTER
+
+
+func _active_visual_dist_sq() -> float:
+	return EARTH_VISUAL_ACTIVE_DIST_SQ if earth_tutorial_mode else LAB_VISUAL_ACTIVE_DIST_SQ
 
 
 func is_modal_open() -> bool:
@@ -608,18 +676,20 @@ func _process(delta: float) -> void:
 		sim.tick_realtime(delta)
 	_sync_accum += delta
 	_pc_sync_accum += delta
+	var lab_ctr := _active_lab_center()
+	var lab_dist_sq := _active_visual_dist_sq()
 	if _sync_accum >= 0.12:
 		var dt := _sync_accum
 		_sync_accum = 0.0
-		if _is_camera_near(LAB_CENTER, LAB_VISUAL_ACTIVE_DIST_SQ):
+		if _is_camera_near(lab_ctr, lab_dist_sq):
 			_sync_all_visuals(dt)
 			_lab_visuals_dirty = false
 		else:
 			_lab_visuals_dirty = true
-	elif _lab_visuals_dirty and _is_camera_near(LAB_CENTER, LAB_VISUAL_ACTIVE_DIST_SQ):
+	elif _lab_visuals_dirty and _is_camera_near(lab_ctr, lab_dist_sq):
 		_lab_visuals_dirty = false
 		_sync_all_visuals(0.0)
-	elif not sim.plants.is_empty() and _is_camera_near(LAB_CENTER, LAB_VISUAL_ACTIVE_DIST_SQ):
+	elif not sim.plants.is_empty() and _is_camera_near(lab_ctr, lab_dist_sq):
 		_update_plant_breathing_visuals()
 
 	if build_mode:
@@ -1113,7 +1183,11 @@ func _sync_pc_screen(force: bool = false) -> void:
 	if _pc_visuals.is_empty() or hud == null or sim == null:
 		return
 	if not force:
-		if not _is_camera_near(PREP_BENCH_POS, PC_SCREEN_ACTIVE_DIST_SQ):
+		var bench_pos := PREP_BENCH_POS
+		if earth_tutorial_mode and _pc_visuals.has("root") and _pc_visuals["root"] is Node3D:
+			bench_pos = (_pc_visuals["root"] as Node3D).global_position + Vector3(0.0, 1.0, 0.0)
+		var pc_dist_sq := EARTH_VISUAL_ACTIVE_DIST_SQ if earth_tutorial_mode else PC_SCREEN_ACTIVE_DIST_SQ
+		if not _is_camera_near(bench_pos, pc_dist_sq):
 			_pc_screen_dirty = true
 			return
 		# Cap live 24" desk monitor SubViewport redraws to <= 2 Hz even under 20x/60x time warp
@@ -1454,34 +1528,40 @@ func _floor_pos_clear_for_footprint(hit_p: Vector3, half_x: float, half_z: float
 	var z0 := hit_p.z - half_z
 	var z1 := hit_p.z + half_z
 
-	if x0 < LAB_X0:
+	var bx0 := EARTH_LAB_X0 if earth_tutorial_mode else LAB_X0
+	var bx1 := EARTH_LAB_X1 if earth_tutorial_mode else LAB_X1
+	var bz0 := EARTH_LAB_Z0 if earth_tutorial_mode else LAB_Z0
+	var bz1 := EARTH_LAB_Z1 if earth_tutorial_mode else LAB_Z1
+
+	if x0 < bx0:
 		return {"ok": false, "reason": "Too close to West lab wall"}
-	if x1 > LAB_X1:
+	if x1 > bx1:
 		return {"ok": false, "reason": "Too close to East lab wall"}
-	if z0 < LAB_Z0:
+	if z0 < bz0:
 		return {"ok": false, "reason": "Too close to South lab wall"}
-	if z1 > LAB_Z1:
+	if z1 > bz1:
 		return {"ok": false, "reason": "Too close to North lab wall"}
 
-	# Small 0.14 m corner chamfer clearance ONLY at the 4 actual wall corners
-	if (x0 - LAB_X0) + (z0 - LAB_Z0) < LAB_CORNER_CHAMFER:
-		return {"ok": false, "reason": "Clips SW wall corner"}
-	if (LAB_X1 - x1) + (z0 - LAB_Z0) < LAB_CORNER_CHAMFER:
-		return {"ok": false, "reason": "Clips SE wall corner"}
-	if (x0 - LAB_X0) + (LAB_Z1 - z1) < LAB_CORNER_CHAMFER:
-		return {"ok": false, "reason": "Clips NW wall corner"}
-	if (LAB_X1 - x1) + (LAB_Z1 - z1) < LAB_CORNER_CHAMFER:
-		return {"ok": false, "reason": "Clips NE wall corner"}
+	if not earth_tutorial_mode:
+		# Small 0.14 m corner chamfer clearance ONLY at the 4 actual Mars wall corners
+		if (x0 - LAB_X0) + (z0 - LAB_Z0) < LAB_CORNER_CHAMFER:
+			return {"ok": false, "reason": "Clips SW wall corner"}
+		if (LAB_X1 - x1) + (z0 - LAB_Z0) < LAB_CORNER_CHAMFER:
+			return {"ok": false, "reason": "Clips SE wall corner"}
+		if (x0 - LAB_X0) + (LAB_Z1 - z1) < LAB_CORNER_CHAMFER:
+			return {"ok": false, "reason": "Clips NW wall corner"}
+		if (LAB_X1 - x1) + (LAB_Z1 - z1) < LAB_CORNER_CHAMFER:
+			return {"ok": false, "reason": "Clips NE wall corner"}
 
-	# Exact fixed station footprints
-	if _boxes_overlap(x0, x1, z0, z1, 5.76, 6.52, -4.02, -2.08):
-		return {"ok": false, "reason": "Overlaps Agronomist Prep Bench"}
-	if _boxes_overlap(x0, x1, z0, z1, 6.96, 7.74, -5.10, -4.48):
-		return {"ok": false, "reason": "Overlaps Lab Utility Sink"}
-	if _boxes_overlap(x0, x1, z0, z1, 5.96, 6.64, -5.10, -4.48):
-		return {"ok": false, "reason": "Overlaps Steam Autoclave"}
-	if _boxes_overlap(x0, x1, z0, z1, 7.78, 8.94, -1.72, -0.90):
-		return {"ok": false, "reason": "Blocks Lab Doorway clearance"}
+		# Exact Mars H2 fixed station footprints
+		if _boxes_overlap(x0, x1, z0, z1, 5.76, 6.52, -4.02, -2.08):
+			return {"ok": false, "reason": "Overlaps Agronomist Prep Bench"}
+		if _boxes_overlap(x0, x1, z0, z1, 6.96, 7.74, -5.10, -4.48):
+			return {"ok": false, "reason": "Overlaps Lab Utility Sink"}
+		if _boxes_overlap(x0, x1, z0, z1, 5.96, 6.64, -5.10, -4.48):
+			return {"ok": false, "reason": "Overlaps Steam Autoclave"}
+		if _boxes_overlap(x0, x1, z0, z1, 7.78, 8.94, -1.72, -0.90):
+			return {"ok": false, "reason": "Blocks Lab Doorway clearance"}
 
 	# Existing floor-placed hardware footprints
 	for rid: String in sim.racks:
@@ -1615,7 +1695,8 @@ func _update_build_ghost() -> void:
 			_ghost_block_reason = "Aim downward at the lab floor or an open rack tier"
 			_update_build_bar_text()
 			return
-		var t_f := (FLOOR_Y - origin.y) / fwd.y
+		var fy_tray := _active_floor_y()
+		var t_f := (fy_tray - origin.y) / fwd.y
 		if t_f < 0.6 or t_f > 6.5:
 			_ghost_node.visible = false
 			_ghost_block_reason = "Out of placement reach"
@@ -1625,7 +1706,7 @@ func _update_build_ghost() -> void:
 		if build_snap:
 			hit_f.x = snappedf(hit_f.x, 0.10)
 			hit_f.z = snappedf(hit_f.z, 0.10)
-		hit_f.y = FLOOR_Y
+		hit_f.y = fy_tray
 		_ensure_ghost_mesh(7, "floor")
 		var fsz := Vector3(0.46, 0.98, 0.36)
 		_ghost_bath_mount_kind = "floor"
@@ -1653,7 +1734,8 @@ func _update_build_ghost() -> void:
 			_ghost_block_reason = "Aim downward at the lab floor"
 			_update_build_bar_text()
 			return
-		var t := (FLOOR_Y - origin.y) / fwd.y
+		var fy_mod := _active_floor_y()
+		var t := (fy_mod - origin.y) / fwd.y
 		if t < 0.6 or t > 6.5:
 			_ghost_node.visible = false
 			_ghost_block_reason = "Out of placement reach"
@@ -1663,7 +1745,7 @@ func _update_build_ghost() -> void:
 		if build_snap:
 			hit_p.x = snappedf(hit_p.x, 0.10)
 			hit_p.z = snappedf(hit_p.z, 0.10)
-		hit_p.y = FLOOR_Y
+		hit_p.y = fy_mod
 		_ghost_world_pos = hit_p
 
 		var sz := Vector3(1.50, 2.08, 0.76)

@@ -313,6 +313,28 @@ func set_time(new_sol: int, new_minutes_in_sol: float) -> void:
 	time_changed.emit(sol, minutes_in_sol)
 
 
+func serialize_state() -> Dictionary:
+	return {
+		"sol": sol,
+		"minutes_in_sol": minutes_in_sol,
+		"time_scale_min_per_sec": time_scale_min_per_sec,
+		"paused": paused,
+	}
+
+
+func deserialize_state(data: Dictionary) -> bool:
+	if not (data is Dictionary) or data.is_empty():
+		return false
+	var target_sol := maxi(1, int(data.get("sol", sol)))
+	var target_min := float(data.get("minutes_in_sol", minutes_in_sol))
+	if data.has("time_scale_min_per_sec"):
+		time_scale_min_per_sec = maxf(0.0, float(data["time_scale_min_per_sec"]))
+	if data.has("paused"):
+		paused = bool(data["paused"])
+	set_time(target_sol, target_min)
+	return true
+
+
 func get_day_fraction() -> float:
 	return clampf(minutes_in_sol / maxf(1.0, sol_length_minutes), 0.0, 1.0)
 

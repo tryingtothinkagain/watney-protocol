@@ -4,6 +4,11 @@ extends RefCounted
 ## Physical units: L, kg, mol, mmol, mL, W, kWh, umol/m2/s (PPFD), dS/m (EC), pH, mg/L (DO), C, g.
 ## Reference chemistry: NASA BPC modified 1/2-strength Hoagland/Arnon (Wheeler 2020) via 3-jug stocks.
 
+signal state_changed
+
+const SAVE_SCHEMA := "watney.hydro_sim"
+const SAVE_VERSION := 1
+
 const ELEMENTS: Array[String] = ["N", "P", "K", "Ca", "Mg", "S", "Fe"]
 const ION_ASSAY_SAMPLE_L: float = 0.015 # 15 mL physical water draw per benchtop Multi-Ion Photometer assay
 const ELEMENT_MOLAR_MASS_G_PER_MOL := {
@@ -298,7 +303,8 @@ var world_minutes_in_sol: float = 540.0
 var world_sol_length_min: float = 1477.0
 var world_time_scale_min_per_sec: float = 3.3
 
-# Ambient cabin conditions (pressurized H2 Player Lab)
+# Ambient cabin conditions (pressurized H2 Player Lab; or Earth TIST Training Greenhouse when earth_mode == true)
+var earth_mode: bool = false
 var cabin_temp_c: float = 23.0
 var cabin_rh: float = 0.65
 var cabin_co2_ppm: float = 1000.0
@@ -4903,3 +4909,818 @@ func format_clock() -> String:
 	var hour := int(floor(fposmod(sim_hours, 24.0)))
 	var minute := int(floor(fposmod(sim_hours * 60.0, 60.0)))
 	return "Day %d · %02d:%02d" % [day, hour, minute]
+
+
+# ==============================================================================
+# LOSSLESS SERIALIZATION (SAVE / LOAD) & EARTH TIST TUTORIAL SHOWCASE SEED
+# ==============================================================================
+
+static func _to_json_safe(v: Variant) -> Variant:
+	match typeof(v):
+		TYPE_VECTOR3:
+			var vec3: Vector3 = v
+			return [vec3.x, vec3.y, vec3.z]
+		TYPE_VECTOR2:
+			var vec2: Vector2 = v
+			return [vec2.x, vec2.y]
+		TYPE_PACKED_FLOAT32_ARRAY:
+			var out_f32: Array = []
+			for x in (v as PackedFloat32Array):
+				out_f32.append(0.0 if (is_nan(x) or is_inf(x)) else float(x))
+			return out_f32
+		TYPE_PACKED_FLOAT64_ARRAY:
+			var out_f64: Array = []
+			for x in (v as PackedFloat64Array):
+				out_f64.append(0.0 if (is_nan(x) or is_inf(x)) else float(x))
+			return out_f64
+		TYPE_PACKED_INT32_ARRAY:
+			var out_i32: Array = []
+			for x in (v as PackedInt32Array):
+				out_i32.append(int(x))
+			return out_i32
+		TYPE_PACKED_STRING_ARRAY:
+			var out_s: Array = []
+			for x in (v as PackedStringArray):
+				out_s.append(String(x))
+			return out_s
+		TYPE_ARRAY:
+			var out_a: Array = []
+			for item in (v as Array):
+				out_a.append(_to_json_safe(item))
+			return out_a
+		TYPE_DICTIONARY:
+			var out_d: Dictionary = {}
+			var src_d: Dictionary = v
+			for k in src_d:
+				out_d[str(k)] = _to_json_safe(src_d[k])
+			return out_d
+		TYPE_FLOAT:
+			var fv := float(v)
+			return 0.0 if (is_nan(fv) or is_inf(fv)) else fv
+		_:
+			return v
+
+
+static func _vec3_from_variant(v: Variant, fallback: Vector3 = Vector3.ZERO) -> Vector3:
+	if v is Vector3:
+		return v
+	if v is Array:
+		var arr: Array = v
+		if arr.size() >= 3:
+			return Vector3(float(arr[0]), float(arr[1]), float(arr[2]))
+	return fallback
+
+
+static func _to_float_array(v: Variant) -> Array[float]:
+	var out: Array[float] = []
+	if v is Array:
+		for item in (v as Array):
+			out.append(float(item))
+	return out
+
+
+static func _to_string_array(v: Variant) -> Array[String]:
+	var out: Array[String] = []
+	if v is Array:
+		for item in (v as Array):
+			out.append(String(item))
+	return out
+
+
+static func _to_bool_array(v: Variant, expected_size: int = -1) -> Array[bool]:
+	var out: Array[bool] = []
+	if v is Array:
+		for item in (v as Array):
+			out.append(bool(item))
+	if expected_size > 0:
+		while out.size() < expected_size:
+			out.append(false)
+		if out.size() > expected_size:
+			out.resize(expected_size)
+	return out
+
+
+static func _to_dict_array(v: Variant) -> Array[Dictionary]:
+	var out: Array[Dictionary] = []
+	if v is Array:
+		for item in (v as Array):
+			if item is Dictionary:
+				out.append((item as Dictionary).duplicate(true))
+	return out
+
+
+static func _to_packed_float32(v: Variant) -> PackedFloat32Array:
+	var out := PackedFloat32Array()
+	if v is PackedFloat32Array:
+		return (v as PackedFloat32Array).duplicate()
+	if v is Array:
+		var arr: Array = v
+		out.resize(arr.size())
+		for i in range(arr.size()):
+			out[i] = float(arr[i])
+	return out
+
+
+func reset_state() -> void:
+	## Reset all simulation collections, ledgers, consumables, probes, and SOP progress to a clean baseline.
+	earth_mode = false
+	sim_hours = 0.0
+	paused = false
+	time_scale = 1.0
+	_accum_hours = 0.0
+	mars_clock_linked = false
+	world_sol = 1
+	world_minutes_in_sol = 540.0
+	world_sol_length_min = 1477.0
+	world_time_scale_min_per_sec = 3.3
+	cabin_temp_c = 23.0
+	cabin_rh = 0.65
+	cabin_co2_ppm = 1000.0
+	canopy_airflow_m_s = 0.35
+	carboy_capacity_l = 10.0
+	carboy_water_l = 0.0
+	jugs = {
+		"part_a": {"name": "Part A (Ca/NO3/NH4/Fe-EDTA)", "remaining_ml": 4000.0, "capacity_ml": 4000.0, "dosed_ml": 0.0},
+		"part_b": {"name": "Part B (P/K/Mg/S)", "remaining_ml": 4000.0, "capacity_ml": 4000.0, "dosed_ml": 0.0},
+		"ph_down": {"name": "pH Down (0.4M HNO3)", "remaining_ml": 4000.0, "capacity_ml": 4000.0, "dosed_ml": 0.0},
+		"ph_up": {"name": "pH Up (0.4M KOH)", "remaining_ml": 4000.0, "capacity_ml": 4000.0, "dosed_ml": 0.0},
+	}
+	handheld_probe = {
+		"ph_drift": 0.0,
+		"ec_drift_factor": 1.0,
+		"dips_since_cal": 0,
+		"hours_since_cal": 0.0,
+		"last_calibrated_clock": "Factory Cal (Sol 1)",
+		"last_buffer_check": {},
+	}
+	_ppfd_cache_dirty = true
+	_utility_history.clear()
+	sample_log.clear()
+	total_water_drawn_l = 0.0
+	total_water_dumped_l = 0.0
+	total_transpired_l = 0.0
+	total_energy_kwh = 0.0
+	current_power_w = 0.0
+	total_harvest_fresh_g = 0.0
+	total_harvest_dry_g = 0.0
+	total_harvest_count = 0
+	harvest_by_crop = {"lettuce": 0.0, "tomato": 0.0, "potato": 0.0}
+	manual_readings_taken = 0
+	manual_reading_times_h.clear()
+	manual_ph_doses = 0
+	handheld_calibrations_done = 0
+	acid_cliff_observed = false
+	manual_ph_up_recoveries = 0
+	acid_cliff_recovered_verified = false
+	sterile_rockwool_plugs = INITIAL_STERILE_PLUGS
+	used_rockwool_plugs = 0
+	rockwool_reserve_packs = INITIAL_RESERVE_PACKS
+	total_plugs_autoclaved = 0
+	total_plugs_discarded_attrition = 0
+	has_copied_dosing_ruleset = false
+	copied_dosing_ruleset_json = ""
+	racks.clear()
+	dwc_units.clear()
+	reservoirs.clear()
+	channels.clear()
+	lights.clear()
+	plants.clear()
+	_next_id = 1
+	_bath_seq = 1
+	alerts.clear()
+	active_alert = {}
+	_init_autoclave()
+	_init_germination_bath()
+	_init_protocols()
+
+
+func serialize_state() -> Dictionary:
+	## Serialize complete HydroSim state into pure JSON-safe primitives (Vector3 -> [x,y,z],
+	## PackedFloat32Array -> Array[float], integer dictionary keys like tier_notes -> String keys).
+	var proto_progress: Array = []
+	for p: Dictionary in protocols:
+		var steps_done: Dictionary = {}
+		for st: Dictionary in p.get("steps", []):
+			steps_done[String(st.get("id", ""))] = bool(st.get("done", false))
+		proto_progress.append({
+			"id": String(p.get("id", "")),
+			"complete": bool(p.get("complete", false)),
+			"steps_done": steps_done,
+		})
+
+	return {
+		"schema": SAVE_SCHEMA,
+		"version": SAVE_VERSION,
+		"earth_mode": earth_mode,
+		"sim_hours": sim_hours,
+		"paused": paused,
+		"time_scale": time_scale,
+		"accum_hours": _accum_hours,
+		"mars_clock_linked": mars_clock_linked,
+		"world_sol": world_sol,
+		"world_minutes_in_sol": world_minutes_in_sol,
+		"world_sol_length_min": world_sol_length_min,
+		"world_time_scale_min_per_sec": world_time_scale_min_per_sec,
+		"next_id": _next_id,
+		"bath_seq": _bath_seq,
+		"cabin_temp_c": cabin_temp_c,
+		"cabin_rh": cabin_rh,
+		"cabin_co2_ppm": cabin_co2_ppm,
+		"canopy_airflow_m_s": canopy_airflow_m_s,
+		"carboy_capacity_l": carboy_capacity_l,
+		"carboy_water_l": carboy_water_l,
+		"jugs": _to_json_safe(jugs),
+		"handheld_probe": _to_json_safe(handheld_probe),
+		"sterile_rockwool_plugs": sterile_rockwool_plugs,
+		"used_rockwool_plugs": used_rockwool_plugs,
+		"rockwool_reserve_packs": rockwool_reserve_packs,
+		"total_plugs_autoclaved": total_plugs_autoclaved,
+		"total_plugs_discarded_attrition": total_plugs_discarded_attrition,
+		"autoclave": _to_json_safe(autoclave),
+		"has_copied_dosing_ruleset": has_copied_dosing_ruleset,
+		"copied_dosing_ruleset_json": copied_dosing_ruleset_json,
+		"utility_history": _to_json_safe(_utility_history),
+		"sample_log": _to_json_safe(sample_log),
+		"total_water_drawn_l": total_water_drawn_l,
+		"total_water_dumped_l": total_water_dumped_l,
+		"total_transpired_l": total_transpired_l,
+		"total_energy_kwh": total_energy_kwh,
+		"current_power_w": current_power_w,
+		"total_harvest_fresh_g": total_harvest_fresh_g,
+		"total_harvest_dry_g": total_harvest_dry_g,
+		"total_harvest_count": total_harvest_count,
+		"harvest_by_crop": _to_json_safe(harvest_by_crop),
+		"manual_readings_taken": manual_readings_taken,
+		"manual_reading_times_h": _to_json_safe(manual_reading_times_h),
+		"manual_ph_doses": manual_ph_doses,
+		"handheld_calibrations_done": handheld_calibrations_done,
+		"acid_cliff_observed": acid_cliff_observed,
+		"manual_ph_up_recoveries": manual_ph_up_recoveries,
+		"acid_cliff_recovered_verified": acid_cliff_recovered_verified,
+		"racks": _to_json_safe(racks),
+		"dwc_units": _to_json_safe(dwc_units),
+		"reservoirs": _to_json_safe(reservoirs),
+		"channels": _to_json_safe(channels),
+		"lights": _to_json_safe(lights),
+		"plants": _to_json_safe(plants),
+		"germination_baths": _to_json_safe(germination_baths),
+		"alerts": _to_json_safe(alerts),
+		"active_alert": _to_json_safe(active_alert),
+		"protocols_progress": proto_progress,
+	}
+
+
+func deserialize_state(data: Dictionary) -> bool:
+	## Restore HydroSim state from a dictionary produced by serialize_state() (including after JSON round-trip).
+	## Uses defensive .get() fallbacks so older saves missing new fields load cleanly without crashes.
+	if not (data is Dictionary) or data.is_empty():
+		return false
+
+	reset_state()
+
+	earth_mode = bool(data.get("earth_mode", false))
+	sim_hours = float(data.get("sim_hours", 0.0))
+	paused = bool(data.get("paused", false))
+	time_scale = float(data.get("time_scale", 1.0))
+	_accum_hours = float(data.get("accum_hours", 0.0))
+	mars_clock_linked = bool(data.get("mars_clock_linked", false))
+	world_sol = maxi(1, int(data.get("world_sol", 1)))
+	world_minutes_in_sol = float(data.get("world_minutes_in_sol", 540.0))
+	world_sol_length_min = maxf(60.0, float(data.get("world_sol_length_min", 1477.0)))
+	world_time_scale_min_per_sec = maxf(0.0, float(data.get("world_time_scale_min_per_sec", 3.3)))
+	_next_id = maxi(1, int(data.get("next_id", 1)))
+	_bath_seq = maxi(1, int(data.get("bath_seq", 1)))
+
+	cabin_temp_c = clampf(float(data.get("cabin_temp_c", 23.0)), 12.0, 36.0)
+	cabin_rh = clampf(float(data.get("cabin_rh", 0.65)), 0.20, 0.98)
+	cabin_co2_ppm = clampf(float(data.get("cabin_co2_ppm", 1000.0)), 250.0, 2500.0)
+	canopy_airflow_m_s = clampf(float(data.get("canopy_airflow_m_s", 0.35)), 0.05, 1.20)
+	carboy_capacity_l = maxf(1.0, float(data.get("carboy_capacity_l", 10.0)))
+	carboy_water_l = clampf(float(data.get("carboy_water_l", 0.0)), 0.0, carboy_capacity_l)
+
+	# Stock jugs (defensive merge per jug key)
+	var raw_jugs: Variant = data.get("jugs", null)
+	if raw_jugs is Dictionary:
+		for jk in jugs:
+			if (raw_jugs as Dictionary).has(jk) and (raw_jugs as Dictionary)[jk] is Dictionary:
+				var sj: Dictionary = (raw_jugs as Dictionary)[jk]
+				jugs[jk]["remaining_ml"] = maxf(0.0, float(sj.get("remaining_ml", jugs[jk]["remaining_ml"])))
+				jugs[jk]["capacity_ml"] = maxf(1.0, float(sj.get("capacity_ml", jugs[jk]["capacity_ml"])))
+				jugs[jk]["dosed_ml"] = maxf(0.0, float(sj.get("dosed_ml", 0.0)))
+
+	# Handheld probe drift & calibration state
+	var raw_probe: Variant = data.get("handheld_probe", null)
+	if raw_probe is Dictionary:
+		var sp: Dictionary = raw_probe
+		handheld_probe["ph_drift"] = clampf(float(sp.get("ph_drift", 0.0)), -1.5, 1.5)
+		handheld_probe["ec_drift_factor"] = clampf(float(sp.get("ec_drift_factor", 1.0)), 0.5, 1.5)
+		handheld_probe["dips_since_cal"] = maxi(0, int(sp.get("dips_since_cal", 0)))
+		handheld_probe["hours_since_cal"] = maxf(0.0, float(sp.get("hours_since_cal", 0.0)))
+		handheld_probe["last_calibrated_clock"] = String(sp.get("last_calibrated_clock", "Factory Cal (Sol 1)"))
+		var lbc: Variant = sp.get("last_buffer_check", {})
+		handheld_probe["last_buffer_check"] = (lbc as Dictionary).duplicate(true) if lbc is Dictionary else {}
+
+	# Rockwool & autoclave
+	sterile_rockwool_plugs = maxi(0, int(data.get("sterile_rockwool_plugs", INITIAL_STERILE_PLUGS)))
+	used_rockwool_plugs = maxi(0, int(data.get("used_rockwool_plugs", 0)))
+	rockwool_reserve_packs = maxi(0, int(data.get("rockwool_reserve_packs", INITIAL_RESERVE_PACKS)))
+	total_plugs_autoclaved = maxi(0, int(data.get("total_plugs_autoclaved", 0)))
+	total_plugs_discarded_attrition = maxi(0, int(data.get("total_plugs_discarded_attrition", 0)))
+	var raw_ac: Variant = data.get("autoclave", null)
+	if raw_ac is Dictionary:
+		var sac: Dictionary = raw_ac
+		for k in autoclave:
+			if sac.has(k):
+				autoclave[k] = sac[k]
+		autoclave["loaded_plugs"] = maxi(0, int(autoclave.get("loaded_plugs", 0)))
+		autoclave["sterilized_yield"] = maxi(0, int(autoclave.get("sterilized_yield", 0)))
+		autoclave["discarded_attrition"] = maxi(0, int(autoclave.get("discarded_attrition", 0)))
+		autoclave["cycles_completed"] = maxi(0, int(autoclave.get("cycles_completed", 0)))
+		autoclave["water_l"] = maxf(0.0, float(autoclave.get("water_l", 1.0)))
+		autoclave["temp_c"] = float(autoclave.get("temp_c", cabin_temp_c))
+		autoclave["pressure_psi"] = maxf(0.0, float(autoclave.get("pressure_psi", 0.0)))
+		autoclave["elapsed_min"] = maxf(0.0, float(autoclave.get("elapsed_min", 0.0)))
+		autoclave["active_watts"] = maxf(0.0, float(autoclave.get("active_watts", 0.0)))
+		autoclave["door_locked"] = bool(autoclave.get("door_locked", false))
+
+	has_copied_dosing_ruleset = bool(data.get("has_copied_dosing_ruleset", false))
+	copied_dosing_ruleset_json = String(data.get("copied_dosing_ruleset_json", ""))
+
+	# Ledgers & sample logs
+	_utility_history = _to_dict_array(data.get("utility_history", []))
+	sample_log = _to_dict_array(data.get("sample_log", []))
+	total_water_drawn_l = maxf(0.0, float(data.get("total_water_drawn_l", 0.0)))
+	total_water_dumped_l = maxf(0.0, float(data.get("total_water_dumped_l", 0.0)))
+	total_transpired_l = maxf(0.0, float(data.get("total_transpired_l", 0.0)))
+	total_energy_kwh = maxf(0.0, float(data.get("total_energy_kwh", 0.0)))
+	current_power_w = maxf(0.0, float(data.get("current_power_w", 0.0)))
+	total_harvest_fresh_g = maxf(0.0, float(data.get("total_harvest_fresh_g", 0.0)))
+	total_harvest_dry_g = maxf(0.0, float(data.get("total_harvest_dry_g", 0.0)))
+	total_harvest_count = maxi(0, int(data.get("total_harvest_count", 0)))
+	var raw_hbc: Variant = data.get("harvest_by_crop", null)
+	if raw_hbc is Dictionary:
+		for ck in (raw_hbc as Dictionary):
+			harvest_by_crop[String(ck)] = float((raw_hbc as Dictionary)[ck])
+	manual_readings_taken = maxi(0, int(data.get("manual_readings_taken", 0)))
+	manual_reading_times_h = _to_float_array(data.get("manual_reading_times_h", []))
+	manual_ph_doses = maxi(0, int(data.get("manual_ph_doses", 0)))
+	handheld_calibrations_done = maxi(0, int(data.get("handheld_calibrations_done", 0)))
+	acid_cliff_observed = bool(data.get("acid_cliff_observed", false))
+	manual_ph_up_recoveries = maxi(0, int(data.get("manual_ph_up_recoveries", 0)))
+	acid_cliff_recovered_verified = bool(data.get("acid_cliff_recovered_verified", false))
+
+	# 1. Racks (restore Vector3 pos, Array[float] tier_heights, and int-keyed tier_notes!)
+	var raw_racks: Variant = data.get("racks", null)
+	if raw_racks is Dictionary:
+		for rk_k in (raw_racks as Dictionary):
+			var rk_id := String(rk_k)
+			var src: Dictionary = ((raw_racks as Dictionary)[rk_k] as Dictionary).duplicate(true)
+			src["id"] = String(src.get("id", rk_id))
+			src["pos"] = _vec3_from_variant(src.get("pos", Vector3.ZERO))
+			src["yaw"] = float(src.get("yaw", 0.0))
+			src["tiers"] = int(src.get("tiers", 1))
+			src["tier_heights"] = _to_float_array(src.get("tier_heights", [0.84]))
+			var restored_notes: Dictionary = {}
+			var raw_notes: Variant = src.get("tier_notes", {})
+			if raw_notes is Dictionary:
+				for tk in (raw_notes as Dictionary):
+					var tv: Variant = (raw_notes as Dictionary)[tk]
+					if tv is Dictionary and not (tv as Dictionary).is_empty():
+						var tnd: Dictionary = tv
+						restored_notes[int(tk)] = {
+							"started_sol": int(tnd.get("started_sol", 1)),
+							"started_date": String(tnd.get("started_date", "")),
+							"crop_key": String(tnd.get("crop_key", "lettuce")),
+							"side": -1 if int(tnd.get("side", 1)) < 0 else 1,
+						}
+			src["tier_notes"] = restored_notes
+			racks[rk_id] = src
+
+	# 2. DWC Units
+	var raw_dwcs: Variant = data.get("dwc_units", null)
+	if raw_dwcs is Dictionary:
+		for dk in (raw_dwcs as Dictionary):
+			var dwc_id := String(dk)
+			var src: Dictionary = ((raw_dwcs as Dictionary)[dk] as Dictionary).duplicate(true)
+			src["id"] = String(src.get("id", dwc_id))
+			src["pos"] = _vec3_from_variant(src.get("pos", Vector3.ZERO))
+			src["yaw"] = float(src.get("yaw", 0.0))
+			src["site_count"] = int(src.get("site_count", 1))
+			src["started_sol"] = int(src.get("started_sol", 0))
+			src["started_date"] = String(src.get("started_date", ""))
+			src["crop_key"] = String(src.get("crop_key", ""))
+			dwc_units[dwc_id] = src
+
+	# 3. Reservoirs
+	var raw_res: Variant = data.get("reservoirs", null)
+	if raw_res is Dictionary:
+		for rk in (raw_res as Dictionary):
+			var res_id := String(rk)
+			var src: Dictionary = ((raw_res as Dictionary)[rk] as Dictionary).duplicate(true)
+			src["id"] = String(src.get("id", res_id))
+			src["pos"] = _vec3_from_variant(src.get("pos", Vector3.ZERO))
+			src["yaw"] = float(src.get("yaw", 0.0))
+			src["is_dwc"] = bool(src.get("is_dwc", false))
+			src["pump_on"] = bool(src.get("pump_on", false))
+			src["pump_fault"] = bool(src.get("pump_fault", false))
+			src["peristaltic_installed"] = bool(src.get("peristaltic_installed", false))
+			src["peristaltic_enabled"] = bool(src.get("peristaltic_enabled", false))
+			src["peristaltic_poll_interval_min"] = clampf(float(src.get("peristaltic_poll_interval_min", 30.0)), 5.0, 180.0)
+			src["peristaltic_last_poll_h"] = float(src.get("peristaltic_last_poll_h", -999.0))
+			src["peristaltic_head_active"] = _to_bool_array(src.get("peristaltic_head_active", [false, false, false, false]), 4)
+			var ions: Dictionary = {}
+			var raw_ions: Variant = src.get("ions_mol", {})
+			for e in ELEMENTS:
+				ions[e] = float((raw_ions as Dictionary).get(e, 0.0)) if raw_ions is Dictionary else 0.0
+			src["ions_mol"] = ions
+			if not (src.get("dosing_rules", null) is Array):
+				src["dosing_rules"] = []
+			if not (src.get("last_measured_ions_mm", null) is Dictionary):
+				src["last_measured_ions_mm"] = {}
+			if not (src.get("last_ion_assay", null) is Dictionary):
+				src["last_ion_assay"] = {}
+			reservoirs[res_id] = src
+
+	# 4. Channels
+	var raw_chs: Variant = data.get("channels", null)
+	if raw_chs is Dictionary:
+		for ck in (raw_chs as Dictionary):
+			var ch_id := String(ck)
+			var src: Dictionary = ((raw_chs as Dictionary)[ck] as Dictionary).duplicate(true)
+			src["id"] = String(src.get("id", ch_id))
+			src["tier_idx"] = int(src.get("tier_idx", 0))
+			src["lane_idx"] = int(src.get("lane_idx", 0))
+			src["site_count"] = int(src.get("site_count", 0))
+			src["site_x_offsets"] = _to_float_array(src.get("site_x_offsets", []))
+			src["site_plants"] = _to_string_array(src.get("site_plants", []))
+			src["cached_site_ppfd"] = _to_packed_float32(src.get("cached_site_ppfd", []))
+			channels[ch_id] = src
+
+	# 5. Lights
+	var raw_lights: Variant = data.get("lights", null)
+	if raw_lights is Dictionary:
+		for lk in (raw_lights as Dictionary):
+			var led_id := String(lk)
+			var src: Dictionary = ((raw_lights as Dictionary)[lk] as Dictionary).duplicate(true)
+			src["id"] = String(src.get("id", led_id))
+			src["tier_idx"] = int(src.get("tier_idx", 0))
+			src["bar_count"] = int(src.get("bar_count", 2))
+			src["bar_z_offsets"] = _to_float_array(src.get("bar_z_offsets", [0.0]))
+			src["enabled"] = bool(src.get("enabled", true))
+			lights[led_id] = src
+
+	# 6. Plants
+	var raw_plants: Variant = data.get("plants", null)
+	if raw_plants is Dictionary:
+		for pk in (raw_plants as Dictionary):
+			var pid := String(pk)
+			var src: Dictionary = ((raw_plants as Dictionary)[pk] as Dictionary).duplicate(true)
+			src["id"] = String(src.get("id", pid))
+			src["site_idx"] = int(src.get("site_idx", 0))
+			src["alive"] = bool(src.get("alive", true))
+			src["harvest_count"] = maxi(0, int(src.get("harvest_count", 0)))
+			src["total_harvested_g"] = maxf(0.0, float(src.get("total_harvested_g", 0.0)))
+			src["flush_age_h"] = maxf(0.0, float(src.get("flush_age_h", 0.0)))
+			src["planted_sol"] = maxi(1, int(src.get("planted_sol", 1)))
+			src["planted_date"] = String(src.get("planted_date", "Sol 1"))
+			var pnuts: Dictionary = {}
+			var raw_pn: Variant = src.get("nutrients_mol", {})
+			for e in ELEMENTS:
+				pnuts[e] = float((raw_pn as Dictionary).get(e, 0.0)) if raw_pn is Dictionary else 0.0
+			src["nutrients_mol"] = pnuts
+			plants[pid] = src
+
+	# 7. Germination Baths
+	var raw_baths: Variant = data.get("germination_baths", null)
+	if raw_baths is Dictionary:
+		for bk in (raw_baths as Dictionary):
+			var bid := String(bk)
+			var src: Dictionary = ((raw_baths as Dictionary)[bk] as Dictionary).duplicate(true)
+			src["id"] = String(src.get("id", bid))
+			src["pos"] = _vec3_from_variant(src.get("pos", Vector3.ZERO))
+			src["yaw"] = float(src.get("yaw", 0.0))
+			src["tier_idx"] = int(src.get("tier_idx", -1))
+			src["slot_count"] = int(src.get("slot_count", 15))
+			src["aerator_on"] = bool(src.get("aerator_on", false))
+			src["light_on"] = bool(src.get("light_on", false))
+			src["started_sol"] = int(src.get("started_sol", 0))
+			src["started_date"] = String(src.get("started_date", ""))
+			var restored_slots: Array[Dictionary] = []
+			var raw_slots: Variant = src.get("slots", [])
+			if raw_slots is Array:
+				for si in range((raw_slots as Array).size()):
+					var sd_v: Variant = (raw_slots as Array)[si]
+					if sd_v is Dictionary:
+						var sd: Dictionary = (sd_v as Dictionary).duplicate(true)
+						sd["idx"] = int(sd.get("idx", si))
+						sd["sown_sol"] = int(sd.get("sown_sol", 0))
+						sd["sown_clock"] = String(sd.get("sown_clock", ""))
+						sd["sown_date"] = String(sd.get("sown_date", ""))
+						sd["sown_sim_h"] = float(sd.get("sown_sim_h", -1.0))
+						restored_slots.append(sd)
+			src["slots"] = restored_slots
+			germination_baths[bid] = src
+	_sync_primary_bath_alias()
+
+	# 8. Alerts & Protocol historical progress
+	alerts = _to_dict_array(data.get("alerts", []))
+	var raw_aa: Variant = data.get("active_alert", {})
+	active_alert = (raw_aa as Dictionary).duplicate(true) if raw_aa is Dictionary else {}
+
+	var raw_pp: Variant = data.get("protocols_progress", null)
+	if raw_pp is Array:
+		var by_id := {}
+		for item in (raw_pp as Array):
+			if item is Dictionary:
+				by_id[String((item as Dictionary).get("id", ""))] = item
+		for p: Dictionary in protocols:
+			var pid := String(p.get("id", ""))
+			if by_id.has(pid):
+				var saved_p: Dictionary = by_id[pid]
+				var sdone: Variant = saved_p.get("steps_done", {})
+				if sdone is Dictionary:
+					for st: Dictionary in p.get("steps", []):
+						var sid := String(st.get("id", ""))
+						if (sdone as Dictionary).has(sid):
+							st["done"] = bool((sdone as Dictionary)[sid])
+				p["complete"] = _all_steps_done(p["steps"])
+
+	# 9. Recompute all derived physics & caches
+	for res_id: String in reservoirs:
+		_recompute_solution_state(reservoirs[res_id])
+	invalidate_ppfd_cache()
+	_ensure_ppfd_cache()
+	_recompute_instant_power()
+	_evaluate_protocols()
+	state_changed.emit()
+	return true
+
+
+func get_save_summary() -> Dictionary:
+	## Compact summary metadata for Load Save menu cards.
+	var living := 0
+	var mature := 0
+	var dead := 0
+	for pid: String in plants:
+		var p: Dictionary = plants[pid]
+		if bool(p.get("alive", true)):
+			living += 1
+			if String(p.get("stage", "")) == "harvestable":
+				mature += 1
+		else:
+			dead += 1
+	var done_sops := 0
+	for sop: Dictionary in protocols:
+		if bool(sop.get("complete", false)):
+			done_sops += 1
+	return {
+		"living_plants": living,
+		"mature_plants": mature,
+		"dead_plants": dead,
+		"total_harvest_g": total_harvest_fresh_g,
+		"racks": racks.size(),
+		"dwc_units": dwc_units.size(),
+		"germination_baths": germination_baths.size(),
+		"protocols_completed": done_sops,
+		"protocols_total": protocols.size(),
+		"sol": get_current_sol(),
+		"earth_mode": earth_mode,
+	}
+
+
+func _extract_station_pose(station_positions: Dictionary, key: String, default_pos: Vector3, default_yaw: float = 0.0) -> Dictionary:
+	if station_positions.has(key):
+		var v: Variant = station_positions[key]
+		if v is Vector3:
+			return {"pos": v, "yaw": default_yaw}
+		if v is Dictionary:
+			var d: Dictionary = v
+			return {
+				"pos": _vec3_from_variant(d.get("pos", default_pos), default_pos),
+				"yaw": float(d.get("yaw", default_yaw)),
+			}
+	return {"pos": default_pos, "yaw": default_yaw}
+
+
+func _titrate_to_target_ph(res_id: String, target_ph: float) -> void:
+	if not reservoirs.has(res_id):
+		return
+	var r: Dictionary = reservoirs[res_id]
+	var cur_ph := float(r["ph"])
+	if cur_ph > target_ph:
+		var guard := 0
+		while float(r["ph"]) > target_ph + 0.02 and guard < 120:
+			var step_ml := 1.0 if (float(r["ph"]) - target_ph) > 0.35 else 0.25
+			dose_reservoir_from_jug(res_id, "ph_down", step_ml, false, false)
+			guard += 1
+	elif cur_ph < target_ph:
+		var guard := 0
+		while float(r["ph"]) < target_ph - 0.02 and guard < 120:
+			var step_ml := 1.5 if (target_ph - float(r["ph"])) > 0.35 else 0.30
+			dose_reservoir_from_jug(res_id, "ph_up", step_ml, false, false)
+			guard += 1
+
+
+func _configure_seeded_plant(pid: String, dry_kg: float, age_h: float, stage: String, crop_key: String, fe_ratio: float = 1.0) -> void:
+	if not plants.has(pid):
+		return
+	var p: Dictionary = plants[pid]
+	var spec: Dictionary = CROP_SPECS[crop_key]
+	p["dry_kg"] = dry_kg
+	p["age_h"] = age_h
+	p["stage"] = stage
+	p["tissue_water_kg"] = dry_kg * float(spec["turgor_water"])
+	p["gdd_c_h"] = maxf(0.0, cabin_temp_c - LETTUCE_T_BASE_C) * age_h
+	for e in ELEMENTS:
+		var mult := fe_ratio if e == "Fe" else 1.05
+		p["nutrients_mol"][e] = dry_kg * float(TARGET_TISSUE_MOL_PER_KG_DRY[e]) * mult
+
+
+func seed_earth_tutorial_showcase(station_positions: Dictionary = {}) -> Dictionary:
+	## Reset HydroSim and populate a live 5-station Earth TIST Training Greenhouse showcase
+	## running 100% real HydroSim physics, chemistry, probes, and multi-harvest crop physiology.
+	reset_state()
+	earth_mode = true
+	cabin_temp_c = 22.0
+	cabin_rh = 0.58
+	cabin_co2_ppm = 1000.0
+	canopy_airflow_m_s = 0.35
+
+	# Station 1: Lifecycle & Instant Harvest Rack (2-Tier NFT + armed calibrated 4-Head Peristaltic)
+	var p_life := _extract_station_pose(station_positions, "lifecycle_rack", Vector3(-3.2, 0.0, -2.0), 0.0)
+	var lifecycle_rack_id := add_rack("rack_2tier", p_life["pos"], p_life["yaw"])
+	var lifecycle_res_id := add_reservoir("sump_30l", lifecycle_rack_id, Vector3.ZERO, 0.0)
+	fill_reservoir_utility(lifecycle_res_id, 28.0)
+	set_pump_on(lifecycle_res_id, true)
+	dose_reservoir_from_jug(lifecycle_res_id, "part_a", 280.0, false, false)
+	reservoirs[lifecycle_res_id]["unmixed_a_ml"] = 0.0
+	dose_reservoir_from_jug(lifecycle_res_id, "part_b", 280.0, false, false)
+	reservoirs[lifecycle_res_id]["unmixed_b_ml"] = 0.0
+	_titrate_to_target_ph(lifecycle_res_id, 5.90)
+	install_peristaltic(lifecycle_res_id, true)
+	set_peristaltic_enabled(lifecycle_res_id, true)
+	var life_t0_chs := add_tier_channels(lifecycle_rack_id, 0, lifecycle_res_id)
+	var life_t1_chs := add_tier_channels(lifecycle_rack_id, 1, lifecycle_res_id)
+	add_light(lifecycle_rack_id, 0, 220.0, 2)
+	add_light(lifecycle_rack_id, 1, 220.0, 2)
+
+	# Tier 1 (index 0): 7 Day-3 young seedlings + 7 Day-14 mid-rosettes side-by-side
+	var idx_t0 := 0
+	for cid in life_t0_chs:
+		var ch: Dictionary = channels[cid]
+		ch["root_wetness"] = 1.0
+		ch["flow_lpm"] = 0.60
+		for si in range(int(ch["site_count"])):
+			var pid := seed_site(cid, si, "lettuce", 1)
+			if idx_t0 < 7:
+				_configure_seeded_plant(pid, 0.00018, 72.0, "germinating", "lettuce")
+			else:
+				_configure_seeded_plant(pid, 0.00145, 336.0, "rosette", "lettuce")
+			idx_t0 += 1
+
+	# Tier 2 (index 1): 14 plump mature Day-28 butterhead lettuce heads ready to harvest RIGHT NOW
+	for cid in life_t1_chs:
+		var ch: Dictionary = channels[cid]
+		ch["root_wetness"] = 1.0
+		ch["flow_lpm"] = 0.60
+		for si in range(int(ch["site_count"])):
+			var pid := seed_site(cid, si, "lettuce", 1)
+			_configure_seeded_plant(pid, 0.0082, 672.0, "harvestable", "lettuce")
+	racks[lifecycle_rack_id]["tier_notes"] = {
+		0: {"started_sol": 1, "started_date": format_short_date(), "crop_key": "lettuce", "side": 1},
+		1: {"started_sol": 1, "started_date": format_short_date(), "crop_key": "lettuce", "side": 1},
+	}
+
+	# Station 2: Mixing & Sowing Bench (dry empty 1-tier rack + Mini-DWC Tray with 14 rooted Day-4 lettuce plugs)
+	var p_mix := _extract_station_pose(station_positions, "mix_rack", Vector3(0.0, 0.0, -2.0), 0.0)
+	var mix_rack_id := add_rack("rack_1tier", p_mix["pos"], p_mix["yaw"])
+	var mix_res_id := add_reservoir("sump_30l", mix_rack_id, Vector3.ZERO, 0.0)
+	add_tier_channels(mix_rack_id, 0, mix_res_id)
+	add_light(mix_rack_id, 0, 220.0, 2)
+
+	var p_tray := _extract_station_pose(station_positions, "starter_tray", Vector3(1.1, 0.0, -1.6), 0.0)
+	var starter_tray_id := add_germination_bath(p_tray["pos"], p_tray["yaw"], "floor", "", -1, 2.6)
+	set_bath_aerator(true, starter_tray_id)
+	set_bath_light(true, starter_tray_id)
+	var cur_sol := get_current_sol()
+	var cur_date := format_short_date()
+	var cur_clk := format_clock()
+	var tray_slots: Array = germination_baths[starter_tray_id]["slots"]
+	for i in range(14):
+		var sl: Dictionary = tray_slots[i]
+		sl["state"] = "rooted"
+		sl["crop_key"] = "lettuce"
+		sl["cultivar"] = String(CROP_SPECS["lettuce"]["cultivar"])
+		sl["age_h"] = 96.0
+		sl["progress_h"] = 96.0
+		sl["sown_sol"] = cur_sol
+		sl["sown_clock"] = cur_clk
+		sl["sown_date"] = cur_date
+		sl["sown_sim_h"] = 0.0
+	germination_baths[starter_tray_id]["started_sol"] = cur_sol
+	germination_baths[starter_tray_id]["started_date"] = cur_date
+
+	# Station 3: Scientific Method "Diagnostic Exam" Station
+	# 3A. Sick Lettuce Rack: true pH = 7.25 (Fe-EDTA interveinal chlorosis), probe drifted -0.85 (reads ~6.40!)
+	var p_diag := _extract_station_pose(station_positions, "diag_rack", Vector3(3.2, 0.0, -2.0), 0.0)
+	var diag_rack_id := add_rack("rack_1tier", p_diag["pos"], p_diag["yaw"])
+	var diag_res_id := add_reservoir("sump_30l", diag_rack_id, Vector3.ZERO, 0.0)
+	fill_reservoir_utility(diag_res_id, 20.0)
+	set_pump_on(diag_res_id, true)
+	dose_reservoir_from_jug(diag_res_id, "part_a", 200.0, false, false)
+	reservoirs[diag_res_id]["unmixed_a_ml"] = 0.0
+	dose_reservoir_from_jug(diag_res_id, "part_b", 200.0, false, false)
+	reservoirs[diag_res_id]["unmixed_b_ml"] = 0.0
+	_titrate_to_target_ph(diag_res_id, 7.25)
+	reservoirs[diag_res_id]["inline_ph_drift"] = -0.85
+	reservoirs[diag_res_id]["inline_ec_drift_factor"] = 1.0
+	handheld_probe["ph_drift"] = -0.85
+	handheld_probe["ec_drift_factor"] = 1.0
+	handheld_probe["last_calibrated_clock"] = "Overdue Cal"
+	var diag_chs := add_tier_channels(diag_rack_id, 0, diag_res_id)
+	add_light(diag_rack_id, 0, 220.0, 2)
+	for cid in diag_chs:
+		var ch: Dictionary = channels[cid]
+		ch["root_wetness"] = 1.0
+		ch["flow_lpm"] = 1.20
+		for si in range(int(ch["site_count"])):
+			var pid := seed_site(cid, si, "lettuce", 1)
+			_configure_seeded_plant(pid, 0.0024, 432.0, "heading", "lettuce", 0.22)
+			plants[pid]["new_leaf_chlorosis"] = 0.68
+			plants[pid]["chlorosis"] = 0.68
+
+	# 3B. Overfilled 20L Air-Gap Norland Potato DWC Bucket (17.8 L > 14.0 L rim -> early lenticel symptoms!)
+	var p_pot := _extract_station_pose(station_positions, "diag_potato_dwc", Vector3(3.6, 0.0, 0.4), 0.0)
+	var diag_potato_dwc_id := add_dwc_bucket("dwc_20l", p_pot["pos"], p_pot["yaw"])
+	var diag_potato_res_id := String(dwc_units[diag_potato_dwc_id]["reservoir_id"])
+	var diag_potato_ch_id := String(dwc_units[diag_potato_dwc_id]["channel_id"])
+	fill_reservoir_utility(diag_potato_res_id, 17.8)
+	set_pump_on(diag_potato_res_id, true)
+	dose_reservoir_from_jug(diag_potato_res_id, "part_a", 240.0, false, false)
+	reservoirs[diag_potato_res_id]["unmixed_a_ml"] = 0.0
+	dose_reservoir_from_jug(diag_potato_res_id, "part_b", 240.0, false, false)
+	reservoirs[diag_potato_res_id]["unmixed_b_ml"] = 0.0
+	_titrate_to_target_ph(diag_potato_res_id, 5.75)
+	channels[diag_potato_ch_id]["root_wetness"] = 1.0
+	var pot_pid := seed_site(diag_potato_ch_id, 0, "potato")
+	_configure_seeded_plant(pot_pid, 0.042, 960.0, "bulking", "potato")
+	plants[pot_pid]["tuber_dry_kg"] = 0.036
+	plants[pot_pid]["tuber_fresh_g"] = 0.036 * 4.8 * 1000.0
+	plants[pot_pid]["tuber_submersion"] = 0.80
+	plants[pot_pid]["tuber_rot"] = 0.22
+
+	# Station 4: Fruiting & Automation Showcase (20L DWC Red Robin Dwarf Tomato ready for Flush 1/4 pick!)
+	var p_tom := _extract_station_pose(station_positions, "tomato_dwc", Vector3(-3.6, 0.0, 0.4), 0.0)
+	var tomato_dwc_id := add_dwc_bucket("dwc_20l", p_tom["pos"], p_tom["yaw"])
+	var tomato_res_id := String(dwc_units[tomato_dwc_id]["reservoir_id"])
+	var tomato_ch_id := String(dwc_units[tomato_dwc_id]["channel_id"])
+	fill_reservoir_utility(tomato_res_id, 14.0)
+	set_pump_on(tomato_res_id, true)
+	dose_reservoir_from_jug(tomato_res_id, "part_a", 215.0, false, false)
+	reservoirs[tomato_res_id]["unmixed_a_ml"] = 0.0
+	dose_reservoir_from_jug(tomato_res_id, "part_b", 215.0, false, false)
+	reservoirs[tomato_res_id]["unmixed_b_ml"] = 0.0
+	_titrate_to_target_ph(tomato_res_id, 5.90)
+	channels[tomato_ch_id]["root_wetness"] = 1.0
+	var tom_pid := seed_site(tomato_ch_id, 0, "tomato")
+	_configure_seeded_plant(tom_pid, 0.036, 1248.0, "harvestable", "tomato")
+	plants[tom_pid]["fruit_dry_kg"] = 0.0125
+	plants[tom_pid]["fruit_fresh_g"] = 0.0125 * 14.3 * 1000.0
+	plants[tom_pid]["harvest_count"] = 0
+	plants[tom_pid]["blossom_end_rot"] = 0.0
+
+	# Clean starting ledgers & generous Earth training consumables (90 sterile, 14 used in autoclave bin, full 4 L jugs)
+	for jk in jugs:
+		jugs[jk]["remaining_ml"] = float(jugs[jk]["capacity_ml"])
+		jugs[jk]["dosed_ml"] = 0.0
+	sterile_rockwool_plugs = 90
+	used_rockwool_plugs = 14
+	rockwool_reserve_packs = INITIAL_RESERVE_PACKS
+	total_water_drawn_l = 0.0
+	total_water_dumped_l = 0.0
+	total_transpired_l = 0.0
+	total_energy_kwh = 0.0
+	_utility_history.clear()
+	sample_log.clear()
+	alerts.clear()
+	active_alert = {}
+
+	invalidate_ppfd_cache()
+	_ensure_ppfd_cache()
+	_recompute_instant_power()
+	_evaluate_protocols()
+	state_changed.emit()
+
+	return {
+		"lifecycle_rack_id": lifecycle_rack_id,
+		"lifecycle_res_id": lifecycle_res_id,
+		"mix_rack_id": mix_rack_id,
+		"mix_res_id": mix_res_id,
+		"starter_tray_id": starter_tray_id,
+		"diag_rack_id": diag_rack_id,
+		"diag_res_id": diag_res_id,
+		"diag_potato_dwc_id": diag_potato_dwc_id,
+		"diag_potato_res_id": diag_potato_res_id,
+		"tomato_dwc_id": tomato_dwc_id,
+		"tomato_res_id": tomato_res_id,
+	}

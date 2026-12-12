@@ -11,7 +11,7 @@ Legacy Dec 2 ticket files live in `docs/tickets/` for reference; active work is 
 |----|-------|--------|-------|
 | A1 | Clean-slate repo spine | done | Completed Dec 1 |
 | A3 | Unified headless test runner + `HOW_TO_RUN` | done | `tools/run_tests.ps1` + `tools/launch.ps1` |
-| A4 | Save / Load for `HydroSim` + `MarsClock` | todo | Still needed on `main` |
+| A4 | Save / Load for `HydroSim` + `MarsClock` | done | `SaveManager` (`v0.3.0-alpha`, Schema v1, `.bak` migration, compatibility badges), Option C Main Menu, `Esc` Pause Menu, bunk auto-save, `test_save_load.gd` |
 | A5 | Provenance legend (`docs/PROVENANCE.md`) | done | Restored on `main` |
 
 ## M1 — Vertical Slice (Lettuce Lab & Outpost Shell)

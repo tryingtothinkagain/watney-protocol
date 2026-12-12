@@ -11,6 +11,7 @@ signal build_mode_requested(active: bool)
 signal build_tool_selected(tool_id: int)
 signal rebuild_visuals_requested()
 signal visuals_sync_requested()
+signal autosave_requested()
 signal station_viewed(kind: String, target_id: String, aux_idx: int, sop_idx: int)
 
 var sim: HydroSimScript = null
@@ -51,6 +52,7 @@ var _res_ion_note: String = ""
 var _dwc_ion_note: String = ""
 var _rack_scope_tier: int = -1
 var _rack_note: String = ""
+var _bunk_skip_note: String = ""
 var _rack_inspect_expanded: bool = false
 var _rack_inspect_site_flat: int = 0
 var _build_icon_cache: Dictionary = {}
@@ -247,6 +249,7 @@ func _open_modal_state(kind: String, target_id: String, aux_idx: int, emit_open:
 	_photometer_note = ""
 	_res_ion_note = ""
 	_dwc_ion_note = ""
+	_bunk_skip_note = ""
 	if kind == "rack":
 		_rack_note = ""
 		_rack_scope_tier = aux_idx if aux_idx >= 0 else -1
@@ -1573,6 +1576,7 @@ func _build_pc_tab_ops() -> void:
 		["+3 Sols", func(): _do_bunk_skip_sols(3.0); do_refresh.call()],
 		["+7 Sols", func(): _do_bunk_skip_sols(7.0); do_refresh.call()],
 	], time_card)
+	var pc_skip_note_lbl := _add_info("", Color(0.55, 0.96, 0.72), time_card)
 
 	# Right Card: H2 Lab HVAC & Canopy Airflow
 	var hvac_card := _make_pc_card(cols)
@@ -1597,6 +1601,8 @@ func _build_pc_tab_ops() -> void:
 
 	var update_fn := func():
 		clock_info.text = "%s  |  Status: %s" % [sim.format_clock(), _format_speed_badge()]
+		pc_skip_note_lbl.visible = _bunk_skip_note != ""
+		pc_skip_note_lbl.text = _bunk_skip_note
 		climate_lbl.text = "Temp: %.1f °C · RH: %.0f%% · VPD: %.2f kPa · Airflow: %.2f m/s · CO₂: %.0f ppm" % [
 			sim.cabin_temp_c, sim.cabin_rh * 100.0, sim.compute_vpd_kpa(), sim.canopy_airflow_m_s, sim.cabin_co2_ppm
 		]
@@ -3761,15 +3767,31 @@ func _build_rack_modal() -> void:
 	update_fn.call()
 
 
-func _do_bunk_skip(hours: float) -> void:
+func _do_bunk_skip(hours: float, label_hint: String = "") -> void:
+	var res: Dictionary = {}
+	var did_cb := false
 	if _bunk_skip_cb.is_valid():
-		_bunk_skip_cb.call(hours)
+		did_cb = true
+		var raw: Variant = _bunk_skip_cb.call(hours)
+		if raw is Dictionary:
+			res = raw as Dictionary
 	else:
-		sim.bunk_skip(hours)
+		res = sim.bunk_skip(hours)
+		autosave_requested.emit()
+	var elapsed_h := float(res.get("elapsed_h", 0.0))
+	var interrupted := bool(res.get("interrupted", false))
+	var autosaved := bool(res.get("autosaved", false))
+	var tag := label_hint if label_hint != "" else ("+%.1fh" % elapsed_h)
+	if interrupted:
+		var ireason := String(res.get("reason", "Lab alert triggered"))
+		_bunk_skip_note = "Skip stopped early after %.1fh (%s)%s" % [elapsed_h, ireason, (" · Auto-saved" if autosaved else "")]
+	elif elapsed_h > 0.0:
+		_bunk_skip_note = "Skipped %s%s" % [tag, (" · Auto-saved" if autosaved else (" · Synced" if did_cb else ""))]
 
 
 func _do_bunk_skip_sols(sols: float) -> void:
-	_do_bunk_skip(maxf(sols, 0.0) * HydroSimScript.MARS_SOL_HOURS)
+	var lbl := "+¼ Sol" if is_equal_approx(sols, 0.25) else ("+1 Sol" if is_equal_approx(sols, 1.0) else ("+%.0f Sols" % sols))
+	_do_bunk_skip(maxf(sols, 0.0) * HydroSimScript.MARS_SOL_HOURS, lbl)
 
 
 func _do_set_clock_paused(is_paused: bool) -> void:
@@ -3823,6 +3845,7 @@ func _build_lab_control_modal() -> void:
 		["+3 Sols", func(): _do_bunk_skip_sols(3.0); do_refresh.call()],
 		["+7 Sols", func(): _do_bunk_skip_sols(7.0); do_refresh.call()],
 	])
+	var skip_note_lbl := _add_info("", Color(0.55, 0.96, 0.72))
 
 	_modal_body.add_child(HSeparator.new())
 	_add_section("Modular Construction, Propagation & Sterilization")
@@ -3878,6 +3901,8 @@ func _build_lab_control_modal() -> void:
 
 	var update_fn := func():
 		clock_info.text = "%s  |  Status: %s" % [sim.format_clock(), _format_speed_badge()]
+		skip_note_lbl.visible = _bunk_skip_note != ""
+		skip_note_lbl.text = _bunk_skip_note
 		climate_lbl.text = "Temp: %.1f °C · RH: %.0f%% · VPD: %.2f kPa · Airflow: %.2f m/s · CO₂: %.0f ppm" % [
 			sim.cabin_temp_c, sim.cabin_rh * 100.0, sim.compute_vpd_kpa(), sim.canopy_airflow_m_s, sim.cabin_co2_ppm
 		]

@@ -52,6 +52,8 @@ var _glow_target: Object = null
 var _glow_meshes: Array[MeshInstance3D] = []
 var _hydro_mgr: Node = null
 var _mars_clock: Node = null
+var _menu_ctrl: Node = null
+var _earth_ctrl: Node = null
 
 var _sens_scale: float = DEFAULT_SENS_SCALE
 var _settings_open: bool = false
@@ -104,13 +106,55 @@ func _ready() -> void:
 
 
 func _bind_hydro_manager() -> void:
-	_hydro_mgr = get_parent().get_node_or_null("HydroLabManager") if get_parent() != null else null
+	var p := get_parent()
+	_hydro_mgr = p.get_node_or_null("HydroLabManager") if p != null else null
+	_menu_ctrl = p.get_node_or_null("MainMenuController") if p != null else null
+	_earth_ctrl = p.get_node_or_null("EarthTutorialController") if p != null else null
 	if _hydro_mgr != null and _hydro_mgr.get("hud") != null:
 		var h: Object = _hydro_mgr.get("hud")
 		if h.has_signal("modal_changed") and not h.is_connected("modal_changed", _on_hydro_modal_changed):
 			h.connect("modal_changed", _on_hydro_modal_changed)
 	_ensure_mars_clock()
 	_refresh_time_speed_ui()
+
+
+func _is_earth_tutorial() -> bool:
+	var p := get_parent()
+	if p != null and p.name == "EarthTutorialRoot":
+		return true
+	if _hydro_mgr != null and is_instance_valid(_hydro_mgr) and "earth_tutorial_mode" in _hydro_mgr:
+		return bool(_hydro_mgr.get("earth_tutorial_mode"))
+	return false
+
+
+func serialize_player_state() -> Dictionary:
+	return {
+		"pos": [global_position.x, global_position.y, global_position.z],
+		"yaw": _yaw,
+		"pitch": _pitch,
+		"crouching": _crouching,
+	}
+
+
+func deserialize_player_state(state: Dictionary) -> void:
+	if state.is_empty():
+		return
+	var pos_v: Variant = state.get("pos", null)
+	if pos_v is Array and (pos_v as Array).size() >= 3:
+		var pa := pos_v as Array
+		global_position = Vector3(float(pa[0]), float(pa[1]), float(pa[2]))
+	velocity = Vector3.ZERO
+	if state.has("yaw"):
+		_yaw = float(state["yaw"])
+	if state.has("pitch"):
+		_pitch = clampf(float(state["pitch"]), -1.35, 1.35)
+	if _pivot != null:
+		_pivot.rotation = Vector3(_pitch, _yaw, 0.0)
+		_pivot.reset_physics_interpolation()
+	if state.has("crouching"):
+		_crouching = bool(state["crouching"])
+		_apply_crouch()
+	reset_physics_interpolation()
 
 
 func _ensure_mars_clock() -> Node:
@@ -306,13 +350,32 @@ func _on_hydro_modal_changed(is_open: bool) -> void:
 		if _prompt_box != null:
 			_prompt_box.visible = false
 	else:
-		_captured = true
-		Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
+		if not _is_modal_open():
+			_captured = true
+			Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
+
+
+func _is_menu_blocking() -> bool:
+	if _menu_ctrl == null or not is_instance_valid(_menu_ctrl):
+		var p := get_parent()
+		if p != null:
+			_menu_ctrl = p.get_node_or_null("MainMenuController")
+	if _menu_ctrl != null and is_instance_valid(_menu_ctrl) and _menu_ctrl.has_method("is_menu_or_pause_open"):
+		if bool(_menu_ctrl.call("is_menu_or_pause_open")):
+			return true
+	if _earth_ctrl == null or not is_instance_valid(_earth_ctrl):
+		var p2 := get_parent()
+		if p2 != null:
+			_earth_ctrl = p2.get_node_or_null("EarthTutorialController")
+	if _earth_ctrl != null and is_instance_valid(_earth_ctrl) and "_active_modal" in _earth_ctrl:
+		if String(_earth_ctrl.get("_active_modal")) != "":
+			return true
+	return false
 
 
 func _is_modal_open() -> bool:
 	var hydro_open := _hydro_mgr != null and _hydro_mgr.has_method("is_modal_open") and bool(_hydro_mgr.call("is_modal_open"))
-	return hydro_open or _settings_open
+	return _is_menu_blocking() or hydro_open or _settings_open
 
 
 func _load_settings() -> void:
@@ -371,8 +434,7 @@ func set_settings_open(open: bool) -> void:
 			_prompt_box.visible = false
 		_refresh_time_speed_ui()
 	else:
-		var hydro_open := _hydro_mgr != null and _hydro_mgr.has_method("is_modal_open") and bool(_hydro_mgr.call("is_modal_open"))
-		if not hydro_open:
+		if not _is_modal_open():
 			_captured = true
 			Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
 
@@ -658,8 +720,12 @@ func _unhandled_input(event: InputEvent) -> void:
 				set_settings_open(false)
 				return
 			return
+		if _is_menu_blocking():
+			if event.keycode == KEY_ESCAPE and _menu_ctrl != null and is_instance_valid(_menu_ctrl) and _menu_ctrl.has_method("is_pause_menu_open") and bool(_menu_ctrl.call("is_pause_menu_open")):
+				_menu_ctrl.call("close_pause_menu")
+			return
 		if _is_modal_open():
-			var h: Object = _hydro_mgr.get("hud")
+			var h: Object = _hydro_mgr.get("hud") if _hydro_mgr != null else null
 			if event.keycode == KEY_ESCAPE or event.keycode == KEY_TAB:
 				if h != null and h.has_method("close_modal"):
 					h.call("close_modal")
@@ -685,22 +751,31 @@ func _unhandled_input(event: InputEvent) -> void:
 
 		match event.keycode:
 			KEY_ESCAPE:
-				_captured = not _captured
-				Input.mouse_mode = Input.MOUSE_MODE_CAPTURED if _captured else Input.MOUSE_MODE_VISIBLE
+				if _menu_ctrl != null and is_instance_valid(_menu_ctrl) and _menu_ctrl.has_method("open_pause_menu"):
+					_menu_ctrl.call("open_pause_menu")
+				elif not _is_earth_tutorial():
+					_captured = not _captured
+					Input.mouse_mode = Input.MOUSE_MODE_CAPTURED if _captured else Input.MOUSE_MODE_VISIBLE
 			KEY_F1:
-				_spawn_living()
+				if not _is_earth_tutorial():
+					_spawn_living()
 			KEY_F2:
-				_spawn_basement()
+				if not _is_earth_tutorial():
+					_spawn_basement()
 			KEY_F3:
-				_spawn_stair_top()
+				if not _is_earth_tutorial():
+					_spawn_stair_top()
 			KEY_F6:
-				_spawn_player_lab()
+				if not _is_earth_tutorial():
+					_spawn_player_lab()
 			KEY_F4:
-				for n in get_tree().get_nodes_in_group("review_roof"):
-					n.visible = not n.visible
+				if not _is_earth_tutorial():
+					for n in get_tree().get_nodes_in_group("review_roof"):
+						n.visible = not n.visible
 			KEY_F5:
-				for n in get_tree().get_nodes_in_group("review_living"):
-					n.visible = not n.visible
+				if not _is_earth_tutorial():
+					for n in get_tree().get_nodes_in_group("review_living"):
+						n.visible = not n.visible
 			KEY_F11:
 				var cur_mode := DisplayServer.window_get_mode()
 				if cur_mode == DisplayServer.WINDOW_MODE_FULLSCREEN or cur_mode == DisplayServer.WINDOW_MODE_EXCLUSIVE_FULLSCREEN:

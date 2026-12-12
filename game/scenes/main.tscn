@@ -1,7 +1,8 @@
-[gd_scene load_steps=4 format=3]
+[gd_scene load_steps=5 format=3]
 
 [ext_resource type="Script" path="res://scripts/site/site_builder.gd" id="1"]
 [ext_resource type="Script" path="res://scripts/site/walk_camera.gd" id="2"]
+[ext_resource type="Script" path="res://scripts/ui/main_menu_controller.gd" id="3"]
 
 [sub_resource type="CapsuleShape3D" id="CapsuleShape3D_walk"]
 radius = 0.35
@@ -27,3 +28,6 @@ transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 1.55, 0)
 fov = 75.0
 far = 4500.0
 current = true
+
+[node name="MainMenuController" type="CanvasLayer" parent="."]
+script = ExtResource("3")

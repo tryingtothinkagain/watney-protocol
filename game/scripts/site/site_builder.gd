@@ -5615,6 +5615,133 @@ func _add_switch_panel(parent: Node3D, pos: Vector3, facing_yaw: float, title: S
 			_apply_night_dimming()
 		)
 
+
+func _build_switch_key(sw: Node) -> String:
+	## Stable deterministic key for any wall switch across H1/H2/H3: "<hab>:<panel>:<label>".
+	var parts: Array[String] = []
+	var cur := sw.get_parent()
+	while cur != null and cur != self:
+		var nm := String(cur.name)
+		if not nm.begins_with("@"):
+			parts.insert(0, nm)
+		cur = cur.get_parent()
+	var hab_part := parts[0] if parts.size() >= 1 else "Site"
+	var panel_part := parts[parts.size() - 1] if parts.size() >= 2 else (parts[0] if parts.size() == 1 else "Panel")
+	var sw_lbl := String(sw.get("switch_name")) if "switch_name" in sw else String(sw.name)
+	return "%s:%s:%s" % [hab_part, panel_part, sw_lbl]
+
+
+func serialize_site_state() -> Dictionary:
+	## Save ON/OFF state of every H1/H2/H3 wall light switch + airlock pressure & hatch states.
+	var switches_out: Dictionary = {}
+	var seen_counts: Dictionary = {}
+	for entry: Dictionary in _dimmable_fixtures:
+		var sw_v: Variant = entry.get("switch", null)
+		if sw_v is Node and is_instance_valid(sw_v):
+			var sw := sw_v as Node
+			var base_k := _build_switch_key(sw)
+			var idx := int(seen_counts.get(base_k, 0))
+			seen_counts[base_k] = idx + 1
+			var final_k := base_k if idx == 0 else ("%s#%d" % [base_k, idx])
+			switches_out[final_k] = bool(sw.get("_is_on")) if "_is_on" in sw else true
+
+	var airlocks_out: Dictionary = {}
+	for hab_key in _hab_doors.keys():
+		var doors_v: Variant = _hab_doors[hab_key]
+		if not (doors_v is Dictionary):
+			continue
+		var ctrl_v: Variant = (doors_v as Dictionary).get("airlock", null)
+		if ctrl_v is Node and is_instance_valid(ctrl_v):
+			var ctrl := ctrl_v as Node
+			var st := int(ctrl.get("state")) if "state" in ctrl else 0
+			var kpa := float(ctrl.get("pressure_kpa")) if "pressure_kpa" in ctrl else 101.3
+			var inner_open := (float(ctrl.get("_inner_t")) > 0.5) if "_inner_t" in ctrl else false
+			var outer_open := (float(ctrl.get("_outer_t")) > 0.5) if "_outer_t" in ctrl else false
+			airlocks_out[String(hab_key)] = {
+				"state": st,
+				"pressure_kpa": kpa,
+				"is_pressurized": (st == 0 or kpa > 50.0),
+				"inner_open": inner_open,
+				"outer_open": outer_open,
+			}
+
+	return {
+		"switches": switches_out,
+		"airlocks": airlocks_out,
+	}
+
+
+func deserialize_site_state(state: Dictionary) -> void:
+	## Restore every H1/H2/H3 wall light switch (rockers, LEDs, night-dimmed light energies & probes)
+	## and airlock pressure/hatch states safely with strict interlock enforcement.
+	if state.is_empty():
+		return
+
+	var switches_v: Variant = state.get("switches", {})
+	if switches_v is Dictionary and not (switches_v as Dictionary).is_empty():
+		var switches_map := switches_v as Dictionary
+		var seen_counts: Dictionary = {}
+		for entry: Dictionary in _dimmable_fixtures:
+			var sw_v: Variant = entry.get("switch", null)
+			if sw_v is Node and is_instance_valid(sw_v):
+				var sw := sw_v as Node
+				var base_k := _build_switch_key(sw)
+				var idx := int(seen_counts.get(base_k, 0))
+				seen_counts[base_k] = idx + 1
+				var final_k := base_k if idx == 0 else ("%s#%d" % [base_k, idx])
+				if switches_map.has(final_k):
+					var want_on := bool(switches_map[final_k])
+					if "_is_on" in sw:
+						sw.set("_is_on", want_on)
+					if sw.has_method("_apply_state"):
+						sw.call("_apply_state")
+		_apply_night_dimming()
+
+	var airlocks_v: Variant = state.get("airlocks", {})
+	if airlocks_v is Dictionary and not (airlocks_v as Dictionary).is_empty():
+		var airlocks_map := airlocks_v as Dictionary
+		for hab_key in _hab_doors.keys():
+			var hk := String(hab_key)
+			if not airlocks_map.has(hk):
+				continue
+			var doors_v: Variant = _hab_doors[hab_key]
+			if not (doors_v is Dictionary):
+				continue
+			var ctrl_v: Variant = (doors_v as Dictionary).get("airlock", null)
+			if not (ctrl_v is Node and is_instance_valid(ctrl_v)):
+				continue
+			var ctrl := ctrl_v as Node
+			var adata_v: Variant = airlocks_map[hk]
+			if not (adata_v is Dictionary):
+				continue
+			var adata := adata_v as Dictionary
+			var is_press := bool(adata.get("is_pressurized", int(adata.get("state", 0)) == 0))
+			var settled_state := 0 if is_press else 2 # HAB_PRESSURE or MARS_AMBIENT
+			var settled_kpa := 101.3 if is_press else 0.6
+			var inner_open := bool(adata.get("inner_open", false)) if is_press else false
+			var outer_open := bool(adata.get("outer_open", false)) if (not is_press) else false
+			if "state" in ctrl:
+				ctrl.set("state", settled_state)
+			if "pressure_kpa" in ctrl:
+				ctrl.set("pressure_kpa", settled_kpa)
+			if "_inner_t" in ctrl:
+				ctrl.set("_inner_t", 1.0 if inner_open else 0.0)
+				ctrl.set("_inner_target", 1.0 if inner_open else 0.0)
+			if "_outer_t" in ctrl:
+				ctrl.set("_outer_t", 1.0 if outer_open else 0.0)
+				ctrl.set("_outer_target", 1.0 if outer_open else 0.0)
+			if "_auto_close_timer" in ctrl:
+				ctrl.set("_auto_close_timer", 6.0 if (inner_open or outer_open) else 0.0)
+			if "_inner_door" in ctrl and ctrl.get("_inner_door") is Node3D:
+				var idoor := ctrl.get("_inner_door") as Node3D
+				idoor.position = ctrl.get("_inner_open_pos") if inner_open else ctrl.get("_inner_closed_pos")
+			if "_outer_door" in ctrl and ctrl.get("_outer_door") is Node3D:
+				var odoor := ctrl.get("_outer_door") as Node3D
+				odoor.position = ctrl.get("_outer_open_pos") if outer_open else ctrl.get("_outer_closed_pos")
+			if ctrl.has_method("_refresh_visuals"):
+				ctrl.call("_refresh_visuals")
+			ctrl.set_physics_process(inner_open or outer_open)
+
 func _bake_static_shell() -> void:
 	## Convert each hab's PrintShellCSG into a pure static MeshInstance3D for fast rendering and crisp occlusion
 	await get_tree().process_frame
