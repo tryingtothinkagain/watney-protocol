@@ -18,6 +18,15 @@ const DEFAULT_SAVE_DIR: String = "user://saves"
 const AUTOSAVE_SLOT_ID: String = "autosave"
 const QUICKSAVE_SLOT_ID: String = "quicksave"
 
+# Locked SpaceX Starship (Ship 4) ICON Project Olympus sintered basalt pad coordinates
+# (matches mars_surface_infra_builder.gd & mars_landscape_builder.gd)
+const STARSHIP_PAD_XZ: Vector2 = Vector2(180.0, 300.0)
+const STARSHIP_PAD_TOP_Y: float = 0.54
+# Ship-local offset right outside the parked yellow external crew lift basket at (1.48, 0, 5.12):
+# Clears lift truss collider [0.68..2.28, 4.32..5.92], leg #1 footpad [-0.95..0.95, 5.40..7.30],
+# and leg #0 footpad [4.55..6.45, 2.22..4.13] by >1.35 m while staying well inside sintered pad (r=8.10 m < 15.6 m).
+const STARSHIP_LIFT_EXIT_LOCAL: Vector3 = Vector3(2.65, 0.02, 7.65)
+
 enum CompatStatus {
 	COMPATIBLE,
 	MIGRATABLE,
@@ -30,6 +39,7 @@ enum CompatStatus {
 static var skip_menu_on_next_boot: bool = false
 static var pending_load_slot: String = ""
 static var show_mars_arrival_card: bool = false
+static var spawn_at_starship_on_next_boot: bool = false
 
 
 # ==============================================================================
@@ -992,6 +1002,33 @@ static func get_latest_compatible_save(save_dir: String = DEFAULT_SAVE_DIR) -> D
 		if bool(entry.get("can_load", false)):
 			return entry
 	return {}
+
+
+static func get_starship_arrival_spawn() -> Dictionary:
+	## Exact world spawn pose at the foot of SpaceX Starship (Ship 4)'s external crew lift
+	## on the ICON Project Olympus sintered basalt touchdown pad (180.0, 0.54, 300.0),
+	## facing out across the pad toward the Arcadia Planitia outpost.
+	var dir_outpost: Vector2 = (-STARSHIP_PAD_XZ).normalized()
+	var ship_yaw: float = atan2(dir_outpost.x, dir_outpost.y)
+	var ship_basis: Basis = Basis(Vector3.UP, ship_yaw)
+	var pad_origin: Vector3 = Vector3(STARSHIP_PAD_XZ.x, STARSHIP_PAD_TOP_Y, STARSHIP_PAD_XZ.y)
+	var world_pos: Vector3 = pad_origin + ship_basis * STARSHIP_LIFT_EXIT_LOCAL
+	# WalkCamera looks along -Basis(UP, _yaw).z = (-sin(yaw), 0, -cos(yaw)); orient toward outpost (0, 0).
+	var look_dir: Vector2 = Vector2(-world_pos.x, -world_pos.z).normalized()
+	var look_yaw: float = atan2(-look_dir.x, -look_dir.y)
+	return {
+		"pos": [world_pos.x, world_pos.y, world_pos.z],
+		"pos_vec3": world_pos,
+		"yaw": look_yaw,
+		"pitch": 0.02,
+		"crouching": false,
+	}
+
+
+static func save_exists(slot_id: String, save_dir: String = DEFAULT_SAVE_DIR) -> bool:
+	var file_path := get_save_path(slot_id, save_dir)
+	var abs_path := ProjectSettings.globalize_path(file_path)
+	return FileAccess.file_exists(abs_path)
 
 
 static func delete_save(slot_id: String, save_dir: String = DEFAULT_SAVE_DIR) -> bool:

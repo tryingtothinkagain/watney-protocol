@@ -147,6 +147,11 @@ var _modal_name_input: LineEdit = null
 var _modal_list_box: VBoxContainer = null
 var _modal_status_label: Label = null
 var _confirm_delete_slot: String = ""
+var _overwrite_confirm_box: PanelContainer = null
+var _overwrite_confirm_label: Label = null
+var _pending_overwrite_slot: String = ""
+var _pending_overwrite_label: String = ""
+var _arrival_loaded_existing_save: bool = false
 
 # Toast overlay
 var _toast_box: PanelContainer = null
@@ -329,14 +334,20 @@ func _bind_scene_refs_only() -> void:
 func _init_direct_gameplay() -> void:
 	_resolve_scene_refs()
 	_has_entered_gameplay_once = true
+	var loaded_save := false
 	if not SaveManagerScript.pending_load_slot.is_empty():
 		var slot: String = SaveManagerScript.pending_load_slot
 		SaveManagerScript.pending_load_slot = ""
 		var res: Dictionary = SaveManagerScript.load_game(slot, _scene_root, _save_dir)
 		if bool(res.get("ok", false)):
+			loaded_save = true
 			_show_toast("Loaded: %s" % String(res.get("label", slot)))
 		else:
 			_show_toast("Load failed: %s" % String(res.get("error", "Unknown error")))
+	if SaveManagerScript.spawn_at_starship_on_next_boot:
+		SaveManagerScript.spawn_at_starship_on_next_boot = false
+		if not loaded_save:
+			_apply_starship_arrival_spawn()
 	_set_gameplay_huds_visible(true)
 	_activate_player_camera()
 	_set_player_captured(true)
@@ -344,6 +355,7 @@ func _init_direct_gameplay() -> void:
 
 func _init_for_arrival_card() -> void:
 	_resolve_scene_refs()
+	_arrival_loaded_existing_save = false
 	_set_gameplay_huds_visible(false)
 	_set_player_captured(false)
 	if _mars_clock != null and is_instance_valid(_mars_clock):
@@ -352,7 +364,34 @@ func _init_for_arrival_card() -> void:
 	if not SaveManagerScript.pending_load_slot.is_empty():
 		var slot: String = SaveManagerScript.pending_load_slot
 		SaveManagerScript.pending_load_slot = ""
-		SaveManagerScript.load_game(slot, _scene_root, _save_dir)
+		var res: Dictionary = SaveManagerScript.load_game(slot, _scene_root, _save_dir)
+		_arrival_loaded_existing_save = bool(res.get("ok", false))
+	else:
+		# Place player at the foot of Ship 4's external crew lift so the moment the card fades
+		# they are standing on the sintered basalt pad looking out toward the outpost!
+		_apply_starship_arrival_spawn()
+
+
+func _apply_starship_arrival_spawn() -> void:
+	_resolve_scene_refs()
+	if _walk_player == null or not is_instance_valid(_walk_player):
+		return
+	var spawn: Dictionary = SaveManagerScript.get_starship_arrival_spawn()
+	if _walk_player.has_method("deserialize_player_state"):
+		_walk_player.call("deserialize_player_state", spawn)
+	elif _walk_player is Node3D:
+		var p3d := _walk_player as Node3D
+		p3d.global_position = spawn["pos_vec3"] as Vector3
+		if "velocity" in _walk_player:
+			_walk_player.set("velocity", Vector3.ZERO)
+		if "_yaw" in _walk_player:
+			_walk_player.set("_yaw", float(spawn["yaw"]))
+		if "_pitch" in _walk_player:
+			_walk_player.set("_pitch", float(spawn["pitch"]))
+		var pivot := _walk_player.get_node_or_null("Pivot") as Node3D
+		if pivot != null:
+			pivot.rotation = Vector3(float(spawn["pitch"]), float(spawn["yaw"]), 0.0)
+		p3d.reset_physics_interpolation()
 
 
 func _init_for_splash_and_menu() -> void:
@@ -375,17 +414,27 @@ func _init_for_splash_and_menu() -> void:
 func _init_vignette_bookmarks() -> void:
 	_vignette_bookmarks = [
 		{
-			"id": "h2_lab",
-			"tag": "CAM 01/03  ·  H2 PLAYER LAB · EMERALD OASIS",
-			"pos": Vector3(4.2, -1.25, 0.2),
-			"target": Vector3(7.5, -1.75, -2.5),
-			"drift": Vector3(0.16, 0.05, 0.14),
+			"id": "facility_orbit",
+			"motion": "orbit",
+			"tag": "CAM 01/03  ·  ARCADIA PLANITIA · FULL FACILITY ORBIT",
+			"orbit_center": Vector3(15.0, 2.0, 45.0),
+			"orbit_radius": 300.0,
+			"orbit_alt_start": 83.0,
+			"orbit_alt_end": 89.0,
+			"orbit_angle_start_deg": -112.0,
+			"orbit_angle_end_deg": -82.0,
+			"pos": Vector3(-97.4, 83.0, -233.2),
+			"target": Vector3(15.0, 2.0, 45.0),
+			"drift": Vector3.ZERO,
 			"sol": 1,
-			"minutes": 615.0, # Sol 1 10:15 bright interior daytime
-			"fov": 56.0,
+			"minutes": 615.0, # Sol 1 10:15 crisp Martian morning/midday
+			"fov": 62.0,
+			"live_clock": false,
+			"time_scale": 3.3,
 		},
 		{
 			"id": "ship4_olympus",
+			"motion": "drift",
 			"tag": "CAM 02/03  ·  ICON PROJECT OLYMPUS · SHIP 4 LANDER",
 			"pos": Vector3(128.0, 12.5, 248.0),
 			"target": Vector3(180.0, 22.0, 300.0),
@@ -393,16 +442,21 @@ func _init_vignette_bookmarks() -> void:
 			"sol": 1,
 			"minutes": 505.0, # Sol 1 08:25 golden Martian morning
 			"fov": 52.0,
+			"live_clock": false,
+			"time_scale": 3.3,
 		},
 		{
-			"id": "outpost_night",
-			"tag": "CAM 03/03  ·  ARCADIA PLANITIA · H1–H3 OUTPOST",
-			"pos": Vector3(-12.0, 8.5, 42.0),
-			"target": Vector3(0.0, 2.2, 0.0),
-			"drift": Vector3(3.8, 0.55, 1.6),
+			"id": "night_sky_timelapse",
+			"motion": "static",
+			"tag": "CAM 03/03  ·  ARCADIA PLANITIA · NIGHT SKY TIME-LAPSE (20×)",
+			"pos": Vector3(0.0, 1.85, 52.0), # Ground level ~50 m North of H1–H3 habs
+			"target": Vector3(0.0, 26.0, 0.0), # Angled up: habs small along bottom ~20%, night sky ~80%
+			"drift": Vector3.ZERO,
 			"sol": 1,
-			"minutes": 1330.0, # Sol 1 22:10 Cygnus Milky Way night
-			"fov": 58.0,
+			"minutes": 1260.0, # Sol 1 21:00 Martian night
+			"fov": 85.0,
+			"live_clock": true,
+			"time_scale": 66.0, # 20× Sky Watch so Cygnus Milky Way & Phobos visibly sweep across sky!
 		},
 	]
 
@@ -454,9 +508,14 @@ func _apply_vignette_bookmark(idx: int) -> void:
 		_mars_clock.set("paused", true)
 		if _mars_clock.has_method("set_time"):
 			_mars_clock.call("set_time", int(bm["sol"]), float(bm["minutes"]))
+		if bool(bm.get("live_clock", false)):
+			_mars_clock.set("time_scale_min_per_sec", float(bm.get("time_scale", 66.0)))
+			_mars_clock.set("paused", false)
+		else:
+			_mars_clock.set("paused", true)
 
 	if _vignette_cam != null and is_instance_valid(_vignette_cam):
-		_vignette_cam.fov = float(bm.get("fov", 56.0))
+		_vignette_cam.fov = float(bm.get("fov", 62.0))
 		_vignette_cam.current = true
 		_update_vignette_camera_pose(0.0)
 
@@ -468,16 +527,44 @@ func _update_vignette_camera_pose(t_sec: float) -> void:
 	if _vignette_cam == null or not is_instance_valid(_vignette_cam) or _vignette_bookmarks.is_empty():
 		return
 	var bm: Dictionary = _vignette_bookmarks[_vignette_idx]
-	var base_pos: Vector3 = bm["pos"]
+	var motion := String(bm.get("motion", "drift"))
 	var target: Vector3 = bm["target"]
-	var drift: Vector3 = bm["drift"]
-	var phase := (t_sec / maxf(1.0, VIGNETTE_CYCLE_S)) * PI
-	var offset := Vector3(
-		sin(phase) * drift.x,
-		sin(phase * 1.4 + 0.4) * drift.y,
-		cos(phase) * drift.z * 0.5
-	)
-	var cam_pos := base_pos + offset
+	var cam_pos: Vector3 = bm["pos"]
+
+	if motion == "static":
+		cam_pos = bm["pos"]
+	elif motion == "orbit":
+		var u := clampf(t_sec / maxf(1.0, VIGNETTE_CYCLE_S), 0.0, 1.0)
+		var center: Vector3 = bm["orbit_center"]
+		var radius: float = float(bm.get("orbit_radius", 300.0))
+		var ang_deg: float = lerpf(
+			float(bm.get("orbit_angle_start_deg", -112.0)),
+			float(bm.get("orbit_angle_end_deg", -82.0)),
+			u
+		)
+		var ang_rad := deg_to_rad(ang_deg)
+		var alt: float = lerpf(
+			float(bm.get("orbit_alt_start", 83.0)),
+			float(bm.get("orbit_alt_end", 89.0)),
+			u
+		)
+		cam_pos = Vector3(
+			center.x + cos(ang_rad) * radius,
+			alt,
+			center.z + sin(ang_rad) * radius
+		)
+		target = center
+	else:
+		var base_pos: Vector3 = bm["pos"]
+		var drift: Vector3 = bm["drift"]
+		var phase := (t_sec / maxf(1.0, VIGNETTE_CYCLE_S)) * PI
+		var offset := Vector3(
+			sin(phase) * drift.x,
+			sin(phase * 1.4 + 0.4) * drift.y,
+			cos(phase) * drift.z * 0.5
+		)
+		cam_pos = base_pos + offset
+
 	_vignette_cam.global_position = cam_pos
 	_vignette_cam.look_at(target, Vector3.UP)
 
@@ -626,6 +713,8 @@ func _finish_arrival_card() -> void:
 	_state = MenuState.IN_GAME
 	_has_entered_gameplay_once = true
 	_hide_all_screens()
+	if not _arrival_loaded_existing_save:
+		_apply_starship_arrival_spawn()
 	if _mars_clock != null and is_instance_valid(_mars_clock):
 		_set_clock_paused_clean(_prior_pause_clock_paused)
 	_activate_player_camera()
@@ -733,6 +822,10 @@ func _input(event: InputEvent) -> void:
 	if event is InputEventKey and event.pressed and not event.echo:
 		var kc2 := (event as InputEventKey).keycode
 		if kc2 == KEY_ESCAPE:
+			if _overwrite_confirm_box != null and _overwrite_confirm_box.visible:
+				get_viewport().set_input_as_handled()
+				_hide_overwrite_confirm()
+				return
 			if _save_modal_root != null and _save_modal_root.visible:
 				get_viewport().set_input_as_handled()
 				_close_save_modal(true)
@@ -770,13 +863,15 @@ func _on_new_mission_pressed() -> void:
 
 func _on_skip_to_mars_pressed() -> void:
 	if _has_entered_gameplay_once:
-		# Reload main.tscn cleanly for a pristine Sol 1 mission
+		# Reload main.tscn cleanly for a pristine Sol 1 arrival at the foot of Ship 4
 		SaveManagerScript.skip_menu_on_next_boot = true
+		SaveManagerScript.spawn_at_starship_on_next_boot = true
 		SaveManagerScript.pending_load_slot = ""
 		SaveManagerScript.show_mars_arrival_card = false
 		get_tree().change_scene_to_file(MARS_MAIN_SCENE)
 	else:
 		_enter_gameplay(true)
+		_apply_starship_arrival_spawn()
 
 
 func _on_options_pressed() -> void:
@@ -830,7 +925,7 @@ func _load_slot_and_enter_game(slot_id: String) -> void:
 	_show_toast("Loaded: %s%s" % [lbl, suffix])
 
 
-func _save_named_slot(raw_name: String, explicit_slot_id: String = "") -> void:
+func _request_save_named_slot(raw_name: String, explicit_slot_id: String = "") -> void:
 	_resolve_scene_refs()
 	var sol := 1
 	if _mars_clock != null and is_instance_valid(_mars_clock):
@@ -839,6 +934,52 @@ func _save_named_slot(raw_name: String, explicit_slot_id: String = "") -> void:
 	if clean_label.is_empty():
 		clean_label = "Sol %d — H2 Lab" % sol
 	var target_slot: String = explicit_slot_id if not explicit_slot_id.is_empty() else SaveManagerScript.sanitize_slot_id(clean_label)
+
+	if SaveManagerScript.save_exists(target_slot, _save_dir):
+		_show_overwrite_confirm(target_slot, clean_label)
+		return
+	_commit_save_named_slot(target_slot, clean_label)
+
+
+func _show_overwrite_confirm(target_slot: String, new_label: String) -> void:
+	_pending_overwrite_slot = target_slot
+	_pending_overwrite_label = new_label
+	var existing_label := target_slot
+	var sol_suffix := ""
+	var existing_path: String = SaveManagerScript.get_save_path(target_slot, _save_dir)
+	var read_res: Dictionary = SaveManagerScript.read_save_file(existing_path)
+	if bool(read_res.get("ok", false)):
+		var d: Dictionary = read_res.get("data", {})
+		var lbl := String(d.get("label", target_slot)).strip_edges()
+		if not lbl.is_empty():
+			existing_label = lbl
+		var sum_v: Variant = d.get("summary", {})
+		if sum_v is Dictionary and (sum_v as Dictionary).has("sol"):
+			sol_suffix = " (Sol %d)" % int((sum_v as Dictionary)["sol"])
+
+	if _overwrite_confirm_label != null:
+		_overwrite_confirm_label.text = "Overwrite existing save '%s'%s? Previous data in %s.json will be replaced." % [existing_label, sol_suffix, target_slot]
+	if _overwrite_confirm_box != null:
+		_overwrite_confirm_box.visible = true
+
+
+func _hide_overwrite_confirm() -> void:
+	_pending_overwrite_slot = ""
+	_pending_overwrite_label = ""
+	if _overwrite_confirm_box != null:
+		_overwrite_confirm_box.visible = false
+
+
+func _on_confirm_overwrite_pressed() -> void:
+	var slot := _pending_overwrite_slot
+	var label := _pending_overwrite_label
+	_hide_overwrite_confirm()
+	if not slot.is_empty():
+		_commit_save_named_slot(slot, label)
+
+
+func _commit_save_named_slot(target_slot: String, clean_label: String) -> void:
+	_resolve_scene_refs()
 	var res: Dictionary = SaveManagerScript.save_game(target_slot, clean_label, _scene_root, _save_dir)
 	if bool(res.get("ok", false)):
 		_show_toast("Saved: %s" % clean_label)
@@ -863,6 +1004,7 @@ func _open_save_modal(mode: String) -> void:
 	_modal_mode = "save" if mode == "save" else "load"
 	_modal_return_state = _state
 	_confirm_delete_slot = ""
+	_hide_overwrite_confirm()
 
 	if _modal_title_label != null:
 		_modal_title_label.text = "SAVE MISSION STATE" if _modal_mode == "save" else "LOAD MISSION SAVE"
@@ -883,6 +1025,7 @@ func _open_save_modal(mode: String) -> void:
 
 func _close_save_modal(restore_focus: bool) -> void:
 	_confirm_delete_slot = ""
+	_hide_overwrite_confirm()
 	if _save_modal_root != null:
 		_save_modal_root.visible = false
 	if restore_focus:
@@ -1005,7 +1148,7 @@ func _build_save_slot_card(entry: Dictionary) -> Control:
 		_apply_button_style(ov_btn, _sb_btn_primary, _sb_btn_primary_hover)
 		ov_btn.pressed.connect(func() -> void:
 			var typed := _modal_name_input.text.strip_edges() if _modal_name_input != null else ""
-			_save_named_slot(typed if not typed.is_empty() else cur_label, file_slot)
+			_request_save_named_slot(typed if not typed.is_empty() else cur_label, file_slot)
 		)
 		actions.add_child(ov_btn)
 
@@ -1306,14 +1449,14 @@ func _build_arrival_card_ui() -> void:
 	vbox.add_child(motif)
 
 	var telem := Label.new()
-	telem.text = "2037-12-17  ·  SOL 1  ·  -60 °C  ·  TIST BASEMENT LAB H2"
+	telem.text = "2037-12-17  ·  SOL 1  ·  -60 °C  ·  ICON PROJECT OLYMPUS PAD"
 	telem.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	telem.add_theme_font_size_override("font_size", 15)
 	telem.add_theme_color_override("font_color", COL_TEAL)
 	vbox.add_child(telem)
 
 	var hint := Label.new()
-	hint.text = "Press any key or click to enter H2 Agronomy Lab"
+	hint.text = "Press any key or click to step off Ship 4's crew lift onto Mars"
 	hint.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	hint.add_theme_font_size_override("font_size", 12)
 	hint.add_theme_color_override("font_color", COL_TEXT_SECONDARY)
@@ -1464,7 +1607,7 @@ func _build_main_menu_ui() -> void:
 	cam_pill.anchor_top = 1.0
 	cam_pill.anchor_right = 1.0
 	cam_pill.anchor_bottom = 1.0
-	cam_pill.offset_left = -410
+	cam_pill.offset_left = -490
 	cam_pill.offset_top = -52
 	cam_pill.offset_right = -20
 	cam_pill.offset_bottom = -18
@@ -1485,7 +1628,7 @@ func _build_main_menu_ui() -> void:
 	cam_pill.add_child(cam_row)
 
 	_vignette_tag_label = Label.new()
-	_vignette_tag_label.text = "CAM 01/03  ·  H2 PLAYER LAB · EMERALD OASIS"
+	_vignette_tag_label.text = "CAM 01/03  ·  ARCADIA PLANITIA · FULL FACILITY ORBIT"
 	_vignette_tag_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_vignette_tag_label.add_theme_font_size_override("font_size", 11)
 	_vignette_tag_label.add_theme_color_override("font_color", COL_TEAL_MUTED)
@@ -1649,15 +1792,57 @@ func _build_save_modal_ui() -> void:
 	_modal_name_input = LineEdit.new()
 	_modal_name_input.placeholder_text = "Enter mission save name (e.g. Sol 4 — First Harvest)"
 	_modal_name_input.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_modal_name_input.text_submitted.connect(func(txt: String) -> void: _save_named_slot(txt))
+	_modal_name_input.text_submitted.connect(func(txt: String) -> void: _request_save_named_slot(txt))
 	_modal_save_bar.add_child(_modal_name_input)
 
 	var save_now_btn := Button.new()
 	save_now_btn.text = "Save New Slot"
 	save_now_btn.custom_minimum_size = Vector2(130, 34)
 	_apply_button_style(save_now_btn, _sb_btn_primary, _sb_btn_primary_hover)
-	save_now_btn.pressed.connect(func() -> void: _save_named_slot(_modal_name_input.text))
+	save_now_btn.pressed.connect(func() -> void: _request_save_named_slot(_modal_name_input.text))
 	_modal_save_bar.add_child(save_now_btn)
+
+	# Crisp amber overwrite confirmation warning panel (shown whenever target slot already exists)
+	_overwrite_confirm_box = PanelContainer.new()
+	_overwrite_confirm_box.name = "OverwriteConfirmPanel"
+	_overwrite_confirm_box.visible = false
+	var ow_sb := StyleBoxFlat.new()
+	ow_sb.bg_color = Color(0.24, 0.14, 0.06, 0.96)
+	ow_sb.border_color = Color(0.95, 0.64, 0.30, 0.95)
+	ow_sb.set_border_width_all(2)
+	ow_sb.set_corner_radius_all(6)
+	ow_sb.content_margin_left = 14
+	ow_sb.content_margin_right = 14
+	ow_sb.content_margin_top = 10
+	ow_sb.content_margin_bottom = 10
+	_overwrite_confirm_box.add_theme_stylebox_override("panel", ow_sb)
+	vbox.add_child(_overwrite_confirm_box)
+
+	var ow_row := HBoxContainer.new()
+	ow_row.add_theme_constant_override("separation", 10)
+	_overwrite_confirm_box.add_child(ow_row)
+
+	_overwrite_confirm_label = Label.new()
+	_overwrite_confirm_label.text = "Overwrite existing save?"
+	_overwrite_confirm_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_overwrite_confirm_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_overwrite_confirm_label.add_theme_font_size_override("font_size", 13)
+	_overwrite_confirm_label.add_theme_color_override("font_color", Color(1.0, 0.90, 0.72))
+	ow_row.add_child(_overwrite_confirm_label)
+
+	var ow_confirm_btn := Button.new()
+	ow_confirm_btn.text = "Confirm Overwrite"
+	ow_confirm_btn.custom_minimum_size = Vector2(142, 32)
+	_apply_button_style(ow_confirm_btn, _sb_btn_primary, _sb_btn_primary_hover)
+	ow_confirm_btn.pressed.connect(_on_confirm_overwrite_pressed)
+	ow_row.add_child(ow_confirm_btn)
+
+	var ow_cancel_btn := Button.new()
+	ow_cancel_btn.text = "Cancel"
+	ow_cancel_btn.custom_minimum_size = Vector2(82, 32)
+	_apply_button_style(ow_cancel_btn, _sb_btn_normal, _sb_btn_hover)
+	ow_cancel_btn.pressed.connect(_hide_overwrite_confirm)
+	ow_row.add_child(ow_cancel_btn)
 
 	var sep := HSeparator.new()
 	vbox.add_child(sep)

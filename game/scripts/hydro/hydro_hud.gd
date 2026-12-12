@@ -70,6 +70,14 @@ var _refresh_accum: float = 0.0
 var _last_water_drawn_tenth: int = -1
 var _last_carboy_tenth: int = -1
 
+# Tutorial target-button gentle pulse highlight (zero overhead during normal Mars play)
+var _tutorial_highlight_keys: Array[String] = []
+var _tutorial_btns: Dictionary = {} # action_key (String) -> Array[Button]
+var _tut_pulse_time: float = 0.0
+var _tut_hl_style_normal: StyleBoxFlat = null
+var _tut_hl_style_hover: StyleBoxFlat = null
+var _tut_hl_style_pressed: StyleBoxFlat = null
+
 
 func setup(p_sim: HydroSimScript) -> void:
 	sim = p_sim
@@ -324,12 +332,125 @@ func _update_back_button() -> void:
 func close_modal() -> void:
 	_nav_history.clear()
 	_update_back_button()
+	_tutorial_btns.clear()
 	if not _modal_open:
 		return
 	_modal_open = false
 	_modal_bg.visible = false
 	_modal_refresh_fn = Callable()
 	modal_changed.emit(false)
+
+
+func set_tutorial_highlight_actions(keys: Array) -> void:
+	_tutorial_highlight_keys.clear()
+	for k_v in keys:
+		var ks := String(k_v).strip_edges()
+		if ks != "" and not (ks in _tutorial_highlight_keys):
+			_tutorial_highlight_keys.append(ks)
+	if _tutorial_highlight_keys.is_empty():
+		_tut_pulse_time = 0.0
+	_sync_tutorial_button_highlights()
+
+
+func get_tutorial_highlight_actions() -> Array[String]:
+	return _tutorial_highlight_keys.duplicate()
+
+
+func _ensure_tutorial_highlight_styles() -> void:
+	if _tut_hl_style_normal != null:
+		return
+	_tut_hl_style_normal = StyleBoxFlat.new()
+	_tut_hl_style_normal.bg_color = Color(0.28, 0.20, 0.06, 0.96)
+	_tut_hl_style_normal.border_color = Color(0.98, 0.80, 0.30, 0.96)
+	_tut_hl_style_normal.set_border_width_all(2)
+	_tut_hl_style_normal.set_corner_radius_all(5)
+	_tut_hl_style_normal.content_margin_left = 8
+	_tut_hl_style_normal.content_margin_right = 8
+	_tut_hl_style_normal.content_margin_top = 4
+	_tut_hl_style_normal.content_margin_bottom = 4
+
+	_tut_hl_style_hover = _tut_hl_style_normal.duplicate() as StyleBoxFlat
+	_tut_hl_style_hover.bg_color = Color(0.44, 0.32, 0.09, 0.98)
+	_tut_hl_style_hover.border_color = Color(1.0, 0.94, 0.58, 1.0)
+
+	_tut_hl_style_pressed = _tut_hl_style_normal.duplicate() as StyleBoxFlat
+	_tut_hl_style_pressed.bg_color = Color(0.36, 0.25, 0.07, 0.98)
+	_tut_hl_style_pressed.border_color = Color(1.0, 0.88, 0.42, 1.0)
+
+
+func _register_tutorial_btn(btn: Button, action_key: String) -> void:
+	if btn == null or action_key == "":
+		return
+	if not _tutorial_btns.has(action_key):
+		var arr: Array[Button] = []
+		_tutorial_btns[action_key] = arr
+	var list: Array[Button] = _tutorial_btns[action_key]
+	if not (btn in list):
+		list.append(btn)
+
+
+func _set_tutorial_btn_highlighted(btn: Button, active: bool) -> void:
+	if not is_instance_valid(btn):
+		return
+	var was_active := bool(btn.get_meta("_tut_hl_active", false))
+	if active == was_active:
+		return
+	btn.set_meta("_tut_hl_active", active)
+	if active:
+		_ensure_tutorial_highlight_styles()
+		btn.add_theme_stylebox_override("normal", _tut_hl_style_normal)
+		btn.add_theme_stylebox_override("hover", _tut_hl_style_hover)
+		btn.add_theme_stylebox_override("pressed", _tut_hl_style_pressed)
+		btn.add_theme_color_override("font_color", Color(1.0, 0.97, 0.84))
+		btn.add_theme_color_override("font_hover_color", Color(1.0, 1.0, 0.92))
+	else:
+		btn.remove_theme_stylebox_override("normal")
+		btn.remove_theme_stylebox_override("hover")
+		btn.remove_theme_stylebox_override("pressed")
+		btn.remove_theme_color_override("font_color")
+		btn.remove_theme_color_override("font_hover_color")
+		btn.self_modulate = Color(1.0, 1.0, 1.0, 1.0)
+
+
+func _sync_tutorial_button_highlights() -> void:
+	if _tutorial_btns.is_empty():
+		return
+	var any_active := false
+	for action_key: String in _tutorial_btns:
+		var want_key := action_key in _tutorial_highlight_keys
+		var list: Array = _tutorial_btns[action_key]
+		for btn_v in list:
+			if not is_instance_valid(btn_v):
+				continue
+			var btn := btn_v as Button
+			var is_active := want_key and not btn.disabled
+			_set_tutorial_btn_highlighted(btn, is_active)
+			if is_active:
+				any_active = true
+	if any_active:
+		_update_tutorial_button_pulse()
+
+
+func _update_tutorial_button_pulse() -> void:
+	if _tutorial_highlight_keys.is_empty() or _tutorial_btns.is_empty():
+		return
+	_ensure_tutorial_highlight_styles()
+	var t := 0.5 + 0.5 * sin(_tut_pulse_time * 3.2)
+	var glow_col := Color(1.0, 0.88, 0.42, 1.0).lerp(Color(1.25, 1.05, 0.55, 1.0), t)
+	_tut_hl_style_normal.bg_color = Color(0.24, 0.17, 0.05, 0.96).lerp(Color(0.40, 0.29, 0.08, 0.98), t)
+	_tut_hl_style_normal.border_color = Color(0.95, 0.74, 0.24, 0.86).lerp(Color(1.0, 0.93, 0.50, 1.0), t)
+	for action_key: String in _tutorial_highlight_keys:
+		if not _tutorial_btns.has(action_key):
+			continue
+		var list: Array = _tutorial_btns[action_key]
+		for btn_v in list:
+			if not is_instance_valid(btn_v):
+				continue
+			var btn := btn_v as Button
+			var is_active := not btn.disabled
+			_set_tutorial_btn_highlighted(btn, is_active)
+			if is_active:
+				btn.self_modulate = glow_col
 
 
 func set_build_bar(active: bool, text: String) -> void:
@@ -341,6 +462,9 @@ func set_build_bar(active: bool, text: String) -> void:
 func _process(delta: float) -> void:
 	if sim == null:
 		return
+	if _modal_open and not _tutorial_highlight_keys.is_empty() and not _tutorial_btns.is_empty():
+		_tut_pulse_time += delta
+		_update_tutorial_button_pulse()
 	_refresh_accum += delta
 	if _refresh_accum >= 0.20:
 		_refresh_accum = 0.0
@@ -351,6 +475,8 @@ func _process(delta: float) -> void:
 func _refresh_modal_in_place() -> void:
 	if _modal_open and _modal_refresh_fn.is_valid():
 		_modal_refresh_fn.call()
+		if not _tutorial_highlight_keys.is_empty():
+			_sync_tutorial_button_highlights()
 
 
 func _make_panel_style(bg: Color, border: Color) -> StyleBoxFlat:
@@ -738,6 +864,7 @@ func _format_reservoir_summary(rr: Dictionary) -> String:
 
 func _clear_modal_body() -> void:
 	_modal_refresh_fn = Callable()
+	_tutorial_btns.clear()
 	for c in _modal_body.get_children():
 		_modal_body.remove_child(c)
 		c.queue_free()
@@ -808,6 +935,8 @@ func _rebuild_modal_contents() -> void:
 			_build_rack_modal()
 		"lab_control":
 			_build_lab_control_modal()
+	if not _tutorial_highlight_keys.is_empty():
+		_sync_tutorial_button_highlights()
 
 
 # ==============================================================================
@@ -1898,11 +2027,13 @@ func _build_dwc_unit_modal() -> void:
 		["Fill Below Rim (%.0f L)" % opt_gap, fill_rim_cb],
 		["Fill Full (%.0f L)" % cap_l, func(): sim.fill_reservoir_utility(res_id, cap_l); do_refresh.call()],
 	])
-	_add_btn_row([
+	var dwc_drain_btns := _add_btn_row([
 		["Drain -2 L", func(): sim.drain_reservoir_water(res_id, 2.0); do_refresh.call()],
 		["Drain -5 L", func(): sim.drain_reservoir_water(res_id, 5.0); do_refresh.call()],
 		["Flush & Scrub Bucket", func(): sim.dump_reservoir(res_id); do_refresh.call()],
 	])
+	_register_tutorial_btn(dwc_drain_btns[0], "dwc_drain")
+	_register_tutorial_btn(dwc_drain_btns[1], "dwc_drain")
 
 	# 2. Planting Baskets & Visual Crop Inspection (Multi-Harvest Tomato Flush + Clear Support)
 	_modal_body.add_child(HSeparator.new())
@@ -2024,10 +2155,12 @@ func _build_dwc_unit_modal() -> void:
 		else:
 			sim.set_pump_on(res_id, not bool(rr["pump_on"]))
 		do_refresh.call()
-	var air_btn: Button = _add_btn_row([
+	var air_row_btns := _add_btn_row([
 		["Turn Air-Stone ON", air_toggle_cb],
 		["Hand-Measure (EC/pH/Temp)", func(): sim.record_handheld_reading(res_id); do_refresh.call()],
-	])[0]
+	])
+	var air_btn: Button = air_row_btns[0]
+	_register_tutorial_btn(air_row_btns[1], "res_manual_read")
 	var meter_lbl := _add_info("", Color(0.76, 0.82, 0.86))
 
 	_add_btn_row([
@@ -2199,15 +2332,18 @@ func _build_reservoir_modal() -> void:
 			refresh_holder[0].call()
 
 	var cap_l := float(r["capacity_l"])
-	_add_btn_row([
+	var fill_btns := _add_btn_row([
 		["+5 L", func(): sim.fill_reservoir_utility(_modal_target_id, 5.0); do_refresh.call()],
 		["+10 L", func(): sim.fill_reservoir_utility(_modal_target_id, 10.0); do_refresh.call()],
 		["Fill Full (%.0f L)" % cap_l, func(): sim.fill_reservoir_utility(_modal_target_id, cap_l); do_refresh.call()],
 	])
-	_add_btn_row([
+	_register_tutorial_btn(fill_btns[1], "res_fill")
+	_register_tutorial_btn(fill_btns[2], "res_fill")
+	var drain_btns := _add_btn_row([
 		["Drain -5 L", func(): sim.drain_reservoir_water(_modal_target_id, 5.0); do_refresh.call()],
 		["Dump / Flush & Scrub Tank", func(): sim.dump_reservoir(_modal_target_id); do_refresh.call()],
 	])
+	_register_tutorial_btn(drain_btns[1], "res_flush")
 
 	# 2. 4-Jug Manual Dosing (Part A / Part B / pH-Down / pH-Up)
 	_modal_body.add_child(HSeparator.new())
@@ -2218,17 +2354,24 @@ func _build_reservoir_modal() -> void:
 		jug_lbls[jkey] = _add_info("", Color(0.92, 0.88, 0.72))
 		var jk: String = jkey
 		if jk == "ph_down" or jk == "ph_up":
-			_add_btn_row([
+			var ph_btns := _add_btn_row([
 				["+1 mL", func(): sim.dose_reservoir_from_jug(_modal_target_id, jk, 1.0); do_refresh.call()],
 				["+3 mL", func(): sim.dose_reservoir_from_jug(_modal_target_id, jk, 3.0); do_refresh.call()],
 				["+10 mL", func(): sim.dose_reservoir_from_jug(_modal_target_id, jk, 10.0); do_refresh.call()],
 			])
+			if jk == "ph_down":
+				for pb: Button in ph_btns:
+					_register_tutorial_btn(pb, "res_dose_ph_down")
 		else:
-			_add_btn_row([
+			var npk_btns := _add_btn_row([
 				["+10 mL", func(): sim.dose_reservoir_from_jug(_modal_target_id, jk, 10.0); do_refresh.call()],
 				["+50 mL", func(): sim.dose_reservoir_from_jug(_modal_target_id, jk, 50.0); do_refresh.call()],
 				["+100 mL", func(): sim.dose_reservoir_from_jug(_modal_target_id, jk, 100.0); do_refresh.call()],
 			])
+			if jk == "part_a":
+				_register_tutorial_btn(npk_btns[1], "res_dose_a")
+			elif jk == "part_b":
+				_register_tutorial_btn(npk_btns[1], "res_dose_b")
 
 	# 3. Handheld Probe Manual Measurement (point-in-time frozen snapshot only — no magic live EC/pH!)
 	_modal_body.add_child(HSeparator.new())
@@ -2236,7 +2379,8 @@ func _build_reservoir_modal() -> void:
 	var sample_cb := func():
 		sim.record_handheld_reading(_modal_target_id)
 		do_refresh.call()
-	_add_btn_row([["Hand-Measure (EC / pH / Temp)", sample_cb]])
+	var sample_btns := _add_btn_row([["Hand-Measure (EC / pH / Temp)", sample_cb]])
+	_register_tutorial_btn(sample_btns[0], "res_manual_read")
 	var meter_lbl := _add_info("", Color(0.76, 0.82, 0.86))
 
 	# 3B. Multi-Ion Photometer Assay (15 mL frozen 7-element snapshot — strictly No-Magic)
@@ -2273,6 +2417,7 @@ func _build_reservoir_modal() -> void:
 	])
 	pump_btn = p_btns[0]
 	fault_btn = p_btns[1]
+	_register_tutorial_btn(pump_btn, "res_pump_toggle")
 
 	# 5. Optional 4-Head Rule-Based Peristaltic Auto-Dosing Controller
 	_modal_body.add_child(HSeparator.new())
@@ -2310,6 +2455,7 @@ func _build_reservoir_modal() -> void:
 			["Unmount", func(): sim.install_peristaltic(_modal_target_id, false); _rule_edit_id = ""; _ruleset_clip_note = ""; _rebuild_modal_contents()],
 		])
 		peri_toggle_btn = peri_btns[0]
+		_register_tutorial_btn(peri_toggle_btn, "peristaltic_arm")
 
 		# Probe Check Interval (default 30 min) so solutions mix cleanly between doses
 		var poll_row := HBoxContainer.new()
@@ -2348,10 +2494,11 @@ func _build_reservoir_modal() -> void:
 			sim.calibrate_inline_probes(_modal_target_id)
 			_inline_cal_note = "Inline pH & EC probes 2-point calibrated at %s." % sim.format_clock()
 			do_refresh.call()
-		_add_btn_row([
+		var inline_cal_btns := _add_btn_row([
 			["Dip Inline Probes in Buffers", check_inline_cb],
 			["Calibrate Inline Probes", cal_inline_cb],
 		])
+		_register_tutorial_btn(inline_cal_btns[1], "peristaltic_cal")
 		inline_cal_lbl = _add_info("", Color(0.76, 0.88, 0.96))
 
 		# Full Ruleset Copy / Paste across reservoirs (in-session + OS clipboard JSON)
@@ -2926,6 +3073,7 @@ func _build_light_modal() -> void:
 		sim.set_light_params(_modal_target_id, not bool(l["enabled"]), float(l["height_above_tray_m"]), float(l["dimmer_pct"]), float(l["photoperiod_h"]))
 		do_refresh.call()
 	var power_btn: Button = _add_btn_row([["Power: ON", power_cb]])[0]
+	_register_tutorial_btn(power_btn, "led_dimmer")
 
 	var update_stats := func():
 		if not sim.lights.has(_modal_target_id):
@@ -3005,10 +3153,11 @@ func _build_prep_bench_modal() -> void:
 	_add_section("Probe Calibration Standards (pH 7.00 / 4.01 · EC 1.413 mS/cm)")
 	_add_info("Dip your handheld probe into the bench reference buffer bottles to verify accuracy and catch sensor drift.")
 	var cal_lbl := _add_info("", Color(0.76, 0.88, 0.96))
-	_add_btn_row([
+	var cal_btns := _add_btn_row([
 		["Dip Handheld Probe in Standards", func(): sim.check_handheld_probe_in_buffers(); refresh_status(); _refresh_modal_in_place()],
 		["2-Point Calibrate Handheld Probe", func(): sim.calibrate_handheld_probe(); refresh_status(); _refresh_modal_in_place()],
 	])
+	_register_tutorial_btn(cal_btns[1], "cal_handheld")
 
 	var update_fn := func():
 		for bid: String in tray_btns:
@@ -3360,6 +3509,8 @@ func _build_autoclave_modal() -> void:
 		["Load +15 Used", func(): sim.load_autoclave_plugs(15); do_refresh.call()],
 		["Load All (Max 30)", func(): sim.load_autoclave_plugs(HydroSimScript.AUTOCLAVE_CAPACITY); do_refresh.call()],
 	])
+	for lb: Button in load_btns:
+		_register_tutorial_btn(lb, "autoclave_load")
 
 	# 3. Sterilization Cycle Control (MarsClock-driven 30 min)
 	_modal_body.add_child(HSeparator.new())
@@ -3384,6 +3535,7 @@ func _build_autoclave_modal() -> void:
 	])
 	var start_btn: Button = cycle_btns[0]
 	var unload_btn: Button = cycle_btns[1]
+	_register_tutorial_btn(start_btn, "autoclave_start")
 	var note_lbl := _add_info("", Color(0.98, 0.84, 0.50))
 
 	var update_fn := func():
@@ -3506,6 +3658,8 @@ func _build_rack_modal() -> void:
 	])
 	var transplant_btn: Button = bulk_row1[0]
 	var harvest_btn: Button = bulk_row1[1]
+	_register_tutorial_btn(transplant_btn, "transplant_rack")
+	_register_tutorial_btn(harvest_btn, "harvest_rack_mature")
 
 	var bulk_row2 := _add_btn_row([
 		["Clear All Dead (0 dead)", do_rack_clear_dead],

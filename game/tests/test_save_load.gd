@@ -28,6 +28,7 @@ func _init() -> void:
 	_test_full_roundtrip(failures)
 	_test_compatibility_and_corrupt_files(failures)
 	_test_listing_autosave_and_delete(failures)
+	_test_save_exists_and_starship_arrival_spawn(failures)
 
 	_cleanup_test_dir()
 
@@ -474,9 +475,70 @@ func _test_listing_autosave_and_delete(failures: Array[String]) -> void:
 	_assert(String(auto_res.get("label", "")) == "Auto-Save (Sol 9)", "autosave() sets 'Auto-Save (Sol 9)' label", failures)
 
 	# delete_save() removes slot cleanly
+	_assert(SaveManagerScript.save_exists("slot_old", TEST_SAVE_DIR) == true, "save_exists('slot_old') returns true before delete", failures)
 	_assert(SaveManagerScript.delete_save("slot_old", TEST_SAVE_DIR) == true, "delete_save('slot_old') returns true", failures)
+	_assert(SaveManagerScript.save_exists("slot_old", TEST_SAVE_DIR) == false, "save_exists('slot_old') returns false after delete", failures)
 	_assert(SaveManagerScript.delete_save("slot_old", TEST_SAVE_DIR) == false, "delete_save('slot_old') second call returns false", failures)
 	var listed_after: Array[Dictionary] = SaveManagerScript.list_saves(TEST_SAVE_DIR)
 	_assert(listed_after.size() == 3, "list_saves() reflects deletion (autosave + slot_future + slot_new = 3)", failures)
 
 	root.free()
+
+
+# ==============================================================================
+# TEST 4: SAVE_EXISTS() & STARSHIP SHIP 4 ARRIVAL SPAWN GEOMETRY
+# ==============================================================================
+
+func _test_save_exists_and_starship_arrival_spawn(failures: Array[String]) -> void:
+	print("[Test 4] SaveManager.save_exists() & Starship Ship 4 elevator foot arrival spawn...")
+	_assert(SaveManagerScript.save_exists("nonexistent_slot_xyz", TEST_SAVE_DIR) == false,
+		"save_exists() returns false for missing slot", failures)
+
+	var spawn: Dictionary = SaveManagerScript.get_starship_arrival_spawn()
+	var pos_arr: Array = spawn.get("pos", [])
+	_assert(pos_arr.size() == 3, "Starship arrival spawn provides 3-element pos array", failures)
+	var pos: Vector3 = spawn.get("pos_vec3", Vector3.ZERO)
+	_assert_near(pos.x, float(pos_arr[0]), EPS, "pos_vec3.x matches pos[0]", failures)
+	_assert_near(pos.y, float(pos_arr[1]), EPS, "pos_vec3.y matches pos[1]", failures)
+	_assert_near(pos.z, float(pos_arr[2]), EPS, "pos_vec3.z matches pos[2]", failures)
+
+	# Must sit flush on the sintered basalt touchdown pad (r < 15.5 m from (180, 300), y >= 0.54)
+	var pad_xz := Vector2(180.0, 300.0)
+	var rel_pad := Vector2(pos.x - pad_xz.x, pos.z - pad_xz.y)
+	var pad_r := rel_pad.length()
+	_assert(pad_r < 15.5 and pad_r > 5.0,
+		"Starship spawn is on sintered pad outside hull (r = %.2f m, valid 5.0..15.5 m)" % pad_r, failures)
+	_assert(pos.y >= 0.54 and pos.y <= 0.65,
+		"Starship spawn y = %.2f m is flush on sintered basalt pad (>= 0.54 m)" % pos.y, failures)
+
+	# Transform back to Starship_Ship4 local space to verify clearance from all 6 landing legs & crew lift truss
+	var dir_outpost := (-pad_xz).normalized()
+	var ship_yaw := atan2(dir_outpost.x, dir_outpost.y)
+	var inv_ship_basis := Basis(Vector3.UP, ship_yaw).transposed()
+	var local_p := inv_ship_basis * Vector3(rel_pad.x, pos.y - 0.54, rel_pad.y)
+
+	# Crew lift truss collider: center (1.48, _, 5.12), half-size (0.80, _, 0.80), player capsule r=0.35
+	var lift_dx := maxf(0.0, absf(local_p.x - 1.48) - 0.80)
+	var lift_dz := maxf(0.0, absf(local_p.z - 5.12) - 0.80)
+	var lift_clear := Vector2(lift_dx, lift_dz).length()
+	_assert(lift_clear > 0.50 and Vector2(local_p.x - 1.48, local_p.z - 5.12).length() < 4.0,
+		"Starship spawn is right beside crew lift exit yet clear of truss collider (clear=%.2f m)" % lift_clear, failures)
+
+	# 6 Landing leg footpad colliders: 60 deg spacing starting at 30 deg, r = 6.35 m, box half-size 0.95 m
+	var min_leg_clear := 999.0
+	for li in range(6):
+		var lang := deg_to_rad(30.0 + float(li) * 60.0)
+		var fx := cos(lang) * 6.35
+		var fz := sin(lang) * 6.35
+		var ldx := maxf(0.0, absf(local_p.x - fx) - 0.95)
+		var ldz := maxf(0.0, absf(local_p.z - fz) - 0.95)
+		min_leg_clear = minf(min_leg_clear, Vector2(ldx, ldz).length())
+	_assert(min_leg_clear > 0.50,
+		"Starship spawn strictly clears all 6 landing leg footpad colliders (min clear=%.2f m)" % min_leg_clear, failures)
+
+	# Facing direction must look out across the pad toward the outpost (0, 0)
+	var yaw := float(spawn.get("yaw", 0.0))
+	var fwd := Vector2(-sin(yaw), -cos(yaw)).normalized()
+	var to_outpost := Vector2(-pos.x, -pos.z).normalized()
+	_assert(fwd.dot(to_outpost) > 0.99,
+		"Starship spawn yaw faces outward toward Arcadia Planitia outpost (dot=%.4f)" % fwd.dot(to_outpost), failures)

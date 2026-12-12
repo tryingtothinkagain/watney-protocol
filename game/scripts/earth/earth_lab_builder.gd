@@ -1,31 +1,34 @@
 class_name EarthLabBuilder
 extends Node3D
-## Builds the bright, sunlit Texas Institute for Science and Technology (TIST)
-## Controlled-Environment Agriculture (CEA) Training Greenhouse Bay (Spring 2037),
-## exterior Texas live-oak campus vista, Station 5 Arcadia Planitia Briefing Desk,
-## and live procedural instructor NPC Dr. Harlan Reeves.
+## Builds the spacious, fully indoor Texas Institute for Science and Technology (TIST)
+## Controlled-Environment Agriculture (CEA) Training Bay (Spring 2037) — 24 m W x 16 m D x 4.8 m H
+## with insulated architectural walls, solid acoustic roof deck, overhead industrial linear LED bays,
+## 4 framed North observation windows looking onto sunlit Texas live oaks, rotated clockwise 5-station
+## layout (Station 1 first on player's left), Giant Live 3D Mars Operating Cost Board above Station 5,
+## Ship 4 Departure Briefing Desk, and live procedural instructor NPC Dr. Harlan Reeves.
 
 const HydroInteractableScript := preload("res://scripts/hydro/hydro_interactable.gd")
 
 signal instructor_interacted()
 signal briefing_desk_interacted()
 
-const HALL_WIDTH := 22.0   # x in [-11.0, +11.0]
-const HALL_DEPTH := 14.0   # z in [-7.0, +7.0]
-const KNEE_WALL_H := 0.95
-const EAVE_H := 4.15
-const RIDGE_H := 5.45
+const HALL_WIDTH := 24.0   # x in [-12.0, +12.0]
+const HALL_DEPTH := 16.0   # z in [-8.0, +8.0]
+const WALL_H := 4.80
 const FLOOR_Y := 0.0
 
-const PLAYER_SPAWN_POS := Vector3(0.0, 0.12, 4.8)
-const HARLAN_POS := Vector3(-2.0, 0.0, 1.5)
-const BRIEFING_DESK_POS := Vector3(-4.4, 0.0, 2.7)
-const PREP_BENCH_POS := Vector3(-9.5, 0.0, -1.8)
-const UTILITY_SINK_POS := Vector3(-9.9, 0.0, 1.2)
-const AUTOCLAVE_POS := Vector3(8.2, 0.0, 1.4)
+const PLAYER_SPAWN_POS := Vector3(0.0, 0.12, 6.2)
+const HARLAN_POS := Vector3(-1.8, 0.0, 3.6)
+const AUTOCLAVE_POS := Vector3(-8.6, 0.0, 0.2)
+const PREP_BENCH_POS := Vector3(-3.2, 0.0, -5.4)
+const BRIEFING_DESK_POS := Vector3(2.8, 0.0, 4.6)
 
 var harlan_node: Node3D = null
 var briefing_desk_node: Node3D = null
+var mars_cost_board_node: Node3D = null
+var mars_cost_body_label: Label3D = null
+var mars_cost_total_label: Label3D = null
+var mix_timer_sign_label: Label3D = null
 
 var _harlan_torso: Node3D = null
 var _harlan_head: Node3D = null
@@ -33,17 +36,34 @@ var _harlan_mug_arm: Node3D = null
 var _fan_rotors: Array[Node3D] = []
 var _anim_time: float = 0.0
 var _mats: Dictionary = {}
+var _last_cost_board_total_sol: float = -1.0
 
 
 static func get_station_positions() -> Dictionary:
-	## Canonical spacious 5-station coordinates on the 22 m x 14 m Earth greenhouse floor (y = 0.0).
+	## Canonical clockwise 5-station coordinates (rotated counter-clockwise so Station 1 is
+	## immediately on the player's LEFT upon spawning at South entrance (0.0, 0.12, +6.2)).
 	return {
-		"lifecycle_rack": {"pos": Vector3(-5.6, 0.0, -4.0), "yaw": 0.0},
-		"mix_rack": {"pos": Vector3(-0.6, 0.0, -4.2), "yaw": 0.0},
-		"starter_tray": {"pos": Vector3(1.15, 0.0, -4.0), "yaw": 0.0},
-		"diag_rack": {"pos": Vector3(5.4, 0.0, -4.2), "yaw": 0.0},
-		"diag_potato_dwc": {"pos": Vector3(7.55, 0.0, -3.8), "yaw": 0.0},
-		"tomato_dwc": {"pos": Vector3(6.2, 0.0, 1.4), "yaw": PI},
+		# Station 1 (Front-Left): 2-Tier NFT Lifecycle Rack (Autoclave relocated right beside at x=-8.6, z=0.2)
+		"lifecycle_rack": {"pos": Vector3(-8.2, 0.0, 2.6), "yaw": PI * 0.5},
+		# Station 2 (Back-Left): Mixing Bench + Mini-DWC Starter Tray
+		"mix_rack": {"pos": Vector3(-8.0, 0.0, -3.4), "yaw": deg_to_rad(55.0)},
+		"starter_tray": {"pos": Vector3(-6.8, 0.0, -5.0), "yaw": deg_to_rad(30.0)},
+		# Station 3 (Back-Center): Calibration & Diagnostics Rack (Prep Bench right beside at x=-3.2, z=-5.4)
+		"diag_rack": {"pos": Vector3(-0.4, 0.0, -5.4), "yaw": 0.0},
+		# Station 4 (Back-Right): Scientific Method Control vs. Test Potato DWCs + Unarmed 4-Head Doser Rack
+		"sci_control_dwc": {"pos": Vector3(5.4, 0.0, -5.0), "yaw": deg_to_rad(-25.0)},
+		"sci_test_dwc": {"pos": Vector3(7.2, 0.0, -4.6), "yaw": deg_to_rad(-35.0)},
+		"sci_doser_rack": {"pos": Vector3(8.8, 0.0, -3.0), "yaw": deg_to_rad(-80.0)},
+		# Station 5 (Front-Right): Real-Time Mars Cost Showcase Bay (2 NFT Racks + 4 DWC Tanks)
+		"econ_rack_1": {"pos": Vector3(9.2, 0.0, 0.4), "yaw": -PI * 0.5},
+		"econ_rack_2": {"pos": Vector3(9.2, 0.0, 2.6), "yaw": -PI * 0.5},
+		"econ_tomato_1": {"pos": Vector3(6.8, 0.0, 0.3), "yaw": -PI * 0.5},
+		"econ_tomato_2": {"pos": Vector3(6.8, 0.0, 1.5), "yaw": -PI * 0.5},
+		"econ_potato_1": {"pos": Vector3(6.8, 0.0, 2.7), "yaw": -PI * 0.5},
+		"econ_potato_2": {"pos": Vector3(6.8, 0.0, 3.9), "yaw": -PI * 0.5},
+		# Compatibility aliases for any legacy lookup
+		"diag_potato_dwc": {"pos": Vector3(7.2, 0.0, -4.6), "yaw": deg_to_rad(-35.0)},
+		"tomato_dwc": {"pos": Vector3(6.8, 0.0, 0.3), "yaw": -PI * 0.5},
 	}
 
 
@@ -57,23 +77,21 @@ func build_all() -> void:
 		return
 	_build_sky_and_lighting()
 	_build_exterior_texas_vista()
-	_build_greenhouse_shell()
-	_build_overhead_banner_and_fans()
+	_build_indoor_facility_shell()
+	_build_overhead_banner_lights_and_fans()
 	_build_station_markings_and_stanchions()
-	_build_abundance_pallets()
+	_build_station5_mars_cost_board()
 	_build_briefing_desk()
 	_build_harlan_reeves()
 
 
 func _process(delta: float) -> void:
 	_anim_time += delta
-	# Gentle greenhouse HAF circulation fan rotation
 	for i in range(_fan_rotors.size()):
 		var rotor := _fan_rotors[i]
 		if is_instance_valid(rotor):
-			rotor.rotation.z += delta * (7.2 + float(i % 2) * 0.6)
+			rotor.rotation.z += delta * (6.8 + float(i % 2) * 0.5)
 
-	# Subtle idle breathing & coffee-mug poise on Dr. Harlan Reeves
 	if _harlan_torso != null and is_instance_valid(_harlan_torso):
 		var breath := sin(_anim_time * 1.45)
 		_harlan_torso.position.y = 1.13 + breath * 0.006
@@ -85,8 +103,76 @@ func _process(delta: float) -> void:
 		_harlan_mug_arm.rotation.x = deg_to_rad(-44.0) + sin(_anim_time * 0.95) * 0.03
 
 
+func update_mars_cost_board(report: Dictionary) -> void:
+	## Update the giant 3D overhead Mars Operating Cost Meter above Station 5 in real time.
+	if mars_cost_body_label == null or mars_cost_total_label == null:
+		return
+	const MARS_SOL_H := 24.6229
+	const MARS_KWH_USD := 145.46
+	var led_w := float(report.get("led_w", 0.0))
+	var pump_w := float(report.get("pump_w", 0.0))
+	var doser_w := float(report.get("doser_w", 0.0))
+	var pump_sol := float(report.get("pump_cost_sol", (pump_w * MARS_SOL_H / 1000.0) * MARS_KWH_USD))
+	var doser_sol := float(report.get("doser_cost_sol", (doser_w * MARS_SOL_H / 1000.0) * MARS_KWH_USD))
+	var power_sol := float(report.get("power_usd_per_sol", 0.0))
+	var led_sol := float(report.get("led_cost_sol", maxf(0.0, power_sol - pump_sol - doser_sol)))
+	var water_l_sol := float(report.get("water_l_per_sol", report.get("water_l_sol", 0.0)))
+	var water_sol := float(report.get("water_usd_per_sol", report.get("water_cost_sol", 0.0)))
+	var fill_l := float(report.get("water_fill_l", report.get("fill_water_l", 0.0)))
+	var fill_usd := float(report.get("water_fill_usd", report.get("fill_water_usd", 0.0)))
+	var total_sol := float(report.get("total_usd_per_sol", report.get("total_cost_sol", power_sol + water_sol)))
+	var total_month := float(report.get("total_usd_per_month", report.get("total_cost_month", total_sol * 30.0)))
+	_last_cost_board_total_sol = total_sol
+
+	mars_cost_body_label.text = (
+		"LED Grow Bars:   %5.0f W   →   $%7.0f / sol\n"
+		+ "Pumps & Air:     %5.0f W   →   $%7.0f / sol\n"
+		+ "4-Head Dosers:   %5.0f W   →   $%7.0f / sol\n"
+		+ "Water Use:      %5.2f L/sol  →  $%6.0f / sol  (Fill %.0f L = $%s)"
+	) % [
+		led_w, led_sol,
+		pump_w, pump_sol,
+		doser_w, doser_sol,
+		water_l_sol, water_sol,
+		fill_l, _format_usd_int(fill_usd),
+	]
+	mars_cost_total_label.text = "TOTAL MARS BURN:  $%s / sol   ·   $%s / month" % [
+		_format_usd_int(total_sol),
+		_format_usd_int(total_month),
+	]
+
+
+func get_last_cost_board_total_sol() -> float:
+	return _last_cost_board_total_sol
+
+
+func update_mix_timer_sign(status_text: String, active: bool, ready: bool) -> void:
+	if mix_timer_sign_label == null:
+		return
+	mix_timer_sign_label.text = status_text
+	if ready:
+		mix_timer_sign_label.modulate = Color(0.45, 0.98, 0.64)
+	elif active:
+		mix_timer_sign_label.modulate = Color(1.0, 0.78, 0.36)
+	else:
+		mix_timer_sign_label.modulate = Color(0.76, 0.86, 0.92)
+
+
+func _format_usd_int(val: float) -> String:
+	var n := int(roundf(maxf(0.0, val)))
+	var s := str(n)
+	var out := ""
+	var cnt := 0
+	for i in range(s.length() - 1, -1, -1):
+		if cnt > 0 and cnt % 3 == 0:
+			out = "," + out
+		out = s[i] + out
+		cnt += 1
+	return out
+
+
 # ==============================================================================
-# 1. EARTH SKY & BRIGHT TEXAS DAYLIGHT
+# 1. EARTH SKY (THROUGH 4 NORTH WINDOWS) & BRIGHT INDOOR HIGH-BAY LIGHTING
 # ==============================================================================
 
 func _build_sky_and_lighting() -> void:
@@ -95,14 +181,14 @@ func _build_sky_and_lighting() -> void:
 	add_child(env_root)
 
 	var sky_mat := ProceduralSkyMaterial.new()
-	sky_mat.sky_top_color = Color(0.16, 0.46, 0.86)
-	sky_mat.sky_horizon_color = Color(0.74, 0.87, 0.97)
+	sky_mat.sky_top_color = Color(0.16, 0.48, 0.88)
+	sky_mat.sky_horizon_color = Color(0.74, 0.88, 0.98)
 	sky_mat.sky_curve = 0.14
 	sky_mat.sky_energy_multiplier = 1.15
 	sky_mat.ground_bottom_color = Color(0.24, 0.35, 0.21)
 	sky_mat.ground_horizon_color = Color(0.64, 0.74, 0.58)
 	sky_mat.ground_curve = 0.05
-	sky_mat.sun_angle_max = 26.0
+	sky_mat.sun_angle_max = 24.0
 	sky_mat.sun_curve = 0.08
 
 	var sky := Sky.new()
@@ -112,54 +198,56 @@ func _build_sky_and_lighting() -> void:
 	var env := Environment.new()
 	env.background_mode = Environment.BG_SKY
 	env.sky = sky
-	env.ambient_light_source = Environment.AMBIENT_SOURCE_SKY
-	env.ambient_light_sky_contribution = 0.80
-	env.ambient_light_energy = 0.88
+	env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
+	env.ambient_light_color = Color(0.88, 0.92, 0.96)
+	env.ambient_light_energy = 0.58
 	env.tonemap_mode = Environment.TONE_MAPPER_ACES
 	env.tonemap_exposure = 1.04
 	env.ssao_enabled = true
 	env.ssao_intensity = 0.65
 	env.glow_enabled = true
-	env.glow_intensity = 0.28
-	env.glow_bloom = 0.05
-	env.fog_enabled = true
-	env.fog_light_color = Color(0.78, 0.88, 0.96)
-	env.fog_density = 0.0014
-	env.fog_sky_affect = 0.20
+	env.glow_intensity = 0.24
+	env.glow_bloom = 0.04
 
 	var we := WorldEnvironment.new()
 	we.name = "WorldEnvironment"
 	we.environment = env
 	env_root.add_child(we)
 
-	# Bright overhead late-morning Texas sun slanting cleanly through the glass roof
+	# Outdoor Texas sun visible through the 4 North observation windows (casting crisp sunlight onto lawn & oaks)
 	var sun := DirectionalLight3D.new()
 	sun.name = "TexasSun"
-	sun.rotation_degrees = Vector3(-48.0, 34.0, 0.0)
-	sun.light_color = Color(1.0, 0.97, 0.91)
-	sun.light_energy = 2.35
+	sun.rotation_degrees = Vector3(-42.0, 26.0, 0.0)
+	sun.light_color = Color(1.0, 0.97, 0.90)
+	sun.light_energy = 2.0
 	sun.shadow_enabled = true
-	sun.shadow_bias = 0.035
+	sun.shadow_bias = 0.04
 	sun.shadow_normal_bias = 1.2
 	sun.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_4_SPLITS
 	sun.directional_shadow_max_distance = 75.0
 	env_root.add_child(sun)
 
-	# Two lean shadow-off sky-bounce fill lights so greenhouse interior is uniformly crisp at 144 Hz
-	for fx in [-5.2, 5.2]:
+	# Four clean indoor high-bay fill lights (shadow-off for locked 144 Hz!) giving crisp uniform lab illumination
+	var bay_lights: Array[Vector3] = [
+		Vector3(-6.2, 4.15, -3.2),
+		Vector3(6.2, 4.15, -3.2),
+		Vector3(-6.2, 4.15, 3.2),
+		Vector3(6.2, 4.15, 3.2),
+	]
+	for li in range(bay_lights.size()):
 		var fill := OmniLight3D.new()
-		fill.name = "DaylightBounce_%d" % int(roundf(fx))
-		fill.position = Vector3(fx, 3.85, 0.0)
-		fill.light_color = Color(0.95, 0.98, 1.0)
-		fill.light_energy = 0.65
+		fill.name = "HighBayLight_%d" % li
+		fill.position = bay_lights[li]
+		fill.light_color = Color(0.96, 0.98, 1.0)
+		fill.light_energy = 1.15
 		fill.omni_range = 14.5
-		fill.omni_attenuation = 1.4
+		fill.omni_attenuation = 1.35
 		fill.shadow_enabled = false
 		env_root.add_child(fill)
 
 
 # ==============================================================================
-# 2. LUSH SUNLIT TEXAS LAWN, LIVE OAK GROVE & CAMPUS HORIZON
+# 2. EXTERIOR SUNLIT TEXAS LAWN & LIVE OAKS (FRAMED BY THE 4 NORTH WINDOWS)
 # ==============================================================================
 
 func _build_exterior_texas_vista() -> void:
@@ -167,46 +255,34 @@ func _build_exterior_texas_vista() -> void:
 	ext.name = "ExteriorTexasVista"
 	add_child(ext)
 
-	# Vast sunlit Texas meadow/lawn surrounding the greenhouse
 	var lawn_mat := _make_lawn_material()
 	var lawn := MeshInstance3D.new()
 	lawn.name = "TexasMeadow"
 	var lawn_mesh := PlaneMesh.new()
-	lawn_mesh.size = Vector2(220.0, 220.0)
+	lawn_mesh.size = Vector2(200.0, 200.0)
 	lawn.mesh = lawn_mesh
 	lawn.material_override = lawn_mat
-	lawn.position = Vector3(0.0, -0.14, 0.0)
+	lawn.position = Vector3(0.0, -0.14, -40.0)
 	lawn.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	ext.add_child(lawn)
 
-	# Sunlit concrete exterior perimeter apron & entry walkway
 	var apron_mat := _std_mat("apron", Color(0.79, 0.77, 0.72), 0.85, 0.0)
-	_add_box(ext, "ConcreteApron", Vector3(26.4, 0.14, 18.4), Vector3(0.0, -0.11, 0.0), apron_mat, false)
-	_add_box(ext, "EntryWalkway", Vector3(4.2, 0.12, 24.0), Vector3(0.0, -0.10, 21.0), apron_mat, false)
+	_add_box(ext, "ConcreteApron", Vector3(28.0, 0.14, 20.0), Vector3(0.0, -0.11, 0.0), apron_mat, false)
 
-	# Batched Texas Live Oak Grove (2 MultiMeshInstance3D draw calls total!)
+	# Sunlit Texas Live Oaks framed specifically outside the 4 North observation windows (2 MultiMesh draw calls!)
 	var tree_specs: Array[Dictionary] = [
-		{"pos": Vector3(-16.5, -0.14, -12.0), "scale": 1.25, "rot": 0.4},
-		{"pos": Vector3(-8.5, -0.14, -14.2), "scale": 1.10, "rot": 1.8},
-		{"pos": Vector3(0.8, -0.14, -16.5), "scale": 1.35, "rot": 2.9},
-		{"pos": Vector3(10.5, -0.14, -13.8), "scale": 1.18, "rot": 0.9},
-		{"pos": Vector3(17.5, -0.14, -10.5), "scale": 1.30, "rot": 4.1},
-		{"pos": Vector3(16.8, -0.14, -1.5), "scale": 1.12, "rot": 2.1},
-		{"pos": Vector3(18.2, -0.14, 7.5), "scale": 1.28, "rot": 5.0},
-		{"pos": Vector3(12.2, -0.14, 14.5), "scale": 1.05, "rot": 1.1},
-		{"pos": Vector3(-12.5, -0.14, 14.0), "scale": 1.22, "rot": 3.4},
-		{"pos": Vector3(-17.8, -0.14, 6.2), "scale": 1.15, "rot": 0.7},
-		{"pos": Vector3(-16.2, -0.14, -3.4), "scale": 1.28, "rot": 2.6},
-		{"pos": Vector3(-25.0, -0.14, -19.0), "scale": 1.50, "rot": 1.5},
-		{"pos": Vector3(24.0, -0.14, -18.5), "scale": 1.45, "rot": 4.4},
-		{"pos": Vector3(-6.0, -0.14, 21.5), "scale": 1.32, "rot": 3.1},
+		{"pos": Vector3(-13.5, -0.14, -15.5), "scale": 1.25, "rot": 0.4},
+		{"pos": Vector3(-6.2, -0.14, -16.8), "scale": 1.12, "rot": 1.8},
+		{"pos": Vector3(1.2, -0.14, -18.5), "scale": 1.32, "rot": 2.9},
+		{"pos": Vector3(9.4, -0.14, -15.2), "scale": 1.18, "rot": 0.9},
+		{"pos": Vector3(15.5, -0.14, -17.5), "scale": 1.28, "rot": 4.1},
+		{"pos": Vector3(-19.0, -0.14, -24.0), "scale": 1.45, "rot": 1.5},
+		{"pos": Vector3(18.0, -0.14, -25.0), "scale": 1.42, "rot": 4.4},
 	]
 
-	# 2A. Trunks + spreading boughs MultiMesh
 	var trunk_xforms: Array[Transform3D] = []
 	var canopy_xforms: Array[Transform3D] = []
 	var canopy_colors: Array[Color] = []
-
 	var canopy_palette: Array[Color] = [
 		Color(0.24, 0.44, 0.21),
 		Color(0.29, 0.50, 0.23),
@@ -221,18 +297,13 @@ func _build_exterior_texas_vista() -> void:
 		var yaw: float = float(ts["rot"])
 		var rot_b := Basis(Vector3.UP, yaw)
 
-		# Main trunk
-		var t_xf := Transform3D(rot_b.scaled(Vector3(0.42 * sc, 2.9 * sc, 0.42 * sc)), base_p + Vector3(0.0, 1.45 * sc, 0.0))
-		trunk_xforms.append(t_xf)
-
-		# 3 angled live-oak boughs
+		trunk_xforms.append(Transform3D(rot_b.scaled(Vector3(0.42 * sc, 2.9 * sc, 0.42 * sc)), base_p + Vector3(0.0, 1.45 * sc, 0.0)))
 		for bi in range(3):
 			var ba := yaw + float(bi) * (TAU / 3.0) + 0.3
 			var lean := Basis(Vector3.UP, ba) * Basis(Vector3.RIGHT, deg_to_rad(36.0))
 			var boff := Vector3(sin(ba), 0.0, cos(ba)) * (0.95 * sc) + Vector3(0.0, 2.85 * sc, 0.0)
 			trunk_xforms.append(Transform3D(lean.scaled(Vector3(0.20 * sc, 1.9 * sc, 0.20 * sc)), base_p + boff))
 
-		# 6 lush wide layered live-oak foliage clouds per tree
 		var cloud_offsets: Array[Vector4] = [
 			Vector4(0.0, 4.4, 0.0, 2.65),
 			Vector4(1.85, 3.7, 0.9, 2.15),
@@ -266,33 +337,33 @@ func _build_exterior_texas_vista() -> void:
 	canopy_sphere.rings = 6
 	_add_multimesh(ext, "LiveOakCanopies", canopy_sphere, leaf_mat, canopy_xforms, canopy_colors, true)
 
-	# Distant TIST Campus Research Halls (warm limestone/brick horizon silhouettes, 1 batched MultiMesh!)
 	var campus_mat := _std_mat("campus_limestone", Color(0.84, 0.80, 0.72), 0.86, 0.0)
 	var bldg_box := BoxMesh.new()
 	bldg_box.size = Vector3.ONE
 	var campus_xforms: Array[Transform3D] = [
-		Transform3D(Basis().scaled(Vector3(34.0, 11.0, 16.0)), Vector3(-46.0, 5.3, -44.0)),
-		Transform3D(Basis().scaled(Vector3(28.0, 9.5, 14.0)), Vector3(42.0, 4.6, -48.0)),
-		Transform3D(Basis().scaled(Vector3(22.0, 14.0, 18.0)), Vector3(0.0, 6.8, -64.0)),
-		Transform3D(Basis().scaled(Vector3(18.0, 8.0, 28.0)), Vector3(52.0, 3.8, 12.0)),
-		Transform3D(Basis().scaled(Vector3(20.0, 9.0, 26.0)), Vector3(-54.0, 4.3, 8.0)),
+		Transform3D(Basis().scaled(Vector3(34.0, 11.0, 16.0)), Vector3(-42.0, 5.3, -46.0)),
+		Transform3D(Basis().scaled(Vector3(28.0, 9.5, 14.0)), Vector3(40.0, 4.6, -50.0)),
+		Transform3D(Basis().scaled(Vector3(22.0, 13.0, 16.0)), Vector3(0.0, 6.3, -64.0)),
 	]
 	_add_multimesh(ext, "TistCampusHorizon", bldg_box, campus_mat, campus_xforms, [], false)
 
 
 # ==============================================================================
-# 3. BIG DAMN TIST GREENHOUSE SHELL (22 m W x 14 m D x 5 m H)
+# 3. FULLY INDOOR HIGH-BAY FACILITY SHELL (24 m W x 16 m D x 4.8 m H)
+#    Solid insulated walls & acoustic roof deck + 4 framed North observation windows
 # ==============================================================================
 
-func _build_greenhouse_shell() -> void:
+func _build_indoor_facility_shell() -> void:
 	var shell := Node3D.new()
-	shell.name = "GreenhouseShell"
+	shell.name = "FacilityShell"
 	add_child(shell)
 
-	var hw := HALL_WIDTH * 0.5   # 11.0
-	var hd := HALL_DEPTH * 0.5   # 7.0
+	var hw := HALL_WIDTH * 0.5   # 12.0
+	var hd := HALL_DEPTH * 0.5   # 8.0
+	var wall_t := 0.30
+	var wainscot_h := 1.25
 
-	# 3A. Polished concrete slab floor (top flush at y = 0.0) + full Layer-1 collider
+	# 3A. Polished concrete floor slab (top flush at y = 0.0) + solid Layer-1 collider
 	var floor_mat := _make_concrete_floor_material()
 	var slab := _add_box(shell, "ConcreteFloorSlab", Vector3(HALL_WIDTH + 0.4, 0.24, HALL_DEPTH + 0.4), Vector3(0.0, -0.12, 0.0), floor_mat, false)
 	slab.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
@@ -309,160 +380,134 @@ func _build_greenhouse_shell() -> void:
 	floor_body.add_child(floor_cs)
 	shell.add_child(floor_body)
 
-	# Subtle brushed stainless linear drain channels flush with floor (y = 0.002)
+	# Brushed stainless linear floor drain channels
 	var drain_mat := _std_mat("floor_drain", Color(0.56, 0.60, 0.64), 0.38, 0.55)
-	_add_box(shell, "FloorDrainNorth", Vector3(HALL_WIDTH - 2.0, 0.004, 0.16), Vector3(0.0, 0.002, -1.75), drain_mat, false)
-	_add_box(shell, "FloorDrainSouth", Vector3(HALL_WIDTH - 2.0, 0.004, 0.16), Vector3(0.0, 0.002, 3.65), drain_mat, false)
+	_add_box(shell, "FloorDrainWest", Vector3(0.16, 0.004, HALL_DEPTH - 2.6), Vector3(-5.8, 0.002, 0.0), drain_mat, false)
+	_add_box(shell, "FloorDrainEast", Vector3(0.16, 0.004, HALL_DEPTH - 2.6), Vector3(5.8, 0.002, 0.0), drain_mat, false)
 
-	# 3B. Architectural Texas limestone/concrete lower knee-walls (0.95 m H) + aluminum sills
-	var knee_mat := _std_mat("limestone_knee", Color(0.84, 0.81, 0.74), 0.82, 0.0)
-	var sill_mat := _std_mat("alu_sill", Color(0.86, 0.89, 0.92), 0.34, 0.45)
-	var wall_t := 0.26
+	# Materials for insulated architectural steel/concrete interior walls & roof deck
+	var wainscot_mat := _std_mat("precast_wainscot", Color(0.75, 0.74, 0.71), 0.80, 0.04)
+	var upper_wall_mat := _std_mat("insulated_panel", Color(0.89, 0.91, 0.93), 0.62, 0.08)
+	var trim_mat := _std_mat("dado_trim", Color(0.14, 0.34, 0.42), 0.46, 0.22)
+	var ceiling_mat := _std_mat("acoustic_roof", Color(0.84, 0.86, 0.89), 0.74, 0.08)
+	var steel_mat := _std_mat("structural_steel", Color(0.76, 0.79, 0.83), 0.38, 0.42)
+	var frame_dark := _std_mat("window_frame", Color(0.18, 0.21, 0.25), 0.36, 0.52)
 
-	# North & South knee-walls (leaving clean entry double-door glazing bay at South center)
-	_add_box(shell, "KneeNorth", Vector3(HALL_WIDTH + wall_t, KNEE_WALL_H, wall_t), Vector3(0.0, KNEE_WALL_H * 0.5, -hd), knee_mat, true)
-	_add_box(shell, "SillNorth", Vector3(HALL_WIDTH + wall_t, 0.05, wall_t + 0.06), Vector3(0.0, KNEE_WALL_H + 0.025, -hd), sill_mat, false)
+	# 3B. SOLID West, East & South Walls (100% indoor insulated panels — NO glass walls!)
+	_add_box(shell, "WallSouthWainscot", Vector3(HALL_WIDTH + wall_t, wainscot_h, wall_t), Vector3(0.0, wainscot_h * 0.5, hd), wainscot_mat, true)
+	_add_box(shell, "WallSouthUpper", Vector3(HALL_WIDTH + wall_t, WALL_H - wainscot_h, wall_t), Vector3(0.0, wainscot_h + (WALL_H - wainscot_h) * 0.5, hd), upper_wall_mat, true)
+	_add_box(shell, "DadoSouth", Vector3(HALL_WIDTH, 0.08, 0.04), Vector3(0.0, wainscot_h, hd - wall_t * 0.5 - 0.01), trim_mat, false)
 
-	# South knee-wall split around 2.6 m wide entrance glass doors at x in [-1.3, +1.3]
-	var south_seg_w := (HALL_WIDTH - 2.6) * 0.5
-	_add_box(shell, "KneeSouthW", Vector3(south_seg_w, KNEE_WALL_H, wall_t), Vector3(-1.3 - south_seg_w * 0.5, KNEE_WALL_H * 0.5, hd), knee_mat, true)
-	_add_box(shell, "KneeSouthE", Vector3(south_seg_w, KNEE_WALL_H, wall_t), Vector3(1.3 + south_seg_w * 0.5, KNEE_WALL_H * 0.5, hd), knee_mat, true)
-	_add_box(shell, "SillSouthW", Vector3(south_seg_w, 0.05, wall_t + 0.06), Vector3(-1.3 - south_seg_w * 0.5, KNEE_WALL_H + 0.025, hd), sill_mat, false)
-	_add_box(shell, "SillSouthE", Vector3(south_seg_w, 0.05, wall_t + 0.06), Vector3(1.3 + south_seg_w * 0.5, KNEE_WALL_H + 0.025, hd), sill_mat, false)
+	# Industrial double-leaf steel facility entry doors centered on South wall behind spawn
+	var door_mat := _std_mat("entry_door", Color(0.32, 0.37, 0.43), 0.42, 0.45)
+	_add_box(shell, "SouthEntryDoor", Vector3(2.4, 2.55, 0.08), Vector3(0.0, 1.275, hd - wall_t * 0.5 - 0.03), door_mat, false)
+	_add_box(shell, "SouthDoorFrame", Vector3(2.6, 2.65, 0.05), Vector3(0.0, 1.325, hd - wall_t * 0.5 - 0.01), frame_dark, false)
 
-	# West & East knee-walls
-	_add_box(shell, "KneeWest", Vector3(wall_t, KNEE_WALL_H, HALL_DEPTH), Vector3(-hw, KNEE_WALL_H * 0.5, 0.0), knee_mat, true)
-	_add_box(shell, "KneeEast", Vector3(wall_t, KNEE_WALL_H, HALL_DEPTH), Vector3(hw, KNEE_WALL_H * 0.5, 0.0), knee_mat, true)
-	_add_box(shell, "SillWest", Vector3(wall_t + 0.06, 0.05, HALL_DEPTH), Vector3(-hw, KNEE_WALL_H + 0.025, 0.0), sill_mat, false)
-	_add_box(shell, "SillEast", Vector3(wall_t + 0.06, 0.05, HALL_DEPTH), Vector3(hw, KNEE_WALL_H + 0.025, 0.0), sill_mat, false)
+	_add_box(shell, "WallWestWainscot", Vector3(wall_t, wainscot_h, HALL_DEPTH), Vector3(-hw, wainscot_h * 0.5, 0.0), wainscot_mat, true)
+	_add_box(shell, "WallWestUpper", Vector3(wall_t, WALL_H - wainscot_h, HALL_DEPTH), Vector3(-hw, wainscot_h + (WALL_H - wainscot_h) * 0.5, 0.0), upper_wall_mat, true)
+	_add_box(shell, "DadoWest", Vector3(0.04, 0.08, HALL_DEPTH), Vector3(-hw + wall_t * 0.5 + 0.01, wainscot_h, 0.0), trim_mat, false)
 
-	# Solid perimeter Layer-1 wall colliders (so player never clips through glass curtain walls)
-	_add_wall_collider(shell, "NorthWallCollider", Vector3(HALL_WIDTH + 0.6, 5.2, 0.34), Vector3(0.0, 2.6, -hd))
-	_add_wall_collider(shell, "SouthWallCollider", Vector3(HALL_WIDTH + 0.6, 5.2, 0.34), Vector3(0.0, 2.6, hd))
-	_add_wall_collider(shell, "WestWallCollider", Vector3(0.34, 5.2, HALL_DEPTH + 0.6), Vector3(-hw, 2.6, 0.0))
-	_add_wall_collider(shell, "EastWallCollider", Vector3(0.34, 5.2, HALL_DEPTH + 0.6), Vector3(hw, 2.6, 0.0))
+	_add_box(shell, "WallEastWainscot", Vector3(wall_t, wainscot_h, HALL_DEPTH), Vector3(hw, wainscot_h * 0.5, 0.0), wainscot_mat, true)
+	_add_box(shell, "WallEastUpper", Vector3(wall_t, WALL_H - wainscot_h, HALL_DEPTH), Vector3(hw, wainscot_h + (WALL_H - wainscot_h) * 0.5, 0.0), upper_wall_mat, true)
+	_add_box(shell, "DadoEast", Vector3(0.04, 0.08, HALL_DEPTH), Vector3(hw - wall_t * 0.5 - 0.01, wainscot_h, 0.0), trim_mat, false)
 
-	# 3C. White Painted Steel Portal Frames, Trusses & Mullions (batched in 1 MultiMeshInstance3D!)
-	var steel_mat := _std_mat("white_steel", Color(0.93, 0.95, 0.97), 0.36, 0.25)
-	var steel_xforms: Array[Transform3D] = []
-	var bay_xs: Array[float] = [-11.0, -5.5, 0.0, 5.5, 11.0]
-	var roof_rise := RIDGE_H - EAVE_H
-	var roof_half_len := sqrt(hd * hd + roof_rise * roof_rise)
-	var roof_pitch := atan2(roof_rise, hd)
+	# 3C. North Wall (z = -8.0): Solid insulated wall with ONLY 4 framed observation windows!
+	# Window openings: y in [1.65, 3.30] (h = 1.65 m), 4 bays centered at x = -8.1, -2.7, +2.7, +8.1 (each 2.80 m W)
+	const WIN_Y0 := 1.65
+	const WIN_Y1 := 3.30
+	const WIN_W := 2.80
+	var win_centers: Array[float] = [-8.1, -2.7, 2.7, 8.1]
 
-	for bx in bay_xs:
-		# North & South structural steel columns
-		steel_xforms.append(_box_xform(Vector3(bx, EAVE_H * 0.5, -hd), Vector3(0.20, EAVE_H, 0.22)))
-		steel_xforms.append(_box_xform(Vector3(bx, EAVE_H * 0.5, hd), Vector3(0.20, EAVE_H, 0.22)))
-		# Bottom horizontal truss tie-chord across the 14 m span
-		steel_xforms.append(_box_xform(Vector3(bx, EAVE_H, 0.0), Vector3(0.14, 0.14, HALL_DEPTH)))
-		# King post at ridge + two side web struts
-		steel_xforms.append(_box_xform(Vector3(bx, EAVE_H + roof_rise * 0.5, 0.0), Vector3(0.10, roof_rise, 0.10)))
-		steel_xforms.append(_box_xform(Vector3(bx, EAVE_H + roof_rise * 0.25, -hd * 0.5), Vector3(0.08, roof_rise * 0.5, 0.08)))
-		steel_xforms.append(_box_xform(Vector3(bx, EAVE_H + roof_rise * 0.25, hd * 0.5), Vector3(0.08, roof_rise * 0.5, 0.08)))
-		# Pitched North & South rafters
-		var rafter_n_b := Basis(Vector3.RIGHT, roof_pitch).scaled(Vector3(0.16, 0.18, roof_half_len))
-		steel_xforms.append(Transform3D(rafter_n_b, Vector3(bx, EAVE_H + roof_rise * 0.5, -hd * 0.5)))
-		var rafter_s_b := Basis(Vector3.RIGHT, -roof_pitch).scaled(Vector3(0.16, 0.18, roof_half_len))
-		steel_xforms.append(Transform3D(rafter_s_b, Vector3(bx, EAVE_H + roof_rise * 0.5, hd * 0.5)))
+	# Lower continuous solid band below window sills (y = 0.0 -> 1.65)
+	_add_box(shell, "WallNorthWainscot", Vector3(HALL_WIDTH + wall_t, wainscot_h, wall_t), Vector3(0.0, wainscot_h * 0.5, -hd), wainscot_mat, true)
+	_add_box(shell, "WallNorthUnderWin", Vector3(HALL_WIDTH + wall_t, WIN_Y0 - wainscot_h, wall_t), Vector3(0.0, wainscot_h + (WIN_Y0 - wainscot_h) * 0.5, -hd), upper_wall_mat, true)
+	_add_box(shell, "DadoNorth", Vector3(HALL_WIDTH, 0.08, 0.04), Vector3(0.0, wainscot_h, -hd + wall_t * 0.5 + 0.01), trim_mat, false)
 
-	# Longitudinal eave beams, ridge beam, and roof purlins
-	steel_xforms.append(_box_xform(Vector3(0.0, EAVE_H, -hd), Vector3(HALL_WIDTH + 0.24, 0.18, 0.18)))
-	steel_xforms.append(_box_xform(Vector3(0.0, EAVE_H, hd), Vector3(HALL_WIDTH + 0.24, 0.18, 0.18)))
-	steel_xforms.append(_box_xform(Vector3(0.0, RIDGE_H, 0.0), Vector3(HALL_WIDTH + 0.24, 0.20, 0.18)))
-	for pz_frac in [-0.5, 0.5]:
-		var py := EAVE_H + roof_rise * (1.0 - absf(pz_frac))
-		steel_xforms.append(_box_xform(Vector3(0.0, py, pz_frac * hd), Vector3(HALL_WIDTH, 0.10, 0.10)))
+	# Upper continuous solid band above window heads (y = 3.30 -> 4.80)
+	_add_box(shell, "WallNorthHeader", Vector3(HALL_WIDTH + wall_t, WALL_H - WIN_Y1, wall_t), Vector3(0.0, WIN_Y1 + (WALL_H - WIN_Y1) * 0.5, -hd), upper_wall_mat, true)
 
-	# Vertical curtain-wall mullions along North, South, West, East glazing
-	var glass_h := EAVE_H - KNEE_WALL_H
-	var glass_cy := KNEE_WALL_H + glass_h * 0.5
-	for mi in range(1, 12):
-		var mx := -hw + float(mi) * (HALL_WIDTH / 12.0)
-		steel_xforms.append(_box_xform(Vector3(mx, glass_cy, -hd), Vector3(0.06, glass_h, 0.08)))
-		if absf(mx) > 1.25:
-			steel_xforms.append(_box_xform(Vector3(mx, glass_cy, hd), Vector3(0.06, glass_h, 0.08)))
-	# South entry door frame header & jambs
-	steel_xforms.append(_box_xform(Vector3(-1.3, 1.35, hd), Vector3(0.09, 2.7, 0.12)))
-	steel_xforms.append(_box_xform(Vector3(1.3, 1.35, hd), Vector3(0.09, 2.7, 0.12)))
-	steel_xforms.append(_box_xform(Vector3(0.0, 2.7, hd), Vector3(2.7, 0.10, 0.12)))
+	# Solid wall piers between the 4 windows across y in [1.65, 3.30]
+	var pier_spans: Array[Vector2] = [
+		Vector2(-hw - wall_t * 0.5, win_centers[0] - WIN_W * 0.5),
+		Vector2(win_centers[0] + WIN_W * 0.5, win_centers[1] - WIN_W * 0.5),
+		Vector2(win_centers[1] + WIN_W * 0.5, win_centers[2] - WIN_W * 0.5),
+		Vector2(win_centers[2] + WIN_W * 0.5, win_centers[3] - WIN_W * 0.5),
+		Vector2(win_centers[3] + WIN_W * 0.5, hw + wall_t * 0.5),
+	]
+	for pi in range(pier_spans.size()):
+		var span := pier_spans[pi]
+		var pw := span.y - span.x
+		var px := (span.x + span.y) * 0.5
+		_add_box(shell, "WallNorthPier_%d" % pi, Vector3(pw, WIN_Y1 - WIN_Y0, wall_t), Vector3(px, (WIN_Y0 + WIN_Y1) * 0.5, -hd), upper_wall_mat, true)
 
-	# Horizontal transom rail around glass curtain walls
-	steel_xforms.append(_box_xform(Vector3(0.0, 2.65, -hd), Vector3(HALL_WIDTH, 0.06, 0.08)))
-	steel_xforms.append(_box_xform(Vector3(0.0, 2.65, hd), Vector3(HALL_WIDTH, 0.06, 0.08)))
-	for mz_i in range(1, 7):
-		var mz := -hd + float(mz_i) * (HALL_DEPTH / 7.0)
-		var end_h := EAVE_H + roof_rise * (1.0 - absf(mz) / hd) - KNEE_WALL_H
-		var end_cy := KNEE_WALL_H + end_h * 0.5
-		steel_xforms.append(_box_xform(Vector3(-hw, end_cy, mz), Vector3(0.08, end_h, 0.06)))
-		steel_xforms.append(_box_xform(Vector3(hw, end_cy, mz), Vector3(0.08, end_h, 0.06)))
-	steel_xforms.append(_box_xform(Vector3(-hw, 2.65, 0.0), Vector3(0.08, 0.06, HALL_DEPTH)))
-	steel_xforms.append(_box_xform(Vector3(hw, 2.65, 0.0), Vector3(0.08, 0.06, HALL_DEPTH)))
-
-	var unit_box := BoxMesh.new()
-	unit_box.size = Vector3.ONE
-	_add_multimesh(shell, "SteelStructureBatch", unit_box, steel_mat, steel_xforms, [], true)
-
-	# 3D. Clear Tinted Low-Iron Glass Curtain Walls & Pitched Glass Skylight Roof (cast_shadow = OFF!)
+	# Framed clear observation glazing inside the 4 North windows
 	var glass_mat := StandardMaterial3D.new()
-	glass_mat.albedo_color = Color(0.84, 0.94, 0.99, 0.15)
+	glass_mat.albedo_color = Color(0.84, 0.94, 0.99, 0.16)
 	glass_mat.roughness = 0.08
-	glass_mat.metallic = 0.12
+	glass_mat.metallic = 0.10
 	glass_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 	glass_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
 
-	_add_box(shell, "GlassNorth", Vector3(HALL_WIDTH, glass_h, 0.025), Vector3(0.0, glass_cy, -hd), glass_mat, false)
-	_add_box(shell, "GlassSouth", Vector3(HALL_WIDTH, glass_h, 0.025), Vector3(0.0, glass_cy, hd), glass_mat, false)
-	_add_box(shell, "GlassWest", Vector3(0.025, glass_h, HALL_DEPTH), Vector3(-hw, glass_cy, 0.0), glass_mat, false)
-	_add_box(shell, "GlassEast", Vector3(0.025, glass_h, HALL_DEPTH), Vector3(hw, glass_cy, 0.0), glass_mat, false)
+	var win_h := WIN_Y1 - WIN_Y0
+	var win_cy := (WIN_Y0 + WIN_Y1) * 0.5
+	for wi in range(win_centers.size()):
+		var wx := win_centers[wi]
+		_add_box(shell, "ObsWindowGlass_%d" % wi, Vector3(WIN_W - 0.10, win_h - 0.10, 0.025), Vector3(wx, win_cy, -hd), glass_mat, false)
+		# Dark aluminum perimeter frame & center mullion
+		_add_box(shell, "WinSill_%d" % wi, Vector3(WIN_W + 0.08, 0.07, wall_t + 0.06), Vector3(wx, WIN_Y0, -hd), frame_dark, false)
+		_add_box(shell, "WinHead_%d" % wi, Vector3(WIN_W + 0.08, 0.07, wall_t + 0.04), Vector3(wx, WIN_Y1, -hd), frame_dark, false)
+		_add_box(shell, "WinJambL_%d" % wi, Vector3(0.07, win_h, wall_t + 0.04), Vector3(wx - WIN_W * 0.5, win_cy, -hd), frame_dark, false)
+		_add_box(shell, "WinJambR_%d" % wi, Vector3(0.07, win_h, wall_t + 0.04), Vector3(wx + WIN_W * 0.5, win_cy, -hd), frame_dark, false)
+		_add_box(shell, "WinCenterMullion_%d" % wi, Vector3(0.05, win_h, 0.10), Vector3(wx, win_cy, -hd), frame_dark, false)
 
-	# Pitched glass skylight panes (North & South roof slopes)
-	var roof_n := MeshInstance3D.new()
-	roof_n.name = "SkylightRoofNorth"
-	var roof_box := BoxMesh.new()
-	roof_box.size = Vector3(HALL_WIDTH, 0.025, roof_half_len)
-	roof_n.mesh = roof_box
-	roof_n.material_override = glass_mat
-	roof_n.position = Vector3(0.0, EAVE_H + roof_rise * 0.5, -hd * 0.5)
-	roof_n.rotation.x = roof_pitch
-	roof_n.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	shell.add_child(roof_n)
+	# 3D. Solid Acoustic Roof Deck (100% indoor solid ceiling — NO glass roof!)
+	_add_box(shell, "SolidAcousticRoofDeck", Vector3(HALL_WIDTH + 0.6, 0.22, HALL_DEPTH + 0.6), Vector3(0.0, WALL_H + 0.11, 0.0), ceiling_mat, true)
 
-	var roof_s := MeshInstance3D.new()
-	roof_s.name = "SkylightRoofSouth"
-	roof_s.mesh = roof_box
-	roof_s.material_override = glass_mat
-	roof_s.position = Vector3(0.0, EAVE_H + roof_rise * 0.5, hd * 0.5)
-	roof_s.rotation.x = -roof_pitch
-	roof_s.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	shell.add_child(roof_s)
+	# Structural Steel Columns & Overhead Ceiling Bar Joists (batched in 1 MultiMesh!)
+	var steel_xforms: Array[Transform3D] = []
+	var col_xs: Array[float] = [-11.8, -5.4, 0.0, 5.4, 11.8]
+	for cx in col_xs:
+		steel_xforms.append(_box_xform(Vector3(cx, WALL_H * 0.5, -hd + 0.22), Vector3(0.22, WALL_H, 0.22)))
+		steel_xforms.append(_box_xform(Vector3(cx, WALL_H * 0.5, hd - 0.22), Vector3(0.22, WALL_H, 0.22)))
+		steel_xforms.append(_box_xform(Vector3(cx, WALL_H - 0.16, 0.0), Vector3(0.18, 0.26, HALL_DEPTH)))
+	for jz in [-5.4, -1.8, 1.8, 5.4]:
+		steel_xforms.append(_box_xform(Vector3(0.0, WALL_H - 0.09, jz), Vector3(HALL_WIDTH, 0.12, 0.12)))
+	var unit_box := BoxMesh.new()
+	unit_box.size = Vector3.ONE
+	_add_multimesh(shell, "SteelStructureBatch", unit_box, steel_mat, steel_xforms, [], false)
+
+	# Solid perimeter Layer-1 wall colliders
+	_add_wall_collider(shell, "NorthWallCollider", Vector3(HALL_WIDTH + 0.6, WALL_H + 0.4, 0.36), Vector3(0.0, WALL_H * 0.5, -hd))
+	_add_wall_collider(shell, "SouthWallCollider", Vector3(HALL_WIDTH + 0.6, WALL_H + 0.4, 0.36), Vector3(0.0, WALL_H * 0.5, hd))
+	_add_wall_collider(shell, "WestWallCollider", Vector3(0.36, WALL_H + 0.4, HALL_DEPTH + 0.6), Vector3(-hw, WALL_H * 0.5, 0.0))
+	_add_wall_collider(shell, "EastWallCollider", Vector3(0.36, WALL_H + 0.4, HALL_DEPTH + 0.6), Vector3(hw, WALL_H * 0.5, 0.0))
 
 
 # ==============================================================================
-# 4. OVERHEAD TIST BANNER & GREENHOUSE HAF CIRCULATION FANS
+# 4. OVERHEAD TIST BANNER, INDUSTRIAL LINEAR LED BAYS & HAF FANS
 # ==============================================================================
 
-func _build_overhead_banner_and_fans() -> void:
+func _build_overhead_banner_lights_and_fans() -> void:
 	var overhead := Node3D.new()
 	overhead.name = "OverheadFixtures"
 	add_child(overhead)
 
-	# Crisp TIST Overhead Signage Banner mounted on North truss facing spawn (+Z)
+	# Crisp TIST Overhead Signage Banner mounted high on North Wall above the 4 observation windows
 	var banner_root := Node3D.new()
 	banner_root.name = "TistOverheadBanner"
-	banner_root.position = Vector3(0.0, 4.30, -6.72)
+	banner_root.position = Vector3(0.0, 4.05, -7.72)
 	overhead.add_child(banner_root)
 
 	var navy_mat := _std_mat("tist_navy", Color(0.09, 0.17, 0.26), 0.42, 0.15)
-	var accent_mat := _std_mat("tist_maroon_gold", Color(0.68, 0.24, 0.16), 0.45, 0.10)
-	_add_box(banner_root, "BannerBackplate", Vector3(11.4, 0.84, 0.08), Vector3.ZERO, navy_mat, false)
-	_add_box(banner_root, "BannerAccentStripe", Vector3(11.4, 0.07, 0.09), Vector3(0.0, -0.38, 0.005), accent_mat, false)
+	var accent_mat := _std_mat("tist_accent", Color(0.68, 0.24, 0.16), 0.45, 0.10)
+	_add_box(banner_root, "BannerBackplate", Vector3(12.2, 0.84, 0.08), Vector3.ZERO, navy_mat, false)
+	_add_box(banner_root, "BannerAccentStripe", Vector3(12.2, 0.07, 0.09), Vector3(0.0, -0.38, 0.005), accent_mat, false)
 
 	var main_lbl := Label3D.new()
 	main_lbl.name = "BannerTitle"
 	main_lbl.text = "TIST · CONTROLLED-ENVIRONMENT AGRICULTURE TRAINING BAY · SPRING 2037"
 	main_lbl.font_size = 56
-	main_lbl.pixel_size = 0.0044
+	main_lbl.pixel_size = 0.0045
 	main_lbl.modulate = Color(0.97, 0.98, 1.0)
 	main_lbl.outline_size = 4
 	main_lbl.outline_modulate = Color(0.04, 0.08, 0.13)
@@ -480,14 +525,34 @@ func _build_overhead_banner_and_fans() -> void:
 	sub_lbl.position = Vector3(0.0, -0.17, 0.055)
 	banner_root.add_child(sub_lbl)
 
-	# 4 cheerful overhead HAF circulation fans hung from the roof trusses
+	# 12 Overhead Industrial Linear LED High-Bay Fixtures (2 batched MultiMeshes: housings + emissive diffusers!)
+	var housing_mat := _std_mat("led_housing", Color(0.24, 0.27, 0.31), 0.42, 0.48)
+	var diffuser_mat := StandardMaterial3D.new()
+	diffuser_mat.albedo_color = Color(0.98, 0.99, 1.0)
+	diffuser_mat.emission_enabled = true
+	diffuser_mat.emission = Color(0.95, 0.98, 1.0)
+	diffuser_mat.emission_energy_multiplier = 1.65
+	diffuser_mat.roughness = 0.25
+
+	var house_xforms: Array[Transform3D] = []
+	var diff_xforms: Array[Transform3D] = []
+	for lx in [-8.2, -2.7, 2.7, 8.2]:
+		for lz in [-4.5, 0.0, 4.5]:
+			house_xforms.append(_box_xform(Vector3(lx, 4.56, lz), Vector3(2.4, 0.08, 0.34)))
+			diff_xforms.append(_box_xform(Vector3(lx, 4.51, lz), Vector3(2.28, 0.025, 0.26)))
+	var unit_box := BoxMesh.new()
+	unit_box.size = Vector3.ONE
+	_add_multimesh(overhead, "LinearLedHousings", unit_box, housing_mat, house_xforms, [], false)
+	_add_multimesh(overhead, "LinearLedDiffusers", unit_box, diffuser_mat, diff_xforms, [], false)
+
+	# 4 Overhead HAF circulation fans
 	var shroud_mat := _std_mat("fan_shroud", Color(0.86, 0.88, 0.90), 0.35, 0.45)
 	var blade_mat := _std_mat("fan_blade", Color(0.22, 0.25, 0.29), 0.42, 0.35)
 	var fan_positions: Array[Vector3] = [
-		Vector3(-5.5, 3.68, -2.2),
-		Vector3(5.5, 3.68, -2.2),
-		Vector3(-5.5, 3.68, 2.2),
-		Vector3(5.5, 3.68, 2.2),
+		Vector3(-5.4, 4.05, -2.2),
+		Vector3(5.4, 4.05, -2.2),
+		Vector3(-5.4, 4.05, 2.2),
+		Vector3(5.4, 4.05, 2.2),
 	]
 	_fan_rotors.clear()
 	for fi in range(fan_positions.size()):
@@ -496,11 +561,8 @@ func _build_overhead_banner_and_fans() -> void:
 		froot.position = fan_positions[fi]
 		froot.rotation_degrees = Vector3(0.0, 90.0 if fi < 2 else -90.0, 0.0)
 		overhead.add_child(froot)
-
-		# Hanging rod + cylindrical shroud
-		_add_cyl(froot, "HangRod", 0.02, 0.02, 0.50, Vector3(0.0, 0.48, 0.0), shroud_mat, Vector3.ZERO, 8)
+		_add_cyl(froot, "HangRod", 0.02, 0.02, 0.56, Vector3(0.0, 0.46, 0.0), shroud_mat, Vector3.ZERO, 8)
 		_add_cyl(froot, "Shroud", 0.30, 0.30, 0.18, Vector3.ZERO, shroud_mat, Vector3(90.0, 0.0, 0.0), 16)
-
 		var rotor := Node3D.new()
 		rotor.name = "FanRotor"
 		froot.add_child(rotor)
@@ -514,7 +576,7 @@ func _build_overhead_banner_and_fans() -> void:
 
 
 # ==============================================================================
-# 5. FLOOR STATION MARKINGS, LANE STRIPES & BAY PLACARDS
+# 5. CLOCKWISE STATION MARKINGS, CONTROL vs TEST PLACARDS & STANCHIONS
 # ==============================================================================
 
 func _build_station_markings_and_stanchions() -> void:
@@ -524,64 +586,69 @@ func _build_station_markings_and_stanchions() -> void:
 
 	var teal_line := _std_mat("floor_teal", Color(0.14, 0.56, 0.52), 0.65, 0.0)
 	var amber_line := _std_mat("floor_amber", Color(0.84, 0.54, 0.16), 0.65, 0.0)
+	var red_line := _std_mat("floor_red", Color(0.84, 0.26, 0.20), 0.65, 0.0)
 	var post_mat := _std_mat("stanchion_steel", Color(0.74, 0.78, 0.82), 0.32, 0.55)
 	var plate_mat := _std_mat("stanchion_plate", Color(0.10, 0.16, 0.23), 0.45, 0.12)
 
-	# Central sunlit walkway aisle borders (z = +0.1 to +5.8)
-	_add_box(marks, "AisleLineW", Vector3(0.08, 0.004, 7.6), Vector3(-1.45, 0.002, 2.2), teal_line, false)
-	_add_box(marks, "AisleLineE", Vector3(0.08, 0.004, 7.6), Vector3(1.45, 0.002, 2.2), teal_line, false)
-	_add_box(marks, "CrossAisleN", Vector3(18.0, 0.004, 0.08), Vector3(0.0, 0.002, -1.6), teal_line, false)
+	# Clean central aisle guide stripes
+	_add_box(marks, "AisleLineW", Vector3(0.08, 0.004, 9.6), Vector3(-2.6, 0.002, 1.4), teal_line, false)
+	_add_box(marks, "AisleLineE", Vector3(0.08, 0.004, 9.6), Vector3(2.6, 0.002, 1.4), teal_line, false)
 
 	var stations: Array[Dictionary] = [
 		{
 			"num": "STATION 1",
-			"title": "LIFECYCLE & FIRST HARVEST",
-			"sub": "2-Tier Lettuce NFT · Day 3 / 14 / 28",
-			"zone_pos": Vector3(-5.6, 0.0, -4.0),
-			"zone_sz": Vector2(3.2, 2.5),
-			"sign_pos": Vector3(-7.3, 0.0, -2.55),
-			"sign_yaw": deg_to_rad(25.0),
+			"title": "NFT LIFECYCLE & AUTOCLAVE",
+			"sub": "Harvest Day-28 Lettuce · 121 °C Sterilize Plugs",
+			"zone_pos": Vector3(-8.4, 0.0, 1.5),
+			"zone_sz": Vector2(3.0, 4.4),
+			"sign_pos": Vector3(-6.2, 0.0, 3.6),
+			"sign_yaw": deg_to_rad(68.0),
 			"accent": teal_line,
+			"is_mix": false,
 		},
 		{
 			"num": "STATION 2",
-			"title": "MIXING & TRANSPLANTING",
-			"sub": "Utility Fill · A->B Dosing · Starter Tray",
-			"zone_pos": Vector3(0.25, 0.0, -4.1),
-			"zone_sz": Vector2(4.4, 2.5),
-			"sign_pos": Vector3(-2.15, 0.0, -2.55),
-			"sign_yaw": 0.0,
-			"accent": teal_line,
+			"title": "MIXING, GYPSUM & TIMER",
+			"sub": "A+B Fallout · Flush · Part A -> Wait -> Part B",
+			"zone_pos": Vector3(-7.6, 0.0, -4.1),
+			"zone_sz": Vector2(3.6, 3.4),
+			"sign_pos": Vector3(-5.6, 0.0, -2.3),
+			"sign_yaw": deg_to_rad(52.0),
+			"accent": amber_line,
+			"is_mix": true,
 		},
 		{
 			"num": "STATION 3",
-			"title": "SCIENTIFIC METHOD BAY",
-			"sub": "Calibrate Probe · Diagnose 2 Sick Rigs",
-			"zone_pos": Vector3(6.45, 0.0, -4.0),
-			"zone_sz": Vector2(4.6, 2.5),
-			"sign_pos": Vector3(3.85, 0.0, -2.55),
-			"sign_yaw": deg_to_rad(-20.0),
-			"accent": amber_line,
+			"title": "CALIBRATION & DIAGNOSTICS",
+			"sub": "Prep Desk Buffers · Fe-EDTA Lockout · pH-Down",
+			"zone_pos": Vector3(-1.8, 0.0, -5.4),
+			"zone_sz": Vector2(5.4, 2.4),
+			"sign_pos": Vector3(1.5, 0.0, -4.2),
+			"sign_yaw": deg_to_rad(-16.0),
+			"accent": teal_line,
+			"is_mix": false,
 		},
 		{
 			"num": "STATION 4",
-			"title": "FRUITING & AUTOMATION",
-			"sub": "Red Robin Tomato · 4-Head Doser · Autoclave",
-			"zone_pos": Vector3(7.2, 0.0, 1.4),
-			"zone_sz": Vector2(4.2, 2.6),
-			"sign_pos": Vector3(4.85, 0.0, 2.65),
-			"sign_yaw": deg_to_rad(-145.0),
-			"accent": teal_line,
+			"title": "SCIENTIFIC METHOD & DOSER",
+			"sub": "Control vs. Test Potato · 4-Head Auto-Doser",
+			"zone_pos": Vector3(7.1, 0.0, -4.2),
+			"zone_sz": Vector2(5.4, 3.4),
+			"sign_pos": Vector3(4.3, 0.0, -3.2),
+			"sign_yaw": deg_to_rad(-42.0),
+			"accent": amber_line,
+			"is_mix": false,
 		},
 		{
 			"num": "STATION 5",
-			"title": "ARCADIA BRIEFING DESK",
-			"sub": "Ship 4 Deployment · Earth vs. Mars Math",
-			"zone_pos": Vector3(-4.4, 0.0, 2.7),
-			"zone_sz": Vector2(3.4, 2.6),
-			"sign_pos": Vector3(-6.15, 0.0, 3.85),
-			"sign_yaw": deg_to_rad(35.0),
+			"title": "MARS OPERATING COST BAY",
+			"sub": "2 NFT Racks + 4 DWC Tanks · Live $/sol Meter",
+			"zone_pos": Vector3(8.0, 0.0, 2.0),
+			"zone_sz": Vector2(4.4, 5.2),
+			"sign_pos": Vector3(5.2, 0.0, 4.4),
+			"sign_yaw": deg_to_rad(-115.0),
 			"accent": amber_line,
+			"is_mix": false,
 		},
 	]
 
@@ -593,23 +660,20 @@ func _build_station_markings_and_stanchions() -> void:
 		var hx := zsz.x * 0.5
 		var hz := zsz.y * 0.5
 
-		# Painted floor perimeter rectangle
 		_add_box(marks, "ZoneN_%d" % si, Vector3(zsz.x, 0.004, 0.06), Vector3(zp.x, 0.002, zp.z - hz), ac, false)
 		_add_box(marks, "ZoneS_%d" % si, Vector3(zsz.x, 0.004, 0.06), Vector3(zp.x, 0.002, zp.z + hz), ac, false)
 		_add_box(marks, "ZoneW_%d" % si, Vector3(0.06, 0.004, zsz.y), Vector3(zp.x - hx, 0.002, zp.z), ac, false)
 		_add_box(marks, "ZoneE_%d" % si, Vector3(0.06, 0.004, zsz.y), Vector3(zp.x + hx, 0.002, zp.z), ac, false)
 
-		# Floor stencil label along front edge of bay
 		var flbl := Label3D.new()
 		flbl.text = "%s · %s" % [String(st["num"]), String(st["title"])]
-		flbl.font_size = 34
-		flbl.pixel_size = 0.0040
+		flbl.font_size = 32
+		flbl.pixel_size = 0.0038
 		flbl.modulate = Color(0.16, 0.24, 0.30)
 		flbl.rotation_degrees = Vector3(-90.0, 0.0, 0.0)
-		flbl.position = Vector3(zp.x, 0.006, zp.z + hz + 0.22)
+		flbl.position = Vector3(zp.x, 0.006, zp.z + hz + 0.24)
 		marks.add_child(flbl)
 
-		# Sleek stainless pedestal stanchion placard
 		var sroot := Node3D.new()
 		sroot.name = "StationPlacard_%d" % (si + 1)
 		sroot.position = st["sign_pos"]
@@ -622,80 +686,186 @@ func _build_station_markings_and_stanchions() -> void:
 		board.position = Vector3(0.0, 1.16, 0.0)
 		board.rotation_degrees = Vector3(-24.0, 0.0, 0.0)
 		sroot.add_child(board)
-		_add_box(board, "Plate", Vector3(0.74, 0.32, 0.022), Vector3.ZERO, plate_mat, false)
-		_add_box(board, "TopBar", Vector3(0.74, 0.04, 0.026), Vector3(0.0, 0.14, 0.002), ac, false)
+		var plate_h := 0.40 if bool(st["is_mix"]) else 0.32
+		_add_box(board, "Plate", Vector3(0.78, plate_h, 0.022), Vector3.ZERO, plate_mat, false)
+		_add_box(board, "TopBar", Vector3(0.78, 0.04, 0.026), Vector3(0.0, plate_h * 0.5 - 0.02, 0.002), ac, false)
 
 		var p_num := Label3D.new()
 		p_num.text = String(st["num"])
 		p_num.font_size = 28
 		p_num.pixel_size = 0.0028
 		p_num.modulate = Color(0.95, 0.80, 0.45)
-		p_num.position = Vector3(0.0, 0.075, 0.016)
+		p_num.position = Vector3(0.0, plate_h * 0.5 - 0.075, 0.016)
 		board.add_child(p_num)
 
 		var p_tit := Label3D.new()
 		p_tit.text = String(st["title"])
-		p_tit.font_size = 30
+		p_tit.font_size = 28
 		p_tit.pixel_size = 0.0026
 		p_tit.modulate = Color(0.96, 0.98, 1.0)
-		p_tit.position = Vector3(0.0, -0.01, 0.016)
+		p_tit.position = Vector3(0.0, plate_h * 0.5 - 0.155, 0.016)
 		board.add_child(p_tit)
 
 		var p_sub := Label3D.new()
 		p_sub.text = String(st["sub"])
 		p_sub.font_size = 20
-		p_sub.pixel_size = 0.0024
+		p_sub.pixel_size = 0.0023
 		p_sub.modulate = Color(0.76, 0.86, 0.92)
-		p_sub.position = Vector3(0.0, -0.095, 0.016)
+		p_sub.position = Vector3(0.0, plate_h * 0.5 - 0.235, 0.016)
 		board.add_child(p_sub)
 
+		if bool(st["is_mix"]):
+			mix_timer_sign_label = Label3D.new()
+			mix_timer_sign_label.name = "MixTimerSignLabel"
+			mix_timer_sign_label.text = "MIX TIMER: Standby"
+			mix_timer_sign_label.font_size = 24
+			mix_timer_sign_label.pixel_size = 0.0024
+			mix_timer_sign_label.modulate = Color(0.76, 0.86, 0.92)
+			mix_timer_sign_label.position = Vector3(0.0, -plate_h * 0.5 + 0.065, 0.018)
+			board.add_child(mix_timer_sign_label)
+
+	# Dedicated Bold Station 4 Science-Fair CONTROL vs. TEST Placards right in front of the two potato DWCs!
+	_build_experiment_placard(
+		marks, "ControlPlacard",
+		Vector3(5.05, 0.0, -4.15), deg_to_rad(-25.0),
+		"CONTROL: 12L Air-Gap",
+		"Baseline Light, EC & pH\nHealthy Rose-Red Tubers",
+		teal_line, post_mat, plate_mat
+	)
+	_build_experiment_placard(
+		marks, "TestPlacard",
+		Vector3(6.85, 0.0, -3.75), deg_to_rad(-35.0),
+		"TEST: 17.8L Submerged",
+		"ONLY Variable Changed: Depth\nTuber Lenticel Hypoxia!",
+		red_line, post_mat, plate_mat
+	)
+
+
+func _build_experiment_placard(
+	parent: Node3D,
+	node_name: String,
+	pos: Vector3,
+	yaw: float,
+	headline: String,
+	subline: String,
+	accent: StandardMaterial3D,
+	post_mat: StandardMaterial3D,
+	plate_mat: StandardMaterial3D
+) -> void:
+	var root := Node3D.new()
+	root.name = node_name
+	root.position = pos
+	root.rotation.y = yaw
+	parent.add_child(root)
+
+	_add_cyl(root, "Base", 0.11, 0.13, 0.024, Vector3(0.0, 0.012, 0.0), post_mat, Vector3.ZERO, 10)
+	_add_cyl(root, "Post", 0.016, 0.016, 0.72, Vector3(0.0, 0.37, 0.0), post_mat, Vector3.ZERO, 8)
+	var board := Node3D.new()
+	board.position = Vector3(0.0, 0.76, 0.0)
+	board.rotation_degrees = Vector3(-28.0, 0.0, 0.0)
+	root.add_child(board)
+	_add_box(board, "Plate", Vector3(0.68, 0.25, 0.018), Vector3.ZERO, plate_mat, false)
+	_add_box(board, "Accent", Vector3(0.68, 0.036, 0.022), Vector3(0.0, 0.107, 0.002), accent, false)
+
+	var hl := Label3D.new()
+	hl.text = headline
+	hl.font_size = 28
+	hl.pixel_size = 0.0024
+	hl.modulate = Color(1.0, 0.96, 0.88)
+	hl.position = Vector3(0.0, 0.038, 0.014)
+	board.add_child(hl)
+
+	var sl := Label3D.new()
+	sl.text = subline
+	sl.font_size = 19
+	sl.pixel_size = 0.0021
+	sl.modulate = Color(0.82, 0.90, 0.95)
+	sl.position = Vector3(0.0, -0.055, 0.014)
+	board.add_child(sl)
+
 
 # ==============================================================================
-# 6. EARTH ABUNDANCE PROPS (WAREHOUSE PALLETS OF ROCKWOOL & FERTILIZER BAGS)
+# 6. STATION 5: GIANT LIVE 3D OVERHEAD MARS OPERATING COST BOARD
 # ==============================================================================
 
-func _build_abundance_pallets() -> void:
-	var pallets := Node3D.new()
-	pallets.name = "EarthAbundancePallets"
-	pallets.position = Vector3(-9.3, 0.0, 4.7)
-	add_child(pallets)
+func _build_station5_mars_cost_board() -> void:
+	var board := Node3D.new()
+	board.name = "Station5MarsCostBoard"
+	board.position = Vector3(7.6, 3.22, 2.0)
+	board.rotation.y = -PI * 0.5 # Faces -X directly toward the center aisle!
+	add_child(board)
+	mars_cost_board_node = board
 
-	var wood_mat := _std_mat("pallet_wood", Color(0.68, 0.54, 0.36), 0.88, 0.0)
-	var box_mat := _std_mat("rockwool_carton", Color(0.76, 0.65, 0.48), 0.84, 0.0)
-	var bag_mat := _std_mat("fert_bag", Color(0.88, 0.90, 0.92), 0.72, 0.0)
+	var frame_mat := _std_mat("cost_board_frame", Color(0.14, 0.17, 0.21), 0.35, 0.55)
+	var screen_bg := _std_mat("cost_board_bg", Color(0.05, 0.08, 0.12), 0.42, 0.10)
+	var amber_bar := _std_mat("cost_board_amber", Color(0.92, 0.54, 0.16), 0.36, 0.15)
+	amber_bar.emission_enabled = true
+	amber_bar.emission = Color(0.92, 0.54, 0.16)
+	amber_bar.emission_energy_multiplier = 0.45
+	var rod_mat := _std_mat("cost_board_rod", Color(0.68, 0.72, 0.76), 0.32, 0.65)
 
-	# Wooden warehouse pallet + stacked bulk rockwool cartons + 20 kg Hoagland salt bags
-	_add_box(pallets, "PalletBase1", Vector3(1.25, 0.14, 1.05), Vector3(0.0, 0.07, 0.0), wood_mat, true)
-	_add_box(pallets, "RockwoolBox1", Vector3(0.56, 0.46, 0.46), Vector3(-0.30, 0.37, -0.24), box_mat, true)
-	_add_box(pallets, "RockwoolBox2", Vector3(0.56, 0.46, 0.46), Vector3(0.30, 0.37, -0.24), box_mat, true)
-	_add_box(pallets, "RockwoolBox3", Vector3(0.56, 0.46, 0.46), Vector3(-0.28, 0.83, -0.22), box_mat, true)
-	_add_box(pallets, "RockwoolBox4", Vector3(0.56, 0.46, 0.46), Vector3(0.28, 0.37, 0.25), box_mat, true)
-	_add_box(pallets, "SaltBag1", Vector3(0.52, 0.16, 0.38), Vector3(-0.30, 0.22, 0.26), bag_mat, false)
-	_add_box(pallets, "SaltBag2", Vector3(0.50, 0.16, 0.36), Vector3(-0.28, 0.38, 0.26), bag_mat, false)
-	_add_box(pallets, "SaltBag3", Vector3(0.50, 0.16, 0.36), Vector3(-0.30, 0.54, 0.25), bag_mat, false)
+	# Suspended 3.60 m W x 1.38 m H overhead live telemetry board
+	_add_box(board, "OuterFrame", Vector3(3.68, 1.44, 0.10), Vector3.ZERO, frame_mat, false)
+	_add_box(board, "FaceScreen", Vector3(3.54, 1.30, 0.02), Vector3(0.0, 0.0, 0.05), screen_bg, false)
+	_add_box(board, "TopAccent", Vector3(3.56, 0.06, 0.03), Vector3(0.0, 0.63, 0.052), amber_bar, false)
+	_add_box(board, "BotAccent", Vector3(3.56, 0.04, 0.03), Vector3(0.0, -0.64, 0.052), amber_bar, false)
 
-	var lbl := Label3D.new()
-	lbl.text = "BULK CAMPUS SUPPLY\nRockwool: $0.15/plug · Hoagland 20 kg\n(Not so cheap on Mars!)"
-	lbl.font_size = 26
-	lbl.pixel_size = 0.0028
-	lbl.modulate = Color(0.20, 0.16, 0.12)
-	lbl.position = Vector3(0.60, 0.72, 0.0)
-	lbl.rotation_degrees = Vector3(0.0, 90.0, 0.0)
-	pallets.add_child(lbl)
+	# Suspension rods to solid ceiling deck (y = 4.80 -> +1.58 m above center)
+	_add_cyl(board, "RodL", 0.022, 0.022, 1.0, Vector3(-1.45, 1.15, 0.0), rod_mat, Vector3.ZERO, 8)
+	_add_cyl(board, "RodR", 0.022, 0.022, 1.0, Vector3(1.45, 1.15, 0.0), rod_mat, Vector3.ZERO, 8)
 
-	# Solid collider over the pallet stack
-	_add_wall_collider(pallets, "PalletCollider", Vector3(1.30, 1.15, 1.10), Vector3(0.0, 0.575, 0.0))
+	var header := Label3D.new()
+	header.name = "CostBoardHeader"
+	header.text = "MARS OPERATING COST · LIVE METER (ARCADIA PLANITIA RATES)"
+	header.font_size = 44
+	header.pixel_size = 0.0029
+	header.modulate = Color(1.0, 0.80, 0.42)
+	header.outline_size = 3
+	header.outline_modulate = Color(0.03, 0.05, 0.08)
+	header.position = Vector3(0.0, 0.49, 0.068)
+	board.add_child(header)
+
+	var rates_sub := Label3D.new()
+	rates_sub.name = "CostBoardRatesSub"
+	rates_sub.text = "Power: $145.46 / kWh (Fission + ROSA)   ·   DI Water: $212.11 / L (Rodwell Glacial Ice)"
+	rates_sub.font_size = 28
+	rates_sub.pixel_size = 0.0025
+	rates_sub.modulate = Color(0.68, 0.86, 0.96)
+	rates_sub.position = Vector3(0.0, 0.34, 0.068)
+	board.add_child(rates_sub)
+
+	mars_cost_body_label = Label3D.new()
+	mars_cost_body_label.name = "CostBoardBody"
+	mars_cost_body_label.text = "Initializing live Station 5 telemetry..."
+	mars_cost_body_label.font_size = 36
+	mars_cost_body_label.pixel_size = 0.0026
+	mars_cost_body_label.modulate = Color(0.92, 0.96, 1.0)
+	mars_cost_body_label.outline_size = 2
+	mars_cost_body_label.outline_modulate = Color(0.02, 0.04, 0.07)
+	mars_cost_body_label.position = Vector3(0.0, -0.02, 0.068)
+	board.add_child(mars_cost_body_label)
+
+	mars_cost_total_label = Label3D.new()
+	mars_cost_total_label.name = "CostBoardTotal"
+	mars_cost_total_label.text = "TOTAL MARS BURN:  $0 / sol   ·   $0 / month"
+	mars_cost_total_label.font_size = 46
+	mars_cost_total_label.pixel_size = 0.0030
+	mars_cost_total_label.modulate = Color(0.45, 0.98, 0.72)
+	mars_cost_total_label.outline_size = 4
+	mars_cost_total_label.outline_modulate = Color(0.02, 0.06, 0.05)
+	mars_cost_total_label.position = Vector3(0.0, -0.45, 0.068)
+	board.add_child(mars_cost_total_label)
 
 
 # ==============================================================================
-# 7. STATION 5: ARCADIA PLANITIA MISSION BRIEFING DESK
+# 7. DEPARTURE BRIEFING DESK (SOUTH-RIGHT EXIT)
 # ==============================================================================
 
 func _build_briefing_desk() -> void:
 	var desk := Node3D.new()
 	desk.name = "ArcadiaBriefingDesk"
 	desk.position = BRIEFING_DESK_POS
-	desk.rotation.y = deg_to_rad(22.0)
+	desk.rotation.y = deg_to_rad(-28.0)
 	add_child(desk)
 	briefing_desk_node = desk
 
@@ -704,7 +874,6 @@ func _build_briefing_desk() -> void:
 	var bezel := _std_mat("mon_bezel", Color(0.11, 0.13, 0.16), 0.38, 0.35)
 	var poster_frame := _std_mat("poster_frame", Color(0.18, 0.22, 0.28), 0.40, 0.45)
 
-	# Standing briefing conference table (1.85 m W x 0.86 m D x 1.00 m H)
 	var tw := 1.85
 	var td := 0.86
 	var th := 1.00
@@ -714,7 +883,6 @@ func _build_briefing_desk() -> void:
 	_add_box(desk, "CrossRail", Vector3(tw - 0.12, 0.035, 0.035), Vector3(0.0, 0.28, 0.0), steel, false)
 	_add_box(desk, "OakTop", Vector3(tw, 0.048, td), Vector3(0.0, th, 0.0), oak, true)
 
-	# Sleek upright 32" Arcadia Deployment Monitor on left-center of desk
 	var mon := Node3D.new()
 	mon.name = "BriefingMonitor"
 	mon.position = Vector3(-0.34, th + 0.024, -0.14)
@@ -729,8 +897,8 @@ func _build_briefing_desk() -> void:
 	screen.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 
 	var mon_lbl := Label3D.new()
-	mon_lbl.text = "SHIP 4 DEPLOYMENT · ARCADIA PLANITIA 39.8° N\nLAUNCH 2037-06-25  ·  ARRIVAL 2037-12-17\n[Click / F] Open Mission Briefing & Board Ship 4"
-	mon_lbl.font_size = 24
+	mon_lbl.text = "SHIP 4 DEPLOYMENT BRIEFING · ARCADIA PLANITIA\nLAUNCH 2037-06-25  ·  LANDING 2037-12-17 (SOL 1)\n[Click / F] Open Mission Briefing & Board Ship 4"
+	mon_lbl.font_size = 23
 	mon_lbl.pixel_size = 0.0020
 	mon_lbl.modulate = Color(0.95, 0.98, 1.0)
 	mon_lbl.outline_size = 2
@@ -738,39 +906,37 @@ func _build_briefing_desk() -> void:
 	mon_lbl.position = Vector3(0.0, 0.45, 0.028)
 	mon.add_child(mon_lbl)
 
-	# Upright Mars vs. Earth Utility Rate Comparison Poster on right side of desk
+	# Earth vs. Mars Utility Comparison Poster (strictly Power & Water rates!)
 	var poster := Node3D.new()
 	poster.name = "UtilityComparisonPoster"
 	poster.position = Vector3(0.50, th + 0.024, -0.10)
 	poster.rotation_degrees = Vector3(-12.0, -10.0, 0.0)
 	desk.add_child(poster)
 	_add_box(poster, "EaselFoot", Vector3(0.56, 0.024, 0.20), Vector3(0.0, 0.012, 0.0), poster_frame, false)
-	_add_box(poster, "PosterBoard", Vector3(0.62, 0.56, 0.024), Vector3(0.0, 0.30, -0.02), poster_frame, false)
+	_add_box(poster, "PosterBoard", Vector3(0.62, 0.54, 0.024), Vector3(0.0, 0.29, -0.02), poster_frame, false)
 
 	var paper_mat := _std_mat("poster_paper", Color(0.95, 0.94, 0.90), 0.78, 0.0)
-	_add_box(poster, "PosterFace", Vector3(0.57, 0.51, 0.006), Vector3(0.0, 0.30, -0.005), paper_mat, false)
+	_add_box(poster, "PosterFace", Vector3(0.57, 0.49, 0.006), Vector3(0.0, 0.29, -0.005), paper_mat, false)
 
 	var rate_lbl := Label3D.new()
-	rate_lbl.text = "MERIDIAN SITE SERVICES · RATE CARD\nEARTH (TIST)  vs.  MARS (ARCADIA)\n─────────────────────────\nPower:   $0.10/kWh  →  $145.46/kWh\nWater:   $0.002/L   →  $212.00/L\nPlug:    $0.15/ea   →  $228.00/ea\nAutoclave Recycled Plug: $37/ea"
+	rate_lbl.text = "MERIDIAN SITE SERVICES · RATE CARD\nEARTH (TIST)  vs.  MARS (ARCADIA)\n─────────────────────────\nPower:  $0.10/kWh  →  $145.46/kWh\nWater:  $0.002/L   →  $212.11/L\n\nEvery watt & drop counts on Sol 1!"
 	rate_lbl.font_size = 20
 	rate_lbl.pixel_size = 0.0018
 	rate_lbl.modulate = Color(0.11, 0.14, 0.19)
-	rate_lbl.position = Vector3(0.0, 0.31, 0.004)
+	rate_lbl.position = Vector3(0.0, 0.30, 0.004)
 	poster.add_child(rate_lbl)
 
-	# Ceramic clipboard & pen on desk front
 	var clip_mat := _std_mat("clipboard", Color(0.48, 0.35, 0.22), 0.75, 0.0)
 	_add_box(desk, "Clipboard", Vector3(0.24, 0.012, 0.32), Vector3(0.06, th + 0.030, 0.22), clip_mat, false)
 	_add_box(desk, "ChecklistSheet", Vector3(0.21, 0.004, 0.28), Vector3(0.06, th + 0.038, 0.22), paper_mat, false)
 
-	# Clickable & Solid HydroInteractable (collision_layer = 3)
 	var inter := HydroInteractableScript.new()
 	inter.name = "BriefingDeskInteractable"
 	inter.setup(
 		"earth_briefing_desk",
 		"briefing_desk",
 		func(_k: String, _id: String, _aux: int) -> String:
-			return "Station 5: Arcadia Planitia Mission Briefing Desk",
+			return "Ship 4 Deployment Briefing Desk",
 		func(_k: String, _id: String, _aux: int) -> void:
 			briefing_desk_interacted.emit(),
 		-1,
@@ -793,7 +959,6 @@ func _build_harlan_reeves() -> void:
 	var npc := Node3D.new()
 	npc.name = "DrHarlanReeves"
 	npc.position = HARLAN_POS
-	# Face directly toward player spawn (0.0, 4.8) from (-2.0, 1.5)
 	var to_spawn := Vector2(PLAYER_SPAWN_POS.x - HARLAN_POS.x, PLAYER_SPAWN_POS.z - HARLAN_POS.z)
 	npc.rotation.y = atan2(to_spawn.x, to_spawn.y)
 	add_child(npc)
@@ -815,22 +980,17 @@ func _build_harlan_reeves() -> void:
 	var coffee_mat := _std_mat("coffee_dark", Color(0.14, 0.08, 0.05), 0.14, 0.0)
 	var chip_mat := _std_mat("mug_chip", Color(0.44, 0.40, 0.36), 0.88, 0.0)
 
-	# Boots & Legs (height 0.00 -> 0.88 m)
 	for side in [-1.0, 1.0]:
 		var sx: float = side * 0.115
-		# Weathered work boot
 		_add_box(npc, "BootFoot", Vector3(0.105, 0.09, 0.24), Vector3(sx, 0.045, 0.04), leather, true)
 		_add_cyl(npc, "BootAnkle", 0.056, 0.058, 0.14, Vector3(sx, 0.11, -0.01), leather, Vector3.ZERO, 10)
-		# Work jeans leg
 		_add_cyl(npc, "Shin", 0.068, 0.060, 0.38, Vector3(sx, 0.35, -0.005), jeans, Vector3.ZERO, 12)
 		_add_cyl(npc, "Thigh", 0.082, 0.070, 0.38, Vector3(sx, 0.70, 0.0), jeans, Vector3.ZERO, 12)
 
-	# Pelvis / waist + leather belt & brass buckle
 	_add_box(npc, "Hips", Vector3(0.34, 0.14, 0.21), Vector3(0.0, 0.88, 0.0), jeans, true)
 	_add_box(npc, "Belt", Vector3(0.355, 0.042, 0.222), Vector3(0.0, 0.94, 0.0), leather, false)
 	_add_box(npc, "BeltBuckle", Vector3(0.055, 0.048, 0.018), Vector3(0.0, 0.94, 0.115), belt_brass, false)
 
-	# Animated Torso (faded khaki button-down work shirt)
 	var torso := Node3D.new()
 	torso.name = "Torso"
 	torso.position = Vector3(0.0, 1.13, 0.0)
@@ -841,12 +1001,10 @@ func _build_harlan_reeves() -> void:
 	_add_box(torso, "ShirtPlacket", Vector3(0.045, 0.44, 0.012), Vector3(0.0, 0.06, 0.118), khaki_dark, false)
 	_add_cyl(torso, "Collar", 0.088, 0.095, 0.065, Vector3(0.0, 0.30, 0.0), khaki, Vector3.ZERO, 12)
 
-	# Left breast pocket + signature laminated white pH-buffer chart tucked inside!
 	_add_box(torso, "BreastPocket", Vector3(0.095, 0.105, 0.016), Vector3(0.105, 0.10, 0.118), khaki_dark, false)
 	_add_box(torso, "PhBufferCard", Vector3(0.072, 0.058, 0.006), Vector3(0.105, 0.158, 0.121), card_white, false)
 	_add_box(torso, "PhBufferStripe", Vector3(0.068, 0.014, 0.008), Vector3(0.105, 0.174, 0.123), card_stripe, false)
 
-	# Left arm (relaxed at side with rolled-up sleeve showing forearm)
 	var left_arm := Node3D.new()
 	left_arm.position = Vector3(0.24, 0.24, 0.0)
 	left_arm.rotation_degrees = Vector3(6.0, 0.0, -8.0)
@@ -855,7 +1013,6 @@ func _build_harlan_reeves() -> void:
 	_add_cyl(left_arm, "LForearm", 0.044, 0.036, 0.25, Vector3(0.0, -0.38, 0.02), skin, Vector3(8.0, 0.0, 0.0), 10)
 	_add_sphere(left_arm, "LHand", 0.044, Vector3(0.0, -0.52, 0.04), skin)
 
-	# Right arm (bent naturally forward holding his chipped ceramic TIST coffee mug!)
 	var right_shoulder := Node3D.new()
 	right_shoulder.position = Vector3(-0.24, 0.24, 0.0)
 	torso.add_child(right_shoulder)
@@ -871,7 +1028,6 @@ func _build_harlan_reeves() -> void:
 	_add_cyl(mug_arm, "RForearm", 0.044, 0.036, 0.24, Vector3(0.0, -0.11, 0.02), skin, Vector3.ZERO, 10)
 	_add_sphere(mug_arm, "RHand", 0.045, Vector3(0.0, -0.24, 0.03), skin)
 
-	# Chipped ceramic TIST coffee mug held upright in right hand
 	var mug := Node3D.new()
 	mug.name = "TistCoffeeMug"
 	mug.position = Vector3(0.0, -0.25, 0.085)
@@ -881,10 +1037,8 @@ func _build_harlan_reeves() -> void:
 	_add_cyl(mug, "MugBand", 0.044, 0.044, 0.026, Vector3(0.0, 0.005, 0.0), mug_band, Vector3.ZERO, 14)
 	_add_cyl(mug, "CoffeeSurface", 0.036, 0.036, 0.006, Vector3(0.0, 0.044, 0.0), coffee_mat, Vector3.ZERO, 12)
 	_add_box(mug, "MugHandle", Vector3(0.014, 0.056, 0.032), Vector3(0.0, 0.0, -0.050), mug_cream, false)
-	# Tiny trademark chip on the ceramic rim!
 	_add_box(mug, "RimChip", Vector3(0.015, 0.012, 0.010), Vector3(0.026, 0.050, 0.032), chip_mat, false)
 
-	# Animated Head (total standing eye/crown height = 1.78 m!)
 	var head := Node3D.new()
 	head.name = "Head"
 	head.position = Vector3(0.0, 0.36, 0.0)
@@ -893,21 +1047,17 @@ func _build_harlan_reeves() -> void:
 
 	_add_cyl(head, "Neck", 0.055, 0.062, 0.09, Vector3(0.0, 0.02, 0.0), skin, Vector3.ZERO, 10)
 	_add_sphere(head, "Cranium", 0.112, Vector3(0.0, 0.155, 0.0), skin)
-	# Grey-templed hair cap & sideburns
 	_add_sphere(head, "HairCrown", 0.116, Vector3(0.0, 0.185, -0.018), hair_grey)
 	_add_box(head, "SideburnL", Vector3(0.022, 0.06, 0.04), Vector3(0.104, 0.145, 0.005), hair_grey, false)
 	_add_box(head, "SideburnR", Vector3(0.022, 0.06, 0.04), Vector3(-0.104, 0.145, 0.005), hair_grey, false)
-	# Warm trimmed beard & mustache
 	_add_sphere(head, "BeardChin", 0.084, Vector3(0.0, 0.095, 0.045), beard_warm)
 	_add_box(head, "Mustache", Vector3(0.072, 0.022, 0.028), Vector3(0.0, 0.125, 0.096), beard_warm, false)
-	# Nose, eyes, warm eyebrows
 	_add_box(head, "Nose", Vector3(0.024, 0.036, 0.030), Vector3(0.0, 0.150, 0.108), skin, false)
 	_add_sphere(head, "EyeL", 0.011, Vector3(0.038, 0.168, 0.098), eye_dark)
 	_add_sphere(head, "EyeR", 0.011, Vector3(-0.038, 0.168, 0.098), eye_dark)
 	_add_box(head, "BrowL", Vector3(0.032, 0.009, 0.014), Vector3(0.038, 0.184, 0.098), hair_grey, false)
 	_add_box(head, "BrowR", Vector3(0.032, 0.009, 0.014), Vector3(-0.038, 0.184, 0.098), hair_grey, false)
 
-	# Clickable & Solid HydroInteractable compatible with WalkCamera hover highlight & floating pill!
 	var inter := HydroInteractableScript.new()
 	inter.name = "HarlanInteractable"
 	inter.setup(
@@ -931,7 +1081,7 @@ func _build_harlan_reeves() -> void:
 
 
 # ==============================================================================
-# PROCEDURAL PBR MATERIAL & GEOMETRY HELPERS (LEAN DRAW CALLS)
+# PROCEDURAL PBR MATERIAL & GEOMETRY HELPERS
 # ==============================================================================
 
 func _std_mat(key: String, col: Color, rough: float, met: float) -> StandardMaterial3D:
@@ -973,7 +1123,7 @@ func _make_concrete_floor_material() -> StandardMaterial3D:
 	m.normal_scale = 0.35
 	m.roughness = 0.42
 	m.metallic = 0.04
-	m.uv1_scale = Vector3(11.0, 7.0, 1.0)
+	m.uv1_scale = Vector3(12.0, 8.0, 1.0)
 	_mats["concrete_floor"] = m
 	return m
 
@@ -996,7 +1146,7 @@ func _make_lawn_material() -> StandardMaterial3D:
 	var m := StandardMaterial3D.new()
 	m.albedo_texture = ImageTexture.create_from_image(alb)
 	m.roughness = 0.92
-	m.uv1_scale = Vector3(36.0, 36.0, 1.0)
+	m.uv1_scale = Vector3(32.0, 32.0, 1.0)
 	_mats["texas_lawn"] = m
 	return m
 
@@ -1030,11 +1180,9 @@ func _make_briefing_screen_material() -> StandardMaterial3D:
 	for y in range(h):
 		for x in range(w):
 			var c := Color(0.06, 0.10, 0.16, 1.0)
-			# Subtle topographic Mars Arcadia map grid on bottom half
 			if y > 44:
 				if x % 24 == 0 or y % 20 == 0:
 					c = Color(0.13, 0.22, 0.30, 1.0)
-				# Warm terracotta Arcadia site highlight circle
 				var dx := float(x - 128) / 48.0
 				var dy := float(y - 96) / 28.0
 				var d := sqrt(dx * dx + dy * dy)
@@ -1042,7 +1190,6 @@ func _make_briefing_screen_material() -> StandardMaterial3D:
 					c = c.lerp(Color(0.58, 0.27, 0.16, 1.0), (1.0 - d) * 0.55)
 				if absf(d - 0.85) < 0.06:
 					c = Color(0.95, 0.62, 0.30, 1.0)
-			# Top accent bar
 			if y < 14:
 				c = Color(0.12, 0.34, 0.44, 1.0)
 			img.set_pixel(x, y, c)

@@ -287,6 +287,9 @@ func get_all_crop_references() -> Array[Dictionary]:
 
 # Clock & time control
 const MARS_SOL_HOURS := 1477.0 / 60.0 # Exact 24h 37m Martian sol (24.616667 h)
+const MARS_POWER_USD_PER_KWH: float = 145.46 # Solved Mars nuclear/solar outpost electricity cost ($/kWh)
+const MARS_WATER_USD_PER_L: float = 212.11   # Solved Mars ISRU glacier ice-mining water cost ($/L)
+const MIX_SAFE_THRESHOLD_ML: float = 2.0     # Safe residual concentrate threshold for zero gypsum precipitation
 const ARRIVAL_JD_UTC := 2465409.5 # Sol 1 = 2037-12-17 00:00:00 UTC (matches MarsClock)
 const MARS_SOL_EARTH_DAYS := 1.0274912517
 const SHORT_MONTH_NAMES: Array[String] = ["", "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
@@ -1142,7 +1145,7 @@ func _check_ab_precipitation(r: Dictionary) -> float:
 	var ub := float(r.get("unmixed_b_ml", 0.0))
 	var vol := float(r["water_l"])
 	var overlap := minf(ua, ub)
-	if overlap <= 0.5:
+	if overlap <= MIX_SAFE_THRESHOLD_ML:
 		return 0.0
 
 	var pump_running := bool(r["pump_on"]) and not bool(r["pump_fault"])
@@ -5536,18 +5539,221 @@ func _configure_seeded_plant(pid: String, dry_kg: float, age_h: float, stage: St
 		p["nutrients_mol"][e] = dry_kg * float(TARGET_TISSUE_MOL_PER_KG_DRY[e]) * mult
 
 
+func get_mix_wait_remaining_min(res_id: String) -> float:
+	## Return in-game minutes remaining until unmixed Part A / Part B concentrate dilutes below
+	## MIX_SAFE_THRESHOLD_ML (2.0 mL), using the reservoir's real physical circulation mixing tau.
+	## Returns 0.0 when it is safe to add the companion nutrient stock jug with zero gypsum precipitation.
+	if not reservoirs.has(res_id):
+		return 0.0
+	var r: Dictionary = reservoirs[res_id]
+	var unmixed := maxf(float(r.get("unmixed_a_ml", 0.0)), float(r.get("unmixed_b_ml", 0.0)))
+	if unmixed <= MIX_SAFE_THRESHOLD_ML:
+		return 0.0
+	var vol := float(r.get("water_l", 0.0))
+	var has_water := vol > 0.15
+	var pump_running := bool(r.get("pump_on", false)) and not bool(r.get("pump_fault", false))
+	var mix_tau_h := 0.024 if (pump_running and has_water and vol >= 1.5) else 6.0
+	return maxf(0.0, mix_tau_h * log(unmixed / MIX_SAFE_THRESHOLD_ML) * 60.0)
+
+
+func compute_stations_mars_operating_cost(res_ids: Array, light_ids: Array) -> Dictionary:
+	## Compute live Mars outpost operating cost (power + ISRU water only, per solved OUTPOST_UNIT_ECONOMICS)
+	## for a specified set of reservoirs and grow lights — updates live as players toggle pumps, lights,
+	## dimmers, photoperiods, 4-head dosers, or water levels!
+	var led_w := 0.0
+	var led_kwh_sol := 0.0
+	var active_leds := 0
+	var seen_lights := {}
+	for lid_v in light_ids:
+		var lid := String(lid_v)
+		if seen_lights.has(lid) or not lights.has(lid):
+			continue
+		seen_lights[lid] = true
+		var l: Dictionary = lights[lid]
+		var dimmer := float(l.get("dimmer_pct", 0.0))
+		var photo_h := clampf(float(l.get("photoperiod_h", 16.0)), 0.0, MARS_SOL_HOURS)
+		if bool(l.get("enabled", false)) and dimmer > 0.1 and photo_h > 0.01:
+			active_leds += 1
+			var rated_w := float(l.get("rated_watts", l.get("max_watts", 220.0)))
+			var w := rated_w * (dimmer / 100.0)
+			led_w += w
+			led_kwh_sol += (w * photo_h) / 1000.0
+
+	var pump_w := 0.0
+	var pump_kwh_sol := 0.0
+	var doser_w := 0.0
+	var doser_kwh_sol := 0.0
+	var water_fill_l := 0.0
+	var active_pumps := 0
+	var active_dosers := 0
+	var res_set := {}
+	for rid_v in res_ids:
+		var rid := String(rid_v)
+		if res_set.has(rid) or not reservoirs.has(rid):
+			continue
+		res_set[rid] = true
+		var r: Dictionary = reservoirs[rid]
+		water_fill_l += maxf(0.0, float(r.get("water_l", 0.0)))
+		if bool(r.get("pump_on", false)) and not bool(r.get("pump_fault", false)):
+			active_pumps += 1
+			var pw := float(r.get("pump_watts", 14.0))
+			pump_w += pw
+			pump_kwh_sol += (pw * MARS_SOL_HOURS) / 1000.0
+		if bool(r.get("peristaltic_installed", false)):
+			var armed := bool(r.get("peristaltic_enabled", false))
+			if armed:
+				active_dosers += 1
+			var dw := 4.0 if armed else 3.5 # 3.5 W controller standby + ~0.5 W average dosing pulse when armed
+			doser_w += dw
+			doser_kwh_sol += (dw * MARS_SOL_HOURS) / 1000.0
+
+	# Estimate daily stomatal transpiration (L/sol) for all living plants fed by these reservoirs
+	_ensure_ppfd_cache()
+	var vpd_kpa := compute_vpd_kpa(cabin_temp_c, cabin_rh)
+	var vpd_factor := clampf(vpd_kpa / 0.88, 0.16, 1.85)
+	var airflow_factor := clampf(0.55 + canopy_airflow_m_s * 1.25, 0.45, 1.35)
+	var water_l_per_sol := 0.0
+	for ch_id: String in channels:
+		var ch: Dictionary = channels[ch_id]
+		var rid := String(ch.get("reservoir_id", ""))
+		if not res_set.has(rid):
+			continue
+		var r: Dictionary = reservoirs[rid]
+		var vol_l := float(r.get("water_l", 0.0))
+		if vol_l <= 0.15:
+			continue
+		var ec := float(r.get("ec_ds_m", 0.0))
+		var led := get_light_for_channel(ch)
+		var led_on := (not led.is_empty()) and bool(led.get("enabled", false)) and float(led.get("dimmer_pct", 0.0)) > 0.1
+		var photo_h := clampf(float(led.get("photoperiod_h", 16.0)), 0.0, MARS_SOL_HOURS) if led_on else 0.0
+		var dark_h := maxf(0.0, MARS_SOL_HOURS - photo_h)
+		var sp: Array = ch.get("site_plants", [])
+		for si in range(sp.size()):
+			var pid := String(sp[si])
+			if pid == "" or not plants.has(pid):
+				continue
+			var p: Dictionary = plants[pid]
+			if not bool(p.get("alive", false)):
+				continue
+			var ck := String(p.get("crop_key", "lettuce"))
+			var spec: Dictionary = CROP_SPECS.get(ck, CROP_SPECS["lettuce"])
+			var fp_m2 := float(spec["footprint_m2"])
+			var sla_val := float(spec["sla_m2_kg"])
+			var dry_kg := float(p.get("dry_kg", 0.0001))
+			var leaf_dry := dry_kg * float(p.get("leaf_frac", 0.7)) * (1.0 - float(p.get("damage", 0.0)) * 0.65)
+			var lai := maxf(leaf_dry * sla_val, 0.00025) / maxf(fp_m2, 1e-4)
+			var f_int := 1.0 - exp(-BEER_K * lai)
+			var f_wilt := clampf(1.0 - float(p.get("wilt", 0.0)) * 0.9, 0.0, 1.0)
+			var f_root := clampf(1.0 - float(p.get("root_rot", 0.0)) * 0.85, 0.10, 1.0)
+			var ec_hi := 1.85 if ck == "lettuce" else (2.60 if ck == "tomato" else 2.40)
+			var ec_lo := 0.40 if ck == "lettuce" else 0.70
+			var f_ec := 1.0
+			if ec > ec_hi:
+				f_ec = clampf(1.0 - (ec - ec_hi) * 0.45, 0.20, 1.0)
+			elif ec < ec_lo:
+				f_ec = clampf(0.35 + ec / ec_lo * 0.65, 0.35, 1.0)
+			var ppfd_day := compute_site_ppfd(ch, si, true) if led_on else 18.0
+			var rate_day := (0.009 + 0.088 * (ppfd_day / 300.0)) * vpd_factor * airflow_factor * f_wilt * f_ec * f_root
+			var rate_night := 0.009 * vpd_factor * airflow_factor * f_wilt * f_ec * f_root
+			water_l_per_sol += (rate_day * photo_h + rate_night * dark_h) * fp_m2 * f_int
+
+	var total_w := led_w + pump_w + doser_w
+	var kwh_per_sol := led_kwh_sol + pump_kwh_sol + doser_kwh_sol
+	var power_usd_per_sol := kwh_per_sol * MARS_POWER_USD_PER_KWH
+	var water_usd_per_sol := water_l_per_sol * MARS_WATER_USD_PER_L
+	var water_fill_usd := water_fill_l * MARS_WATER_USD_PER_L
+	var total_usd_per_sol := power_usd_per_sol + water_usd_per_sol
+	var total_usd_per_month := total_usd_per_sol * 30.0
+	return {
+		"led_w": led_w,
+		"pump_w": pump_w,
+		"doser_w": doser_w,
+		"total_w": total_w,
+		"kwh_per_sol": kwh_per_sol,
+		"power_usd_per_sol": power_usd_per_sol,
+		"water_l_per_sol": water_l_per_sol,
+		"water_usd_per_sol": water_usd_per_sol,
+		"water_fill_l": water_fill_l,
+		"water_fill_usd": water_fill_usd,
+		"total_usd_per_sol": total_usd_per_sol,
+		"total_usd_per_month": total_usd_per_month,
+		"active_leds": active_leds,
+		"active_pumps": active_pumps,
+		"active_dosers": active_dosers,
+	}
+
+
+func _extract_station_pose_multi(station_positions: Dictionary, keys: Array[String], default_pos: Vector3, default_yaw: float = 0.0) -> Dictionary:
+	for k in keys:
+		if station_positions.has(k):
+			return _extract_station_pose(station_positions, k, default_pos, default_yaw)
+	return {"pos": default_pos, "yaw": default_yaw}
+
+
+func _seed_earth_potato_dwc(pos: Vector3, yaw: float, water_l: float, tuber_submersion: float, tuber_rot: float) -> Dictionary:
+	var dwc_id := add_dwc_bucket("dwc_20l", pos, yaw)
+	var res_id := String(dwc_units[dwc_id]["reservoir_id"])
+	var ch_id := String(dwc_units[dwc_id]["channel_id"])
+	var led_id := String(dwc_units[dwc_id]["light_id"])
+	fill_reservoir_utility(res_id, water_l)
+	set_pump_on(res_id, true)
+	# Scale Part A/B linearly with fill volume so Control (12 L) & Test (17.8 L) have IDENTICAL EC & pH!
+	var dose_ml := water_l * 14.0
+	dose_reservoir_from_jug(res_id, "part_a", dose_ml, false, false)
+	reservoirs[res_id]["unmixed_a_ml"] = 0.0
+	dose_reservoir_from_jug(res_id, "part_b", dose_ml, false, false)
+	reservoirs[res_id]["unmixed_b_ml"] = 0.0
+	_titrate_to_target_ph(res_id, 5.75)
+	channels[ch_id]["root_wetness"] = 1.0
+	var pid := seed_site(ch_id, 0, "potato")
+	_configure_seeded_plant(pid, 0.042, 960.0, "bulking", "potato")
+	plants[pid]["tuber_dry_kg"] = 0.036
+	plants[pid]["tuber_fresh_g"] = 0.036 * 4.8 * 1000.0
+	plants[pid]["tuber_submersion"] = tuber_submersion
+	plants[pid]["tuber_rot"] = tuber_rot
+	return {"dwc_id": dwc_id, "res_id": res_id, "ch_id": ch_id, "led_id": led_id, "plant_id": pid}
+
+
+func _seed_earth_tomato_dwc(pos: Vector3, yaw: float) -> Dictionary:
+	var dwc_id := add_dwc_bucket("dwc_20l", pos, yaw)
+	var res_id := String(dwc_units[dwc_id]["reservoir_id"])
+	var ch_id := String(dwc_units[dwc_id]["channel_id"])
+	var led_id := String(dwc_units[dwc_id]["light_id"])
+	fill_reservoir_utility(res_id, 14.0)
+	set_pump_on(res_id, true)
+	dose_reservoir_from_jug(res_id, "part_a", 215.0, false, false)
+	reservoirs[res_id]["unmixed_a_ml"] = 0.0
+	dose_reservoir_from_jug(res_id, "part_b", 215.0, false, false)
+	reservoirs[res_id]["unmixed_b_ml"] = 0.0
+	_titrate_to_target_ph(res_id, 5.90)
+	channels[ch_id]["root_wetness"] = 1.0
+	var pid := seed_site(ch_id, 0, "tomato")
+	_configure_seeded_plant(pid, 0.036, 1248.0, "harvestable", "tomato")
+	plants[pid]["fruit_dry_kg"] = 0.0125
+	plants[pid]["fruit_fresh_g"] = 0.0125 * 14.3 * 1000.0
+	plants[pid]["harvest_count"] = 0
+	plants[pid]["blossom_end_rot"] = 0.0
+	return {"dwc_id": dwc_id, "res_id": res_id, "ch_id": ch_id, "led_id": led_id, "plant_id": pid}
+
+
 func seed_earth_tutorial_showcase(station_positions: Dictionary = {}) -> Dictionary:
-	## Reset HydroSim and populate a live 5-station Earth TIST Training Greenhouse showcase
-	## running 100% real HydroSim physics, chemistry, probes, and multi-harvest crop physiology.
+	## Reset HydroSim and populate the live 5-station Earth TIST Training Greenhouse showcase
+	## running 100% real HydroSim physics, chemistry, probes, controlled science-fair variables,
+	## and a live Mars Operating Cost Demo Bay.
 	reset_state()
 	earth_mode = true
 	cabin_temp_c = 22.0
 	cabin_rh = 0.58
 	cabin_co2_ppm = 1000.0
 	canopy_airflow_m_s = 0.35
+	var cur_sol := get_current_sol()
+	var cur_date := format_short_date()
+	var cur_clk := format_clock()
 
-	# Station 1: Lifecycle & Instant Harvest Rack (2-Tier NFT + armed calibrated 4-Head Peristaltic)
-	var p_life := _extract_station_pose(station_positions, "lifecycle_rack", Vector3(-3.2, 0.0, -2.0), 0.0)
+	# -------------------------------------------------------------------------
+	# Station 1: NFT Lifecycle + Autoclave (2-Tier NFT, NO 4-head doser!)
+	# -------------------------------------------------------------------------
+	var p_life := _extract_station_pose(station_positions, "lifecycle_rack", Vector3(-6.0, 0.0, -3.5), 0.0)
 	var lifecycle_rack_id := add_rack("rack_2tier", p_life["pos"], p_life["yaw"])
 	var lifecycle_res_id := add_reservoir("sump_30l", lifecycle_rack_id, Vector3.ZERO, 0.0)
 	fill_reservoir_utility(lifecycle_res_id, 28.0)
@@ -5557,14 +5763,12 @@ func seed_earth_tutorial_showcase(station_positions: Dictionary = {}) -> Diction
 	dose_reservoir_from_jug(lifecycle_res_id, "part_b", 280.0, false, false)
 	reservoirs[lifecycle_res_id]["unmixed_b_ml"] = 0.0
 	_titrate_to_target_ph(lifecycle_res_id, 5.90)
-	install_peristaltic(lifecycle_res_id, true)
-	set_peristaltic_enabled(lifecycle_res_id, true)
 	var life_t0_chs := add_tier_channels(lifecycle_rack_id, 0, lifecycle_res_id)
 	var life_t1_chs := add_tier_channels(lifecycle_rack_id, 1, lifecycle_res_id)
 	add_light(lifecycle_rack_id, 0, 220.0, 2)
 	add_light(lifecycle_rack_id, 1, 220.0, 2)
 
-	# Tier 1 (index 0): 7 Day-3 young seedlings + 7 Day-14 mid-rosettes side-by-side
+	# Tier 0: 7 Day-3 seedlings + 7 Day-14 mid-rosettes side-by-side
 	var idx_t0 := 0
 	for cid in life_t0_chs:
 		var ch: Dictionary = channels[cid]
@@ -5578,7 +5782,7 @@ func seed_earth_tutorial_showcase(station_positions: Dictionary = {}) -> Diction
 				_configure_seeded_plant(pid, 0.00145, 336.0, "rosette", "lettuce")
 			idx_t0 += 1
 
-	# Tier 2 (index 1): 14 plump mature Day-28 butterhead lettuce heads ready to harvest RIGHT NOW
+	# Tier 1: 14 plump Day-28 mature butterhead lettuce heads ready for 1-click Harvest All Mature
 	for cid in life_t1_chs:
 		var ch: Dictionary = channels[cid]
 		ch["root_wetness"] = 1.0
@@ -5587,24 +5791,23 @@ func seed_earth_tutorial_showcase(station_positions: Dictionary = {}) -> Diction
 			var pid := seed_site(cid, si, "lettuce", 1)
 			_configure_seeded_plant(pid, 0.0082, 672.0, "harvestable", "lettuce")
 	racks[lifecycle_rack_id]["tier_notes"] = {
-		0: {"started_sol": 1, "started_date": format_short_date(), "crop_key": "lettuce", "side": 1},
-		1: {"started_sol": 1, "started_date": format_short_date(), "crop_key": "lettuce", "side": 1},
+		0: {"started_sol": cur_sol, "started_date": cur_date, "crop_key": "lettuce", "side": 1},
+		1: {"started_sol": cur_sol, "started_date": cur_date, "crop_key": "lettuce", "side": 1},
 	}
 
-	# Station 2: Mixing & Sowing Bench (dry empty 1-tier rack + Mini-DWC Tray with 14 rooted Day-4 lettuce plugs)
-	var p_mix := _extract_station_pose(station_positions, "mix_rack", Vector3(0.0, 0.0, -2.0), 0.0)
+	# -------------------------------------------------------------------------
+	# Station 2: Mixing Chemistry, Gypsum Precipitation & Countdown
+	# -------------------------------------------------------------------------
+	var p_mix := _extract_station_pose(station_positions, "mix_rack", Vector3(-2.5, 0.0, -3.5), 0.0)
 	var mix_rack_id := add_rack("rack_1tier", p_mix["pos"], p_mix["yaw"])
 	var mix_res_id := add_reservoir("sump_30l", mix_rack_id, Vector3.ZERO, 0.0)
 	add_tier_channels(mix_rack_id, 0, mix_res_id)
 	add_light(mix_rack_id, 0, 220.0, 2)
 
-	var p_tray := _extract_station_pose(station_positions, "starter_tray", Vector3(1.1, 0.0, -1.6), 0.0)
+	var p_tray := _extract_station_pose(station_positions, "starter_tray", Vector3(-1.3, 0.0, -3.2), 0.0)
 	var starter_tray_id := add_germination_bath(p_tray["pos"], p_tray["yaw"], "floor", "", -1, 2.6)
 	set_bath_aerator(true, starter_tray_id)
 	set_bath_light(true, starter_tray_id)
-	var cur_sol := get_current_sol()
-	var cur_date := format_short_date()
-	var cur_clk := format_clock()
 	var tray_slots: Array = germination_baths[starter_tray_id]["slots"]
 	for i in range(14):
 		var sl: Dictionary = tray_slots[i]
@@ -5620,9 +5823,10 @@ func seed_earth_tutorial_showcase(station_positions: Dictionary = {}) -> Diction
 	germination_baths[starter_tray_id]["started_sol"] = cur_sol
 	germination_baths[starter_tray_id]["started_date"] = cur_date
 
-	# Station 3: Scientific Method "Diagnostic Exam" Station
-	# 3A. Sick Lettuce Rack: true pH = 7.25 (Fe-EDTA interveinal chlorosis), probe drifted -0.85 (reads ~6.40!)
-	var p_diag := _extract_station_pose(station_positions, "diag_rack", Vector3(3.2, 0.0, -2.0), 0.0)
+	# -------------------------------------------------------------------------
+	# Station 3: Calibration & Plant Diagnostics (Sick Lettuce Rack, pH ~7.25, drift -0.85)
+	# -------------------------------------------------------------------------
+	var p_diag := _extract_station_pose(station_positions, "diag_rack", Vector3(1.5, 0.0, -3.5), 0.0)
 	var diag_rack_id := add_rack("rack_1tier", p_diag["pos"], p_diag["yaw"])
 	var diag_res_id := add_reservoir("sump_30l", diag_rack_id, Vector3.ZERO, 0.0)
 	fill_reservoir_utility(diag_res_id, 20.0)
@@ -5645,56 +5849,127 @@ func seed_earth_tutorial_showcase(station_positions: Dictionary = {}) -> Diction
 		ch["flow_lpm"] = 1.20
 		for si in range(int(ch["site_count"])):
 			var pid := seed_site(cid, si, "lettuce", 1)
-			_configure_seeded_plant(pid, 0.0024, 432.0, "heading", "lettuce", 0.22)
-			plants[pid]["new_leaf_chlorosis"] = 0.68
-			plants[pid]["chlorosis"] = 0.68
+			_configure_seeded_plant(pid, 0.0024, 432.0, "heading", "lettuce", 0.20)
+			plants[pid]["new_leaf_chlorosis"] = 0.72
+			plants[pid]["chlorosis"] = 0.72
 
-	# 3B. Overfilled 20L Air-Gap Norland Potato DWC Bucket (17.8 L > 14.0 L rim -> early lenticel symptoms!)
-	var p_pot := _extract_station_pose(station_positions, "diag_potato_dwc", Vector3(3.6, 0.0, 0.4), 0.0)
-	var diag_potato_dwc_id := add_dwc_bucket("dwc_20l", p_pot["pos"], p_pot["yaw"])
-	var diag_potato_res_id := String(dwc_units[diag_potato_dwc_id]["reservoir_id"])
-	var diag_potato_ch_id := String(dwc_units[diag_potato_dwc_id]["channel_id"])
-	fill_reservoir_utility(diag_potato_res_id, 17.8)
-	set_pump_on(diag_potato_res_id, true)
-	dose_reservoir_from_jug(diag_potato_res_id, "part_a", 240.0, false, false)
-	reservoirs[diag_potato_res_id]["unmixed_a_ml"] = 0.0
-	dose_reservoir_from_jug(diag_potato_res_id, "part_b", 240.0, false, false)
-	reservoirs[diag_potato_res_id]["unmixed_b_ml"] = 0.0
-	_titrate_to_target_ph(diag_potato_res_id, 5.75)
-	channels[diag_potato_ch_id]["root_wetness"] = 1.0
-	var pot_pid := seed_site(diag_potato_ch_id, 0, "potato")
-	_configure_seeded_plant(pot_pid, 0.042, 960.0, "bulking", "potato")
-	plants[pot_pid]["tuber_dry_kg"] = 0.036
-	plants[pot_pid]["tuber_fresh_g"] = 0.036 * 4.8 * 1000.0
-	plants[pot_pid]["tuber_submersion"] = 0.80
-	plants[pot_pid]["tuber_rot"] = 0.22
+	# -------------------------------------------------------------------------
+	# Station 4: Controlled Science-Fair Experiment (Control 12L vs Test 17.8L) + Unarmed 4-Head Doser
+	# -------------------------------------------------------------------------
+	var p_ctrl := _extract_station_pose(station_positions, "sci_control_dwc", Vector3(4.8, 0.0, -3.4), 0.0)
+	var sci_ctrl := _seed_earth_potato_dwc(p_ctrl["pos"], p_ctrl["yaw"], 12.0, 0.0, 0.0)
+	var sci_control_dwc_id := String(sci_ctrl["dwc_id"])
+	var sci_control_res_id := String(sci_ctrl["res_id"])
 
-	# Station 4: Fruiting & Automation Showcase (20L DWC Red Robin Dwarf Tomato ready for Flush 1/4 pick!)
-	var p_tom := _extract_station_pose(station_positions, "tomato_dwc", Vector3(-3.6, 0.0, 0.4), 0.0)
-	var tomato_dwc_id := add_dwc_bucket("dwc_20l", p_tom["pos"], p_tom["yaw"])
-	var tomato_res_id := String(dwc_units[tomato_dwc_id]["reservoir_id"])
-	var tomato_ch_id := String(dwc_units[tomato_dwc_id]["channel_id"])
-	fill_reservoir_utility(tomato_res_id, 14.0)
-	set_pump_on(tomato_res_id, true)
-	dose_reservoir_from_jug(tomato_res_id, "part_a", 215.0, false, false)
-	reservoirs[tomato_res_id]["unmixed_a_ml"] = 0.0
-	dose_reservoir_from_jug(tomato_res_id, "part_b", 215.0, false, false)
-	reservoirs[tomato_res_id]["unmixed_b_ml"] = 0.0
-	_titrate_to_target_ph(tomato_res_id, 5.90)
-	channels[tomato_ch_id]["root_wetness"] = 1.0
-	var tom_pid := seed_site(tomato_ch_id, 0, "tomato")
-	_configure_seeded_plant(tom_pid, 0.036, 1248.0, "harvestable", "tomato")
-	plants[tom_pid]["fruit_dry_kg"] = 0.0125
-	plants[tom_pid]["fruit_fresh_g"] = 0.0125 * 14.3 * 1000.0
-	plants[tom_pid]["harvest_count"] = 0
-	plants[tom_pid]["blossom_end_rot"] = 0.0
+	var p_test := _extract_station_pose_multi(station_positions, ["sci_test_dwc", "diag_potato_dwc"], Vector3(5.8, 0.0, -3.4), 0.0)
+	var sci_test := _seed_earth_potato_dwc(p_test["pos"], p_test["yaw"], 17.8, 0.80, 0.24)
+	var sci_test_dwc_id := String(sci_test["dwc_id"])
+	var sci_test_res_id := String(sci_test["res_id"])
 
-	# Clean starting ledgers & generous Earth training consumables (90 sterile, 14 used in autoclave bin, full 4 L jugs)
+	var p_doser := _extract_station_pose(station_positions, "sci_doser_rack", Vector3(5.3, 0.0, -1.2), 0.0)
+	var sci_doser_rack_id := add_rack("rack_1tier", p_doser["pos"], p_doser["yaw"])
+	var sci_doser_res_id := add_reservoir("sump_30l", sci_doser_rack_id, Vector3.ZERO, 0.0)
+	fill_reservoir_utility(sci_doser_res_id, 20.0)
+	set_pump_on(sci_doser_res_id, true)
+	dose_reservoir_from_jug(sci_doser_res_id, "part_a", 200.0, false, false)
+	reservoirs[sci_doser_res_id]["unmixed_a_ml"] = 0.0
+	dose_reservoir_from_jug(sci_doser_res_id, "part_b", 200.0, false, false)
+	reservoirs[sci_doser_res_id]["unmixed_b_ml"] = 0.0
+	_titrate_to_target_ph(sci_doser_res_id, 5.90)
+	install_peristaltic(sci_doser_res_id, true)
+	set_peristaltic_enabled(sci_doser_res_id, false) # Starts UNARMED so player opens, inspects & arms it!
+	var doser_chs := add_tier_channels(sci_doser_rack_id, 0, sci_doser_res_id)
+	add_light(sci_doser_rack_id, 0, 220.0, 2)
+	for cid in doser_chs:
+		var ch: Dictionary = channels[cid]
+		ch["root_wetness"] = 1.0
+		ch["flow_lpm"] = 1.20
+		for si in range(int(ch["site_count"])):
+			var pid := seed_site(cid, si, "lettuce", 1)
+			_configure_seeded_plant(pid, 0.0022, 360.0, "rosette", "lettuce")
+
+	# -------------------------------------------------------------------------
+	# Station 5: Live Mars Operating Cost Demo Bay (2 NFT Racks + 2 Tomatoes + 2 Potatoes)
+	# -------------------------------------------------------------------------
+	var econ_rack_ids: Array[String] = []
+	var econ_dwc_ids: Array[String] = []
+	var econ_res_ids: Array[String] = []
+	var econ_light_ids: Array[String] = []
+
+	# 5A. econ_rack_1: 2-Tier NFT Rack with armed 4-Head Peristaltic Doser + lush lettuce
+	var p_er1 := _extract_station_pose(station_positions, "econ_rack_1", Vector3(-5.0, 0.0, 2.2), PI)
+	var econ_rack_1_id := add_rack("rack_2tier", p_er1["pos"], p_er1["yaw"])
+	var econ_res_1_id := add_reservoir("sump_30l", econ_rack_1_id, Vector3.ZERO, 0.0)
+	fill_reservoir_utility(econ_res_1_id, 28.0)
+	set_pump_on(econ_res_1_id, true)
+	dose_reservoir_from_jug(econ_res_1_id, "part_a", 280.0, false, false)
+	reservoirs[econ_res_1_id]["unmixed_a_ml"] = 0.0
+	dose_reservoir_from_jug(econ_res_1_id, "part_b", 280.0, false, false)
+	reservoirs[econ_res_1_id]["unmixed_b_ml"] = 0.0
+	_titrate_to_target_ph(econ_res_1_id, 5.90)
+	install_peristaltic(econ_res_1_id, true)
+	set_peristaltic_enabled(econ_res_1_id, true)
+	var er1_t0 := add_tier_channels(econ_rack_1_id, 0, econ_res_1_id)
+	var er1_t1 := add_tier_channels(econ_rack_1_id, 1, econ_res_1_id)
+	var er1_l0 := add_light(econ_rack_1_id, 0, 220.0, 2)
+	var er1_l1 := add_light(econ_rack_1_id, 1, 220.0, 2)
+	for cid in er1_t0 + er1_t1:
+		var ch: Dictionary = channels[cid]
+		ch["root_wetness"] = 1.0
+		ch["flow_lpm"] = 0.60
+		for si in range(int(ch["site_count"])):
+			var pid := seed_site(cid, si, "lettuce", 1)
+			_configure_seeded_plant(pid, 0.0045, 480.0, "heading", "lettuce")
+	econ_rack_ids.append(econ_rack_1_id)
+	econ_res_ids.append(econ_res_1_id)
+	econ_light_ids.append(er1_l0)
+	econ_light_ids.append(er1_l1)
+
+	# 5B. econ_rack_2: 1-Tier Trial Bench + lush lettuce
+	var p_er2 := _extract_station_pose(station_positions, "econ_rack_2", Vector3(-2.6, 0.0, 2.2), PI)
+	var econ_rack_2_id := add_rack("rack_1tier", p_er2["pos"], p_er2["yaw"])
+	var econ_res_2_id := add_reservoir("sump_30l", econ_rack_2_id, Vector3.ZERO, 0.0)
+	fill_reservoir_utility(econ_res_2_id, 20.0)
+	set_pump_on(econ_res_2_id, true)
+	dose_reservoir_from_jug(econ_res_2_id, "part_a", 200.0, false, false)
+	reservoirs[econ_res_2_id]["unmixed_a_ml"] = 0.0
+	dose_reservoir_from_jug(econ_res_2_id, "part_b", 200.0, false, false)
+	reservoirs[econ_res_2_id]["unmixed_b_ml"] = 0.0
+	_titrate_to_target_ph(econ_res_2_id, 5.90)
+	var er2_t0 := add_tier_channels(econ_rack_2_id, 0, econ_res_2_id)
+	var er2_l0 := add_light(econ_rack_2_id, 0, 220.0, 2)
+	for cid in er2_t0:
+		var ch: Dictionary = channels[cid]
+		ch["root_wetness"] = 1.0
+		ch["flow_lpm"] = 1.20
+		for si in range(int(ch["site_count"])):
+			var pid := seed_site(cid, si, "lettuce", 1)
+			_configure_seeded_plant(pid, 0.0038, 432.0, "heading", "lettuce")
+	econ_rack_ids.append(econ_rack_2_id)
+	econ_res_ids.append(econ_res_2_id)
+	econ_light_ids.append(er2_l0)
+
+	# 5C. 2 Red Robin Dwarf Tomatoes (ripe Flush 1/4 cherry tomatoes!) + 2 Air-Gap Norland Potatoes (12 L!)
+	var p_et1 := _extract_station_pose_multi(station_positions, ["econ_tomato_1", "tomato_dwc"], Vector3(-0.6, 0.0, 2.2), PI)
+	var et1 := _seed_earth_tomato_dwc(p_et1["pos"], p_et1["yaw"])
+	var p_et2 := _extract_station_pose(station_positions, "econ_tomato_2", Vector3(0.4, 0.0, 2.2), PI)
+	var et2 := _seed_earth_tomato_dwc(p_et2["pos"], p_et2["yaw"])
+	var p_ep1 := _extract_station_pose(station_positions, "econ_potato_1", Vector3(1.5, 0.0, 2.2), PI)
+	var ep1 := _seed_earth_potato_dwc(p_ep1["pos"], p_ep1["yaw"], 12.0, 0.0, 0.0)
+	var p_ep2 := _extract_station_pose(station_positions, "econ_potato_2", Vector3(2.5, 0.0, 2.2), PI)
+	var ep2 := _seed_earth_potato_dwc(p_ep2["pos"], p_ep2["yaw"], 12.0, 0.0, 0.0)
+
+	for d_info: Dictionary in [et1, et2, ep1, ep2]:
+		econ_dwc_ids.append(String(d_info["dwc_id"]))
+		econ_res_ids.append(String(d_info["res_id"]))
+		econ_light_ids.append(String(d_info["led_id"]))
+
+	# Clean starting ledgers & Earth training consumables (90 sterile, 0 used so harvesting Station 1 produces exact 14 for Autoclave!)
 	for jk in jugs:
 		jugs[jk]["remaining_ml"] = float(jugs[jk]["capacity_ml"])
 		jugs[jk]["dosed_ml"] = 0.0
 	sterile_rockwool_plugs = 90
-	used_rockwool_plugs = 14
+	used_rockwool_plugs = 0
 	rockwool_reserve_packs = INITIAL_RESERVE_PACKS
 	total_water_drawn_l = 0.0
 	total_water_dumped_l = 0.0
@@ -5719,8 +5994,25 @@ func seed_earth_tutorial_showcase(station_positions: Dictionary = {}) -> Diction
 		"starter_tray_id": starter_tray_id,
 		"diag_rack_id": diag_rack_id,
 		"diag_res_id": diag_res_id,
-		"diag_potato_dwc_id": diag_potato_dwc_id,
-		"diag_potato_res_id": diag_potato_res_id,
-		"tomato_dwc_id": tomato_dwc_id,
-		"tomato_res_id": tomato_res_id,
+		"sci_control_dwc_id": sci_control_dwc_id,
+		"sci_control_res_id": sci_control_res_id,
+		"sci_test_dwc_id": sci_test_dwc_id,
+		"sci_test_res_id": sci_test_res_id,
+		"sci_doser_rack_id": sci_doser_rack_id,
+		"sci_doser_res_id": sci_doser_res_id,
+		"econ_rack_1_id": econ_rack_1_id,
+		"econ_rack_2_id": econ_rack_2_id,
+		"econ_tomato_1_id": String(et1["dwc_id"]),
+		"econ_tomato_2_id": String(et2["dwc_id"]),
+		"econ_potato_1_id": String(ep1["dwc_id"]),
+		"econ_potato_2_id": String(ep2["dwc_id"]),
+		"econ_res_ids": econ_res_ids,
+		"econ_light_ids": econ_light_ids,
+		"econ_rack_ids": econ_rack_ids,
+		"econ_dwc_ids": econ_dwc_ids,
+		# Backward-compatible aliases for legacy callers
+		"diag_potato_dwc_id": sci_test_dwc_id,
+		"diag_potato_res_id": sci_test_res_id,
+		"tomato_dwc_id": String(et1["dwc_id"]),
+		"tomato_res_id": String(et1["res_id"]),
 	}

@@ -17,7 +17,14 @@ const EARTH_LAB_Z1 := 6.5
 const EARTH_LAB_CENTER := Vector3.ZERO
 const EARTH_VISUAL_ACTIVE_DIST_SQ := 28.0 * 28.0
 
-@export var earth_tutorial_mode: bool = false
+@export var earth_tutorial_mode: bool = false:
+	set(val):
+		earth_tutorial_mode = val
+		if earth_tutorial_mode:
+			var existing_sink := get_node_or_null("LabUtilitySink")
+			if existing_sink != null:
+				remove_child(existing_sink)
+				existing_sink.queue_free()
 
 # H2 Player Lab accurate inner wall bounds (with small 0.14 m corner fillet clearance only at actual corners)
 const LAB_X0 := 5.78
@@ -87,6 +94,8 @@ var _build_ray_query: PhysicsRayQueryParameters3D = null
 
 func _ready() -> void:
 	name = "HydroLabManager"
+	if not earth_tutorial_mode and get_parent() != null and get_parent().name == "EarthTutorialRoot":
+		earth_tutorial_mode = true
 	sim = HydroSimScript.new()
 	factory = HydroMeshFactoryScript.new()
 
@@ -128,7 +137,7 @@ func _ready() -> void:
 	if mars_clock == null:
 		call_deferred("_try_auto_bind_mars_clock")
 	_sync_pc_screen(true)
-	print("HydroLabManager ready in H2 Player Lab + Utility Water Tap.")
+	print("HydroLabManager ready in %s." % ("Earth TIST Training Bay" if earth_tutorial_mode else "H2 Player Lab"))
 
 
 func _try_auto_bind_mars_clock() -> void:
@@ -305,12 +314,26 @@ func is_modal_open() -> bool:
 
 
 func _build_fixed_lab_stations() -> void:
-	# 1. Industrial Stainless Steel Basin Sink on South wall of H2 Player Agronomy Lab
-	#    (x=7.35, z=-5.084 facing +Z into room — ergonomic triangle beside West Prep Bench,
-	#    leaving East & South-East floor completely open for manual NFT rack placement)
-	var sink := factory.build_lab_utility_sink(self, _get_prompt, _on_interact)
-	sink.position = Vector3(7.35, FLOOR_Y, -5.084)
-	sink.rotation_degrees = Vector3.ZERO
+	# 1. Decorative Stainless Steel Basin Sink on South wall of H2 Player Agronomy Lab
+	#    (Deprecated as an interactive station: omitted in Earth tutorial, pure non-interactive
+	#    solid decoration in Mars H2 Lab with zero HydroInteractable / hover glow / modal.)
+	if not earth_tutorial_mode:
+		var sink := factory.build_lab_utility_sink(self, _get_prompt, _on_interact)
+		sink.position = Vector3(7.35, FLOOR_Y, -5.084)
+		sink.rotation_degrees = Vector3.ZERO
+		for sc in sink.get_children():
+			if sc is HydroInteractableScript:
+				var solid_decor := StaticBody3D.new()
+				solid_decor.name = "DecorCollider"
+				solid_decor.collision_layer = 1
+				solid_decor.collision_mask = 0
+				for sub in sc.get_children():
+					if sub is CollisionShape3D:
+						sc.remove_child(sub)
+						solid_decor.add_child(sub)
+				sink.remove_child(sc)
+				sc.queue_free()
+				sink.add_child(solid_decor)
 
 	# 2. Agronomist Prep Bench against the West wall of H2 Player Lab (4 stock jugs, full-size 24" PC workstation, calibration buffers, handheld probe)
 	_pc_visuals = factory.build_prep_bench(self, _get_prompt, _on_interact)

@@ -41,6 +41,7 @@ func _init() -> void:
 	_test_plant_circadian_breathing(failures)
 	_test_plant_phenotype_variation_and_crop_rigs(failures)
 	_test_rack_bulk_multi_harvest_tomato_and_sticky_notes(failures)
+	_test_earth_showcase_mix_countdown_and_mars_cost(failures)
 
 	if failures.is_empty():
 		print("PASS: all HydroSim verification checks succeeded.")
@@ -2485,6 +2486,79 @@ func _test_rack_bulk_multi_harvest_tomato_and_sticky_notes(failures: Array[Strin
 	# Clear spent bush via clear_dwc_unit -> removes bush & clears DWC sticky-note metadata!
 	var clr_dwc: Dictionary = sim_tom.clear_dwc_unit(dwc_id)
 	_assert(bool(clr_dwc["ok"]) and String(sim_tom.channels[dwc_ch]["site_plants"][0]) == "" and int(dwc_u["started_sol"]) == 0 and String(dwc_u["started_date"]) == "", "clear_dwc_unit removed spent bush and cleared DWC sticky-note metadata", failures)
+
+
+func _test_earth_showcase_mix_countdown_and_mars_cost(failures: Array[String]) -> void:
+	print("[Test 33] Earth TIST 5-station showcase, mixing countdown tau & live Mars Operating Cost calculator...")
+	var sim = HydroSimScript.new()
+	var ids: Dictionary = sim.seed_earth_tutorial_showcase()
+
+	# Station 1: Lifecycle 2-tier NFT (no 4-head doser here; 0 used plugs at start -> harvesting Tier 1 yields exact 14)
+	var life_r: Dictionary = sim.reservoirs[ids["lifecycle_res_id"]]
+	_assert(not bool(life_r["peristaltic_installed"]), "Station 1 lifecycle rack has NO 4-head doser (moved to Station 4)", failures)
+	_assert(sim.sterile_rockwool_plugs == 90 and sim.used_rockwool_plugs == 0, "Earth showcase starts with 90 sterile and 0 used plugs", failures)
+	var harv_t1: Dictionary = sim.harvest_rack_mature(ids["lifecycle_rack_id"], 1)
+	_assert(bool(harv_t1["ok"]) and int(harv_t1["harvested_count"]) == 14 and sim.used_rockwool_plugs == 14, "Harvesting Station 1 Tier 1 generates exact 14 used plugs for Autoclave", failures)
+
+	# Station 2: Gypsum precipitation on back-to-back +50 mL A + 50 mL B, then real mix_tau countdown via get_mix_wait_remaining_min!
+	var mix_res := String(ids["mix_res_id"])
+	_assert(float(sim.reservoirs[mix_res]["water_l"]) == 0.0 and not bool(sim.reservoirs[mix_res]["pump_on"]), "Station 2 mix rack starts dry with pump OFF", failures)
+	_assert(sim.count_rooted_bath_plugs(ids["starter_tray_id"]) == 14, "Station 2 starter tray holds 14 ready-to-transplant lettuce seedlings", failures)
+	sim.fill_reservoir_utility(mix_res, 15.0)
+	sim.set_pump_on(mix_res, true)
+	sim.dose_reservoir_from_jug(mix_res, "part_a", 50.0)
+	sim.dose_reservoir_from_jug(mix_res, "part_b", 50.0)
+	_assert(float(sim.reservoirs[mix_res]["precipitate_g"]) > 0.05 and float(sim.reservoirs[mix_res]["turbidity"]) > 0.15, "Back-to-back +50 mL A + 50 mL B produces visible gypsum precipitate & turbidity (ppt=%.2fg, turb=%.2f)" % [float(sim.reservoirs[mix_res]["precipitate_g"]), float(sim.reservoirs[mix_res]["turbidity"])], failures)
+
+	sim.dump_reservoir(mix_res)
+	sim.fill_reservoir_utility(mix_res, 15.0)
+	sim.set_pump_on(mix_res, true)
+	sim.dose_reservoir_from_jug(mix_res, "part_a", 50.0)
+	var wait_min: float = sim.get_mix_wait_remaining_min(mix_res)
+	_assert(wait_min > 3.5 and wait_min < 6.0, "get_mix_wait_remaining_min reports realistic ~4.6 min countdown after +50 mL Part A (got %.2f min)" % wait_min, failures)
+	sim.step_hour(5.0 / 60.0) # advance 5 in-game minutes
+	var wait_after: float = sim.get_mix_wait_remaining_min(mix_res)
+	_assert(wait_after == 0.0 and float(sim.reservoirs[mix_res]["unmixed_a_ml"]) < 2.0, "After 5 in-game min circulation, mix countdown reaches 0.0 min (unmixed=%.2f mL)" % float(sim.reservoirs[mix_res]["unmixed_a_ml"]), failures)
+	sim.dose_reservoir_from_jug(mix_res, "part_b", 50.0)
+	_assert(float(sim.reservoirs[mix_res]["precipitate_g"]) == 0.0 and float(sim.reservoirs[mix_res]["turbidity"]) == 0.0, "Adding Part B after countdown reaches 0.0 min gives zero gypsum precipitate & crystal clear solution", failures)
+
+	# Station 3: Sick lettuce rack pH ~7.25 + drifted handheld probe (-0.85 -> reads ~6.40)
+	var diag_r: Dictionary = sim.reservoirs[ids["diag_res_id"]]
+	_assert(absf(float(diag_r["ph"]) - 7.25) < 0.08 and absf(sim.get_handheld_measured_ph(float(diag_r["ph"])) - 6.40) < 0.10, "Station 3 diagnostic rack has true pH ~7.25 while drifted probe reads ~6.40", failures)
+
+	# Station 4: Controlled Science-Fair Experiment (12.0 L air-gap control vs 17.8 L submerged test, identical EC/pH!) + unarmed 4-head doser
+	var ctrl_r: Dictionary = sim.reservoirs[ids["sci_control_res_id"]]
+	var test_r: Dictionary = sim.reservoirs[ids["sci_test_res_id"]]
+	var ctrl_ch := String(sim.dwc_units[ids["sci_control_dwc_id"]]["channel_id"])
+	var test_ch := String(sim.dwc_units[ids["sci_test_dwc_id"]]["channel_id"])
+	var ctrl_p: Dictionary = sim.plants[String(sim.channels[ctrl_ch]["site_plants"][0])]
+	var test_p: Dictionary = sim.plants[String(sim.channels[test_ch]["site_plants"][0])]
+	_assert(absf(float(ctrl_r["water_l"]) - 12.0) < 0.05 and absf(float(test_r["water_l"]) - 17.8) < 0.05, "Station 4 Control (12.0 L) vs Test (17.8 L) waterlines staged cleanly", failures)
+	_assert(absf(float(ctrl_r["ec_ds_m"]) - float(test_r["ec_ds_m"])) < 0.03 and absf(float(ctrl_r["ph"]) - float(test_r["ph"])) < 0.05, "Station 4 Control & Test have identical EC (%.2f vs %.2f) and pH (%.2f vs %.2f) — true single-variable experiment" % [float(ctrl_r["ec_ds_m"]), float(test_r["ec_ds_m"]), float(ctrl_r["ph"]), float(test_r["ph"])], failures)
+	_assert(float(ctrl_p["tuber_rot"]) == 0.0 and float(test_p["tuber_rot"]) > 0.20, "Station 4 Control is rot-free while overfilled Test shows early lenticel/rot symptoms", failures)
+	var doser_r: Dictionary = sim.reservoirs[ids["sci_doser_res_id"]]
+	_assert(bool(doser_r["peristaltic_installed"]) and not bool(doser_r["peristaltic_enabled"]), "Station 4 4-head doser starts installed & UNARMED for player commissioning", failures)
+
+	# Station 5: Live Mars Operating Cost Demo Bay (2 NFT racks + 2 Tomatoes + 2 Potatoes)
+	var econ_res_ids: Array = ids["econ_res_ids"]
+	var econ_light_ids: Array = ids["econ_light_ids"]
+	_assert((ids["econ_rack_ids"] as Array).size() == 2 and (ids["econ_dwc_ids"] as Array).size() == 4 and econ_res_ids.size() == 6 and econ_light_ids.size() == 7, "Station 5 Demo Bay has 2 NFT racks, 4 DWCs (2 tomato + 2 potato), 6 reservoirs & 7 LEDs", failures)
+
+	var cost0: Dictionary = sim.compute_stations_mars_operating_cost(econ_res_ids, econ_light_ids)
+	_assert(int(cost0["active_leds"]) == 7 and int(cost0["active_pumps"]) == 6 and int(cost0["active_dosers"]) == 1, "Mars cost meter counts exact active hardware (leds=%d, pumps=%d, dosers=%d)" % [int(cost0["active_leds"]), int(cost0["active_pumps"]), int(cost0["active_dosers"])], failures)
+	_assert(float(cost0["total_w"]) > 500.0 and float(cost0["kwh_per_sol"]) > 8.0 and float(cost0["power_usd_per_sol"]) > 1000.0, "Mars power cost reflects $145.46/kWh outpost baseline (%.0fW, %.2f kWh/sol, $%.0f/sol)" % [float(cost0["total_w"]), float(cost0["kwh_per_sol"]), float(cost0["power_usd_per_sol"])], failures)
+	_assert(float(cost0["water_fill_l"]) > 95.0 and float(cost0["water_fill_usd"]) > 20000.0 and float(cost0["water_l_per_sol"]) > 0.5, "Mars water cost reflects $212.11/L ISRU baseline (fill=%.1f L = $%.0f, transp=%.2f L/sol)" % [float(cost0["water_fill_l"]), float(cost0["water_fill_usd"]), float(cost0["water_l_per_sol"])], failures)
+	_assert(absf(float(cost0["total_usd_per_month"]) - float(cost0["total_usd_per_sol"]) * 30.0) < 0.05, "Monthly Mars cost equals 30 x daily total ($%.0f/sol -> $%.0f/mo)" % [float(cost0["total_usd_per_sol"]), float(cost0["total_usd_per_month"])], failures)
+
+	# Live reactivity: toggling 1 LED OFF, 1 pump OFF, and draining 10 L water immediately lowers Mars cost!
+	var l0: Dictionary = sim.lights[String(econ_light_ids[0])]
+	sim.set_light_params(String(econ_light_ids[0]), false, float(l0["height_above_tray_m"]), float(l0["dimmer_pct"]), float(l0["photoperiod_h"]))
+	sim.set_pump_on(String(econ_res_ids[0]), false)
+	sim.drain_reservoir_water(String(econ_res_ids[0]), 10.0)
+	var cost1: Dictionary = sim.compute_stations_mars_operating_cost(econ_res_ids, econ_light_ids)
+	_assert(int(cost1["active_leds"]) == 6 and int(cost1["active_pumps"]) == 5 and float(cost1["total_w"]) < float(cost0["total_w"]) - 100.0, "Toggling LED & pump OFF immediately drops live Mars wattage (%.0fW -> %.0fW)" % [float(cost0["total_w"]), float(cost1["total_w"])], failures)
+	_assert(float(cost1["total_usd_per_sol"]) < float(cost0["total_usd_per_sol"]) - 200.0 and float(cost1["water_fill_usd"]) < float(cost0["water_fill_usd"]) - 2000.0, "Live Mars operating & fill costs drop immediately when hardware/water is reduced", failures)
+
 
 
 
