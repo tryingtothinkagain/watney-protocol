@@ -7,8 +7,8 @@
 script = ExtResource("1_script")
 character_id = "harlan_reeves"
 display_name = "Dr. Harlan Reeves"
-character_height_m = 1.79
-eye_height_m = 1.677
+character_height_m = 1.81
+eye_height_m = 1.695
 initial_state = "idle_standing"
 show_tist_coffee_mug = true
 

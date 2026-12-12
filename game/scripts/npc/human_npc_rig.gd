@@ -36,8 +36,8 @@ const LOOPING_STATES := {
 
 @export var character_id: String = "harlan_reeves"
 @export var display_name: String = "Dr. Harlan Reeves"
-@export var character_height_m: float = 1.79
-@export var eye_height_m: float = 1.665
+@export var character_height_m: float = 1.81
+@export var eye_height_m: float = 1.695
 @export var initial_state: String = "idle_standing"
 
 @export_group("Living Behavior")
@@ -338,7 +338,7 @@ func _install_look_at_modifier() -> void:
 func _configure_rendering_hygiene() -> void:
 	for mi in _find_all_mesh_instances(_model_root):
 		mi.gi_mode = GeometryInstance3D.GI_MODE_DYNAMIC
-		if mi.name in ["Eyes", "Eyebrows", "Eyelashes", "Spectacles", "SpectaclesLenses", "LabAccessories"]:
+		if mi.name in ["Eyes", "Eyebrows", "Eyelashes", "Spectacles", "SpectaclesLenses", "LabAccessories", "FieldAccessories"]:
 			mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		else:
 			mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
@@ -352,14 +352,14 @@ func _configure_rendering_hygiene() -> void:
 			var smat := mat as StandardMaterial3D
 			match mi.name:
 				"Body":
-					smat.roughness = 1.0  # Driven by Cycles-baked skin ORM (0.42..0.62 skin, 0.78 stubble)
+					smat.roughness = 1.0  # Driven by Cycles-baked clean-shaven skin ORM (0.42..0.58 skin)
 					smat.metallic = 0.0
 					smat.metallic_specular = 0.34
-					smat.normal_scale = 0.42
+					smat.normal_scale = 0.44
 					smat.subsurf_scatter_enabled = true
 					smat.subsurf_scatter_skin_mode = true
 					smat.subsurf_scatter_strength = 0.24
-					smat.ao_light_affect = 0.30
+					smat.ao_light_affect = 0.32
 				"Eyes":
 					smat.roughness = 0.03
 					smat.metallic = 0.0
@@ -367,10 +367,10 @@ func _configure_rendering_hygiene() -> void:
 					smat.clearcoat_enabled = true
 					smat.clearcoat = 0.92
 					smat.clearcoat_roughness = 0.025
-				"Hair", "HairCards", "Beard":
-					smat.roughness = 1.0  # Driven by multi-strand hair-card ORM
+				"Hair", "HairCards":
+					smat.roughness = 1.0  # Driven by multi-strand salt-and-pepper hair ORM
 					smat.metallic = 0.0
-					smat.metallic_specular = 0.34 if mi.name != "Beard" else 0.24
+					smat.metallic_specular = 0.34
 					smat.normal_scale = 0.72
 					smat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA_HASH
 					smat.alpha_hash_scale = 0.85
@@ -383,26 +383,26 @@ func _configure_rendering_hygiene() -> void:
 					smat.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
 					smat.render_priority = 1
 					smat.cull_mode = BaseMaterial3D.CULL_DISABLED
-				"Outfit_LabCoat":
-					smat.roughness = 1.0  # Driven by Cycles-baked matte twill/chambray/chino ORM
-					smat.metallic = 0.0
-					smat.metallic_specular = 0.15
-					smat.normal_scale = 0.88
-					smat.ao_light_affect = 0.40
+				"Outfit_ShirtAndTee", "Outfit_Vest", "Outfit_Chinos", "Outfit_LabCoat":
+					smat.roughness = 1.0  # Driven by AmbientCG + Cycles-baked matte twill/canvas/ripstop ORM
+					smat.metallic_specular = 0.16
+					smat.normal_scale = 0.90
+					smat.ao_light_affect = 0.42
 					smat.cull_mode = BaseMaterial3D.CULL_DISABLED
-				"Outfit_Shoes":
-					smat.roughness = 1.0  # Driven by leather/rubber sole ORM
+				"Outfit_Boots", "Outfit_Shoes":
+					smat.roughness = 1.0  # Driven by AmbientCG Leather026 + lug rubber sole ORM
 					smat.metallic = 0.0
 					smat.metallic_specular = 0.34
-					smat.ao_light_affect = 0.35
-				"LabAccessories":
-					smat.roughness = 0.38
-					smat.metallic = 0.12
-					smat.metallic_specular = 0.42
+					smat.normal_scale = 0.85
+					smat.ao_light_affect = 0.38
+				"FieldAccessories", "LabAccessories":
+					smat.roughness = 1.0 if smat.roughness_texture != null else 0.38
+					smat.metallic_specular = 0.45
+					smat.ao_light_affect = 0.30
 				"Spectacles":
-					smat.roughness = 0.24
-					smat.metallic = 0.52
-					smat.metallic_specular = 0.62
+					smat.roughness = 0.26
+					smat.metallic = 0.65
+					smat.metallic_specular = 0.68
 				"SpectaclesLenses":
 					smat.albedo_color = Color(0.06, 0.12, 0.12, 0.04)
 					smat.roughness = 0.02
@@ -430,8 +430,9 @@ func _attach_tist_coffee_mug() -> void:
 
 		_mug_root = Node3D.new()
 		_mug_root.name = "TistCoffeeMugProp"
-		# Seated snugly inside curled left fingers; _keep_mug_upright() levels global +Y every frame
-		_mug_root.position = Vector3(-0.042, -0.056, -0.024)
+		# Seated snugly inside curled left fingers with handle oriented toward fingers (+X = character left);
+		# _keep_mug_upright() levels global +Y every frame
+		_mug_root.position = Vector3(-0.024, -0.048, -0.030)
 		attach.add_child(_mug_root)
 
 		var st := SurfaceTool.new()
@@ -450,41 +451,55 @@ func _attach_tist_coffee_mug() -> void:
 					st.add_vertex(xform * mdt.get_vertex(vi))
 
 		var body_m := CylinderMesh.new()
-		body_m.top_radius = 0.041
-		body_m.bottom_radius = 0.039
-		body_m.height = 0.098
-		body_m.radial_segments = 16
-		append_part.call(body_m, Transform3D.IDENTITY, Color(0.91, 0.89, 0.84))
+		body_m.top_radius = 0.040
+		body_m.bottom_radius = 0.038
+		body_m.height = 0.096
+		body_m.radial_segments = 18
+		append_part.call(body_m, Transform3D.IDENTITY, Color(0.76, 0.72, 0.65))  # Warm matte stoneware cream (never blows out under ACES!)
 
+		# Burnt-orange TIST accent band + rim trim matching approved Detail 01
 		var band_m := CylinderMesh.new()
-		band_m.top_radius = 0.042
-		band_m.bottom_radius = 0.042
-		band_m.height = 0.024
-		band_m.radial_segments = 16
-		append_part.call(band_m, Transform3D(Basis.IDENTITY, Vector3(0.0, 0.004, 0.0)), Color(0.48, 0.13, 0.13))
+		band_m.top_radius = 0.041
+		band_m.bottom_radius = 0.041
+		band_m.height = 0.022
+		band_m.radial_segments = 18
+		append_part.call(band_m, Transform3D(Basis.IDENTITY, Vector3(0.0, 0.002, 0.0)), Color(0.58, 0.21, 0.10))  # Rich terracotta burnt orange
 
+		var rim_ring := CylinderMesh.new()
+		rim_ring.top_radius = 0.0405
+		rim_ring.bottom_radius = 0.0405
+		rim_ring.height = 0.005
+		rim_ring.radial_segments = 18
+		append_part.call(rim_ring, Transform3D(Basis.IDENTITY, Vector3(0.0, 0.045, 0.0)), Color(0.45, 0.16, 0.09))
+
+		# Glossy opaque strong black coffee meniscus (#120A06) — zero cream!
 		var coffee_m := CylinderMesh.new()
-		coffee_m.top_radius = 0.035
-		coffee_m.bottom_radius = 0.035
+		coffee_m.top_radius = 0.0345
+		coffee_m.bottom_radius = 0.0345
 		coffee_m.height = 0.004
-		coffee_m.radial_segments = 14
-		append_part.call(coffee_m, Transform3D(Basis.IDENTITY, Vector3(0.0, 0.041, 0.0)), Color(0.11, 0.06, 0.03))
+		coffee_m.radial_segments = 16
+		append_part.call(coffee_m, Transform3D(Basis.IDENTITY, Vector3(0.0, 0.041, 0.0)), Color(0.03, 0.015, 0.008))
 
+		# Handle oriented toward left hand fingers (-X in mug local = character's left palm/fingers)
 		var handle_m := TorusMesh.new()
-		handle_m.inner_radius = 0.017
-		handle_m.outer_radius = 0.024
+		handle_m.inner_radius = 0.016
+		handle_m.outer_radius = 0.023
 		handle_m.rings = 12
 		handle_m.ring_segments = 8
-		append_part.call(handle_m, Transform3D(Basis.from_euler(Vector3(PI * 0.5, 0.0, 0.0)), Vector3(0.042, 0.0, 0.0)), Color(0.91, 0.89, 0.84))
+		append_part.call(handle_m, Transform3D(Basis.from_euler(Vector3(PI * 0.5, 0.0, 0.0)), Vector3(-0.040, 0.0, 0.0)), Color(0.76, 0.72, 0.65))
 
+		# Exposed stoneware chip on the rim (#746B61)
 		var chip_m := BoxMesh.new()
-		chip_m.size = Vector3(0.012, 0.009, 0.008)
-		append_part.call(chip_m, Transform3D(Basis.IDENTITY, Vector3(-0.024, 0.047, -0.029)), Color(0.45, 0.41, 0.37))
+		chip_m.size = Vector3(0.011, 0.008, 0.007)
+		append_part.call(chip_m, Transform3D(Basis.IDENTITY, Vector3(0.022, 0.046, -0.028)), Color(0.38, 0.34, 0.30))
 
 		var mug_mat := StandardMaterial3D.new()
 		mug_mat.vertex_color_use_as_albedo = true
-		mug_mat.roughness = 0.28
-		mug_mat.metallic = 0.04
+		mug_mat.roughness = 0.24
+		mug_mat.metallic = 0.02
+		mug_mat.clearcoat_enabled = true
+		mug_mat.clearcoat = 0.55
+		mug_mat.clearcoat_roughness = 0.09
 
 		var mug_mi := MeshInstance3D.new()
 		mug_mi.name = "TistCoffeeMug"

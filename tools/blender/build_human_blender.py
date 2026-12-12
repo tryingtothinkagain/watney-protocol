@@ -1294,9 +1294,11 @@ def configure_cycles_baking(samples=48):
     scene.render.bake.use_clear = True
 
 
-def bake_cycles_ao(target_obj, occluders, size=1024, samples=48):
+def bake_cycles_ao(target_obj, occluders, size=1024, samples=48, *, fixed_samples=False):
     """Bake true ray-traced Cycles Ambient Occlusion onto target_obj's UVMap with all occluders visible."""
     configure_cycles_baking(samples=samples)
+    if fixed_samples:
+        bpy.context.scene.cycles.use_adaptive_sampling = False
     # Temporarily disable Armature modifiers during rest-pose bake so rest pose matches UVs cleanly
     all_objs = list(bpy.data.objects)
     vis_backup = {o: o.hide_render for o in all_objs}
@@ -2194,6 +2196,74 @@ def author_contrapposto_animations(fk, arm_obj, body_obj, lashes_obj):
         pb.rotation_quaternion = (1, 0, 0, 0)
 
 
+def build_game_engine_rig(morphed_g, vgroups, expand_vg, min_y_dm, attachment_offsets=None):
+    """Return anatomical FK pivots. Compensate any attachment offsets when keying."""
+    # 2. Build 53-bone game_engine Armature (identity rest orientation in glTF!)
+    with open(os.path.join(MPFB_DATA, "rigs", "standard", "rig.game_engine.json"), encoding="utf-8") as f:
+        rig_def = json.load(f)
+    with open(os.path.join(MPFB_DATA, "rigs", "standard", "weights.game_engine.json"), encoding="utf-8") as f:
+        weights_def = json.load(f)["weights"]
+
+    bone_parents = {b: info.get("parent", "") for b, info in rig_def.items()}
+    bone_order = []
+    remaining = set(rig_def.keys())
+    while remaining:
+        for b in sorted(remaining):
+            p = bone_parents[b]
+            if not p or p in bone_order:
+                bone_order.append(b)
+                remaining.remove(b)
+
+    bone_pos_g = {}
+    for b in bone_order:
+        hd = rig_def[b]["head"]
+        strat = hd.get("strategy", "CUBE")
+        if b == "Root":
+            bone_pos_g[b] = np.array([0.0, 0.0, 0.0], dtype=np.float64)
+        elif strat == "CUBE" and hd.get("cube_name") in vgroups:
+            bone_pos_g[b] = np.mean(morphed_g[expand_vg(hd["cube_name"])], axis=0)
+        elif strat == "MEAN" and "vertex_indices" in hd:
+            bone_pos_g[b] = np.mean(morphed_g[hd["vertex_indices"]], axis=0)
+        else:
+            dp = hd["default_position"]
+            bone_pos_g[b] = np.array([-dp[0], dp[2] - min_y_dm * 0.1, dp[1]], dtype=np.float64)
+
+    base_weight_lists = [[] for _ in range(len(morphed_g))]
+    for b, entries in weights_def.items():
+        if b not in bone_pos_g:
+            continue
+        for vi, w in entries:
+            if 0 <= vi < len(base_weight_lists) and w > 1e-6:
+                base_weight_lists[vi].append((b, float(w)))
+    for vi in range(len(base_weight_lists)):
+        top = sorted(base_weight_lists[vi], key=lambda kv: -kv[1])[:4]
+        s = sum(w for _, w in top)
+        base_weight_lists[vi] = [(b, w / s) for b, w in top] if s > 1e-8 else [("pelvis", 1.0)]
+
+    arm_data = bpy.data.armatures.new("HumanSkeleton")
+    arm_obj = bpy.data.objects.new("HarlanReevesModel", arm_data)
+    bpy.context.scene.collection.objects.link(arm_obj)
+    bpy.context.view_layer.objects.active = arm_obj
+    bpy.ops.object.mode_set(mode="EDIT")
+    eb_map = {}
+    for b in bone_order:
+        eb = arm_data.edit_bones.new(b)
+        offset = (attachment_offsets or {}).get(b, 0.)
+        hb = godot_to_blender(bone_pos_g[b] + offset)
+        eb.head = tuple(hb)
+        eb.tail = (float(hb[0]), float(hb[1]), float(hb[2]) + 0.05)
+        eb.roll = 0.0
+        eb_map[b] = eb
+    for b in bone_order:
+        p = bone_parents[b]
+        if p:
+            eb_map[b].parent = eb_map[p]
+            eb_map[b].use_connect = False
+    bpy.ops.object.mode_set(mode="OBJECT")
+
+    return arm_obj, bone_order, bone_parents, bone_pos_g, base_weight_lists
+
+
 # ---------------------------------------------------------------------------
 # Main Preset Builder: Dr. Harlan Reeves (Blender 5.3.1 AAA Upgrade)
 # ---------------------------------------------------------------------------
@@ -2283,67 +2353,8 @@ def build_harlan_reeves_blender():
     eyes_closed_g = dm_delta_to_godot(eyes_closed_dm)
     smile_warm_g = dm_delta_to_godot(smile_warm_dm)
 
-    # 2. Build 53-bone game_engine Armature (identity rest orientation in glTF!)
-    with open(os.path.join(MPFB_DATA, "rigs", "standard", "rig.game_engine.json"), encoding="utf-8") as f:
-        rig_def = json.load(f)
-    with open(os.path.join(MPFB_DATA, "rigs", "standard", "weights.game_engine.json"), encoding="utf-8") as f:
-        weights_def = json.load(f)["weights"]
-
-    bone_parents = {b: info.get("parent", "") for b, info in rig_def.items()}
-    bone_order = []
-    remaining = set(rig_def.keys())
-    while remaining:
-        for b in sorted(remaining):
-            p = bone_parents[b]
-            if not p or p in bone_order:
-                bone_order.append(b)
-                remaining.remove(b)
-
-    bone_pos_g = {}
-    for b in bone_order:
-        hd = rig_def[b]["head"]
-        strat = hd.get("strategy", "CUBE")
-        if b == "Root":
-            bone_pos_g[b] = np.array([0.0, 0.0, 0.0], dtype=np.float64)
-        elif strat == "CUBE" and hd.get("cube_name") in vgroups:
-            bone_pos_g[b] = np.mean(morphed_g[expand_vg(hd["cube_name"])], axis=0)
-        elif strat == "MEAN" and "vertex_indices" in hd:
-            bone_pos_g[b] = np.mean(morphed_g[hd["vertex_indices"]], axis=0)
-        else:
-            dp = hd["default_position"]
-            bone_pos_g[b] = np.array([-dp[0], dp[2] - min_y_dm * 0.1, dp[1]], dtype=np.float64)
-
-    base_weight_lists = [[] for _ in range(len(morphed_g))]
-    for b, entries in weights_def.items():
-        if b not in bone_pos_g:
-            continue
-        for vi, w in entries:
-            if 0 <= vi < len(base_weight_lists) and w > 1e-6:
-                base_weight_lists[vi].append((b, float(w)))
-    for vi in range(len(base_weight_lists)):
-        top = sorted(base_weight_lists[vi], key=lambda kv: -kv[1])[:4]
-        s = sum(w for _, w in top)
-        base_weight_lists[vi] = [(b, w / s) for b, w in top] if s > 1e-8 else [("pelvis", 1.0)]
-
-    arm_data = bpy.data.armatures.new("HumanSkeleton")
-    arm_obj = bpy.data.objects.new("HarlanReevesModel", arm_data)
-    bpy.context.scene.collection.objects.link(arm_obj)
-    bpy.context.view_layer.objects.active = arm_obj
-    bpy.ops.object.mode_set(mode="EDIT")
-    eb_map = {}
-    for b in bone_order:
-        eb = arm_data.edit_bones.new(b)
-        hb = godot_to_blender(bone_pos_g[b])
-        eb.head = tuple(hb)
-        eb.tail = (float(hb[0]), float(hb[1]), float(hb[2]) + 0.05)
-        eb.roll = 0.0
-        eb_map[b] = eb
-    for b in bone_order:
-        p = bone_parents[b]
-        if p:
-            eb_map[b].parent = eb_map[p]
-            eb_map[b].use_connect = False
-    bpy.ops.object.mode_set(mode="OBJECT")
+    arm_obj, bone_order, bone_parents, bone_pos_g, base_weight_lists = build_game_engine_rig(
+        morphed_g, vgroups, expand_vg, min_y_dm)
 
     l_eye_g = np.mean(morphed_g[expand_vg("joint-l-eye")], axis=0)
     r_eye_g = np.mean(morphed_g[expand_vg("joint-r-eye")], axis=0)
@@ -2566,8 +2577,16 @@ def build_harlan_reeves_blender():
     print(f"SUCCESS: Exported {glb_path} ({size_mb:.2f} MB, {total_tris} tris, {len(bone_order)} bones, 4 NLA clips) in {time.time() - t_start:.1f}s")
 
 
+def run_harlan_stage3():
+    # Blender --python does not add the script directory to the import path.
+    if SCRIPT_DIR not in sys.path:
+        sys.path.insert(0, SCRIPT_DIR)
+    from build_harlan_stage3 import build_harlan_reeves_stage3
+    build_harlan_reeves_stage3()
+
+
 PRESETS = {
-    "harlan_reeves": build_harlan_reeves_blender,
+    "harlan_reeves": run_harlan_stage3,
 }
 
 

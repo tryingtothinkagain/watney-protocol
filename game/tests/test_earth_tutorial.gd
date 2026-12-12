@@ -84,9 +84,10 @@ func _run_suite() -> void:
 		var body_mi := harlan_rig.find_child("Body", true, false) as MeshInstance3D
 		_assert(body_mi != null and body_mi.find_blend_shape_by_name("eyes_closed") >= 0, "Harlan Body mesh has 'eyes_closed' blink blendshape", failures)
 		_assert(body_mi != null and body_mi.find_blend_shape_by_name("smile_warm") >= 0, "Harlan Body mesh has 'smile_warm' expression blendshape", failures)
+		_assert(harlan_rig.find_child("Beard", true, false) == null, "Harlan rig is strictly clean-shaven (zero Beard mesh)", failures)
 		var char_h := float(harlan_rig.call("get_character_height"))
 		var eye_h := float(harlan_rig.call("get_eye_height"))
-		_assert(char_h >= 1.74 and char_h <= 1.84 and eye_h >= 1.60 and eye_h <= 1.74, "Harlan grounded height=%.2fm, eye_h=%.3fm" % [char_h, eye_h], failures)
+		_assert(char_h >= 1.78 and char_h <= 1.84 and eye_h >= 1.66 and eye_h <= 1.73, "Harlan grounded height=%.3fm, eye_h=%.3fm" % [char_h, eye_h], failures)
 		# Verify front -Z faces toward WalkPlayer spawn
 		var harlan_fwd := -harlan.global_transform.basis.z
 		var to_player_xz := Vector3(player.global_position.x - harlan.global_position.x, 0.0, player.global_position.z - harlan.global_position.z).normalized()
