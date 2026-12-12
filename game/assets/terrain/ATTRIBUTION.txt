@@ -1,0 +1,42 @@
+WATNEY PROTOCOL — REAL NASA ORBITAL TERRAIN & IMAGERY ATTRIBUTION
+===================================================================
+
+Primary Elevation Dataset (Stereo DTM):
+  Product ID : DTEEC_035690_2240_035189_2240_A01
+  Instrument : MRO / HiRISE (Mars Reconnaissance Orbiter, High Resolution Imaging Science Experiment)
+  Target     : Arcadia Planitia, Mars ("Possible terraced bullseye-like crater in Arcadia Planitia")
+  Coordinates: 43.8218° N, 206.1808° E (planetocentric; Outpost origin (0, 0))
+  MOLA Datum : -3927.36 m (local relief in game tile: -50.28 m to +17.28 m)
+  Native Res : 1.000778 m/pixel (equirectangular projection, IEEE 32-bit float meters)
+  Direct URL : https://hirise-pds.lpl.arizona.edu/PDS/DTM/ESP/ORB_035600_035699/ESP_035690_2240_ESP_035189_2240/DTEEC_035690_2240_035189_2240_A01.IMG
+  Info Page  : https://www.uahirise.org/dtm/dtm.php?ID=ESP_035690_2240
+
+Primary Orbital Imagery Dataset (Co-Registered Orthoimage):
+  Product ID : ESP_035690_2240_RED_C_01_ORTHO
+  Native Res : 1.000778 m/pixel (exact pixel-for-pixel co-registration with DTM)
+  Direct URL : https://hirise-pds.lpl.arizona.edu/PDS/DTM/ESP/ORB_035600_035699/ESP_035690_2240_ESP_035189_2240/ESP_035690_2240_RED_C_01_ORTHO.JP2
+  PDS3 Label : https://hirise-pds.lpl.arizona.edu/PDS/DTM/ESP/ORB_035600_035699/ESP_035690_2240_ESP_035189_2240/ESP_035690_2240_RED_C_01_ORTHO.LBL
+
+Required Credit Line:
+  NASA/JPL-Caltech/University of Arizona
+
+License & Commercial-Use Status:
+  U.S. Public Domain / NASA & HiRISE Open Data Policy.
+  Per NASA Media Usage Guidelines (https://www.nasa.gov/nasa-brand-center/images-and-media/)
+  and University of Arizona HiRISE Public Data Policy (https://www.uahirise.org/about/usage.php),
+  MRO/HiRISE PDS products are in the public domain and may be freely used, modified, and
+  distributed for any purpose, including commercial video game releases, with attribution.
+
+Zero-Endorsement Compliance Notice:
+  NASA, the Jet Propulsion Laboratory (JPL-Caltech), and the University of Arizona do not
+  endorse Watney Protocol, its developers, or any commercial product incorporating this data.
+
+Processing Note:
+  Generated reproducibly via tools/fetch_nasa_arcadia_dtm.py. The central ~5.8 km x 8.2 km
+  corridor (~70% of the 8,192 m x 8,192 m playable domain, encoded with Blue channel = 255 in
+  arcadia_hirise_height_rg8.png) is 100% genuine, unmodified NASA HiRISE stereo elevation data.
+  Only the outer East/West NoData corners outside the diagonal MRO orbital swath are seamlessly
+  extended via C1 pull-push continuation plus decorrelated real Arcadia Planitia detail transfer.
+  The RED orthoimage was CCD-destriped along the MRO orbital track, photometrically de-shaded
+  using the co-registered DTM surface normals, and color-calibrated to the Arcadia Planitia
+  ferric Mars albedo palette.

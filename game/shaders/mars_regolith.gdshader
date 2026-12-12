@@ -24,14 +24,20 @@ uniform float pad_x_half = 48.0;
 uniform float pad_z_min = -18.0;
 uniform float pad_z_max = 22.0;
 
+// Real NASA MRO HiRISE Arcadia Planitia co-registered 4K orbital albedo (2 m/px over 8,192 m)
+uniform sampler2D hirise_albedo_tex : source_color, filter_linear_mipmap, repeat_disable;
+uniform bool has_hirise_albedo = false;
+uniform float hirise_world_size = 8192.0;
+uniform float hirise_blend_strength : hint_range(0.0, 1.0) = 0.92;
+
 // Seamless Martian atmospheric dust haze (compatible with site_builder.gd & MarsClock)
 uniform float day_t : hint_range(0.0, 1.0) = 1.0;
 uniform float twilight_t : hint_range(0.0, 1.0) = 0.0;
 uniform vec3 haze_color : source_color = vec3(0.84, 0.57, 0.38);
 uniform vec3 haze_twilight_color : source_color = vec3(0.64, 0.35, 0.24);
 uniform vec3 haze_night_color : source_color = vec3(0.022, 0.024, 0.038);
-uniform float haze_start : hint_range(50.0, 1000.0) = 240.0;
-uniform float haze_end : hint_range(800.0, 4500.0) = 2580.0;
+uniform float haze_start : hint_range(50.0, 2000.0) = 380.0;
+uniform float haze_end : hint_range(800.0, 14000.0) = 9600.0;
 uniform float haze_strength : hint_range(0.0, 1.0) = 0.96;
 uniform vec3 sun_direction = vec3(0.4, 0.6, -0.5);
 
@@ -198,11 +204,29 @@ void fragment() {
 	vec3 basin_tint = mix(vec3(0.90, 0.86, 0.84), vec3(1.10, 1.03, 0.96), basin_tone);
 	col *= basin_tint;
 
-	// --- 3. GRADED / COMPACTED OUTPOST PAD ZONE ---
+	// --- 2b. REAL NASA MRO HiRISE ORBITAL ALBEDO + MILLIMETER PBR UPSCALING ---
+	// Exact (x, z) -> (u, v) co-registration matching MarsLandscapeBuilder.sample_terrain_height(x, z):
+	// u = x / hirise_world_size + 0.5, v = z / hirise_world_size + 0.5 over [-4096..+4096] m.
 	float pad_edge_wobble = (fbm2(xz * 0.095 + vec2(5.2, 12.6)) - 0.5) * 4.2;
 	float pad_sd = pad_signed_dist(xz) + pad_edge_wobble;
 	float pad_mask = 1.0 - smoothstep(-2.5, 6.5, pad_sd);
 
+	if (has_hirise_albedo) {
+		float hirise_edge = max(abs(xz.x), abs(xz.y));
+		float hirise_domain = 1.0 - smoothstep(hirise_world_size * 0.463, hirise_world_size * 0.498, hirise_edge);
+		if (hirise_domain > 0.001) {
+			vec2 hirise_uv = clamp(xz / hirise_world_size + vec2(0.5), vec2(0.00025), vec2(0.99975));
+			vec3 nasa_alb = texture(hirise_albedo_tex, hirise_uv).rgb;
+			// Break up 2 m/px orbital texels at boot range with subtle high-frequency procedural contrast
+			float local_detail = mix(1.0, 0.88 + mid_patch * 0.24, mid_fade * 0.72);
+			vec3 nasa_upscaled = nasa_alb * local_detail;
+			// Gently attenuate ~50% over the graded hab pad so rover wheel tracks & compacted regolith stay crisp
+			float nasa_w = hirise_domain * hirise_blend_strength * (1.0 - pad_mask * 0.50);
+			col = mix(col, nasa_upscaled, nasa_w);
+		}
+	}
+
+	// --- 3. GRADED / COMPACTED OUTPOST PAD ZONE ---
 	// Slightly darker wheel-compacted & graded iron-oxide earth inside the outpost apron
 	float grade_drag = vnoise(vec2(xz.x * 0.12, xz.y * 1.45)) * 0.5 + vnoise(vec2(xz.x * 0.55, xz.y * 0.18)) * 0.5;
 	vec3 pad_col = mix(pad_compacted, regolith_mid * 0.94, grade_drag * 0.55 + macro_dust * 0.35);
@@ -292,14 +316,14 @@ void fragment() {
 	rough = mix(rough, 0.90, pad_mask * 0.45);
 	rough += (fine_grain - 0.5) * 0.055 + (micro_grain - 0.5) * 0.04 * close_fade;
 
-	// --- 9. SEAMLESS MARTIAN ATMOSPHERIC DUST HAZE (AERIAL PERSPECTIVE) ---
+	// --- 9. SEAMLESS MARTIAN ATMOSPHERIC DUST HAZE (AERIAL PERSPECTIVE OUT TO 10 KM) ---
 	// Exponential optical depth modulated by elevation (dust settles denser in low basins),
-	// smoothly reaching full horizon sky fusion by haze_end (~2.58 km) so terrain meets sky invisibly.
+	// smoothly reaching full horizon sky fusion by haze_end (~9.6 km) so terrain meets sky invisibly.
 	float dist_t = clamp((cam_dist - haze_start) / max(1.0, haze_end - haze_start), 0.0, 1.0);
-	float height_thin = clamp(1.0 - max(v_world_pos.y, 0.0) * 0.0022, 0.72, 1.0);
-	float exp_haze = 1.0 - exp(-dist_t * dist_t * 3.1 * height_thin);
-	// Smoothly seal the very outer rim (2,100..2,580 m) directly into horizon sky color
-	float rim_seal = smoothstep(0.76, 1.0, dist_t);
+	float height_thin = clamp(1.0 - max(v_world_pos.y, 0.0) * 0.0022, 0.74, 1.0);
+	float exp_haze = 1.0 - exp(-(dist_t * sqrt(dist_t)) * 2.75 * height_thin);
+	// Smoothly seal the very outer rim (7.8..9.6 km) directly into horizon sky color
+	float rim_seal = smoothstep(0.78, 1.0, dist_t);
 	float haze_f = clamp(max(exp_haze * haze_strength, rim_seal), 0.0, 1.0);
 
 	// Compute live atmospheric horizon dust color (night -> amber twilight -> butterscotch midday)

@@ -1,0 +1,114 @@
+{
+  "dtm_id": "DTEEC_035690_2240_035189_2240_A01",
+  "ortho_id": "ESP_035690_2240_RED_C_01_ORTHO",
+  "source_url": "https://hirise-pds.lpl.arizona.edu/PDS/DTM/ESP/ORB_035600_035699/ESP_035690_2240_ESP_035189_2240/",
+  "uahirise_page": "https://www.uahirise.org/dtm/dtm.php?ID=ESP_035690_2240",
+  "license": "Public Domain (NASA/JPL-Caltech/University of Arizona)",
+  "credit": "NASA/JPL-Caltech/University of Arizona",
+  "region": "Arcadia Planitia, Mars",
+  "center_lat_deg": 43.82184,
+  "center_lon_deg": 206.18077,
+  "mola_datum_offset_m": -3927.365,
+  "world_size_m": 8192.0,
+  "heightmap_px": 2048,
+  "albedo_px": 4096,
+  "min_elev_m": -50.2773,
+  "max_elev_m": 17.2805,
+  "hirise_native_scale_m_per_px": 1.0007778,
+  "valid_hirise_coverage_pct": 70.1,
+  "height_encoding": "rg8_u16_plus_b_valid_mask",
+  "outpost_origin_world_xz": [
+    0.0,
+    0.0
+  ],
+  "starship_pad_world_xz": [
+    180.0,
+    300.0
+  ],
+  "source_dtm_origin_px": [
+    4500.0,
+    6950.0
+  ],
+  "notable_landmarks": [
+    {
+      "name": "Arcadia Bullseye Ice Crater",
+      "type": "terraced_crater",
+      "world_x_m": -717.6,
+      "world_z_m": -1189.9,
+      "elev_m": -50.2,
+      "distance_m": 1389.5,
+      "bearing_deg": 328.9,
+      "description": "450 m wide, ~50 m deep terraced bullseye crater exposing shallow buried water-ice glacier benches"
+    },
+    {
+      "name": "Arcadia East Escarpment Peak",
+      "type": "highland_scarp",
+      "world_x_m": 1965.5,
+      "world_z_m": -3784.9,
+      "elev_m": 16.89,
+      "distance_m": 4264.8,
+      "bearing_deg": 27.4,
+      "description": "Prominent +17 m highland plateau overlooking the eastern trough"
+    },
+    {
+      "name": "Eastern Highland Mesa Ridge",
+      "type": "highland_mesa",
+      "world_x_m": 2429.9,
+      "world_z_m": -2872.2,
+      "elev_m": 15.82,
+      "distance_m": 3762.2,
+      "bearing_deg": 40.2,
+      "description": "Elevated +17 m eastern mesa crest framing the NE-E skyline"
+    },
+    {
+      "name": "North Rim Crater",
+      "type": "impact_crater",
+      "world_x_m": 28.0,
+      "world_z_m": -1751.4,
+      "elev_m": -7.45,
+      "distance_m": 1751.6,
+      "bearing_deg": 0.9,
+      "description": "Crisp ~120 m secondary impact crater along the northern scarp approach"
+    },
+    {
+      "name": "Southwest Basin Crater",
+      "type": "impact_crater",
+      "world_x_m": -980.8,
+      "world_z_m": 634.5,
+      "elev_m": -11.04,
+      "distance_m": 1168.1,
+      "bearing_deg": 237.1,
+      "description": "Crisp ~160 m impact crater with raised ejecta rim in the southern plains"
+    },
+    {
+      "name": "West-Southwest Crater",
+      "type": "impact_crater",
+      "world_x_m": -2325.8,
+      "world_z_m": 410.3,
+      "elev_m": -11.27,
+      "distance_m": 2361.7,
+      "bearing_deg": 260.0,
+      "description": "Deep ~180 m impact crater across the western polygonal permafrost plain"
+    },
+    {
+      "name": "South Crater",
+      "type": "impact_crater",
+      "world_x_m": -372.3,
+      "world_z_m": 1435.1,
+      "elev_m": -9.18,
+      "distance_m": 1482.6,
+      "bearing_deg": 194.5,
+      "description": "Crisp ~140 m impact crater south of the Starship landing corridor"
+    },
+    {
+      "name": "Southeast Rim Crater",
+      "type": "impact_crater",
+      "world_x_m": 924.7,
+      "world_z_m": 2812.2,
+      "elev_m": -7.76,
+      "distance_m": 2960.3,
+      "bearing_deg": 161.8,
+      "description": "Impact crater along the southeastern upland margin"
+    }
+  ]
+}
