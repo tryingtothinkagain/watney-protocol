@@ -1,7 +1,7 @@
 extends SceneTree
 ## Headless astronomical verification & first-principles audit for MarsClock & mars_sky.gdshader:
 ## - Real Gregorian calendar dates & Allison-McEwen / Mars24 Ls progression over a 668.6-sol Martian year
-## - Seasonal daylight length swing & Equation of Time at Arcadia Planitia (39.8° N)
+## - Seasonal daylight length swing & Equation of Time at NASA MRO HiRISE Arcadia Planitia (43.82184° N, 206.18077° E)
 ## - Strictly right-handed Mars Local Horizontal (North=+Z, South=-Z, East=-X, West=+X, Up=+Y)
 ## - Topocentric Phobos (West->East vs horizon AND West->East prograde vs stars, parallax, Mars umbra eclipse)
 ## - Topocentric Deimos (East->West slow vs horizon AND West->East prograde vs stars)
@@ -135,9 +135,24 @@ func _test_calendar_and_seasons_full_martian_year(failures: Array[String]) -> vo
 
 
 func _test_seasonal_daylight_swing_arcadia(failures: Array[String]) -> void:
-	print("[Test 2] Seasonal daylight lengths & right-handed solar arc at Arcadia Planitia (39.8° N)...")
+	print("[Test 2] Seasonal daylight lengths & right-handed solar arc at HiRISE Arcadia Planitia (43.82184° N, 206.18077° E)...")
 	var clock = MarsClockScript.new()
-	_assert(absf(clock.site_latitude_deg - 39.8) < 0.01, "Default site latitude is 39.8° N (Arcadia Planitia)", failures)
+	_assert(absf(clock.site_latitude_deg - 43.82184) < 0.0001, "Default site latitude is 43.82184° N (HiRISE DTEEC_035690_2240_035189_2240_A01)", failures)
+	_assert(absf(clock.site_longitude_deg - 206.18077) < 0.0001, "Default site East longitude is 206.18077° E (153.81923° W)", failures)
+
+	# Sol 1 (Arrival 2037-12-17) exact daylight & apparent solar noon elevation
+	clock.set_time(1, 738.5)
+	var sol1_noon_h: float = clock.get_solar_noon_hour()
+	clock.set_time(1, sol1_noon_h * 60.0)
+	var sol1_day_h: float = clock.get_daylight_hours()
+	var sol1_noon_elev: float = clock.sun_elevation_deg
+	var sol1_sunrise: float = clock.get_sunrise_hour()
+	var sol1_sunset: float = clock.get_sunset_hour()
+	print("  Sol 1 (Ls %.2f°): Day=%.2fh (%.2f..%.2fh), Apparent Noon=%.2fh, Noon Elev=%.2f°" % [
+		clock.get_solar_longitude_deg(), sol1_day_h, sol1_sunrise, sol1_sunset, sol1_noon_h, sol1_noon_elev
+	])
+	_assert(sol1_day_h >= 11.3 and sol1_day_h <= 11.8, "Sol 1 daylight ~11.57h at 43.82184° N (got %.2fh)" % sol1_day_h, failures)
+	_assert(absf(sol1_noon_elev - 40.6) < 0.8, "Sol 1 solar noon elevation ~40.6° at 43.82184° N (got %.2f°)" % sol1_noon_elev, failures)
 
 	# Locate closest sols to Vernal Equinox (Ls=0), Summer Solstice (Ls=90), Autumnal Equinox (Ls=180), Winter Solstice (Ls=270)
 	var best_sol := {0: 1, 90: 1, 180: 1, 270: 1}
@@ -179,12 +194,13 @@ func _test_seasonal_daylight_swing_arcadia(failures: Array[String]) -> void:
 		int(best_sol[270]), win_day_h, win_sunrise, win_sunset, win_noon_elev
 	])
 
-	_assert(eq_day_h >= 12.1 and eq_day_h <= 12.5, "Equinox daylight ~12.3h at 39.8° N (got %.2fh)" % eq_day_h, failures)
-	_assert(sum_day_h >= 14.8 and sum_day_h <= 15.8, "Northern Summer Solstice daylight ~15.4h (got %.2fh)" % sum_day_h, failures)
-	_assert(win_day_h >= 8.8 and win_day_h <= 9.6, "Northern Winter Solstice daylight ~9.2h (got %.2fh)" % win_day_h, failures)
-	_assert(sum_day_h - win_day_h > 5.5, "Large genuine seasonal daylight swing (>5.5h, got %.2fh)" % (sum_day_h - win_day_h), failures)
-	_assert(absf(sum_noon_elev - 75.4) < 0.8, "Summer solstice noon elevation ~75.4° (got %.1f°)" % sum_noon_elev, failures)
-	_assert(absf(win_noon_elev - 25.0) < 0.8, "Winter solstice noon elevation ~25.0° (got %.1f°)" % win_noon_elev, failures)
+	_assert(eq_day_h >= 12.1 and eq_day_h <= 12.5, "Equinox daylight ~12.31h at 43.82184° N (got %.2fh)" % eq_day_h, failures)
+	_assert(sum_day_h >= 15.6 and sum_day_h <= 16.3, "Northern Summer Solstice daylight ~15.98h (got %.2fh)" % sum_day_h, failures)
+	_assert(win_day_h >= 8.3 and win_day_h <= 9.0, "Northern Winter Solstice daylight ~8.64h (got %.2fh)" % win_day_h, failures)
+	_assert(sum_day_h - win_day_h > 7.0, "Large genuine seasonal daylight swing (>7.0h, got %.2fh)" % (sum_day_h - win_day_h), failures)
+	_assert(absf(eq_noon_elev - 46.18) < 0.6, "Equinox noon elevation ~46.18° (got %.2f°)" % eq_noon_elev, failures)
+	_assert(absf(sum_noon_elev - 71.37) < 0.8, "Summer solstice noon elevation ~71.37° (got %.2f°)" % sum_noon_elev, failures)
+	_assert(absf(win_noon_elev - 20.99) < 0.8, "Winter solstice noon elevation ~20.99° (got %.2f°)" % win_noon_elev, failures)
 
 	# Verify right-handed East (-X) -> South (-Z) -> West (+X) solar arc (Left-to-Right facing South!)
 	clock.set_time(int(best_sol[90]), sum_sunrise * 60.0)
@@ -257,8 +273,8 @@ func _test_phobos_west_to_east_and_eclipse(failures: Array[String]) -> void:
 	_assert(rise_dir.x > 0.35, "Phobos rises in the WEST (+X, Right when facing South, got x=%.2f)" % rise_dir.x, failures)
 	_assert(set_dir.x < -0.35, "Phobos sets in the EAST (-X, Left when facing South, got x=%.2f)" % set_dir.x, failures)
 	_assert(peak_dir.z < -0.5, "Phobos arcs across the Southern sky (-Z, got z=%.2f)" % peak_dir.z, failures)
-	_assert(peak_alt_deg > 26.0 and peak_alt_deg < 40.0, "Topocentric parallax keeps Phobos peak alt ~32-34° at 39.8° N (got %.1f°)" % peak_alt_deg, failures)
-	_assert(transit_hours > 2.5 and transit_hours < 5.5, "Phobos above-horizon transit duration ~3.5-4.5h (got %.2fh)" % transit_hours, failures)
+	_assert(peak_alt_deg > 24.0 and peak_alt_deg < 32.0, "Topocentric parallax keeps Phobos peak alt ~27-29° at 43.82184° N (got %.2f°)" % peak_alt_deg, failures)
+	_assert(transit_hours > 2.4 and transit_hours < 5.0, "Phobos above-horizon transit duration ~3.2-4.2h (got %.2fh)" % transit_hours, failures)
 	_assert(max_dist_km > min_dist_km + 900.0, "Topocentric distance changes significantly horizon vs transit (%.0f vs %.0f km)" % [max_dist_km, min_dist_km], failures)
 
 	# Verify Phobos motion RELATIVE TO THE BACKGROUND STARS (prograde West -> East, ~47-64 deg/h topocentric at transit)
@@ -466,7 +482,8 @@ func _test_sky_to_galactic_orthonormal_and_shader_binding(failures: Array[String
 		diurnal_deg, per_sol_drift_deg, halfyr_shift_deg
 	])
 	_assert(diurnal_deg > 50.0 and diurnal_deg < 85.0, "Diurnal rotation sweeps zenith across sky over 1/4 sol (%.1f°)" % diurnal_deg, failures)
-	_assert(per_sol_drift_deg > 0.30 and per_sol_drift_deg < 0.55, "Zenith drifts seasonally by cos(39.8°)*0.5384° ≈ 0.414°/sol (got %.3f°)" % per_sol_drift_deg, failures)
+	_assert(absf(rad_to_deg(asin(clampf(mars_ncp_world.y, -1.0, 1.0))) - 43.82184) < 0.001, "Mars NCP altitude matches exact HiRISE site latitude 43.82184° above North (+Z) horizon", failures)
+	_assert(per_sol_drift_deg > 0.28 and per_sol_drift_deg < 0.50, "Zenith drifts seasonally by cos(43.82184°)*0.5384° ≈ 0.388°/sol (got %.3f°)" % per_sol_drift_deg, failures)
 	_assert(halfyr_shift_deg > 85.0, "Opposite constellations appear overhead half a Martian year later (%.1f°)" % halfyr_shift_deg, failures)
 
 	# Verify all required shader parameters bound cleanly on ShaderMaterial
@@ -487,7 +504,7 @@ func _test_first_principles_rotation_speed_direction_and_cubemap(failures: Array
 	print("[Test 7] First-principles audit: CCW pole spin, L->R South transit, 360.5384°/sol sidereal speed & cubemap LMC/Cygnus handedness...")
 	var clock = MarsClockScript.new()
 	var lat_rad := deg_to_rad(clock.site_latitude_deg)
-	var u_pole := Vector3(0.0, sin(lat_rad), cos(lat_rad)).normalized() # Due North (+Z) at alt 39.8°
+	var u_pole := Vector3(0.0, sin(lat_rad), cos(lat_rad)).normalized() # Due North (+Z) at alt 43.82184°
 	var u_merid := Vector3(0.0, cos(lat_rad), -sin(lat_rad)).normalized() # South meridian on Mars equator
 	var cam_n_right := u_pole.cross(u_merid).normalized() # Facing North (+Z): Right = (-1, 0, 0) = East!
 

@@ -13,6 +13,8 @@ extends RefCounted
 ##  - Static PrimitiveMesh batching per facility (grouped by material + shadow mode) keeps draw calls
 ##    ultra-low while preserving per-facility frustum culling.
 
+const MarsTrailSignpost := preload("res://scripts/site/mars_trail_signpost.gd")
+
 static var _mats: Dictionary = {}
 
 
@@ -103,12 +105,16 @@ static func build_surface_infrastructure(parent: Node3D, height_fn: Callable) ->
 	facilities["Olympus_Landing_Pad"] = Vector3(pad_pos.x, pad_gy, pad_pos.y)
 	facilities["Starship_Ship4"] = Vector3(pad_pos.x, pad_gy + 0.14, pad_pos.y)
 
+	# 10. Improvised Mars Trailhead Signpost (salvaged conduit + Sharpie sheet-metal arrows)
+	var signpost_info := MarsTrailSignpost.build_trail_signpost(root, height_fn)
+	facilities["Mars_Trailhead_Signpost"] = signpost_info["world_pos"]
+
 	# Batch static primitive meshes per facility (or per FSP unit) for tight frustum culling at 144 FPS
 	var batched_meshes := 0
 	for child in root.get_children():
 		if child is Node3D:
-			if child.name == "OlympusPad" or child.name == "Starship_Ship4":
-				# Already pre-batched by PBR material into <= 14 total ArrayMesh draw calls!
+			if child.name == "OlympusPad" or child.name == "Starship_Ship4" or child.name == "MarsTrailheadSignpost":
+				# Already pre-batched by PBR material!
 				batched_meshes += _count_direct_meshes(child as Node3D)
 			elif child.name == "FSP_PowerFarm":
 				for sub in child.get_children():

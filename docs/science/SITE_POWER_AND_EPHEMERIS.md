@@ -4,6 +4,8 @@
 > **Scope:** Arcadia Planitia Outpost (12 crew, 3 aligned lavacrete habitats `H1`/`H2`/`H3`, 26-month Alpha window from Arrival → Next Earth Shipment per `docs/DECISIONS.md` `D-004`, `D-009`).  
 > **Provenance Discipline:** Every quantitative parameter is tagged per [`docs/PROVENANCE.md`](../PROVENANCE.md) as `measured`, `fitted`, `assumed`, or `placeholder`, with direct citations to the repository's NASA/USGS library under `research/`.
 
+> **HiRISE Terrain & Ephemeris Sync (Authoritative Landing Site):** Updated to exact NASA MRO HiRISE DTM **`DTEEC_035690_2240_035189_2240_A01`** (`game/assets/terrain/arcadia_hirise_meta.json`, Public Domain NASA/JPL-Caltech/University of Arizona): **`43.82184° N, 206.18077° E`** (`153.81923° W`), **MOLA datum `-3,927.365 m`**. `mars_clock.gd` and `test_mars_astronomy.gd` are locked to these exact coordinates (`Sol 1` apparent noon elevation **`40.65°`**, daylight **`11.58 h`**; Equinox noon **`46.18°`** / **`12.31 h`**; N. Summer Solstice noon **`71.37°`** / **`15.98 h`**; N. Winter Solstice noon **`20.99°`** / **`8.64 h`**; Phobos transit peak **`~26.8°–28.5°`**, mean `27.4°`; Deimos peak **`~40.6°`**; Mars NCP altitude **`43.82184°`** due North `+Z`). Historical Wave-2 baseline trade tables below retain the original `39.8° N, 202.1° E` sensitivity-study reference values (`Δφ = +4.02°` poleward).
+
 ---
 
 ## 1. Site Location & Geology — Arcadia Planitia
@@ -310,6 +312,14 @@ Earth–Mars launch opportunities repeat every synodic period of **`779.94 Earth
 | **N. Winter Solstice (Shortest Sol)** | `270.0°` | **Sol 541** | `1.388` | `−25.19°` | **`25.0°`** | **`9.17 h`** | `8.92 Mh` | `707` |
 
 > **Day-Length Swing at `39.8° N`:** Daylight swings by **`6.32 Earth hours`** across the Martian year — from **`9.17 h`** (winter solstice, sun scraping `25.0°` high in the South) to **`15.49 h`** (summer solstice, sun climbing `75.4°` overhead)!
+
+> **HiRISE Site Sync (`DTEEC_035690_2240_035189_2240_A01`, `43.82184° N, 206.18077° E`, MOLA `−3,927.365 m`):**  
+> With `mars_clock.gd` synced to the real NASA MRO HiRISE landing site (`+4.02°` north of the initial `39.8° N` study baseline), the live in-engine ephemeris (`1477.0 min` game sol, right-handed SO(3) `North = +Z, South = −Z, East = −X, West = +X`) produces:
+> - **Sol 1 Arrival (`2037-12-17`, $L_s = 346.91°$):** Noon sun elevation **`40.65°`**, daylight **`11.58 h`** (apparent noon `13.12 h`, sunrise `7.33 h`, sunset `18.91 h` LMST).
+> - **Equinoxes ($L_s = 0° / 180°$):** Noon sun elevation **`46.18°`**, daylight **`12.31 h`** (`12.33 Earth h`).
+> - **Northern Summer Solstice ($L_s = 90°$, Sol 219):** Noon sun elevation **`71.37°`**, daylight **`15.98 h`** (`16.01 Earth h`; `4.07–20.05 h` LMST).
+> - **Northern Winter Solstice ($L_s = 270°$, Sol 541):** Noon sun elevation **`20.99°`**, daylight **`8.64 h`** (`8.65 Earth h`; `8.21–16.85 h` LMST) — a **`7.34 h`** annual daylight swing.
+> - **Moons & Polar Altitude:** Mars North Celestial Pole sits at **`43.82184°`** elevation due North (`+Z`, Cygnus $l = 93.19°, b = +3.27°$); **Phobos** rises West (`+X`) and sets East (`−X`) with topocentric south-meridian peak elevation **`26.81°`** on Sol 1 transit (`~27.4°` equatorial mean, up to `~28.5°` at $+1.08°$ inclination; `3.53 h` pass); **Deimos** rises East (`−X`) and sets West (`+X`) peaking at **`40.6°`** (`2.32 sols` above horizon).
 
 ### 4.3 Earth–Mars Communication & Sky Milestones (2037–2040 Alpha Window)
 

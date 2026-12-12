@@ -755,6 +755,8 @@ func evaluate_progress() -> void:
 		if _station5_baseline_sig != "" and cur_sig != _station5_baseline_sig:
 			step5_cost_tested = true
 			changed = true
+			if lab_builder != null and lab_builder.has_method("harlan_nod_approve"):
+				lab_builder.call("harlan_nod_approve")
 			show_toast("Live Mars Cost Board responded! Visit the Ship 4 Briefing Desk whenever you're ready to deploy.")
 
 	if changed:
@@ -769,6 +771,8 @@ func _advance_to_step(next_step: int, toast_msg: String) -> void:
 	if current_step == 5:
 		_station5_baseline_sig = _compute_station5_state_signature()
 		refresh_mars_cost_board()
+	if lab_builder != null and lab_builder.has_method("harlan_nod_approve"):
+		lab_builder.call("harlan_nod_approve")
 	_refresh_objective_card()
 	_sync_hud_highlights()
 	if toast_msg != "":
@@ -1000,6 +1004,8 @@ func _set_modal_lock(locked: bool) -> void:
 
 func close_modal() -> void:
 	_active_modal = ""
+	if lab_builder != null and lab_builder.has_method("harlan_set_speaking"):
+		lab_builder.call("harlan_set_speaking", false)
 	_set_modal_lock(false)
 
 
@@ -1059,6 +1065,8 @@ func open_welcome_modal() -> void:
 	_clear_modal_buttons()
 	_add_modal_button("Begin Training", start_training, true, false)
 	_add_modal_button("Skip Tutorial → Deploy to Mars (Sol 1)", deploy_to_mars, false, true)
+	if lab_builder != null and lab_builder.has_method("harlan_set_speaking"):
+		lab_builder.call("harlan_set_speaking", true)
 	_set_modal_lock(true)
 
 
@@ -1108,6 +1116,8 @@ func open_harlan_dialogue_modal() -> void:
 	_add_modal_button("Back to Training", close_modal, true, false)
 	_add_modal_button("Open Ship 4 Briefing", open_briefing_modal, false, false)
 	_add_modal_button("Skip → Deploy to Mars (Sol 1)", deploy_to_mars, false, true)
+	if lab_builder != null and lab_builder.has_method("harlan_set_speaking"):
+		lab_builder.call("harlan_set_speaking", true)
 	_set_modal_lock(true)
 
 
@@ -1140,6 +1150,8 @@ func open_briefing_modal() -> void:
 	_clear_modal_buttons()
 	_add_modal_button("Board Ship 4 → Land at Starship on Mars (Sol 1)", deploy_to_mars, false, true)
 	_add_modal_button("Stay in Training Bay", close_modal, false, false)
+	if lab_builder != null and lab_builder.has_method("harlan_set_speaking"):
+		lab_builder.call("harlan_set_speaking", true)
 	_set_modal_lock(true)
 
 

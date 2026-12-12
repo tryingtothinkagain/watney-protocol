@@ -54,10 +54,51 @@ func _run_suite() -> void:
 	var welcome_text := (modal_title.text if modal_title != null else "") + " " + (modal_body.text if modal_body != null else "")
 	_assert(welcome_text.to_lower().find("big damn") < 0, "Zero 'Big Damn Lab' text in welcome modal", failures)
 
-	# 2. Rotated Counter-Clockwise Layout Verification
+	# 2. Rotated Counter-Clockwise Layout & Realistic Dr. Harlan Reeves Rig Verification
 	_assert(player.global_position.distance_to(Vector3(0.0, 0.12, 6.2)) < 0.08, "WalkPlayer spawns at South entrance (0.0, 0.12, 6.2)", failures)
 	var harlan := builder.get_node_or_null("DrHarlanReeves") as Node3D
 	_assert(harlan != null and harlan.position.distance_to(Vector3(-1.8, 0.0, 3.6)) < 0.05, "Dr. Harlan Reeves standing ahead-left at (-1.8, 0.0, 3.6)", failures)
+
+	var harlan_rig := harlan.get_node_or_null("HarlanReevesRig") as Node3D if harlan != null else null
+	_assert(harlan_rig != null, "Dr. Harlan Reeves mounts realistic HarlanReevesRig scene", failures)
+	if harlan_rig != null:
+		var skel: Skeleton3D = harlan_rig.call("get_skeleton") as Skeleton3D
+		var anim_p: AnimationPlayer = harlan_rig.call("get_animation_player") as AnimationPlayer
+		var stats: Dictionary = harlan_rig.call("get_mesh_stats")
+		var bone_cnt := int(stats.get("bone_count", 0))
+		var active_tris := int(stats.get("active_tris", 0))
+		var active_draws := int(stats.get("active_draw_calls", 0))
+		_assert(skel != null and bone_cnt >= 50, "Harlan rig has real Skeleton3D (%d bones)" % bone_cnt, failures)
+		_assert(active_tris >= 12000 and active_tris <= 34000, "Harlan active triangle count within 144 Hz budget (%d tris)" % active_tris, failures)
+		_assert(active_draws >= 5 and active_draws <= 16, "Harlan draw calls lean (%d draws)" % active_draws, failures)
+		_assert(anim_p != null, "Harlan rig has AnimationPlayer", failures)
+		if anim_p != null:
+			var anim_list: PackedStringArray = anim_p.get_animation_list()
+			for req_anim in ["idle_standing", "explain_gesture", "nod_approve", "walk"]:
+				var has_a := false
+				for an in anim_list:
+					if an == req_anim or an.ends_with("/" + req_anim):
+						has_a = true
+						break
+				_assert(has_a, "Harlan rig has animation '%s'" % req_anim, failures)
+		var body_mi := harlan_rig.find_child("Body", true, false) as MeshInstance3D
+		_assert(body_mi != null and body_mi.find_blend_shape_by_name("eyes_closed") >= 0, "Harlan Body mesh has 'eyes_closed' blink blendshape", failures)
+		_assert(body_mi != null and body_mi.find_blend_shape_by_name("smile_warm") >= 0, "Harlan Body mesh has 'smile_warm' expression blendshape", failures)
+		var char_h := float(harlan_rig.call("get_character_height"))
+		var eye_h := float(harlan_rig.call("get_eye_height"))
+		_assert(char_h >= 1.74 and char_h <= 1.84 and eye_h >= 1.60 and eye_h <= 1.74, "Harlan grounded height=%.2fm, eye_h=%.3fm" % [char_h, eye_h], failures)
+		# Verify front -Z faces toward WalkPlayer spawn
+		var harlan_fwd := -harlan.global_transform.basis.z
+		var to_player_xz := Vector3(player.global_position.x - harlan.global_position.x, 0.0, player.global_position.z - harlan.global_position.z).normalized()
+		_assert(harlan_fwd.dot(to_player_xz) > 0.95, "Harlan front (-Z) faces WalkPlayer spawn (dot=%.3f)" % harlan_fwd.dot(to_player_xz), failures)
+		# Verify speaking gesture & nod_approve hooks work cleanly
+		harlan_rig.call("set_speaking", true)
+		_assert(String(harlan_rig.call("get_current_state")) == "explain_gesture", "Harlan plays 'explain_gesture' when speaking", failures)
+		harlan_rig.call("trigger_nod_approve")
+		_assert(String(harlan_rig.call("get_current_state")) == "nod_approve", "Harlan plays 'nod_approve' on approval trigger", failures)
+		harlan_rig.call("set_speaking", false)
+		harlan_rig.call("play_state", "idle_standing", 0.0)
+	_assert(harlan != null and harlan.get_node_or_null("HarlanInteractable") != null, "HarlanInteractable preserved for click/F dialogue", failures)
 
 	var sim: Object = hydro_mgr.get("sim")
 	var sids: Dictionary = ctrl.get("station_ids")

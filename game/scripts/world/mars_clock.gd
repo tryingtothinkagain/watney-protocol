@@ -2,7 +2,8 @@ class_name MarsClock
 extends Node
 ## Martian world clock, Keplerian astronomical ephemeris, and atmospheric day/night cycle controller.
 ## Advances at 3.3 in-game minutes per real second (66% speed) across a 24h 37m Martian sol (1477 minutes).
-## Anchored to Arcadia Planitia (39.8° N, 202.1° E) with Sol 1 arriving 2037-12-17 00:00:00 UTC (JD 2465409.5).
+## Anchored to NASA MRO HiRISE Arcadia Planitia site DTEEC_035690_2240_035189_2240_A01
+## (43.82184° N, 206.18077° E, MOLA -3,927.365 m) with Sol 1 arriving 2037-12-17 00:00:00 UTC (JD 2465409.5).
 
 signal time_changed(sol: int, minutes_in_sol: float)
 signal sol_changed(new_sol: int)
@@ -53,7 +54,7 @@ const PHOBOS_INC_RAD: float = deg_to_rad(1.08)
 const PHOBOS_PERIOD_HOURS: float = 7.65384
 const PHOBOS_MEAN_MOTION_DEG_PER_DAY: float = 360.0 / (PHOBOS_PERIOD_HOURS / 24.0) # 1128.845 deg/Earth-day
 const PHOBOS_RADIUS_KM: float = 11.27
-const PHOBOS_VIS_SCALE: float = 1.45 # ~0.26 deg diameter at 39.8° N transit (true physical ~0.18 deg)
+const PHOBOS_VIS_SCALE: float = 1.45 # ~0.26 deg diameter at 43.82° N transit (true physical ~0.18 deg)
 
 const DEIMOS_SMA_KM: float = 23463.0
 const DEIMOS_ECC: float = 0.00033
@@ -66,8 +67,8 @@ const DEIMOS_VIS_SCALE: float = 1.25 # ~0.042 deg diameter crisp sunlit star-lik
 @export var sol_length_minutes: float = DEFAULT_SOL_LENGTH_MINUTES
 @export var time_scale_min_per_sec: float = DEFAULT_TIME_SCALE_MIN_PER_SEC
 @export var paused: bool = false
-@export var site_latitude_deg: float = 39.8 # Arcadia Planitia 39.8° N, 202.1° E
-@export var site_longitude_deg: float = 202.1
+@export var site_latitude_deg: float = 43.82184 # Arcadia Planitia HiRISE DTEEC_035690_2240_035189_2240_A01 (43.82184° N, 206.18077° E)
+@export var site_longitude_deg: float = 206.18077 # East longitude (equivalent to 153.81923° W)
 @export var arrival_jd_utc: float = ARRIVAL_JD_UTC_DEFAULT
 
 var sol: int = 1

@@ -8,6 +8,7 @@ extends Node3D
 ## Ship 4 Departure Briefing Desk, and live procedural instructor NPC Dr. Harlan Reeves.
 
 const HydroInteractableScript := preload("res://scripts/hydro/hydro_interactable.gd")
+const HarlanRigScene := preload("res://scenes/npc/harlan_reeves_rig.tscn")
 
 signal instructor_interacted()
 signal briefing_desk_interacted()
@@ -24,15 +25,13 @@ const PREP_BENCH_POS := Vector3(-3.2, 0.0, -5.4)
 const BRIEFING_DESK_POS := Vector3(2.8, 0.0, 4.6)
 
 var harlan_node: Node3D = null
+var harlan_rig: Node3D = null
 var briefing_desk_node: Node3D = null
 var mars_cost_board_node: Node3D = null
 var mars_cost_body_label: Label3D = null
 var mars_cost_total_label: Label3D = null
 var mix_timer_sign_label: Label3D = null
 
-var _harlan_torso: Node3D = null
-var _harlan_head: Node3D = null
-var _harlan_mug_arm: Node3D = null
 var _fan_rotors: Array[Node3D] = []
 var _anim_time: float = 0.0
 var _mats: Dictionary = {}
@@ -92,15 +91,19 @@ func _process(delta: float) -> void:
 		if is_instance_valid(rotor):
 			rotor.rotation.z += delta * (6.8 + float(i % 2) * 0.5)
 
-	if _harlan_torso != null and is_instance_valid(_harlan_torso):
-		var breath := sin(_anim_time * 1.45)
-		_harlan_torso.position.y = 1.13 + breath * 0.006
-		_harlan_torso.scale = Vector3(1.0 + breath * 0.006, 1.0, 1.0 + breath * 0.008)
-	if _harlan_head != null and is_instance_valid(_harlan_head):
-		_harlan_head.rotation.y = sin(_anim_time * 0.42) * 0.11
-		_harlan_head.rotation.x = sin(_anim_time * 0.68 + 0.8) * 0.035 - 0.02
-	if _harlan_mug_arm != null and is_instance_valid(_harlan_mug_arm):
-		_harlan_mug_arm.rotation.x = deg_to_rad(-44.0) + sin(_anim_time * 0.95) * 0.03
+
+func get_harlan_rig() -> Node3D:
+	return harlan_rig
+
+
+func harlan_set_speaking(speaking: bool) -> void:
+	if harlan_rig != null and is_instance_valid(harlan_rig) and harlan_rig.has_method("set_speaking"):
+		harlan_rig.call("set_speaking", speaking)
+
+
+func harlan_nod_approve() -> void:
+	if harlan_rig != null and is_instance_valid(harlan_rig) and harlan_rig.has_method("trigger_nod_approve"):
+		harlan_rig.call("trigger_nod_approve")
 
 
 func update_mars_cost_board(report: Dictionary) -> void:
@@ -952,111 +955,24 @@ func _build_briefing_desk() -> void:
 
 
 # ==============================================================================
-# 8. LIVE INSTRUCTOR NPC — DR. HARLAN REEVES (1.78 m TALL)
+# 8. LIVE INSTRUCTOR NPC — DR. HARLAN REEVES (REALISTIC 1.79 m SKELETAL RIG)
 # ==============================================================================
 
 func _build_harlan_reeves() -> void:
 	var npc := Node3D.new()
 	npc.name = "DrHarlanReeves"
 	npc.position = HARLAN_POS
+	# Character rig faces local -Z; orient -Z straight toward WalkPlayer spawn
 	var to_spawn := Vector2(PLAYER_SPAWN_POS.x - HARLAN_POS.x, PLAYER_SPAWN_POS.z - HARLAN_POS.z)
-	npc.rotation.y = atan2(to_spawn.x, to_spawn.y)
+	npc.rotation.y = atan2(-to_spawn.x, -to_spawn.y)
 	add_child(npc)
 	harlan_node = npc
 
-	var skin := _std_mat("harlan_skin", Color(0.84, 0.68, 0.56), 0.72, 0.0)
-	var khaki := _std_mat("harlan_khaki", Color(0.73, 0.66, 0.51), 0.85, 0.0)
-	var khaki_dark := _std_mat("harlan_khaki_dark", Color(0.62, 0.55, 0.42), 0.88, 0.0)
-	var jeans := _std_mat("harlan_jeans", Color(0.24, 0.33, 0.46), 0.88, 0.0)
-	var leather := _std_mat("harlan_boots", Color(0.35, 0.24, 0.16), 0.78, 0.05)
-	var belt_brass := _std_mat("harlan_buckle", Color(0.78, 0.64, 0.30), 0.32, 0.75)
-	var hair_grey := _std_mat("harlan_hair", Color(0.46, 0.45, 0.44), 0.86, 0.0)
-	var beard_warm := _std_mat("harlan_beard", Color(0.52, 0.49, 0.46), 0.90, 0.0)
-	var eye_dark := _std_mat("harlan_eye", Color(0.12, 0.14, 0.16), 0.30, 0.0)
-	var card_white := _std_mat("ph_card", Color(0.97, 0.98, 0.99), 0.28, 0.05)
-	var card_stripe := _std_mat("ph_card_stripe", Color(0.18, 0.64, 0.48), 0.35, 0.0)
-	var mug_cream := _std_mat("tist_mug", Color(0.93, 0.91, 0.86), 0.26, 0.05)
-	var mug_band := _std_mat("tist_mug_maroon", Color(0.52, 0.14, 0.14), 0.32, 0.05)
-	var coffee_mat := _std_mat("coffee_dark", Color(0.14, 0.08, 0.05), 0.14, 0.0)
-	var chip_mat := _std_mat("mug_chip", Color(0.44, 0.40, 0.36), 0.88, 0.0)
-
-	for side in [-1.0, 1.0]:
-		var sx: float = side * 0.115
-		_add_box(npc, "BootFoot", Vector3(0.105, 0.09, 0.24), Vector3(sx, 0.045, 0.04), leather, true)
-		_add_cyl(npc, "BootAnkle", 0.056, 0.058, 0.14, Vector3(sx, 0.11, -0.01), leather, Vector3.ZERO, 10)
-		_add_cyl(npc, "Shin", 0.068, 0.060, 0.38, Vector3(sx, 0.35, -0.005), jeans, Vector3.ZERO, 12)
-		_add_cyl(npc, "Thigh", 0.082, 0.070, 0.38, Vector3(sx, 0.70, 0.0), jeans, Vector3.ZERO, 12)
-
-	_add_box(npc, "Hips", Vector3(0.34, 0.14, 0.21), Vector3(0.0, 0.88, 0.0), jeans, true)
-	_add_box(npc, "Belt", Vector3(0.355, 0.042, 0.222), Vector3(0.0, 0.94, 0.0), leather, false)
-	_add_box(npc, "BeltBuckle", Vector3(0.055, 0.048, 0.018), Vector3(0.0, 0.94, 0.115), belt_brass, false)
-
-	var torso := Node3D.new()
-	torso.name = "Torso"
-	torso.position = Vector3(0.0, 1.13, 0.0)
-	npc.add_child(torso)
-	_harlan_torso = torso
-
-	_add_box(torso, "ShirtChest", Vector3(0.38, 0.46, 0.23), Vector3(0.0, 0.06, 0.0), khaki, true)
-	_add_box(torso, "ShirtPlacket", Vector3(0.045, 0.44, 0.012), Vector3(0.0, 0.06, 0.118), khaki_dark, false)
-	_add_cyl(torso, "Collar", 0.088, 0.095, 0.065, Vector3(0.0, 0.30, 0.0), khaki, Vector3.ZERO, 12)
-
-	_add_box(torso, "BreastPocket", Vector3(0.095, 0.105, 0.016), Vector3(0.105, 0.10, 0.118), khaki_dark, false)
-	_add_box(torso, "PhBufferCard", Vector3(0.072, 0.058, 0.006), Vector3(0.105, 0.158, 0.121), card_white, false)
-	_add_box(torso, "PhBufferStripe", Vector3(0.068, 0.014, 0.008), Vector3(0.105, 0.174, 0.123), card_stripe, false)
-
-	var left_arm := Node3D.new()
-	left_arm.position = Vector3(0.24, 0.24, 0.0)
-	left_arm.rotation_degrees = Vector3(6.0, 0.0, -8.0)
-	torso.add_child(left_arm)
-	_add_cyl(left_arm, "LUpperArm", 0.056, 0.050, 0.28, Vector3(0.0, -0.14, 0.0), khaki, Vector3.ZERO, 10)
-	_add_cyl(left_arm, "LForearm", 0.044, 0.036, 0.25, Vector3(0.0, -0.38, 0.02), skin, Vector3(8.0, 0.0, 0.0), 10)
-	_add_sphere(left_arm, "LHand", 0.044, Vector3(0.0, -0.52, 0.04), skin)
-
-	var right_shoulder := Node3D.new()
-	right_shoulder.position = Vector3(-0.24, 0.24, 0.0)
-	torso.add_child(right_shoulder)
-	_add_cyl(right_shoulder, "RUpperArm", 0.056, 0.050, 0.27, Vector3(0.0, -0.13, 0.02), khaki, Vector3(-12.0, 0.0, 6.0), 10)
-
-	var mug_arm := Node3D.new()
-	mug_arm.name = "MugForearm"
-	mug_arm.position = Vector3(-0.02, -0.25, 0.05)
-	mug_arm.rotation_degrees = Vector3(-44.0, 14.0, 0.0)
-	right_shoulder.add_child(mug_arm)
-	_harlan_mug_arm = mug_arm
-
-	_add_cyl(mug_arm, "RForearm", 0.044, 0.036, 0.24, Vector3(0.0, -0.11, 0.02), skin, Vector3.ZERO, 10)
-	_add_sphere(mug_arm, "RHand", 0.045, Vector3(0.0, -0.24, 0.03), skin)
-
-	var mug := Node3D.new()
-	mug.name = "TistCoffeeMug"
-	mug.position = Vector3(0.0, -0.25, 0.085)
-	mug.rotation_degrees = Vector3(44.0, 0.0, 0.0)
-	mug_arm.add_child(mug)
-	_add_cyl(mug, "MugBody", 0.043, 0.041, 0.105, Vector3.ZERO, mug_cream, Vector3.ZERO, 14)
-	_add_cyl(mug, "MugBand", 0.044, 0.044, 0.026, Vector3(0.0, 0.005, 0.0), mug_band, Vector3.ZERO, 14)
-	_add_cyl(mug, "CoffeeSurface", 0.036, 0.036, 0.006, Vector3(0.0, 0.044, 0.0), coffee_mat, Vector3.ZERO, 12)
-	_add_box(mug, "MugHandle", Vector3(0.014, 0.056, 0.032), Vector3(0.0, 0.0, -0.050), mug_cream, false)
-	_add_box(mug, "RimChip", Vector3(0.015, 0.012, 0.010), Vector3(0.026, 0.050, 0.032), chip_mat, false)
-
-	var head := Node3D.new()
-	head.name = "Head"
-	head.position = Vector3(0.0, 0.36, 0.0)
-	torso.add_child(head)
-	_harlan_head = head
-
-	_add_cyl(head, "Neck", 0.055, 0.062, 0.09, Vector3(0.0, 0.02, 0.0), skin, Vector3.ZERO, 10)
-	_add_sphere(head, "Cranium", 0.112, Vector3(0.0, 0.155, 0.0), skin)
-	_add_sphere(head, "HairCrown", 0.116, Vector3(0.0, 0.185, -0.018), hair_grey)
-	_add_box(head, "SideburnL", Vector3(0.022, 0.06, 0.04), Vector3(0.104, 0.145, 0.005), hair_grey, false)
-	_add_box(head, "SideburnR", Vector3(0.022, 0.06, 0.04), Vector3(-0.104, 0.145, 0.005), hair_grey, false)
-	_add_sphere(head, "BeardChin", 0.084, Vector3(0.0, 0.095, 0.045), beard_warm)
-	_add_box(head, "Mustache", Vector3(0.072, 0.022, 0.028), Vector3(0.0, 0.125, 0.096), beard_warm, false)
-	_add_box(head, "Nose", Vector3(0.024, 0.036, 0.030), Vector3(0.0, 0.150, 0.108), skin, false)
-	_add_sphere(head, "EyeL", 0.011, Vector3(0.038, 0.168, 0.098), eye_dark)
-	_add_sphere(head, "EyeR", 0.011, Vector3(-0.038, 0.168, 0.098), eye_dark)
-	_add_box(head, "BrowL", Vector3(0.032, 0.009, 0.014), Vector3(0.038, 0.184, 0.098), hair_grey, false)
-	_add_box(head, "BrowR", Vector3(0.032, 0.009, 0.014), Vector3(-0.038, 0.184, 0.098), hair_grey, false)
+	var rig := HarlanRigScene.instantiate() as Node3D
+	if rig != null:
+		rig.name = "HarlanReevesRig"
+		npc.add_child(rig)
+		harlan_rig = rig
 
 	var inter := HydroInteractableScript.new()
 	inter.name = "HarlanInteractable"
@@ -1073,9 +989,9 @@ func _build_harlan_reeves() -> void:
 	var cs := CollisionShape3D.new()
 	var cap := CapsuleShape3D.new()
 	cap.radius = 0.34
-	cap.height = 1.78
+	cap.height = 1.79
 	cs.shape = cap
-	cs.position = Vector3(0.0, 0.89, 0.0)
+	cs.position = Vector3(0.0, 0.895, 0.0)
 	inter.add_child(cs)
 	npc.add_child(inter)
 

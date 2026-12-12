@@ -1,0 +1,15 @@
+[gd_scene format=3]
+
+[ext_resource type="Script" path="res://scripts/npc/human_npc_rig.gd" id="1_script"]
+[ext_resource type="PackedScene" path="res://assets/npc/harlan_reeves.glb" id="2_model"]
+
+[node name="HarlanReevesRig" type="Node3D"]
+script = ExtResource("1_script")
+character_id = "harlan_reeves"
+display_name = "Dr. Harlan Reeves"
+character_height_m = 1.79
+eye_height_m = 1.677
+initial_state = "idle_standing"
+show_tist_coffee_mug = true
+
+[node name="ModelRoot" parent="." instance=ExtResource("2_model")]
