@@ -542,7 +542,7 @@ func _gen_id(prefix: String) -> String:
 func add_rack(rack_type: String, pos: Vector3, yaw: float) -> String:
 	var id := _gen_id("rack")
 	var tiers := 2 if rack_type == "rack_2tier" else 1
-	var width_m := 1.50 if rack_type == "rack_2tier" else 1.30
+	var width_m := 1.50 # Both 2-tier and 1-tier racks use the 5-4-5 (14-site/shelf) hex layout
 	var depth_m := 0.76 # Fits 3 parallel NFT channels (d_y=0.215m) + rear plumbing corridor
 	var height_m := 2.08 if rack_type == "rack_2tier" else 1.56
 	var tier_heights: Array[float] = []
@@ -581,6 +581,11 @@ func add_reservoir(size_type: String, rack_id: String, pos: Vector3, yaw: float 
 			pump_w = 18.0
 			flow_lpm = 3.6
 			label_prefix = "30L Bench Sump"
+		"sump_20l":
+			cap_l = 20.0
+			pump_w = 9.0
+			flow_lpm = 1.8
+			label_prefix = "20L Eco Sump"
 		"dwc_20l":
 			cap_l = 20.0
 			pump_w = 4.5
@@ -5800,7 +5805,7 @@ func seed_earth_tutorial_showcase(station_positions: Dictionary = {}) -> Diction
 	# -------------------------------------------------------------------------
 	var p_mix := _extract_station_pose(station_positions, "mix_rack", Vector3(-2.5, 0.0, -3.5), 0.0)
 	var mix_rack_id := add_rack("rack_1tier", p_mix["pos"], p_mix["yaw"])
-	var mix_res_id := add_reservoir("sump_30l", mix_rack_id, Vector3.ZERO, 0.0)
+	var mix_res_id := add_reservoir("sump_20l", mix_rack_id, Vector3.ZERO, 0.0)
 	add_tier_channels(mix_rack_id, 0, mix_res_id)
 	add_light(mix_rack_id, 0, 220.0, 2)
 
@@ -5828,12 +5833,12 @@ func seed_earth_tutorial_showcase(station_positions: Dictionary = {}) -> Diction
 	# -------------------------------------------------------------------------
 	var p_diag := _extract_station_pose(station_positions, "diag_rack", Vector3(1.5, 0.0, -3.5), 0.0)
 	var diag_rack_id := add_rack("rack_1tier", p_diag["pos"], p_diag["yaw"])
-	var diag_res_id := add_reservoir("sump_30l", diag_rack_id, Vector3.ZERO, 0.0)
-	fill_reservoir_utility(diag_res_id, 20.0)
+	var diag_res_id := add_reservoir("sump_20l", diag_rack_id, Vector3.ZERO, 0.0)
+	fill_reservoir_utility(diag_res_id, 18.0)
 	set_pump_on(diag_res_id, true)
-	dose_reservoir_from_jug(diag_res_id, "part_a", 200.0, false, false)
+	dose_reservoir_from_jug(diag_res_id, "part_a", 180.0, false, false)
 	reservoirs[diag_res_id]["unmixed_a_ml"] = 0.0
-	dose_reservoir_from_jug(diag_res_id, "part_b", 200.0, false, false)
+	dose_reservoir_from_jug(diag_res_id, "part_b", 180.0, false, false)
 	reservoirs[diag_res_id]["unmixed_b_ml"] = 0.0
 	_titrate_to_target_ph(diag_res_id, 7.25)
 	reservoirs[diag_res_id]["inline_ph_drift"] = -0.85
@@ -5846,7 +5851,7 @@ func seed_earth_tutorial_showcase(station_positions: Dictionary = {}) -> Diction
 	for cid in diag_chs:
 		var ch: Dictionary = channels[cid]
 		ch["root_wetness"] = 1.0
-		ch["flow_lpm"] = 1.20
+		ch["flow_lpm"] = 0.60
 		for si in range(int(ch["site_count"])):
 			var pid := seed_site(cid, si, "lettuce", 1)
 			_configure_seeded_plant(pid, 0.0024, 432.0, "heading", "lettuce", 0.20)
@@ -5868,12 +5873,12 @@ func seed_earth_tutorial_showcase(station_positions: Dictionary = {}) -> Diction
 
 	var p_doser := _extract_station_pose(station_positions, "sci_doser_rack", Vector3(5.3, 0.0, -1.2), 0.0)
 	var sci_doser_rack_id := add_rack("rack_1tier", p_doser["pos"], p_doser["yaw"])
-	var sci_doser_res_id := add_reservoir("sump_30l", sci_doser_rack_id, Vector3.ZERO, 0.0)
-	fill_reservoir_utility(sci_doser_res_id, 20.0)
+	var sci_doser_res_id := add_reservoir("sump_20l", sci_doser_rack_id, Vector3.ZERO, 0.0)
+	fill_reservoir_utility(sci_doser_res_id, 18.0)
 	set_pump_on(sci_doser_res_id, true)
-	dose_reservoir_from_jug(sci_doser_res_id, "part_a", 200.0, false, false)
+	dose_reservoir_from_jug(sci_doser_res_id, "part_a", 180.0, false, false)
 	reservoirs[sci_doser_res_id]["unmixed_a_ml"] = 0.0
-	dose_reservoir_from_jug(sci_doser_res_id, "part_b", 200.0, false, false)
+	dose_reservoir_from_jug(sci_doser_res_id, "part_b", 180.0, false, false)
 	reservoirs[sci_doser_res_id]["unmixed_b_ml"] = 0.0
 	_titrate_to_target_ph(sci_doser_res_id, 5.90)
 	install_peristaltic(sci_doser_res_id, true)
@@ -5883,7 +5888,7 @@ func seed_earth_tutorial_showcase(station_positions: Dictionary = {}) -> Diction
 	for cid in doser_chs:
 		var ch: Dictionary = channels[cid]
 		ch["root_wetness"] = 1.0
-		ch["flow_lpm"] = 1.20
+		ch["flow_lpm"] = 0.60
 		for si in range(int(ch["site_count"])):
 			var pid := seed_site(cid, si, "lettuce", 1)
 			_configure_seeded_plant(pid, 0.0022, 360.0, "rosette", "lettuce")
@@ -5928,12 +5933,12 @@ func seed_earth_tutorial_showcase(station_positions: Dictionary = {}) -> Diction
 	# 5B. econ_rack_2: 1-Tier Trial Bench + lush lettuce
 	var p_er2 := _extract_station_pose(station_positions, "econ_rack_2", Vector3(-2.6, 0.0, 2.2), PI)
 	var econ_rack_2_id := add_rack("rack_1tier", p_er2["pos"], p_er2["yaw"])
-	var econ_res_2_id := add_reservoir("sump_30l", econ_rack_2_id, Vector3.ZERO, 0.0)
-	fill_reservoir_utility(econ_res_2_id, 20.0)
+	var econ_res_2_id := add_reservoir("sump_20l", econ_rack_2_id, Vector3.ZERO, 0.0)
+	fill_reservoir_utility(econ_res_2_id, 18.0)
 	set_pump_on(econ_res_2_id, true)
-	dose_reservoir_from_jug(econ_res_2_id, "part_a", 200.0, false, false)
+	dose_reservoir_from_jug(econ_res_2_id, "part_a", 180.0, false, false)
 	reservoirs[econ_res_2_id]["unmixed_a_ml"] = 0.0
-	dose_reservoir_from_jug(econ_res_2_id, "part_b", 200.0, false, false)
+	dose_reservoir_from_jug(econ_res_2_id, "part_b", 180.0, false, false)
 	reservoirs[econ_res_2_id]["unmixed_b_ml"] = 0.0
 	_titrate_to_target_ph(econ_res_2_id, 5.90)
 	var er2_t0 := add_tier_channels(econ_rack_2_id, 0, econ_res_2_id)
@@ -5941,7 +5946,7 @@ func seed_earth_tutorial_showcase(station_positions: Dictionary = {}) -> Diction
 	for cid in er2_t0:
 		var ch: Dictionary = channels[cid]
 		ch["root_wetness"] = 1.0
-		ch["flow_lpm"] = 1.20
+		ch["flow_lpm"] = 0.60
 		for si in range(int(ch["site_count"])):
 			var pid := seed_site(cid, si, "lettuce", 1)
 			_configure_seeded_plant(pid, 0.0038, 432.0, "heading", "lettuce")

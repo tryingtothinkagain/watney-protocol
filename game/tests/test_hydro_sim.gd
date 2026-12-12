@@ -42,6 +42,7 @@ func _init() -> void:
 	_test_plant_phenotype_variation_and_crop_rigs(failures)
 	_test_rack_bulk_multi_harvest_tomato_and_sticky_notes(failures)
 	_test_earth_showcase_mix_countdown_and_mars_cost(failures)
+	_test_1tier_545_layout_and_eco_pump(failures)
 
 	if failures.is_empty():
 		print("PASS: all HydroSim verification checks succeeded.")
@@ -2558,6 +2559,76 @@ func _test_earth_showcase_mix_countdown_and_mars_cost(failures: Array[String]) -
 	var cost1: Dictionary = sim.compute_stations_mars_operating_cost(econ_res_ids, econ_light_ids)
 	_assert(int(cost1["active_leds"]) == 6 and int(cost1["active_pumps"]) == 5 and float(cost1["total_w"]) < float(cost0["total_w"]) - 100.0, "Toggling LED & pump OFF immediately drops live Mars wattage (%.0fW -> %.0fW)" % [float(cost0["total_w"]), float(cost1["total_w"])], failures)
 	_assert(float(cost1["total_usd_per_sol"]) < float(cost0["total_usd_per_sol"]) - 200.0 and float(cost1["water_fill_usd"]) < float(cost0["water_fill_usd"]) - 2000.0, "Live Mars operating & fill costs drop immediately when hardware/water is reduced", failures)
+
+
+func _test_1tier_545_layout_and_eco_pump(failures: Array[String]) -> void:
+	print("[Test 34] 1-Tier NFT Bench 5-4-5 (14-site) layout & low-power 20L Eco Sump (1.8 L/min · 9 W)...")
+	var sim1 = HydroSimScript.new()
+	var rk1: String = sim1.add_rack("rack_1tier", Vector3.ZERO, 0.0)
+	var res1: String = sim1.add_reservoir("sump_20l", rk1, Vector3.ZERO)
+	var chs1: Array[String] = sim1.add_tier_channels(rk1, 0, res1)
+	sim1.add_light(rk1, 0, 220.0, 2)
+	sim1.fill_reservoir_utility(res1, 18.0)
+	sim1.set_pump_on(res1, true)
+	sim1.step_hour(1.0)
+
+	var sim2 = HydroSimScript.new()
+	var rk2: String = sim2.add_rack("rack_2tier", Vector3.ZERO, 0.0)
+	var res2: String = sim2.add_reservoir("sump_30l", rk2, Vector3.ZERO)
+	sim2.add_tier_channels(rk2, 0, res2)
+	sim2.add_tier_channels(rk2, 1, res2)
+	sim2.add_light(rk2, 0, 220.0, 2)
+	sim2.add_light(rk2, 1, 220.0, 2)
+	sim2.fill_reservoir_utility(res2, 28.0)
+	sim2.set_pump_on(res2, true)
+	sim2.step_hour(1.0)
+
+	# 1. Exact 5-4-5 (14 sites) hex layout & 1.50 m width on rack_1tier
+	var counts1: Array[int] = []
+	var total_sites1 := 0
+	for cid in chs1:
+		var c: int = int(sim1.channels[cid]["site_count"])
+		counts1.append(c)
+		total_sites1 += c
+	_assert(absf(float(sim1.racks[rk1]["width_m"]) - 1.50) < 0.001, "rack_1tier width_m is 1.50 m matching rack_2tier", failures)
+	_assert(counts1 == [5, 4, 5] and total_sites1 == 14, "rack_1tier creates exact 5-4-5 (14 sites) layout (got %s = %d)" % [str(counts1), total_sites1], failures)
+
+	# 2. Weaker, lower-power pump on sump_20l vs sump_30l
+	var r1: Dictionary = sim1.reservoirs[res1]
+	var r2: Dictionary = sim2.reservoirs[res2]
+	_assert(float(r1["pump_watts"]) < float(r2["pump_watts"]) and absf(float(r1["pump_watts"]) - 9.0) < 0.01, "sump_20l pump draw (%.1f W) is strictly lower than sump_30l (%.1f W)" % [float(r1["pump_watts"]), float(r2["pump_watts"])], failures)
+	_assert(float(r1["pump_flow_lpm"]) < float(r2["pump_flow_lpm"]) and absf(float(r1["pump_flow_lpm"]) - 1.8) < 0.01, "sump_20l flow rate (%.2f L/min) is strictly lower than sump_30l (%.2f L/min)" % [float(r1["pump_flow_lpm"]), float(r2["pump_flow_lpm"])], failures)
+
+	# 3. Healthy laminar flow across all 3 channels (>= 0.50 L/min/ch, NO "Weak trickle")
+	var all_healthy := true
+	var min_flow := 999.0
+	for cid in chs1:
+		var ch: Dictionary = sim1.channels[cid]
+		var fl := float(ch["flow_lpm"])
+		min_flow = minf(min_flow, fl)
+		var film_txt: String = sim1.describe_root_film_visual(ch)
+		if fl < 0.50 or film_txt.find("Weak trickle") >= 0 or film_txt.find("Active flowing film") < 0:
+			all_healthy = false
+	_assert(all_healthy and absf(min_flow - 0.60) < 0.03, "rack_1tier + sump_20l delivers healthy %.2f L/min/ch Active flowing film (NO Weak trickle)" % min_flow, failures)
+
+	# 4. Strictly lower electrical power draw (full 1-tier vs 2-tier AND pump-only savings vs 30L sump)
+	var p1_w: float = sim1.current_power_w
+	var p2_w: float = sim2.current_power_w
+	_assert(p1_w < p2_w - 150.0, "Running 1-tier bench draws strictly less power than 2-tier rack (%.1f W vs %.1f W)" % [p1_w, p2_w], failures)
+
+	# Compare equal single-tier LED load: sump_20l (9 W) vs sump_30l (18 W)
+	var sim1_big = HydroSimScript.new()
+	var rk1b: String = sim1_big.add_rack("rack_1tier", Vector3.ZERO, 0.0)
+	var res1b: String = sim1_big.add_reservoir("sump_30l", rk1b, Vector3.ZERO)
+	sim1_big.add_tier_channels(rk1b, 0, res1b)
+	sim1_big.add_light(rk1b, 0, 220.0, 2)
+	sim1_big.fill_reservoir_utility(res1b, 18.0)
+	sim1_big.set_pump_on(res1b, true)
+	sim1_big.step_hour(1.0)
+	var p1_big_w: float = sim1_big.current_power_w
+	_assert(p1_w < p1_big_w - 8.5, "20L Eco Sump saves exact 9 W continuous pump power vs 30L Bench Sump (%.1f W vs %.1f W)" % [p1_w, p1_big_w], failures)
+	_assert(sim1.total_energy_kwh < sim1_big.total_energy_kwh, "1-tier eco sump records strictly lower cumulative kWh than 30L sump (%.4f vs %.4f kWh)" % [sim1.total_energy_kwh, sim1_big.total_energy_kwh], failures)
+
 
 
 

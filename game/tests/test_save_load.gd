@@ -12,8 +12,10 @@ extends SceneTree
 const SaveManagerScript := preload("res://scripts/core/save_manager.gd")
 const HydroSimScript := preload("res://scripts/hydro/hydro_sim.gd")
 const MarsClockScript := preload("res://scripts/world/mars_clock.gd")
+const EarthTutorialControllerScript := preload("res://scripts/earth/earth_tutorial_controller.gd")
 
 const TEST_SAVE_DIR: String = "user://test_saves_tmp"
+const MARS_MAIN_SCENE: String = "res://scenes/main.tscn"
 const EPS: float = 1e-6
 
 
@@ -21,7 +23,11 @@ class _MockSceneRoot extends Node:
 	var sim: Object = null
 
 
-func _init() -> void:
+func _initialize() -> void:
+	call_deferred("_run_suite")
+
+
+func _run_suite() -> void:
 	var failures: Array[String] = []
 	_cleanup_test_dir()
 
@@ -29,11 +35,12 @@ func _init() -> void:
 	_test_compatibility_and_corrupt_files(failures)
 	_test_listing_autosave_and_delete(failures)
 	_test_save_exists_and_starship_arrival_spawn(failures)
+	await _test_tutorial_skip_to_mars_handoff(failures)
 
 	_cleanup_test_dir()
 
 	if failures.is_empty():
-		print("PASS: all SaveManager save/load, compatibility, and round-trip checks succeeded.")
+		print("PASS: all SaveManager save/load, compatibility, round-trip, and Tutorial->Mars handoff checks succeeded.")
 		quit(0)
 	else:
 		for f: String in failures:
@@ -542,3 +549,88 @@ func _test_save_exists_and_starship_arrival_spawn(failures: Array[String]) -> vo
 	var to_outpost := Vector2(-pos.x, -pos.z).normalized()
 	_assert(fwd.dot(to_outpost) > 0.99,
 		"Starship spawn yaw faces outward toward Arcadia Planitia outpost (dot=%.4f)" % fwd.dot(to_outpost), failures)
+
+
+# ==============================================================================
+# TEST 5: TUTORIAL SKIP / DEPLOY -> MARS SOL 1 LIVE SCENE HANDOFF REGRESSION
+# ==============================================================================
+
+func _test_tutorial_skip_to_mars_handoff(failures: Array[String]) -> void:
+	print("[Test 5] Earth Tutorial Skip/Deploy -> Mars Sol 1 handoff (bypasses Main Menu & spawns at Ship 4)...")
+	SaveManagerScript.request_main_menu_boot()
+
+	# 1. Invoke EarthTutorialController.deploy_to_mars(false) directly (exact call from Welcome Skip,
+	#    Top-Right [F8] HUD button, F8 hotkey, Harlan Dialogue Skip, and Pause Menu Skip)
+	var tut_ctrl: Node = EarthTutorialControllerScript.new()
+	tut_ctrl.call("deploy_to_mars", false)
+	_assert(SaveManagerScript.has_pending_mars_launch(),
+		"EarthTutorialController.deploy_to_mars(false) queues pending Mars launch in SaveManager", failures)
+	_assert(SaveManagerScript.skip_menu_on_next_boot and SaveManagerScript.spawn_at_starship_on_next_boot,
+		"deploy_to_mars(false) sets skip_menu_on_next_boot & spawn_at_starship_on_next_boot", failures)
+	tut_ctrl.free()
+
+	# 2. Instantiate res://scenes/main.tscn and let _ready() + deferred startup settle
+	var packed: PackedScene = load(MARS_MAIN_SCENE) as PackedScene
+	_assert(packed != null, "Loaded res://scenes/main.tscn cleanly", failures)
+	if packed == null:
+		SaveManagerScript.request_main_menu_boot()
+		return
+
+	var main_root: Node = packed.instantiate()
+	_assert(main_root != null, "Instantiated Main scene cleanly", failures)
+	root.add_child(main_root)
+
+	await process_frame
+	await process_frame
+
+	var menu_ctrl := main_root.get_node_or_null("MainMenuController")
+	var player := main_root.get_node_or_null("WalkPlayer") as CharacterBody3D
+	var player_cam := main_root.get_node_or_null("WalkPlayer/Pivot/Camera3D") as Camera3D
+	var vignette_cam := main_root.get_node_or_null("MenuVignetteCam") as Camera3D
+
+	_assert(menu_ctrl != null and player != null and player_cam != null,
+		"Main scene has MainMenuController, WalkPlayer, and WalkPlayer/Pivot/Camera3D", failures)
+
+	if menu_ctrl != null:
+		_assert(not bool(menu_ctrl.call("is_menu_or_pause_open")),
+			"MainMenuController is in active gameplay mode (NOT kicked to Main Menu!)", failures)
+		_assert(not bool(menu_ctrl.call("is_main_menu_open")),
+			"MainMenuController.is_main_menu_open() == false", failures)
+		var splash_node := menu_ctrl.get("_splash_root") as Control
+		var mm_node := menu_ctrl.get("_main_menu_root") as Control
+		var pause_node := menu_ctrl.get("_pause_menu_root") as Control
+		var arr_node := menu_ctrl.get("_arrival_root") as Control
+		_assert(splash_node != null and not splash_node.visible, "SplashScreen is hidden", failures)
+		_assert(mm_node != null and not mm_node.visible, "MainMenu overlay is hidden", failures)
+		_assert(pause_node != null and not pause_node.visible, "PauseMenu overlay is hidden", failures)
+		_assert(arr_node != null and not arr_node.visible, "ArrivalCard overlay is hidden on direct skip", failures)
+
+	# 3. Verify player camera active (NOT MenuVignetteCam) & player spawned at Ship 4's elevator foot!
+	_assert(vignette_cam == null or not vignette_cam.current,
+		"MenuVignetteCam is inactive during direct Mars arrival", failures)
+	if player_cam != null:
+		_assert(player_cam.current, "WalkPlayer/Pivot/Camera3D is current active camera", failures)
+	if player != null:
+		var expected: Dictionary = SaveManagerScript.get_starship_arrival_spawn()
+		var exp_pos: Vector3 = expected["pos_vec3"] as Vector3
+		var exp_yaw: float = float(expected["yaw"])
+		var dist := player.global_position.distance_to(exp_pos)
+		_assert(dist < 0.05,
+			"WalkPlayer spawned at Starship Ship 4 elevator foot (dist=%.4f m, pos=%s)" % [dist, str(player.global_position)], failures)
+		var yaw_err := absf(float(player.get("_yaw")) - exp_yaw)
+		_assert(yaw_err < 0.02,
+			"WalkPlayer yaw faces outward from Ship 4 toward habs (err=%.4f rad)" % yaw_err, failures)
+		_assert(bool(player.get("_captured")) and player.is_physics_processing(),
+			"WalkPlayer is captured and physics-active on arrival", failures)
+
+	# 4. Verify one-shot arrival flags were cleanly consumed & Return to Main Menu still works afterwards!
+	_assert(not SaveManagerScript.has_pending_mars_launch(),
+		"One-shot SaveManager arrival flags were cleanly consumed on startup", failures)
+	if menu_ctrl != null:
+		menu_ctrl.call("return_to_main_menu")
+		_assert(bool(menu_ctrl.call("is_main_menu_open")),
+			"Esc -> Return to Main Menu still opens Main Menu cleanly after arrival", failures)
+
+	main_root.queue_free()
+	await process_frame
+	SaveManagerScript.request_main_menu_boot()

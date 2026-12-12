@@ -152,6 +152,7 @@ var _overwrite_confirm_label: Label = null
 var _pending_overwrite_slot: String = ""
 var _pending_overwrite_label: String = ""
 var _arrival_loaded_existing_save: bool = false
+var _boot_launch_req: Dictionary = {}
 
 # Toast overlay
 var _toast_box: PanelContainer = null
@@ -178,6 +179,22 @@ func _ready() -> void:
 	_build_styles()
 	_build_all_ui()
 
+	# 1. Always honor an explicit cross-scene Mars launch handshake FIRST (even in headless tests!)
+	if SaveManagerScript.has_pending_mars_launch():
+		_boot_launch_req = SaveManagerScript.consume_mars_launch_request()
+		var want_card := bool(_boot_launch_req.get("show_arrival_card", false)) and DisplayServer.get_name() != "headless"
+		if want_card:
+			_state = MenuState.ARRIVAL_CARD
+			_arrival_elapsed = 0.0
+			_show_only_screen(_arrival_root)
+			call_deferred("_init_for_arrival_card")
+		else:
+			_state = MenuState.IN_GAME
+			_hide_all_screens()
+			call_deferred("_init_direct_gameplay")
+		return
+
+	# 2. Default headless / CLI bypass for automated SceneTree tests (leaves WalkPlayer untouched in H2 Lab)
 	if _should_bypass_boot_menu():
 		_bypassed = true
 		_state = MenuState.IN_GAME
@@ -185,24 +202,7 @@ func _ready() -> void:
 		call_deferred("_bind_scene_refs_only")
 		return
 
-	# Check cross-scene transition handshakes (Earth Tutorial -> Mars Arrival, or clean reset)
-	if SaveManagerScript.show_mars_arrival_card:
-		SaveManagerScript.show_mars_arrival_card = false
-		SaveManagerScript.skip_menu_on_next_boot = false
-		_state = MenuState.ARRIVAL_CARD
-		_arrival_elapsed = 0.0
-		_show_only_screen(_arrival_root)
-		call_deferred("_init_for_arrival_card")
-		return
-
-	if SaveManagerScript.skip_menu_on_next_boot:
-		SaveManagerScript.skip_menu_on_next_boot = false
-		_state = MenuState.IN_GAME
-		_hide_all_screens()
-		call_deferred("_init_direct_gameplay")
-		return
-
-	# Standard launch: 2.4 s Splash Screen -> Option C Live-Contrast-Vignette Main Menu
+	# 3. Standard cold launch: 2.4 s Splash Screen -> Option C Live-Contrast-Vignette Main Menu
 	_state = MenuState.SPLASH
 	_splash_elapsed = 0.0
 	_show_only_screen(_splash_root)
@@ -335,19 +335,25 @@ func _init_direct_gameplay() -> void:
 	_resolve_scene_refs()
 	_has_entered_gameplay_once = true
 	var loaded_save := false
-	if not SaveManagerScript.pending_load_slot.is_empty():
-		var slot: String = SaveManagerScript.pending_load_slot
-		SaveManagerScript.pending_load_slot = ""
-		var res: Dictionary = SaveManagerScript.load_game(slot, _scene_root, _save_dir)
+	var load_slot := String(_boot_launch_req.get("load_slot", ""))
+	var spawn_starship := bool(_boot_launch_req.get("spawn_at_starship", false)) or bool(_boot_launch_req.get("show_arrival_card", false))
+	_boot_launch_req.clear()
+
+	if not load_slot.is_empty():
+		var res: Dictionary = SaveManagerScript.load_game(load_slot, _scene_root, _save_dir)
 		if bool(res.get("ok", false)):
 			loaded_save = true
-			_show_toast("Loaded: %s" % String(res.get("label", slot)))
+			_show_toast("Loaded: %s" % String(res.get("label", load_slot)))
 		else:
 			_show_toast("Load failed: %s" % String(res.get("error", "Unknown error")))
-	if SaveManagerScript.spawn_at_starship_on_next_boot:
-		SaveManagerScript.spawn_at_starship_on_next_boot = false
-		if not loaded_save:
-			_apply_starship_arrival_spawn()
+	if spawn_starship and not loaded_save:
+		_apply_starship_arrival_spawn()
+
+	if _walk_player != null and is_instance_valid(_walk_player):
+		_walk_player.set_physics_process(true)
+	if _mars_clock != null and is_instance_valid(_mars_clock) and not loaded_save:
+		_set_clock_paused_clean(false)
+	_hide_all_screens()
 	_set_gameplay_huds_visible(true)
 	_activate_player_camera()
 	_set_player_captured(true)
@@ -356,15 +362,16 @@ func _init_direct_gameplay() -> void:
 func _init_for_arrival_card() -> void:
 	_resolve_scene_refs()
 	_arrival_loaded_existing_save = false
+	var load_slot := String(_boot_launch_req.get("load_slot", ""))
+	_boot_launch_req.clear()
+
 	_set_gameplay_huds_visible(false)
 	_set_player_captured(false)
 	if _mars_clock != null and is_instance_valid(_mars_clock):
 		_prior_pause_clock_paused = bool(_mars_clock.get("paused"))
 		_set_clock_paused_clean(true)
-	if not SaveManagerScript.pending_load_slot.is_empty():
-		var slot: String = SaveManagerScript.pending_load_slot
-		SaveManagerScript.pending_load_slot = ""
-		var res: Dictionary = SaveManagerScript.load_game(slot, _scene_root, _save_dir)
+	if not load_slot.is_empty():
+		var res: Dictionary = SaveManagerScript.load_game(load_slot, _scene_root, _save_dir)
 		_arrival_loaded_existing_save = bool(res.get("ok", false))
 	else:
 		# Place player at the foot of Ship 4's external crew lift so the moment the card fades
@@ -851,9 +858,7 @@ func _on_continue_pressed() -> void:
 
 func _on_new_mission_pressed() -> void:
 	if ResourceLoader.exists(EARTH_TUTORIAL_SCENE):
-		SaveManagerScript.skip_menu_on_next_boot = false
-		SaveManagerScript.pending_load_slot = ""
-		SaveManagerScript.show_mars_arrival_card = false
+		SaveManagerScript.request_main_menu_boot()
 		Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
 		get_tree().change_scene_to_file(EARTH_TUTORIAL_SCENE)
 	else:
@@ -864,10 +869,7 @@ func _on_new_mission_pressed() -> void:
 func _on_skip_to_mars_pressed() -> void:
 	if _has_entered_gameplay_once:
 		# Reload main.tscn cleanly for a pristine Sol 1 arrival at the foot of Ship 4
-		SaveManagerScript.skip_menu_on_next_boot = true
-		SaveManagerScript.spawn_at_starship_on_next_boot = true
-		SaveManagerScript.pending_load_slot = ""
-		SaveManagerScript.show_mars_arrival_card = false
+		SaveManagerScript.request_mars_arrival(false, true)
 		get_tree().change_scene_to_file(MARS_MAIN_SCENE)
 	else:
 		_enter_gameplay(true)

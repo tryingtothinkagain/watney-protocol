@@ -42,6 +42,46 @@ static var show_mars_arrival_card: bool = false
 static var spawn_at_starship_on_next_boot: bool = false
 
 
+static func request_mars_arrival(show_arrival_card: bool = false, spawn_at_starship: bool = true) -> void:
+	## Queue a one-shot direct arrival into Mars `main.tscn` (bypassing Splash & Main Menu).
+	skip_menu_on_next_boot = true
+	show_mars_arrival_card = show_arrival_card
+	spawn_at_starship_on_next_boot = spawn_at_starship
+	pending_load_slot = ""
+
+
+static func request_main_menu_boot() -> void:
+	## Clear any pending direct-launch handshake so the next `main.tscn` load enters the Main Menu.
+	skip_menu_on_next_boot = false
+	show_mars_arrival_card = false
+	spawn_at_starship_on_next_boot = false
+	pending_load_slot = ""
+
+
+static func has_pending_mars_launch() -> bool:
+	return (
+		skip_menu_on_next_boot
+		or show_mars_arrival_card
+		or spawn_at_starship_on_next_boot
+		or not pending_load_slot.is_empty()
+	)
+
+
+static func consume_mars_launch_request() -> Dictionary:
+	## Atomically read and clear all one-shot Mars arrival / direct-load handshake flags.
+	var req := {
+		"skip_menu": skip_menu_on_next_boot,
+		"show_arrival_card": show_mars_arrival_card,
+		"spawn_at_starship": spawn_at_starship_on_next_boot,
+		"load_slot": pending_load_slot,
+	}
+	skip_menu_on_next_boot = false
+	show_mars_arrival_card = false
+	spawn_at_starship_on_next_boot = false
+	pending_load_slot = ""
+	return req
+
+
 # ==============================================================================
 # SLOT & PATH UTILITIES
 # ==============================================================================

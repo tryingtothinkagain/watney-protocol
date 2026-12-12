@@ -6,6 +6,7 @@ extends CanvasLayer
 ## Part A->B mixing countdown timer, and a real-time 3D Mars Operating Cost Board above Station 5.
 
 const EarthLabBuilderScript := preload("res://scripts/earth/earth_lab_builder.gd")
+const SaveManagerScript := preload("res://scripts/core/save_manager.gd")
 
 signal step_changed(new_step: int)
 signal deploy_requested()
@@ -841,10 +842,7 @@ func _input(event: InputEvent) -> void:
 		return
 
 	if kev.keycode == KEY_F8:
-		if _active_modal == "pause" or current_step == 0 or current_step == 5:
-			deploy_to_mars()
-		else:
-			open_pause_menu()
+		deploy_to_mars(false)
 		get_viewport().set_input_as_handled()
 		return
 
@@ -916,39 +914,31 @@ func start_training() -> void:
 	show_toast("Turn left to Station 1 — click the 2-Tier NFT Rack, then 'Harvest All Mature'!")
 
 
-func deploy_to_mars() -> void:
-	var sm := _get_save_manager()
-	if sm != null:
-		if "skip_menu_on_next_boot" in sm:
-			sm.set("skip_menu_on_next_boot", true)
-		if "show_mars_arrival_card" in sm:
-			sm.set("show_mars_arrival_card", true)
+func deploy_to_mars(show_arrival_card: bool = false) -> void:
+	SaveManagerScript.request_mars_arrival(show_arrival_card, true)
 	if hydro_mgr != null:
 		var hud_v: Variant = hydro_mgr.get("hud")
 		if hud_v is Object and (hud_v as Object).has_method("set_tutorial_highlight_actions"):
 			(hud_v as Object).call("set_tutorial_highlight_actions", [])
 	close_modal()
 	deploy_requested.emit()
-	var tree := get_tree()
-	if tree != null:
-		tree.change_scene_to_file(MARS_MAIN_SCENE)
+	if is_inside_tree():
+		var tree := get_tree()
+		if tree != null:
+			tree.change_scene_to_file(MARS_MAIN_SCENE)
 
 
 func return_to_main_menu() -> void:
-	var sm := _get_save_manager()
-	if sm != null and "skip_menu_on_next_boot" in sm:
-		sm.set("skip_menu_on_next_boot", false)
+	SaveManagerScript.request_main_menu_boot()
+	if hydro_mgr != null:
+		var hud_v: Variant = hydro_mgr.get("hud")
+		if hud_v is Object and (hud_v as Object).has_method("set_tutorial_highlight_actions"):
+			(hud_v as Object).call("set_tutorial_highlight_actions", [])
 	close_modal()
-	var tree := get_tree()
-	if tree != null:
-		tree.change_scene_to_file(MARS_MAIN_SCENE)
-
-
-func _get_save_manager() -> Node:
-	var tree := get_tree()
-	if tree == null or tree.root == null:
-		return null
-	return tree.root.get_node_or_null("SaveManager")
+	if is_inside_tree():
+		var tree := get_tree()
+		if tree != null:
+			tree.change_scene_to_file(MARS_MAIN_SCENE)
 
 
 func show_toast(msg: String) -> void:
@@ -1148,7 +1138,7 @@ func open_briefing_modal() -> void:
 		+ "\n\n[i]\"Keep your probes calibrated, don't waste a watt or a drop, and make Mars pencil out.\" — Dr. Harlan Reeves[/i]"
 	)
 	_clear_modal_buttons()
-	_add_modal_button("Board Ship 4 → Land at Starship on Mars (Sol 1)", deploy_to_mars, false, true)
+	_add_modal_button("Board Ship 4 → Land at Starship on Mars (Sol 1)", func() -> void: deploy_to_mars(true), false, true)
 	_add_modal_button("Stay in Training Bay", close_modal, false, false)
 	if lab_builder != null and lab_builder.has_method("harlan_set_speaking"):
 		lab_builder.call("harlan_set_speaking", true)
@@ -1266,36 +1256,60 @@ func _build_ui() -> void:
 	skip_small.pressed.connect(deploy_to_mars)
 	quick_row.add_child(skip_small)
 
-	# Persistent Top-Right Skip/Menu Pill
+	# Persistent Top-Right Skip/Menu Pill (clickable buttons + F8 / Esc hotkeys)
 	_corner_pill = PanelContainer.new()
 	_corner_pill.name = "SkipHintPill"
 	_corner_pill.anchor_left = 1.0
 	_corner_pill.anchor_top = 0.0
 	_corner_pill.anchor_right = 1.0
 	_corner_pill.anchor_bottom = 0.0
-	_corner_pill.offset_left = -315
+	_corner_pill.offset_left = -330
 	_corner_pill.offset_top = 18
 	_corner_pill.offset_right = -18
-	_corner_pill.offset_bottom = 52
+	_corner_pill.offset_bottom = 54
 	var pill_sb := StyleBoxFlat.new()
-	pill_sb.bg_color = Color(0.06, 0.09, 0.13, 0.82)
+	pill_sb.bg_color = Color(0.06, 0.09, 0.13, 0.86)
 	pill_sb.border_color = Color(0.90, 0.60, 0.30, 0.65)
 	pill_sb.set_border_width_all(1)
 	pill_sb.set_corner_radius_all(8)
-	pill_sb.content_margin_left = 12
-	pill_sb.content_margin_right = 12
-	pill_sb.content_margin_top = 6
-	pill_sb.content_margin_bottom = 6
+	pill_sb.content_margin_left = 8
+	pill_sb.content_margin_right = 8
+	pill_sb.content_margin_top = 4
+	pill_sb.content_margin_bottom = 4
 	_corner_pill.add_theme_stylebox_override("panel", pill_sb)
 	add_child(_corner_pill)
 
-	var pill_lbl := Label.new()
-	pill_lbl.text = "[F8] Skip to Mars (Sol 1)  ·  [Esc] Menu"
-	pill_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	pill_lbl.add_theme_font_size_override("font_size", 12)
-	pill_lbl.add_theme_color_override("font_color", Color(0.95, 0.86, 0.72))
-	pill_lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_corner_pill.add_child(pill_lbl)
+	var pill_row := HBoxContainer.new()
+	pill_row.add_theme_constant_override("separation", 6)
+	_corner_pill.add_child(pill_row)
+
+	var pill_skip_btn := Button.new()
+	pill_skip_btn.name = "SkipToMarsHudButton"
+	pill_skip_btn.text = "[F8] Skip to Mars (Sol 1)"
+	pill_skip_btn.flat = true
+	pill_skip_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	pill_skip_btn.add_theme_font_size_override("font_size", 12)
+	pill_skip_btn.add_theme_color_override("font_color", Color(0.98, 0.82, 0.56))
+	pill_skip_btn.add_theme_color_override("font_hover_color", Color(1.0, 0.94, 0.80))
+	pill_skip_btn.pressed.connect(func() -> void: deploy_to_mars(false))
+	pill_row.add_child(pill_skip_btn)
+
+	var pill_sep := Label.new()
+	pill_sep.text = "·"
+	pill_sep.add_theme_font_size_override("font_size", 12)
+	pill_sep.add_theme_color_override("font_color", Color(0.60, 0.66, 0.74))
+	pill_sep.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	pill_row.add_child(pill_sep)
+
+	var pill_menu_btn := Button.new()
+	pill_menu_btn.name = "TutorialMenuHudButton"
+	pill_menu_btn.text = "[Esc] Menu"
+	pill_menu_btn.flat = true
+	pill_menu_btn.add_theme_font_size_override("font_size", 12)
+	pill_menu_btn.add_theme_color_override("font_color", Color(0.84, 0.90, 0.96))
+	pill_menu_btn.add_theme_color_override("font_hover_color", Color(1.0, 1.0, 1.0))
+	pill_menu_btn.pressed.connect(open_pause_menu)
+	pill_row.add_child(pill_menu_btn)
 
 	# Non-Blocking Top-Center Progress Toast
 	_toast_panel = PanelContainer.new()

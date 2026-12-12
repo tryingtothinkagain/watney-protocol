@@ -1412,16 +1412,16 @@ func _ensure_ghost_mesh(tool_id: int, mount_kind: String = "floor") -> void:
 			(lvis["root"] as Node3D).position = Vector3(0.0, 0.76, 0.0)
 			(lvis["bar_node"] as Node3D).position.y = 0.34
 		2:
-			# Full 1-Tier Trial Bench + 10L Carboy + Tier 1 channels & LED
-			var rk := {"id": "ghost_rk", "width_m": 1.30, "depth_m": 0.76, "height_m": 1.56, "tier_heights": [0.84]}
+			# Full 1-Tier Trial Bench (5-4-5, 14 sites) + 20L Eco Sump (1.8 L/min · 9 W) + Tier 1 channels & LED
+			var rk := {"id": "ghost_rk", "width_m": 1.50, "depth_m": 0.76, "height_m": 1.56, "tier_heights": [0.84]}
 			var rnode := factory.build_rack_visual(_ghost_content, rk, dummy_cb, dummy_cb)
-			var rvis := factory.build_reservoir_visual(rnode, {"id": "ghost_res", "capacity_l": 10.0, "rack_id": "ghost_rk", "peristaltic_installed": false}, dummy_cb, dummy_cb)
+			var rvis := factory.build_reservoir_visual(rnode, {"id": "ghost_res", "capacity_l": 20.0, "rack_id": "ghost_rk", "peristaltic_installed": false}, dummy_cb, dummy_cb)
 			(rvis["root"] as Node3D).position = Vector3(-0.08, 0.125, 0.0)
 			for li in range(3):
-				var ch_d := {"id": "ghost_ch_%d" % li, "site_count": 4, "site_x_offsets": sim.compute_hex_site_offsets(1.16, li)}
-				var cvis := factory.build_channel_visual(rnode, ch_d, 1.30, dummy_cb, dummy_cb)
+				var ch_d := {"id": "ghost_ch_%d" % li, "site_count": 5, "site_x_offsets": sim.compute_hex_site_offsets(1.36, li)}
+				var cvis := factory.build_channel_visual(rnode, ch_d, 1.50, dummy_cb, dummy_cb)
 				(cvis["root"] as Node3D).position = Vector3(0.0, 0.84, sim.get_lane_z_offset(li))
-			var lvis := factory.build_led_bar_visual(rnode, {"id": "ghost_led", "bar_length_m": 1.14, "bar_z_offsets": [-0.165, 0.165]}, 1.30, 0.67, dummy_cb, dummy_cb)
+			var lvis := factory.build_led_bar_visual(rnode, {"id": "ghost_led", "bar_length_m": 1.34, "bar_z_offsets": [-0.165, 0.165]}, 1.50, 0.67, dummy_cb, dummy_cb)
 			(lvis["root"] as Node3D).position = Vector3(0.0, 0.84, 0.0)
 			(lvis["bar_node"] as Node3D).position.y = 0.34
 		3:
@@ -1448,8 +1448,8 @@ func _ensure_ghost_mesh(tool_id: int, mount_kind: String = "floor") -> void:
 
 func _update_build_bar_text() -> void:
 	var names := {
-		1: "2-Tier NFT Rack + 30L Sump (Bright Cyan = Front Water Meter)",
-		2: "1-Tier NFT Bench + 10L Carboy (Bright Cyan = Front Water Meter)",
+		1: "2-Tier NFT Rack + 30L Sump · 3.6 L/min, 18 W (Bright Cyan = Front Water Meter)",
+		2: "1-Tier NFT Bench + 20L Eco Sump · 1.8 L/min, 9 W (Bright Cyan = Front Water Meter)",
 		3: "Standalone 10L Carboy Loop",
 		4: "Mount NFT Channel (Aim at Rack)",
 		5: "Hang Dual Linear LED Rig (Aim at Rack)",
@@ -1773,7 +1773,7 @@ func _update_build_ghost() -> void:
 
 		var sz := Vector3(1.50, 2.08, 0.76)
 		match build_tool:
-			2: sz = Vector3(1.30, 1.56, 0.76)
+			2: sz = Vector3(1.50, 1.56, 0.76)
 			3: sz = Vector3(0.42, 0.44, 0.42)
 			8: sz = Vector3(0.48, 1.32, 0.46)
 			10: sz = Vector3(0.90, 1.32, 0.50)
@@ -1836,7 +1836,7 @@ func try_build_action() -> bool:
 			return true
 		2:
 			var rk := sim.add_rack("rack_1tier", _ghost_world_pos, build_yaw)
-			var res := sim.add_reservoir("carboy_10l", rk, Vector3.ZERO, 0.0)
+			var res := sim.add_reservoir("sump_20l", rk, Vector3.ZERO, 0.0)
 			sim.add_tier_channels(rk, 0, res)
 			sim.add_light(rk, 0, 220.0, 2)
 			rebuild_all_hardware_visuals()

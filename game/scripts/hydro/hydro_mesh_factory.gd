@@ -3350,11 +3350,13 @@ func build_reservoir_visual(parent: Node3D, res: Dictionary, prompt_cb: Callable
 	root.name = "Res_" + String(res["id"])
 	parent.add_child(root)
 
-	var is_sump := float(res["capacity_l"]) >= 25.0
-	var tank_h := 0.38 if is_sump else 0.36
+	var cap_l := float(res["capacity_l"])
+	var is_sump := cap_l >= 20.0 and not bool(res.get("is_dwc", false))
+	var is_eco_sump := is_sump and cap_l < 25.0
+	var tank_h := (0.34 if is_eco_sump else 0.38) if is_sump else 0.36
 	var tank_r := 0.22 if is_sump else 0.125
 	var hdpe_tank := pbr_mat("hdpe", Color(0.22, 0.26, 0.30) if is_sump else Color(0.90, 0.90, 0.87))
-	var lid_mat := pbr_mat("hdpe", Color(0.14, 0.38, 0.48) if is_sump else Color(0.18, 0.45, 0.62))
+	var lid_mat := pbr_mat("hdpe", Color(0.16, 0.46, 0.38) if is_eco_sump else (Color(0.14, 0.38, 0.48) if is_sump else Color(0.18, 0.45, 0.62)))
 	var steel := pbr_mat("brushed_steel", Color(0.72, 0.75, 0.78))
 	var brass := pbr_mat("brushed_steel", Color(0.84, 0.68, 0.32))
 	var hose_mat := pbr_mat("rubber", Color(0.12, 0.13, 0.15))
@@ -3436,10 +3438,12 @@ func build_reservoir_visual(parent: Node3D, res: Dictionary, prompt_cb: Callable
 	# External Mag-Drive Circulation Pump mounted right next to tank (+X side)
 	var px := (0.44 if is_sump else 0.22)
 	var pump_body_mat := pbr_mat("anodized_alu", Color(0.20, 0.23, 0.28))
-	add_cyl(root, 0.056, 0.056, 0.13, Vector3(px, 0.085, 0.0), pump_body_mat, Vector3(0, 0, 90), 16)
+	var pump_r := 0.044 if is_eco_sump else 0.056
+	var pump_len := 0.105 if is_eco_sump else 0.13
+	add_cyl(root, pump_r, pump_r, pump_len, Vector3(px, 0.085, 0.0), pump_body_mat, Vector3(0, 0, 90), 16)
 	# Cooling fin collar rings around motor body
 	for fx in [-0.032, 0.0, 0.032]:
-		add_cyl(root, 0.061, 0.061, 0.008, Vector3(px + fx, 0.085, 0.0), steel, Vector3(0, 0, 90), 16)
+		add_cyl(root, pump_r + 0.005, pump_r + 0.005, 0.008, Vector3(px + fx * (0.8 if is_eco_sump else 1.0), 0.085, 0.0), steel, Vector3(0, 0, 90), 16)
 	# Volute head, brass discharge manifold, quarter-turn isolation valve & analog pressure gauge
 	add_cyl(root, 0.062, 0.062, 0.042, Vector3(px - 0.072, 0.085, 0.0), pbr_mat("hdpe", Color(0.18, 0.36, 0.52)), Vector3(0, 0, 90), 16)
 	add_cyl(root, 0.014, 0.014, 0.072, Vector3(px - 0.072, 0.146, 0.0), brass, Vector3.ZERO, 10)

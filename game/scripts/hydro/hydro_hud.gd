@@ -1036,20 +1036,20 @@ func _get_build_icon(tool_id: int) -> ImageTexture:
 			_img_fill_rect(img, 26, 50, 36, 3, teal_lid)
 			_img_fill_rect(img, 48, 53, 4, 8, water)
 		2:
-			# 1-Tier NFT Trial Bench + 10L Carboy
-			_img_fill_rect(img, 20, 14, 4, 50, alu)
-			_img_fill_rect(img, 72, 14, 4, 50, alu)
-			_img_fill_rect(img, 20, 15, 56, 3, alu)
-			_img_fill_rect(img, 26, 22, 44, 3, led_warm)
-			_img_fill_rect(img, 26, 25, 44, 10, led_cone)
-			_img_fill_rect(img, 23, 38, 50, 5, pvc)
-			for lx in [31, 43, 55, 65]:
+			# 1-Tier NFT Trial Bench (5-4-5, 14 sites) + 20L Eco Sump (1.8 L/min · 9 W)
+			_img_fill_rect(img, 18, 14, 4, 50, alu)
+			_img_fill_rect(img, 74, 14, 4, 50, alu)
+			_img_fill_rect(img, 18, 15, 60, 3, alu)
+			_img_fill_rect(img, 24, 22, 48, 3, led_warm)
+			_img_fill_rect(img, 24, 25, 48, 10, led_cone)
+			_img_fill_rect(img, 21, 38, 54, 5, pvc)
+			for lx in [27, 37, 48, 59, 69]:
 				_img_fill_circle(img, lx, 36, 3, leaf)
-			# 10L Cream Carboy below
-			_img_fill_rect(img, 20, 61, 56, 3, steel)
-			_img_fill_rect(img, 36, 48, 18, 13, Color(0.88, 0.87, 0.82))
-			_img_fill_rect(img, 41, 45, 8, 4, teal_lid)
-			_img_fill_rect(img, 44, 51, 3, 9, water)
+			# 20L Eco Sump below with sage-teal lid & front cyan water meter
+			_img_fill_rect(img, 18, 61, 60, 3, steel)
+			_img_fill_rect(img, 29, 52, 30, 10, dark_tank)
+			_img_fill_rect(img, 28, 51, 32, 3, Color(0.18, 0.56, 0.44))
+			_img_fill_rect(img, 48, 54, 4, 7, water)
 		3:
 			# Standalone 10L Carboy Loop + External Mag-Drive Pump
 			_img_fill_rect(img, 26, 24, 28, 36, Color(0.88, 0.87, 0.82))
@@ -1176,8 +1176,8 @@ func _build_catalog_modal() -> void:
 	var card_pressed := _make_panel_style(Color(0.14, 0.24, 0.26, 0.98), Color(0.54, 0.98, 0.80, 1.0))
 
 	var catalog_items := [
-		["2-Tier NFT Rack", "1.50×0.76 m · 3 hex NFT channels + 220W LED on Tier 1 + 30L bench sump (front sight-glass).", 1],
-		["1-Tier NFT Bench", "1.30×0.76 m · Compact single-shelf NFT bench + 10L carboy loop.", 2],
+		["2-Tier NFT Rack", "1.50×0.76 m · 2× 5-4-5 (28 sites) · 30L bench sump w/ 3.6 L/min (18 W) pump · Tier 1 220W LED included.", 1],
+		["1-Tier NFT Bench", "1.50×0.76 m · 5-4-5 (14 sites) · Low-power 20L eco sump w/ 1.8 L/min (9 W) pump · Half the pump wattage.", 2],
 		["10L Carboy Loop", "Standalone 10L secondary reservoir for split A/B chemistry trials.", 3],
 		["20L DWC Bucket", "1 upper basket + air-stone pump + 110W overhead LED · 14 L upper rim line.", 8],
 		["40L Dual DWC Tub", "2 upper baskets + dual air-stones + 190W overhead LED · 28 L upper rim line.", 10],
