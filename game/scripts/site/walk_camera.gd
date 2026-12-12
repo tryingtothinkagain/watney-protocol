@@ -1,6 +1,6 @@
 extends CharacterBody3D
 ## First-person walk review & agronomy lab camera.
-## WASD · mouse · Q/E or ←/→ turn · Shift sprint · C crouch · Space jump · Click/F interact · Esc
+## WASD · mouse · Q/E or ←/→ turn · Shift sprint · C crouch · Space jump · = 5× speed · Click/F interact · Esc
 ## [ / ] mouse sens · O settings · Tab lab controls · B build mode · T +24h bunk skip
 ## F1 living · F2 basement · F3 stair top · F6 Player Lab · F11 fullscreen
 
@@ -21,6 +21,9 @@ const BASE_LOOK_SENS := 0.0012
 const DEFAULT_SENS_SCALE := 0.75
 const MIN_SENS_SCALE := 0.05
 const MAX_SENS_SCALE := 2.00
+const HYPERSPEED_MULT := 5.0
+const DEFAULT_FLOOR_SNAP_LENGTH := 0.35
+const HYPERSPEED_FLOOR_SNAP_LENGTH := 1.25
 
 const DEFAULT_SOL_LENGTH_MIN := 1477.0
 const DEFAULT_TIME_SCALE_MIN_PER_SEC := 3.3
@@ -43,6 +46,8 @@ var _yaw: float = 0.0
 var _pitch: float = 0.0
 var _captured: bool = true
 var _crouching: bool = false
+var hyperspeed_enabled: bool = false
+var _hyperspeed_badge: PanelContainer = null
 var _hovered_target: Object = null
 var _reticle: ColorRect = null
 var _prompt_label: Label = null
@@ -88,7 +93,7 @@ const INTERACT_RANGE := 3.6
 
 func _ready() -> void:
 	_camera.current = true
-	floor_snap_length = 0.35
+	floor_snap_length = DEFAULT_FLOOR_SNAP_LENGTH
 	floor_max_angle = deg_to_rad(70.0)
 	floor_constant_speed = true
 	floor_block_on_wall = true
@@ -116,6 +121,50 @@ func _bind_hydro_manager() -> void:
 			h.connect("modal_changed", _on_hydro_modal_changed)
 	_ensure_mars_clock()
 	_refresh_time_speed_ui()
+	_append_hyperspeed_to_bottom_left_hint()
+
+
+func _append_hyperspeed_to_bottom_left_hint() -> void:
+	var p := get_parent()
+	if p == null:
+		return
+	for child in p.get_children():
+		if child is CanvasLayer:
+			for sub in child.get_children():
+				if sub is PanelContainer:
+					for leaf in sub.get_children():
+						if leaf is Label:
+							var lbl := leaf as Label
+							if lbl.text.find("F11 Fullscreen") >= 0 and lbl.text.find("5× Speed") < 0:
+								lbl.text += " · = 5× Speed"
+								(sub as PanelContainer).offset_right = maxf((sub as PanelContainer).offset_right, 470.0)
+								return
+
+
+func is_hyperspeed_enabled() -> bool:
+	return hyperspeed_enabled
+
+
+func set_hyperspeed(enabled: bool, show_toast: bool = false) -> void:
+	if hyperspeed_enabled == enabled:
+		if _hyperspeed_badge != null:
+			_hyperspeed_badge.visible = hyperspeed_enabled
+		return
+	hyperspeed_enabled = enabled
+	floor_snap_length = HYPERSPEED_FLOOR_SNAP_LENGTH if hyperspeed_enabled else DEFAULT_FLOOR_SNAP_LENGTH
+	if _hyperspeed_badge != null:
+		_hyperspeed_badge.visible = hyperspeed_enabled
+	if show_toast:
+		if hyperspeed_enabled:
+			var hs_walk := walk_speed * HYPERSPEED_MULT
+			var hs_sprint := walk_speed * sprint_mult * HYPERSPEED_MULT
+			_show_toast("HYPERSPEED 5× ON  ·  %.1f m/s walk / %.1f m/s sprint  ([=] toggle)" % [hs_walk, hs_sprint])
+		else:
+			_show_toast("Hyperspeed OFF  ·  Normal Speed (%.1f m/s walk)" % walk_speed)
+
+
+func toggle_hyperspeed(show_toast: bool = true) -> void:
+	set_hyperspeed(not hyperspeed_enabled, show_toast)
 
 
 func _is_earth_tutorial() -> bool:
@@ -554,7 +603,7 @@ func _build_settings_ui() -> void:
 		preset_row.add_child(b)
 
 	var hint := Label.new()
-	hint.text = "Quick hotkeys anytime: [ slower  ·  ] faster  ·  Saved automatically"
+	hint.text = "Quick hotkeys anytime: [ slower  ·  ] faster  ·  = 5× Speed  ·  Saved automatically"
 	hint.add_theme_font_size_override("font_size", 12)
 	hint.add_theme_color_override("font_color", Color(0.72, 0.74, 0.78))
 	vbox.add_child(hint)
@@ -701,6 +750,41 @@ func _build_interact_hud() -> void:
 	_prompt_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_prompt_box.add_child(_prompt_label)
 
+	# Unobtrusive bottom-left Hyperspeed 5x active badge (hidden when OFF)
+	_hyperspeed_badge = PanelContainer.new()
+	_hyperspeed_badge.name = "HyperspeedBadge"
+	_hyperspeed_badge.anchor_left = 0.0
+	_hyperspeed_badge.anchor_top = 1.0
+	_hyperspeed_badge.anchor_right = 0.0
+	_hyperspeed_badge.anchor_bottom = 1.0
+	_hyperspeed_badge.offset_left = 16
+	_hyperspeed_badge.offset_top = -124
+	_hyperspeed_badge.offset_right = 198
+	_hyperspeed_badge.offset_bottom = -94
+	_hyperspeed_badge.visible = hyperspeed_enabled
+	_hyperspeed_badge.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var hs_sb := StyleBoxFlat.new()
+	hs_sb.bg_color = Color(0.06, 0.11, 0.16, 0.90)
+	hs_sb.border_color = Color(0.40, 0.86, 0.96, 0.88)
+	hs_sb.set_border_width_all(1)
+	hs_sb.border_width_left = 3
+	hs_sb.set_corner_radius_all(6)
+	hs_sb.content_margin_left = 10
+	hs_sb.content_margin_right = 10
+	hs_sb.content_margin_top = 4
+	hs_sb.content_margin_bottom = 4
+	_hyperspeed_badge.add_theme_stylebox_override("panel", hs_sb)
+	layer.add_child(_hyperspeed_badge)
+
+	var hs_lbl := Label.new()
+	hs_lbl.text = "HYPERSPEED 5×  [=]"
+	hs_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	hs_lbl.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	hs_lbl.add_theme_font_size_override("font_size", 12)
+	hs_lbl.add_theme_color_override("font_color", Color(0.68, 0.96, 1.0))
+	hs_lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_hyperspeed_badge.add_child(hs_lbl)
+
 	# Subtle translucent cyan-white ghost overlay material for hovered clickable meshes
 	_hover_glow_mat = StandardMaterial3D.new()
 	_hover_glow_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
@@ -743,6 +827,13 @@ func _unhandled_input(event: InputEvent) -> void:
 			return
 		if event.keycode == KEY_O:
 			set_settings_open(true)
+			return
+		if event.keycode == KEY_EQUAL:
+			var vp := get_viewport()
+			var focus_owner: Control = vp.gui_get_focus_owner() if vp != null else null
+			if focus_owner is LineEdit or focus_owner is TextEdit:
+				return
+			toggle_hyperspeed(true)
 			return
 
 		if _hydro_mgr != null and _hydro_mgr.has_method("handle_build_key"):
@@ -1008,27 +1099,28 @@ func _update_interact_hover() -> void:
 
 
 func compute_horizontal_velocity(current: Vector2, wish_dir: Vector2, target_speed: float, on_floor: bool, delta: float) -> Vector2:
+	var accel_scale := HYPERSPEED_MULT if hyperspeed_enabled else 1.0
 	if wish_dir == Vector2.ZERO or target_speed <= 0.0:
-		var decel := ground_decel if on_floor else air_decel
+		var decel := (ground_decel if on_floor else air_decel) * accel_scale
 		return current.move_toward(Vector2.ZERO, decel * delta)
 
 	var wish_unit := wish_dir.normalized()
 	var target := wish_unit * target_speed
 	if not on_floor:
-		return current.move_toward(target, air_accel * delta)
+		return current.move_toward(target, air_accel * accel_scale * delta)
 
-	var rate := ground_accel
+	var rate := ground_accel * accel_scale
 	var cur_speed_sq := current.length_squared()
 	if cur_speed_sq > 0.0001:
 		var cur_speed := sqrt(cur_speed_sq)
 		var align := (current / cur_speed).dot(wish_unit)
 		if align < 0.99:
 			var turn_t := clampf(1.0 - align, 0.0, 1.0)
-			rate = lerpf(ground_accel, ground_turn_accel, turn_t)
+			rate = lerpf(ground_accel, ground_turn_accel, turn_t) * accel_scale
 			if cur_speed > target_speed:
-				rate = maxf(rate, ground_decel)
+				rate = maxf(rate, ground_decel * accel_scale)
 		elif cur_speed > target_speed:
-			rate = ground_decel
+			rate = ground_decel * accel_scale
 
 	return current.move_toward(target, rate * delta)
 
@@ -1064,6 +1156,8 @@ func step_movement(wish: Vector3, sprinting: bool, jumping: bool, delta: float) 
 		speed *= crouch_mult
 	elif sprinting:
 		speed *= sprint_mult
+	if hyperspeed_enabled:
+		speed *= HYPERSPEED_MULT
 
 	var horiz := compute_horizontal_velocity(
 		Vector2(velocity.x, velocity.z),

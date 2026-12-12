@@ -417,8 +417,87 @@ func _run() -> void:
 		"WalkPlayer hops from airlock roof onto main H2 hab roof (end=%s)" % str(player.global_position)
 	)
 
+	print("[Test 9] Hyperspeed 5x toggle ('=' / KEY_EQUAL), HUD badge, grounded 5x travel distance & modal guard...")
+	_assert(not bool(player.call("is_hyperspeed_enabled")), "Hyperspeed starts OFF by default")
+	var hs_badge := player.get("_hyperspeed_badge") as Control
+	_assert(hs_badge != null and not hs_badge.visible, "Hyperspeed HUD badge exists and starts hidden")
+
+	# 9a. Simulate real KEY_EQUAL ('=') press via _unhandled_input
+	var eq_ev := InputEventKey.new()
+	eq_ev.keycode = KEY_EQUAL
+	eq_ev.pressed = true
+	eq_ev.echo = false
+	player.call("_unhandled_input", eq_ev)
+	_assert(bool(player.call("is_hyperspeed_enabled")), "KEY_EQUAL ('=') toggles hyperspeed ON")
+	_assert(hs_badge != null and hs_badge.visible, "Hyperspeed HUD badge becomes visible when ON")
+	_assert(player.floor_snap_length >= 1.0, "Hyperspeed increases floor_snap_length for smooth slope traversal (%.2f m)" % player.floor_snap_length)
+
+	# KEY_EQUAL must be ignored while settings modal is open
+	player.call("set_settings_open", true)
+	player.call("_unhandled_input", eq_ev)
+	_assert(bool(player.call("is_hyperspeed_enabled")), "KEY_EQUAL is ignored while settings modal is open")
+	player.call("set_settings_open", false)
+
+	# Second KEY_EQUAL press toggles hyperspeed back OFF
+	player.call("_unhandled_input", eq_ev)
+	_assert(not bool(player.call("is_hyperspeed_enabled")), "Second KEY_EQUAL ('=') toggles hyperspeed OFF")
+	_assert(hs_badge != null and not hs_badge.visible, "Hyperspeed HUD badge hides cleanly when OFF")
+	_assert(absf(player.floor_snap_length - 0.35) < 0.01, "floor_snap_length restores to 0.35 m when OFF")
+
+	# 9b. Compare 1.0 s (60 ticks) horizontal distance on open Martian exterior ground: Normal vs 5x Hyperspeed
+	var open_pad_start := Vector3(0.0, 0.08, 30.0)
+	var wish_south_pad := Vector3(0.0, 0.0, 1.0) # +Z open plains north of H2 pad
+	await _settle_on_floor(player, open_pad_start)
+	_assert(player.is_on_floor(), "WalkPlayer settled cleanly on open Martian exterior ground (y=%.3f)" % player.global_position.y)
+
+	var p0_norm := player.global_position
+	var norm_all_grounded := true
+	for _i in range(60):
+		player.call("step_movement", wish_south_pad, false, false, dt)
+		await physics_frame
+		if not player.is_on_floor():
+			norm_all_grounded = false
+	var norm_speed_end := _horiz_speed(player)
+	var norm_dist := Vector2(player.global_position.x - p0_norm.x, player.global_position.z - p0_norm.z).length()
+
+	# Now enable 5x hyperspeed via toggle_hyperspeed() and run the exact same 1.0 s walk
+	player.call("toggle_hyperspeed", false)
+	_assert(bool(player.call("is_hyperspeed_enabled")), "toggle_hyperspeed() enables hyperspeed")
+	await _settle_on_floor(player, open_pad_start)
+	var p0_hs := player.global_position
+	var hs_all_grounded := true
+	for _i in range(60):
+		player.call("step_movement", wish_south_pad, false, false, dt)
+		await physics_frame
+		if not player.is_on_floor():
+			hs_all_grounded = false
+	var hs_speed_end := _horiz_speed(player)
+	var hs_dist := Vector2(player.global_position.x - p0_hs.x, player.global_position.z - p0_hs.z).length()
+	var dist_ratio := hs_dist / maxf(0.001, norm_dist)
+
+	_assert(norm_all_grounded and hs_all_grounded, "Player stays grounded throughout both normal and 5x hyperspeed walks")
+	_assert(
+		absf(hs_speed_end - walk_speed * 5.0) < 0.05,
+		"Hyperspeed walk settles at 5x walk speed (%.2f m/s vs %.2f m/s normal)" % [hs_speed_end, norm_speed_end]
+	)
+	_assert(
+		dist_ratio >= 4.85 and dist_ratio <= 5.15,
+		"Hyperspeed 1.0 s walk distance is ~5.0x normal (%.2f m vs %.2f m, ratio=%.3fx)" % [hs_dist, norm_dist, dist_ratio]
+	)
+
+	# Verify hyperspeed sprint reaches 5x sprint speed
+	for _i in range(30):
+		player.call("step_movement", wish_south_pad, true, false, dt)
+		await physics_frame
+	var hs_sprint_end := _horiz_speed(player)
+	_assert(
+		absf(hs_sprint_end - sprint_speed * 5.0) < 0.05,
+		"Hyperspeed sprint reaches 5x sprint speed (%.2f m/s vs %.2f m/s normal)" % [hs_sprint_end, sprint_speed]
+	)
+	player.call("set_hyperspeed", false, false)
+
 	if _failures == 0:
-		print("PASS: all WalkPlayer movement acceleration, deceleration, air, modal, stair, and airlock handrail/roof checks succeeded.")
+		print("PASS: all WalkPlayer movement acceleration, deceleration, air, modal, stair, airlock handrail/roof, and hyperspeed 5x checks succeeded.")
 		quit(0)
 	else:
 		print("FAILED: %d check(s) failed." % _failures)

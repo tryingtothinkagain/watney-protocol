@@ -57,7 +57,7 @@ func _settle_walker(body: CharacterBody3D, x: float, z: float, streamer: Node) -
 
 
 func _run() -> void:
-	print("[1/5] Verifying NASA MRO HiRISE assets, metadata & shader albedo binding...")
+	print("[1/7] Verifying NASA MRO HiRISE assets, metadata & shader albedo binding...")
 	var has_dtm := MarsLandscapeBuilder.has_nasa_dtm()
 	var world_size := MarsLandscapeBuilder.get_nasa_world_size()
 	var meta := MarsLandscapeBuilder.get_nasa_dtm_meta()
@@ -96,7 +96,7 @@ func _run() -> void:
 	_assert(near_mi.cast_shadow == GeometryInstance3D.SHADOW_CASTING_SETTING_ON, "TerrainNear casts directional shadows")
 	_assert(mid_mi.cast_shadow == GeometryInstance3D.SHADOW_CASTING_SETTING_OFF and far_mi.cast_shadow == GeometryInstance3D.SHADOW_CASTING_SETTING_OFF, "TerrainMid and TerrainFar skip shadow passes for 144Hz FPS")
 
-	print("[2/5] Verifying strictly flat Outpost Pad, Starship Olympus Pad & East Solar Terrace...")
+	print("[2/7] Verifying strictly flat Outpost Pad, Starship Olympus Pad & East Solar Terrace...")
 	for pt: Vector2 in [
 		Vector2(0.0, 0.0), Vector2(-54.0, -24.0), Vector2(54.0, 28.0),
 		Vector2(-30.0, 5.5), Vector2(30.0, 11.2), Vector2(0.0, 20.0),
@@ -120,7 +120,7 @@ func _run() -> void:
 			solar_max_slope = maxf(solar_max_slope, rad_to_deg(acos(clampf(sn.y, -1.0, 1.0))))
 	_assert(solar_max_slope <= 1.5, "East Solar Terrace stays smoothly graded (max slope %.2f deg <= 1.5 deg)" % solar_max_slope)
 
-	print("[3/5] Verifying genuine NASA Arcadia Bullseye Ice Crater & East Escarpment relief...")
+	print("[3/7] Verifying genuine NASA Arcadia Bullseye Ice Crater & East Escarpment relief...")
 	# Real NASA Bullseye Ice Crater at (-717.6, -1189.9), 1.39 km NW of Outpost
 	var bullseye_h := MarsLandscapeBuilder.sample_terrain_height(-717.6, -1189.9)
 	_assert(bullseye_h < -35.0, "Arcadia Bullseye Ice Crater (-717.6, -1189.9) exhibits deep real relief (%.2f m < -35.0 m)" % bullseye_h)
@@ -134,7 +134,7 @@ func _run() -> void:
 	_assert(absf(edge_out - edge_in) < 1.5, "Seamless C1 continuation across 4,096 m HiRISE boundary (delta=%.3f m over 12 m)" % absf(edge_out - edge_in))
 	_assert(not is_nan(far_8km) and absf(far_8km) < 120.0, "8 km outer Arcadia Planitia height finite and smooth (%.2f m)" % far_8km)
 
-	print("[4/5] Verifying infinite-walk dynamic HeightMapShape3D collider at 1.39 km, 3.5 km & 6.0 km...")
+	print("[4/7] Verifying infinite-walk dynamic HeightMapShape3D collider at 1.39 km, 3.5 km & 6.0 km...")
 	var streamer: Node = res["streamer"]
 	_assert(streamer != null, "MarsTerrainStreamer attached under MarsLandscape")
 	var walker := _make_test_walker()
@@ -161,13 +161,108 @@ func _run() -> void:
 	_assert(walker.is_on_floor(), "CharacterBody3D stands solidly 6.0 km out beyond HiRISE tile (y=%.2f m)" % walker.global_position.y)
 	_assert(err_6000 < 0.25, "6.0 km outer dynamic collider matches sample_terrain_height (err=%.3f m, rebuild=%.2f ms)" % [err_6000, rebuild_6000_ms])
 
-	# 4d. Streaming far basalt rocks activate cleanly past 350 m and hide near base
+	# 4d. Streaming far basalt rocks & visual terrain patch activate cleanly past base and hide on return
 	var far_rocks: MultiMeshInstance3D = streamer.get("far_rocks_mmi")
-	_assert(far_rocks != null and far_rocks.visible and int(streamer.get("rock_rebuild_count")) >= 3, "StreamingFarRocks active and chunk-streamed across distant zones")
-	streamer.call("update_for_position", Vector3(0.0, 0.0, 0.0), false)
-	_assert(not bool(streamer.get("patch_active")) and not far_rocks.visible, "Dynamic outer collider & far rocks deactivate cleanly when returning to base")
+	var vis_patch: MeshInstance3D = streamer.get("visual_patch_mi")
+	_assert(far_rocks != null and far_rocks.visible and int(streamer.get("rock_rebuild_count")) >= 3, "StreamingFarRocks active and grid-streamed across distant zones")
+	_assert(vis_patch != null and vis_patch.visible and bool(streamer.get("visual_patch_active")), "StreamingTerrainPatch 1-draw-call high-res visual mesh active beyond base")
 
-	print("[5/5] Checking main.tscn Camera3D.far >= 12000.0 for full 10 km Martian horizon...")
+	print("[5/7] Verifying deterministic world-space grid-cell rocks (ZERO shuffling across cell crossings)...")
+	# Step A: stand at (500, 0)
+	streamer.call("update_for_position", Vector3(500.0, 0.0, 0.0), false)
+	var rocks_a: Array = streamer.call("get_active_rock_records")
+	_assert(rocks_a.size() >= 120, "Active deterministic rock window populated at (500, 0) (%d rocks)" % rocks_a.size())
+	var map_a: Dictionary = {}
+	for rec: Dictionary in rocks_a:
+		var rkey := "%d_%d_%d" % [rec["cell"].x, rec["cell"].y, int(rec["id"])]
+		map_a[rkey] = rec
+
+	# Step B: cross cell boundaries to (545, 35) (shifts both gx and gz by +1 cell!)
+	streamer.call("update_for_position", Vector3(545.0, 0.0, 35.0), false)
+	var rocks_b: Array = streamer.call("get_active_rock_records")
+	var overlap_checked := 0
+	var max_overlap_drift := 0.0
+	for rec: Dictionary in rocks_b:
+		var rkey := "%d_%d_%d" % [rec["cell"].x, rec["cell"].y, int(rec["id"])]
+		if map_a.has(rkey):
+			overlap_checked += 1
+			var prev: Dictionary = map_a[rkey]
+			var p_prev := Vector3(prev["x"], prev["y"], prev["z"])
+			var p_now := Vector3(rec["x"], rec["y"], rec["z"])
+			max_overlap_drift = maxf(max_overlap_drift, p_prev.distance_to(p_now))
+	_assert(overlap_checked >= 50, "Checked %d overlapping rocks across (500,0) -> (545,35) cell crossing" % overlap_checked)
+	_assert(max_overlap_drift < 0.001, "ZERO rock shuffling in overlapping cells (max_drift=%.6f m < 0.001 m)" % max_overlap_drift)
+
+	# Step C: hike 3+ km away to (2800, -1400), then return to (500, 0) -> MUST regenerate bit-identical rock set!
+	streamer.call("update_for_position", Vector3(2800.0, 0.0, -1400.0), false)
+	streamer.call("update_for_position", Vector3(500.0, 0.0, 0.0), false)
+	var rocks_return: Array = streamer.call("get_active_rock_records")
+	var return_max_drift := 0.0
+	var return_missing := 0
+	for rec: Dictionary in rocks_return:
+		var rkey := "%d_%d_%d" % [rec["cell"].x, rec["cell"].y, int(rec["id"])]
+		if not map_a.has(rkey):
+			return_missing += 1
+		else:
+			var prev: Dictionary = map_a[rkey]
+			var p_prev := Vector3(prev["x"], prev["y"], prev["z"])
+			var p_now := Vector3(rec["x"], rec["y"], rec["z"])
+			return_max_drift = maxf(return_max_drift, p_prev.distance_to(p_now))
+	_assert(
+		rocks_return.size() == rocks_a.size() and return_missing == 0 and return_max_drift < 0.001,
+		"Returning from 3 km away restores IDENTICAL rock set (%d/%d rocks, max_drift=%.6f m)" % [rocks_return.size(), rocks_a.size(), return_max_drift]
+	)
+
+	print("[6/7] Verifying ZERO floating rocks on steep Bullseye Crater rim & 1:1 visual terrain alignment...")
+	for crater_pt: Vector2 in [Vector2(-550.0, -1100.0), Vector2(-717.6, -1189.9)]:
+		var cy := MarsLandscapeBuilder.sample_terrain_height(crater_pt.x, crater_pt.y)
+		streamer.call("update_for_position", Vector3(crater_pt.x, cy, crater_pt.y), false)
+		var patch_center: Vector2 = streamer.get("patch_center_xz")
+		var vis_ms := float(streamer.get("last_visual_rebuild_usec")) / 1000.0
+		var crater_rocks: Array = streamer.call("get_active_rock_records")
+		var floating_center := 0
+		var floating_downhill := 0
+		var outside_core := 0
+		var max_bottom_margin := -INF
+		for rec: Dictionary in crater_rocks:
+			var bottom_y: float = float(rec["bottom_y"])
+			var ground_y: float = float(rec["ground_y"])
+			var dh_ground_y: float = float(rec["downhill_ground_y"])
+			var margin := bottom_y - ground_y
+			max_bottom_margin = maxf(max_bottom_margin, margin)
+			if bottom_y > ground_y - 0.02:
+				floating_center += 1
+			if bottom_y > dh_ground_y + 0.02:
+				floating_downhill += 1
+			var dx_c := absf(float(rec["x"]) - patch_center.x)
+			var dz_c := absf(float(rec["z"]) - patch_center.y)
+			if maxf(dx_c, dz_c) > 128.0:
+				outside_core += 1
+		_assert(
+			crater_rocks.size() >= 100 and floating_center == 0 and floating_downhill == 0 and outside_core == 0,
+			"Bullseye Crater (%.0f, %.0f): %d rocks firmly buried (float_c=%d, float_dh=%d, out_core=%d, worst_margin=%.3f m, vis_patch=%.2f ms)" % [
+				crater_pt.x, crater_pt.y, crater_rocks.size(), floating_center, floating_downhill, outside_core, max_bottom_margin, vis_ms
+			]
+		)
+
+	# Verify StreamingTerrainPatch mesh has 0 inverted triangles and cleanly deactivates near base
+	var patch_arr := vis_patch.mesh.surface_get_arrays(0)
+	var pv: PackedVector3Array = patch_arr[Mesh.ARRAY_VERTEX]
+	var pi: PackedInt32Array = patch_arr[Mesh.ARRAY_INDEX]
+	var patch_inv := 0
+	for ti in range(0, pi.size(), 3):
+		var fn := (pv[pi[ti + 2]] - pv[pi[ti]]).cross(pv[pi[ti + 1]] - pv[pi[ti]])
+		if fn.y <= 0.0:
+			patch_inv += 1
+	_assert(patch_inv == 0 and pi.size() / 3 == 8192, "StreamingTerrainPatch valid (%d tris, %d inverted)" % [pi.size() / 3, patch_inv])
+
+	streamer.call("update_for_position", Vector3(0.0, 0.0, 0.0), false)
+	_assert(
+		not bool(streamer.get("patch_active")) and not bool(streamer.get("visual_patch_active")) and not vis_patch.visible and not far_rocks.visible,
+		"Dynamic outer collider, visual patch & far rocks deactivate cleanly when returning to base"
+	)
+
+	print("[7/7] Checking main.tscn Camera3D.far >= 12000.0 for full 10 km Martian horizon...")
 	var main_packed := load("res://scenes/main.tscn") as PackedScene
 	var main_inst := main_packed.instantiate()
 	var cam := main_inst.get_node_or_null("WalkPlayer/Pivot/Camera3D") as Camera3D

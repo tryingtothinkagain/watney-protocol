@@ -460,13 +460,27 @@ func _test_l1_shadow_budget_and_culling(scene: Node) -> void:
 		)
 		cam.global_position = Vector3(8.36, -1.1, -2.5)
 		scene.call("_update_hab_light_culling", true)
-		_assert(not ext_dir.visible, "Underground camera culls ExteriorDirectionalLights (0 directional shadow passes in basement)")
+		_assert(not ext_dir.visible, "Underground H2 Player Lab culls ExteriorDirectionalLights (0 directional shadow passes in basement)")
+		cam.global_position = Vector3(0.0, -1.5, 0.0)
+		scene.call("_update_hab_light_culling", true)
+		_assert(not ext_dir.visible, "Underground H2 basement spine (0,-1.5,0) culls ExteriorDirectionalLights")
+		cam.global_position = Vector3(15.0, -1.5, 0.0)
+		scene.call("_update_hab_light_culling", true)
+		_assert(not ext_dir.visible, "Underground Tunnel_H2_H3 (15,-1.5,0) culls ExteriorDirectionalLights")
+		cam.global_position = Vector3(-15.0, -1.5, 0.0)
+		scene.call("_update_hab_light_culling", true)
+		_assert(not ext_dir.visible, "Underground Tunnel_H1_H2 (-15,-1.5,0) culls ExteriorDirectionalLights")
 		cam.global_position = Vector3(0.0, 1.5, 2.0)
 		scene.call("_update_hab_light_culling", true)
 		_assert(not ext_dir.visible, "Sealed living-deck camera culls ExteriorDirectionalLights (zero pop on stairs & 0 indoor CSM passes)")
 		cam.global_position = Vector3(0.0, 1.8, 22.0)
 		scene.call("_update_hab_light_culling", true)
 		_assert(ext_dir.visible, "Surface camera enables ExteriorDirectionalLights cleanly")
+		# Outdoor low-elevation Martian craters MUST keep ExteriorDirectionalLights visible (never turn terrain black!)
+		for crater_pos: Vector3 in [Vector3(-717.6, -48.5, -1189.9), Vector3(120.0, -9.5, 85.0), Vector3(0.0, -60.0, 40.0)]:
+			cam.global_position = crater_pos
+			scene.call("_update_hab_light_culling", true)
+			_assert(ext_dir.visible, "Outdoor low-elevation Martian crater at %s keeps ExteriorDirectionalLights ENABLED" % str(crater_pos))
 
 	cam.queue_free()
 

@@ -4995,10 +4995,11 @@ func _update_hab_light_culling(force: bool = false) -> void:
 
 		var tw: Node = g["tunnel_w_door"] as Node
 		var te: Node = g["tunnel_e_door"] as Node
-		var in_adj_tunnel := cam_pos.y < -0.20 and absf(cam_pos.z) <= 2.2 and (
+		var in_tunnel_y := cam_pos.y >= -3.10 and cam_pos.y <= -0.15
+		var in_adj_tunnel := in_tunnel_y and absf(cam_pos.z) <= 2.2 and (
 			(dx < -10.8 and dx > -16.0 and tw != null) or (dx > 10.8 and dx < 16.0 and te != null)
 		)
-		var open_tunnel_near := cam_pos.y < -0.20 and adx <= 19.5 and (
+		var open_tunnel_near := in_tunnel_y and absf(cam_pos.z) <= 2.2 and adx <= 19.5 and (
 			(dx < 0.0 and tw != null and float(tw.call("get_openness")) > 0.01)
 			or (dx > 0.0 and te != null and float(te.call("get_openness")) > 0.01)
 		)
@@ -5029,10 +5030,16 @@ func _update_hab_light_culling(force: bool = false) -> void:
 			var adx := absf(dx)
 			if adx <= 11.15 and cam_pos.z >= -5.25 and cam_pos.z <= 5.65:
 				var roof_ceil := _roof_inner_y(clampf(dx, H2_X0 - WALL_T, H2_X1 + WALL_T), clampf(cam_pos.z, H2_Z0 - WALL_T, H2_Z1 + WALL_T))
-				if cam_pos.y < roof_ceil + 0.05:
+				if cam_pos.y >= -3.10 and cam_pos.y < roof_ceil + 0.05:
 					inside_sealed_hab = true
-		var in_underground := cam_pos.y < -0.25
-		var show_ext_dir := any_cutaway or (not inside_sealed_hab and not in_underground)
+		# Strictly 3D-bounded to inter-hab underground tunnels (Tunnel_H1_H2: [-19.05..-10.95], Tunnel_H2_H3: [10.95..19.05])
+		# so walking downhill into low Martian craters (e.g. y = -7..-50 m) NEVER disables MarsSun / sky fills!
+		var in_underground_tunnel := (
+			cam_pos.y >= -3.10 and cam_pos.y <= -0.15
+			and absf(cam_pos.z) <= 1.65
+			and ((cam_pos.x >= -19.05 and cam_pos.x <= -10.95) or (cam_pos.x >= 10.95 and cam_pos.x <= 19.05))
+		)
+		var show_ext_dir := any_cutaway or (not inside_sealed_hab and not in_underground_tunnel)
 		if _ext_dir_lights.visible != show_ext_dir:
 			_ext_dir_lights.visible = show_ext_dir
 
