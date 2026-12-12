@@ -1,214 +1,281 @@
-# Crew & Outpost Bible — Watney Protocol
+# Story, Crew & Outpost Bible — Watney Protocol
 
-> **Status:** Working Rough Draft v0.1 — **For Creative Director Review** (`docs/AGENT_GUIDE.md`, `D-006`).  
-> Nothing in this document is locked until the director signs off. Names, nationalities, personalities, sponsor details, and incentive mechanics are concrete proposals meant to spark fast iteration.
+> **Status:** Working Rough Draft v0.6 — **For Creative Director Review** (`docs/AGENT_GUIDE.md`, `D-006`).  
+> Synced with canonical site/manifest lock (`D-020`–`D-022`), Earth TIST Prologue (`Dr. Harlan Reeves`), amortized cost-accounting & player-set food pricing, and **`D-023` Site Operator Tone Anchor** (genuinely competent, cost-aware capitalist operator trying to break even — zero cartoon megacorp tropes). Director-written scenes in Section 9 preserved verbatim.
 
 ---
 
-## 1. Outpost Premise & Spatial Architecture
+## 1. The Story & Long Trajectory
 
-### Grounding Tenets
-- **Tone references:** Kim Stanley Robinson's *Red Mars* (competence, craft pride, quiet awe at Mars, lived-in friction between specialists), Andy Weir's *The Martian* (hardware pragmatism, dark problem-solving humor), and real NASA **CHAPEA / DRA 5.0** mission architecture.
-- **Alpha window (`D-004`):** Covers roughly **Arrival → Next Earth Shipment (~26 months / ~760–780 sols)**. No multi-colony politics, no genetics program, and no melodramatic survival starvation on Day 1 (`D-007`). The outpost has dry rations and baseline consumables — the real tension is **proving repeatable closed-loop agronomy, protecting finite water/power/consumables, fighting crew menu fatigue, and earning science/cargo credibility before the next transfer window closes.**
-- **Sponsoring institution (`D-015`):** The Player's agronomy seat, lab hardware, and experimental protocol queue (`TIST-SOP-101` through `202+`) are sponsored by the **Texas Institute for Science and Technology (TIST)**.
+### 1.1 The Core Premise — The Economics of Eating on Mars
+On Earth, nobody thinks about what a head of lettuce costs to ship. On Mars, **every single kilogram hauled off Earth costs thousands of dollars**, and the launch window only opens once every **26 months**.
 
-### How the Physical Layout Drives Outpost Life
-The outpost consists of **three aligned 2-story 3D-printed lavacrete habs** spaced 30 m center-to-center (`docs/art/HAB_PROGRAM.md`, `site_builder.gd`), linked underground by **pressurized circular Martian-brick basement tunnels** (2.34 m headroom, motion-lit):
+A commercial site operator — working name **Meridian Site Services** *(or director's choice; think SpaceX/Bechtel-in-space)* — owns the fission microreactors, the water plant, the three 3D-printed lavacrete habs, and the outpost commissary. They lease berths, lab space, kilowatts, and liters to outside sponsors: university research grants, geology startups, robotics firms, and space agencies.
+
+> **Site Operator Tone Anchor (`D-023`):**  
+> **Zero cartoon "evil megacorp" tropes.** Meridian is unapologetically capitalist — not virtuous, not villainous, just **genuinely hyper-competent, usually right when they flag a risk or a cost, painfully aware of every watt, kilogram, and amortization schedule, and seriously trying to at least break even** on a multi-billion-dollar Martian infrastructure bet. Their commissary food is wildly expensive because landing cargo on Mars genuinely costs a fortune — not out of mustache-twirling malice. And if you actually prove your agronomy beats Earth lift and frees up **Ship 5** payload mass, they don't try to sabotage you: **they are genuinely pleased** and treat you like a serious commercial partner, because your efficiency helps *them* break even too.
+
+**The Iron Law of Mars:**
+- Earth-shipped food in the outpost commissary carries unavoidable, sky-high landed mass costs per kilogram.
+- You cannot grow a 12-person camp into a town of 500 — let alone a city of thousands or a planet of millions — on Earth-shipped groceries.
+- **Whoever figures out how to grow calories on Mars *cheaper than Earth lift* doesn't just keep their lab solvent — they make permanent Martian settlement commercially viable.**
+
+---
+
+### 1.2 Prologue — The "Big Damn TIST Lab" on Earth (Spring 2037)
+
+Before you ever set foot on Mars, the game opens in **Spring 2037** inside the **Texas Institute for Science and Technology (TIST) Controlled-Environment Agriculture (CEA) Training Bay** (College Station / Austin-adjacent Texas campus), weeks before **Ship 4** launches on **`2037-06-25`**.
+
+#### The Sensory Contrast (Why Starting on Earth Hits So Hard)
+- **Earth (Prologue):** A cavernous, sunlit Texas research greenhouse — high glass clerestory windows looking out onto live oaks and blue sky, open concrete aisles, municipal tap water pouring freely out of stainless hose bibs, cheap **`$0.10/kWh`** Texas grid power, and warehouse pallets stacked high with rockwool slabs and 20 kg fertilizer bags. Zero airlocks, zero pressure doors, zero utility meters screaming at you.
+- **Mars (`2037-12-17`, Sol 1):** After a 175-day transit aboard **Ship 4** (landing on the **ICON Project Olympus** sintered-regolith pad at **Arcadia Planitia, `39.8° N, 202.1° E`**, Late Northern Winter, `-60 °C` outside), you walk down H2's basement stairs into a tight, concrete-walled **20 m² lab** where *every single liter of water, gram of O₂, plug of rockwool, and kilowatt-hour off the bermed nuclear reactors carries a real amortized dollar price tag*. Feeling Earth's effortless abundance first makes Mars's brutal unit economics land in your gut on Sol 1.
+
+#### Your TIST Instructor — Dr. Harlan Reeves *(61, M, American · Earth Mentor)*
+- **Background:** Senior Professor of Controlled-Environment Agriculture at TIST; thirty years running arid West Texas commercial greenhouses, NASA Veggie/APH review panels, and ruggedized hydroponic prototypes. Wears a faded khaki work shirt with a laminated pH-buffer chart tucked permanently in the breast pocket and carries a chipped ceramic TIST mug everywhere.
+- **Personality:** Warm, dry, sharp-eyed lab veteran with zero academic pretension. Treats a botched lettuce tray as good data and an uncalibrated probe as a personal offense.
+- **What Harlan Walks You Through in the Earth Prologue:**
+  1. **Core Lab Operations:** Mixing modified ½-strength Hoagland A/B stocks, calibrating drifting EC/pH probes, running hexagonal NFT racks, DWC buckets, germination baths, steam autoclaving, and programming the 4-head peristaltic doser.
+  2. **Crop Lifecycles & Real Failure Modes:** Why Waldmann's Green butterhead lettuce bolts or tip-burns, why Red Robin dwarf tomatoes suffer Blossom-End Rot or shift their Part A/B uptake during fruiting, and why Norland potatoes rot from lenticel hypoxia if you drown the tuber zone.
+  3. **The Scientific Method & Reproducibility:** Controls, split-loop trials, clean lab logs, and why TIST is trusting a practical hands-on engineer instead of a flashy press-release academic.
+  4. **The Candid Off-the-Record Arcadia Briefing:** On your final afternoon by the sunlit Texas glass before boarding **Ship 4**, Harlan sets the glossy brochure aside and gives you the unvarnished rundown of where you're going:
+     - **Ship 1 (2031)** and **Ship 2 (2033)** dropped automated cargo; **Ship 3 (2035)** landed **Hab 1's four site contractors** (Nadya, Cal, Mateo, Dr. Samira) — tough, proud builders who spent two dusty years on pouch rations printing H1–H3 out of Martian dirt.
+     - **The Real-Cost Reality Check:** Harlan slides a real Martian utility rate sheet across the bench: *"Out here in Texas, power is ten cents a kilowatt-hour and you can hose off the floor for free. At Arcadia, Meridian Site Services isn't out to get you — they're sharp engineers carrying a multi-billion-dollar mortgage on three nuclear reactors and a glacial ice rig, and their math is usually dead right. Every watt and gram of oxygen gets amortized onto your monthly bill. TIST's grant covers commissioning — after that, if you can't clear the market against Earth-shipped commissary food, nobody's going to subsidize a money-losing basement forever."*
+- **Ongoing Role on Mars:** Harlan stays your grounding voice on Earth via **light-delayed TIST emails (4–22 min one-way via Priya's lasercomm)** — celebrating your first Martian lettuce, reacting with dry amusement when Meridian's BizDev office challenges your unit economics (`Section 9, Scene 1`), cheering when you crack Kwame's Martian basalt rockwool, and shooting straight if your operating balance gets dangerously thin before **Ship 5 (2039)**.
+
+---
+
+### 1.3 Who the Player Is & The Situation on Sol 1 (`2037-12-17`)
+
+#### Who You Are — The Reluctant Hero
+You are a pragmatic, can-do **Controlled-Environment Agriculture (CEA) / hydroponics engineer** hired by the **Texas Institute for Science and Technology (TIST)** — *your* specific sponsor, not the owner of Mars. You aren't a starry-eyed visionary trying to terraform a planet; you're a practical problem-solver who knows how to keep finicky pumps, probes, and nutrient loops alive under brutal conditions.
+
+TIST bought you one seat aboard **Ship 4 (`2037-06-25`)**, one berth in Hab 2, one leased basement lab next to the stairs, and a startup operating account in real **dollars (`$`)**, giving you a straightforward **2-year feasibility mandate** until **Ship 5 (2039)**: prove Martian hydroponics can actually pay for itself and scale. You just want to keep your systems running, stay in the black, and not get shipped home in disgrace — and by refusing to let the math beat you, you accidentally become Mars's agricultural founder.
+
+#### Before You Landed — Wave 1 (`Ship 3`, 2035 · "The Four Builders")
+Roughly **26 months before Sol 1** (following uncrewed cargo landers **Ship 1** in 2031 and **Ship 2** in 2033, `D-022`), the commercial infrastructure contractor landed its advance crew on **Ship 3 (2035)** — **three heavy-infrastructure/construction engineers and an ER trauma doctor** (Hab 1: Nadya, Cal, Mateo, Dr. Samira):
+- They deployed and bermed the **3 × 40 kWe Fission Surface Power (FSP) reactors** (`80 kWe` firm) and **320 m² ROSA roll-out solar field**, drilled the **Arcadia Subsurface Glacial Ice Rodwell Rig**, stood up the **Sabatier ISRU + LOX/LCH₄ tank farm** (`D-021`), ran the lavacrete gantry printers to build **H1, H2, and H3**, and hand-laid the circular sintered Martian-brick basement tunnels.
+- They are paid contractors working for the corporation that owns the buildings and utilities. They know down to the cent what every reactor core, O₂ electrolysis cell, pressure seal, and liter of melted glacial ice cost to put on Mars — and they have zero tolerance for naïve newcomers treating power, water, or oxygen like they're free.
+
+#### The Situation on Sol 1 (`2037-12-17`) — Wave 2 (`Ship 4` · 12 Crew, Multiple Sponsors)
+**Ship 4** touches down on the **ICON Project Olympus** landing pad carrying **8 new specialists** (Hab 2 + Hab 3), bringing Arcadia Planitia to **12 people** — each backed by their own respective sponsor (university grants like TIST, planetary-geology/ISRU startups, biotech labs, robotics & deep-space comms contractors).
+
+Nobody is starving on Day 1 (`D-007`), *but* the meter starts ticking the moment you flip on your basement breaker:
+- **Every `kWh` of electricity, every `L` of DI water, every gram of wasted O₂/airlock loss, every plug of Earth-imported rockwool, every gram of Hoagland salt, and your basement lab lease is billed straight against your TIST operating account in real `$`.**
+- Early on, your TIST grant milestones pay the bills. Once commissioning wraps up, **TIST's grant alone will not cover your operating burn.** To stay alive financially — and earn the right to expand when **Ship 5 (2039)** arrives — you have to **set your own hab food prices**, beat the unavoidable landed cost of Earth-shipped commissary food, and sell fresh produce directly to the locals and their sponsors.
+
+> **Signature Early-Game Reality Check (Amortized Hardware Math — H1):**  
+> Whether it's **Cal** grilling you over leaving an empty grow rack's LEDs blazing (*amortized cost of landing, craning, fueling, and maintaining the 3 × 40 kWe FSP reactors divided by lifetime kWh*) or **Mateo** yelling at you over wasted airlock/cabin oxygen (*amortized cost of the Rodwell ice rig + O₂ electrolysis stack + the amortized reactor electricity required to split that water into O₂!*), Hab 1 makes sure you feel the real, bottom-up engineering cost behind every number on your utility bill.
+
+---
+
+### 1.4 What Happens Between Sol 1 and Ship 5 Landing (Alpha: `2037–2039`, Sols 1–760)
+
+#### The Failure Mode ("Or Else")
+- **Insolvency = Ticket Home.** If your operating balance hits `$0` (past a short overdraft grace window), TIST pulls the plug on the feasibility grant, the Site Operator shuts off your basement power bus, and you're booked on the next Earth return transfer.
+- **Why this creates constant, realistic urgency:** Even after your automated racks are humming, bills keep ticking every sol. A botched harvest, wasteful reservoir dump, or crashed automation loop during a solar storm doesn't just hurt pride — it burns real cash while your lease and power meter keep running.
+
+#### Alpha's Three-Act Arc (~26 Months)
+1. **Act I — Commissioning & First Sales (Sols 1–90):**
+   - Complete TIST's intro procedures (`TIST-SOP-101..202`: Waldmann's Green lettuce NFT → 4-head peristaltic automation → Red Robin dwarf tomato DWC → Norland potato air-gap DWC). TIST milestone payouts cover your early utility bills.
+   - Deliver your first fresh harvests to the locals — vastly better and cheaper per meal than Company Town luxury imports. Establish your first steady buyers across H1–H3.
+2. **Act II — Undercutting the Company Town & Surviving Mars (Sols 90–450):**
+   - TIST intro payouts taper off; **now your lab must run like a lean Martian business**.
+   - **Driving down `$/kg` COGS:**
+     - **Vertical Densification:** Lock in **fixed low LED heights** for compact crops (lettuce, brassicas, herbs) to pack more grow tiers per leased square meter, versus reserving tall variable headroom for fruiting tomatoes and potatoes.
+     - **H3 Controller Logic Upgrades (with Ollie):** Upgrade your 4-head peristaltic doser from simple static rules to **growth-stage A/B dosing logic** (handling fruiting/tuber crops that drink far more Part B than Part A later in their lifecycle — stopping wasteful salt lockups and mid-cycle dumps!).
+     - **In-Situ Martian Rockwool & Media (with Kwame + Nadya + Tessa):** Earth rockwool plugs cost a fortune per unit landed. Working with the Geologist to validate **spun Martian basalt wool** and **washed vesicular scoria / sintered basalt** slashes your consumable costs per harvest!
+   - **High-Urgency Mid-Game Events (Giving You Things to *Do* Between Harvests):**
+     - **The Solar Storm Automation Gauntlet:** 48-hour forecast of a severe multi-sol **Solar Particle Event (SPE)**. You must top off reservoirs, dial in Ollie's automated A/B dosing rules, verify calibrated probes, and configure failsafes before the entire crew retreats into the basement **storm haven** for a multi-sol timeskip! Walk back into the lab afterward to see whether your automation held — or crashed on your dime.
+     - **CO₂ Scrubber Degradation / Emergency Drawdown Bounty:** Mateo's primary H2 zeolite CO₂ scrubber bed fouls (or spare emergency LiOH canisters are burning `$2,000` a pop while awaiting the next ship). Mateo & Samira post an urgent cash bounty for **maximum rapid canopy CO₂ uptake**. You dip into TIST's **deep seed vault** (fast-ramping leafy brassicas like *pak choi*, *mustard greens*, *radish*, *arugula*, or high-density stacked *dwarf amaranth / microgreens* under fixed-height vertical tiers!) to pack leaf area fast and help pull cabin CO₂ down while earning a fat emergency payout.
+3. **Act III — Beating Earth Lift & The Ship 5 Commercial Expansion (Sols 450–760):**
+   - You prove sustained, profitable, closed-loop multi-crop production (calories + nutrition) using predominantly in-situ Martian media — beating the 27-year ROI skepticism and proving that **Martian food displaces Earth cargo mass on Ship 5**.
+   - **Meridian's Reaction (`D-023`):** Rather than resenting your undercut, Meridian's site management and BizDev team are **genuinely pleased** — every ton of Earth food you displace frees up high-margin cargo mass on Ship 5 and moves the whole outpost closer to breaking even. They treat you like a serious commercial partner, and with your accumulated profits + TIST/co-investment financing, you **contract Nadya's crew to print and outfit your first dedicated pressurized agricultural bay** off H2 as Ship 5 touches down.
+   - **Alpha Finale (~Sol 760):** Ship 5 lands carrying dozens of new commercial workers, engineers, and settlers — all of whom need to eat, and whose sponsors are eager to buy local from *you* rather than burn rocket payload on groceries.
+
+---
+
+### 1.5 The Long Horizon — Physical Reality of Growing to Thousands & Millions *(Post-Alpha North Star)*
+
+> **Scope Discipline (`docs/ROADMAP.md`):** Eras 2–4 are **NOT built during Alpha (M1–M3)**. They are laid out here with honest engineering math so we know our early game leads somewhere physically believable *and* buildable by our art/design teams.
+
+#### Era 2 — The Company Town Becomes a Real Town (Years 2–8 | Pop: 50 → 500)
+*Answering the build/design team's physical questions directly:*
+- **Where do the people go?** Modular, repeatable **2-story lavacrete habs** (built from the exact same structural kit as H1–H3!) laid out along a straight **East–West and North–South brick-tunnel grid** ("The Brick Grid"). Cheap to build in-world *and* modular for our art team.
+- **Where do your expanded farms go?** Right behind/parallel to H2: **modular cut-and-cover regolith-bermed Ag Bays** (low-profile vaulted lavacrete barrel arches buried under 2–3 m of bulldozed regolith for radiation shielding — minimal wasted dead air!). Inside: dense stacked fixed-LED tiers for greens/herbs + dedicated fruiting/tuber/staple bays (wheat, soy, sweet potato, dry beans, mushrooms). You fund and contract these bays one module at a time as your profits grow, hiring junior ag-techs to run your proven blueprints.
+- **Where are industrial processes done?** **West Industrial Pad** (250–500 m west of H1, behind blast berms): expanded fission reactor farm, ice-melt tank farm, **industrial basalt-wool rotary kiln & brick sinterer**, and Sabatier/Haber-Bosch propellant & nitrogen-fixation plant.
+- **How big are the excavation pits?** Do the real math: printing one 22×10.6 m lavacrete hab + 2.5 m radiation berm needs ~400–600 m³ of regolith (a shallow **25 m × 25 m × 1 m** scrape). A full 200–500 person town (~20–30 habs + 8 Ag Bays + berms) pulls from a **single ~150 m × 150 m × 2.5 m borrow quarry** past the West Industrial Pad — totally visible on the horizon, zero sci-fi megamine handwaving.
+- **Economic shift:** Rival mining and prospecting outfits land elsewhere on Mars and can't grow food yet. You begin selling surplus dehydrated/fresh staples beyond your own town.
+
+#### Era 3 — Breaking the Energy Wall: Orbital Mirrors & Regional Cities (Years 8–20 | Pop: 5,000 → 50,000)
+*Respecting the brutal power math (why lava tubes & pure Earth-nuclear fail):*
+- **Why NO lava tubes:** Pressurizing massive natural caverns wastes enormous atmospheric gas on dead headroom and leaks through fractured basalt.
+- **Solving the Power Trap (Nuclear Fuel from Earth vs. 300 m²/person Solar):**
+  - You *cannot* declare economic independence from Earth if you still import uranium fuel rods for LED farms, and pure surface solar at ~590 W/m² peak + dust requires an absurd collector footprint per person.
+  - **The Breakthrough — Orbital Solar Mirrors (in scope!):** Lightweight aluminized Mylar/Kapton mirrors deployed in Mars orbit reflect **continuous, concentrated, dust-penetrating sunlight** directly onto **low-ceiling translucent-roof / light-pipe pressurized Ag Bays** (sintered Martian glass/ETFE composite roofs with water/aerogel radiation shielding) AND high-density solar collectors.
+  - Real concentrated sunlight slashes `$/kWh` lighting costs by an order of magnitude — **breaking Earth's fuel-rod leash** and making true city-scale Martian farming economically unstoppable!
+- **Late-Game Playability (Keeping Scope Sane):** The player doesn't manually wire 10,000 individual NFT racks — you walk your flagship command bay / Old Town in first-person while replicating your validated blueprints, automation logic, and cultivar mixes across regional Ag Districts, managing inter-town calorie contracts, and navigating the philosophical tension between **sealed industrial hydro bays** and **Keiko's detoxified living Martian soil beds**.
+
+#### Era 4 — Feeding Hundreds of Thousands to Millions (Years 20+ | Endgame Horizon)
+- **Planetary Food Network:** Mirror-illuminated agricultural districts across multiple Martian cities, regional water/nitrogen pipelines, Martian-bred low-pressure/high-CO₂ staple cultivars, and a self-sustaining Martian economy & food culture.
+- **Full-Circle Moment:** Original **H1–H3 ("Old Town")** still sits intact at the historic heart of the sprawling city — including the 20 m² basement lab next to H2's stairs where you first proved Mars could undercut Earth's grocery bill.
+
+---
+
+### 1.6 Working Outpost / Future Town Name Candidates (For Director Pick)
+Canonical landing region is **Arcadia Planitia (`39.8° N, 202.1° E`, `D-020`)**. Real frontier sites almost always have a dry **Official Survey Designation** and a punchy **Local Nickname** that eventually becomes the city's real name:
+
+| Option | Official Survey Name | Local / Town Name | Vibe |
+|---|---|---|---|
+| **A** | *Arcadia Planitia Site 4* | **"Truth & Consequences"** *(or "Consequences")* | Pure Old West frontier grit; hilarious double meaning with the Company Town utility bills ("everything on Mars has consequences"). |
+| **B** | *Arcadia Planitia Outpost 1* | **"New Paris"** | Razor-sharp tongue-in-cheek colonist humor (three concrete bunkers in freezing red dust) — gets wonderfully ironic when Era 2 opens Mars's first bakery! |
+| **C** | *Arcadia Crossing* | **"Schiaparelli Crossing"** *(or "The Crossing")* | Classic grounded Mars cartography + Old West rail-junction feel. |
+| **D** | *Arcadia Planitia Site 1* | **"Dry Gulch"** *(or "Red Mesa")* | Unapologetic American West frontier mining-town energy. |
+
+---
+
+## 2. Outpost Physical Layout & Spatial Architecture
+
+Three aligned 2-story 3D-printed lavacrete habs spaced 30 m center-to-center (`docs/art/HAB_PROGRAM.md`, `site_builder.gd`), linked underground by **pressurized circular Martian-brick basement tunnels** (2.34 m headroom, motion-lit):
 
 ```
    WEST (x = -30 m)                CENTER (x = 0 m)                 EAST (x = +30 m)
 ┌──────────────────────┐       ┌──────────────────────┐       ┌──────────────────────┐
 │       HAB 1 (H1)     │       │   HAB 2 (H2 PLAYER)  │       │       HAB 3 (H3)     │
-│ Heavy Infra, First   │       │ (Micro)Biology, Life │       │ Compute, Autonomy,   │
-│ Arrivals & Medical   │       │ Sciences & Agronomy  │       │ Telemetry & Comms    │
-│ (4 Crew)             │       │ (Player + 3 Crew)    │       │ (4 Crew)             │
+│ Site Contractor:     │       │ Life Sciences,       │       │ Compute, Autonomy,   │
+│ Builders & ER Med    │       │ Geology & Agronomy   │       │ Telemetry & Comms    │
+│ (4 Crew · Wave 1)    │       │ (Player + 3 · Wave 2)│       │ (4 Crew · Wave 2)    │
 ├──────────────────────┤       ├──────────────────────┤       ├──────────────────────┤
-│ Basement: Fab Shop,  │═══════│ Basement: 3 Bio Labs │═══════│ Basement: Server     │
-│ ECLSS, Power, Medbay │ Brick │ + Player Agronomy    │ Brick │ Core, Robotics, SMD, │
+│ Basement: Fab Shop,  │═══════│ Basement: Bio, Chem, │═══════│ Basement: Server     │
+│ ECLSS, Power, Medbay │ Brick │ Geology + Player Lab │ Brick │ Core, Robotics, SMD, │
 │                      │Tunnel │ (next to stair)      │Tunnel │ RF/Optics Bay        │
 └──────────────────────┘       └──────────────────────┘       └──────────────────────┘
 ```
 
-**Why this layout is narrative gold:**
-1. **H2 is the physical crossroads of Mars.** Anyone walking from H1 to H3 *must* walk through H2's basement spine — right past the Player's Agronomy Lab next to the stair. The hum of peristaltic pumps, warm white LED glow, steam autoclave hiss, and smell of damp rockwool and fresh greens become a daily sensory landmark for the whole crew.
-2. **Natural cultural zoning.** Each 4-person hab shares 2 back-to-back hygiene pods, 4 private berths, a West lounge/teleops area, an East galley/dining space, a +Z EVA airlock, and a basement storm haven. Living together in pods of four creates distinct hab personalities — and a healthy, human cross-hab banter.
-3. **Two-wave arrival history.** Hab 1 landed first (prior synodic window or advance staging wave), commissioned power and ice-mining ISRU, printed all three lavacrete shells, and laid the sintered Martian-brick basement tunnels. Hab 2 and Hab 3 arrived together on the current transfer window (**Sol 1**) to bring full life-science and autonomous-operations capacity online.
+- **H2 is the physical crossroads:** Anyone walking between H1 and H3 passes straight through H2's basement spine right outside your Agronomy Lab by the stair — keeping your glowing racks and fresh smells front-and-center for all 11 potential customers.
 
 ---
 
-## 2. Outpost Roster At a Glance (12 Crew)
+## 3. Outpost Roster At a Glance (12 Crew)
 
-| Hab | Role / Specialty | Working Name | Age / BG | Inspiration / Notes |
-|---|---|---|---|---|
-| **H1** | Lead Civil & Structural Engineer (H1 Steward) | **Nadya Koroleva** | 44, F (Rus-Kazakh) | Nadia Cherneshevsky homage; built the habs & tunnels |
-| **H1** | Flight Surgeon & ER Physician | **Dr. Samira Al-Mansoor** | 41, F (Jord-Am) | Trauma/EVA doctor stationed beside primary airlock |
-| **H1** | ECLSS & Water-Reclamation Engineer | **Mateo Delgado** | 36, M (Mex-Am) | Controls DI water, greywater recovery & CO₂ scrubbers |
-| **H1** | Power, ISRU & Heavy Equipment Lead | **Callum "Cal" MacLeod** | 39, M (Scottish) | Fission/solar power ceiling, battery buses, excavators |
-| **H2** | **Agronomist / Hydroponics Lead (PLAYER)** | *(Player)* | — | TIST-sponsored; runs basement Agronomy Lab by stair |
-| **H2** | Bioregenerative Ecology & SynBio Lead | **Dr. Keiko Takahashi** | 43, F (Japanese) | Grounded Hiroko Ai homage; DMM / regolith bioremediation |
-| **H2** | Analytical Chemist (Regolith & Water Assay) | **Dr. Tessa Lindholm** | 34, F (Swedish) | **Existing 3D rig (`tessa_rig.glb`, H2 Berth 1) in `110cf09`** |
-| **H2** | Env. Microbiologist & Bio-ECLSS Researcher | **Dr. Kwame Mensah** | 32, M (Ghan-Brit) | Habitat microbiome, biofilms, root-rot/mold watchdog |
-| **H3** | Outpost Systems Architect & Comms/DTN Lead | **Priya Subramanian** | 35, F (Ind-Am) | Local compute cluster, optical lasercomm, TIST uplinks |
-| **H3** | Autonomy, Rover Fleet & Teleops Engineer | **Devon Kowalski** | 29, M (Pol-Am) | Ice-drill bots, dust wipers, rovers, exterior telemetry |
-| **H3** | Embedded Firmware & Sensor-Mesh Engineer | **Owen "Ollie" Halvorsen** | 38, M (Canadian) | Maintains Lab PC & 4-head peristaltic doser firmware |
-| **H3** | Optical Comms, RF & Instrumentation Engineer | **Lin Mei-Hua ("Mei")** | 33, F (Taiw-Am) | Laser terminal, PAR spectrometer, thermal diagnostics |
+> **Nationality & Voice Note:** All American crew are fully integrated, unaccented **Americans** (diverse names/heritage, no hyphenated labels). International crew bring distinct real-world Mars-consortium diversity.
 
----
-
-## 3. Hab 1 — Heavy Infrastructure, First Arrivals & Medical ("West End")
-
-### Hab Culture & Atmosphere
-Smells faintly of sintered basalt dust, hydraulic oil, hot aluminum shavings, and brutally strong coffee. Hab 1 is the oldest inhabited structure on site — the first walls printed, the first airlock cycled, the first floor scuffed by EVA boots. Its crew takes fierce quiet pride in keeping the pressure hulls tight and the lights on. They have zero patience for Earth-side bureaucracy or fragile academics, and total loyalty to anyone who respects hardware, cleans up their own mess, and delivers real work.
-
-**H1 Basement Bays:** Machine Shop & Additive Fab · ECLSS & Water-Reclamation Core · Power & ISRU Switchgear · **Trauma Medbay** (placed directly below H1's primary EVA airlock so an injured crewmember never has to be carried through a narrow basement tunnel).
-
-### Crew Profiles
-
-#### 1. Nadya Koroleva — Lead Civil & Structural Engineer *(H1 Steward)*
-- **Background:** 44, Russian-Kazakh structural and cold-regions construction engineer (ex-Siberian LNG & Antarctic traverse infrastructure). Landed with the H1 first-arrival team; oversaw the 3-axis lavacrete gantry extrusion of H1, H2, and H3 and personally supervised every keystone arch of the sintered-brick tunnels.
-- **Personality *(Nadia Cherneshevsky homage)*:** Pragmatic, warm, blunt, fiercely competent, deeply satisfied by well-made joints and clean tolerances. Has a scar across her left knuckles from an Arctic crane shackle and an allergic reaction to 40-page mission committees. Speaks gently to stressed rookies and mercilessly to badly designed gaskets.
-- **Hook to the Player:** Gatekeeper of H1's machine shop and spare mechanical fittings (brackets, bulkhead connectors, custom mounting rails, drainage manifolds). She couldn't care less about your TIST impact factor — she cares that your reservoirs don't leak onto her precast floor deck, and she *adores* crisp fresh lettuce after a six-hour airlock seal inspection.
-
-#### 2. Dr. Samira Al-Mansoor — Flight Surgeon & ER Physician
-- **Background:** 41, Jordanian-American emergency physician; a decade in a Houston Level-1 trauma center plus an Antarctic winter-over at McMurdo before Mars selection.
-- **Why H1:** Heavy construction, high-voltage switchgear, pressurized vessels, and frequent EVAs create real trauma risk (crush injuries, thermal/electrical burns, decompression events, perchlorate dust exposure). Having an ER doctor embedded with the heavy-infra crew is non-negotiable mission design.
-- **Personality:** Unshakeable calm, dry gallows humor, obsessively organized medbay. Tracks crew vitals, sleep architecture, blood micronutrient trends, and psychological morale without making people feel like lab rats.
-- **Hook to the Player:** Around Sol 60–120, shelf-stable rations trigger real NASA-documented **menu fatigue** and subtle micronutrient/folate/vitamin-C dips. To Samira, your lettuce, tomatoes, and potatoes aren't gourmet luxuries — they're **preventative medicine**. She's also a strict biosecurity ally who backs up your steam-autoclave discipline ("Keep *Pseudomonas* out of my drinking water and I'll sign off your extra lab time").
-
-#### 3. Mateo Delgado — ECLSS & Water-Reclamation Engineer
-- **Background:** 36, Mexican-American former offshore desalinator and nuclear secondary-loop technician from Corpus Christi, TX.
-- **Personality:** Easygoing, warm, musical (keeps a travel acoustic guitar in H1's lounge), quietly vigilant about one sacred thing: **the water mass balance**. Can diagnose a cavitating pump two rooms away by sound alone.
-- **Hook to the Player:** Your most direct daily resource partner. Every liter of DI water you draw for Hoagland reservoirs comes from Mateo's ice-melt/RO loop, and every liter of crop transpiration gets reclaimed by H2's dehumidifiers. Dump high-EC spent nutrient carelessly into greywater and you'll earn a stern visit; prove tight water accounting and Mateo becomes your fiercest advocate for expanded water allocation.
-
-#### 4. Callum "Cal" MacLeod — Power Systems, ISRU & Heavy Equipment Lead
-- **Background:** 39, Scottish former North Sea subsea electrician and autonomous-mining haulage tech.
-- **Personality:** Gruff, laconic, permanently wearing grease-smudged utility coveralls, secretly soft-hearted. Loves driving the pressurized excavator himself and carries on a running affectionate feud with H3's autonomy team whenever they push an unannounced traction-control patch to his rover.
-- **Hook to the Player:** Holds the keys to the outpost's **kilowatt budget** (fission microreactors + solar array + battery reserves during dust storms). High-PPFD grow lights and steam autoclaves draw real power. Earn Cal's respect (and bribe him with roasted Norland potatoes that remind him of Aberdeen), and he'll gladly pull a dedicated 20A circuit to let you scale up your basement racks.
+| Hab | Wave / Employer | Role / Specialty | Working Name | Age / Nat. | Story & Gameplay Hook |
+|---|---|---|---|---|---|
+| **H1** | Wave 1 · Site Contractor | Lead Civil & Structural Engineer *(H1 Steward)* | **Nadya Koroleva** | 44, F (Russian) | Nadia Cherneshevsky homage; built habs/tunnels; runs Fab Shop & basalt kiln |
+| **H1** | Wave 1 · Site Contractor | Flight Surgeon & ER Physician | **Dr. Samira Al-Mansoor** | 41, F (American) | Trauma/EVA ER doctor beside H1 airlock; clinical nutrition & CO₂ health watchdog |
+| **H1** | Wave 1 · Site Contractor | ECLSS & Water-Reclamation Engineer | **Mateo Delgado** | 36, M (American) | Controls DI water billing/loop, greywater recovery & CO₂ scrubbers |
+| **H1** | Wave 1 · Site Contractor | Power, ISRU & Heavy Equipment Lead | **Callum "Cal" MacLeod** | 39, M (Scottish) | Maintains fission reactors/power billing (`$/kWh` reality-check scene!) & excavators |
+| **H2** | Wave 2 · **TIST** | **Agronomist / Hydroponics Lead (PLAYER)** | *(Player)* | — | TIST-sponsored; runs basement Agronomy Lab; reluctant hero trying to stay solvent |
+| **H2** | Wave 2 · Bio Startup / Grant | Bioregenerative Ecology & Bio-ECLSS Lead | **Dr. Keiko Takahashi** | 43, F (Japanese) | Grounded Hiroko Ai homage; DMM, compost nutrient recovery, future living soil |
+| **H2** | Wave 2 · Geochem Grant | Analytical Chemist (Regolith & Water Assay) | **Dr. Tessa Lindholm** | 34, F (Swedish) | **Existing 3D rig (`tessa_rig.glb`, H2 Berth 1) in `110cf09`**; ion/salt assay & local evaporites |
+| **H2** | Wave 2 · Resource Startup | Planetary Geologist & Igneous Petrologist | **Dr. Kwame Mensah** | 34, M (British) | Basalt prospecting, **in-situ rockwool** & sintered Martian growth media |
+| **H3** | Wave 2 · Comms Contractor | Outpost Systems Architect & Comms/DTN Lead | **Priya Subramanian** | 35, F (American) | Local compute cluster, optical lasercomm, TIST data-uplink billing/scheduling |
+| **H3** | Wave 2 · Robotics Startup | Autonomy, Rover Fleet & Teleops Engineer | **Devon Kowalski** | 29, M (American) | Ice-drill bots, dust wipers, rover mapping for Kwame's basalt outcrops |
+| **H3** | Wave 2 · Controls Contractor | Embedded Firmware & Sensor-Mesh Engineer | **Owen "Ollie" Halvorsen** | 38, M (Canadian) | Upgrades your 4-head doser to **phase-aware A/B nutrient controller logic**! |
+| **H3** | Wave 2 · Optics/Comms | Optical Comms, RF & Instrumentation Engineer | **Lin Mei-Hua ("Mei")** | 33, F (American) | Laser terminal, calibrated quantum PAR spectrometer & thermal/RF probe diagnostics |
 
 ---
 
-## 4. Hab 2 — Player's Hab: (Micro)Biology, Life Sciences & Agronomy ("The Wet Lab")
+## 4. Hab 1 — Site Contractor: Builders & Emergency Medical ("West End" · Wave 1)
 
-### Hab Culture & Atmosphere
-Slightly more humid than H1 or H3, lit by crisp neutral-white lab bars, smelling faintly of 70% ethanol, autoclaved media, damp rockwool, and green leaves. Because H2 sits in the middle (`x = 0 m`), H1 and H3 crew constantly pass through the basement spine — pausing by the stair to peek through the doorway at whatever is growing under your LEDs. Upstairs, H2's East galley naturally becomes the outpost's favorite evening hangout the moment fresh harvests start showing up in the crisper.
+### Hab Culture & Employer
+Contracted by the commercial infrastructure firm that owns the reactors, water plant, and lavacrete shells. They spent two dusty, exhausting years on dry rations building the base before Wave 2 showed up. Proud, cost-conscious, fiercely practical — they know what every kilowatt-hour and pressure gasket actually costs on Mars, and they respect anyone who pulls their weight.
 
-**H2 Basement Labs (`docs/art/HAB_PROGRAM.md`):**
-- **Crew Lab A:** Bioregenerative Ecology & Synthetic Microbiology *(Dr. Keiko Takahashi)*
+**H1 Basement Bays:** Machine Shop & Basalt Kiln · ECLSS & Water-Reclamation Core · Power & ISRU Switchgear · **Trauma Medbay** (directly beneath H1's primary EVA airlock for realistic construction/EVA emergency response).
+
+- **1. Nadya Koroleva (44, F, Russian — Lead Civil & Structural Engineer, H1 Steward):** *Nadia Cherneshevsky homage.* Pragmatic, warm, blunt, loves tight tolerances, hates bureaucracy. Printed H1–H3 and built the brick tunnels. Runs H1's machine shop (custom fixed-height LED rack brackets, DWC lids, manifolds) and operates the high-temp kiln/spinner for Kwame's Martian basalt wool.
+  - *Cost & Pricing Hook:* Quotes amortized **Starship V3 cargo mass (`$/kg`)** and shop tool wear whenever anyone breaks an imported fitting. Loves crisp lettuce after an EVA shift — price fairly and she moves your custom brackets to the front of her bench; price-gouge her crew and your machine-shop quote mysteriously doubles.
+- **2. Dr. Samira Al-Mansoor (41, F, American — Flight Surgeon & ER Physician):** Ten years in a Houston Level-1 trauma ER + McMurdo winter-over. Stationed beside H1's primary airlock for real construction/EVA trauma risk. Tracks crew micronutrient dips, menu fatigue, and cabin CO₂ health.
+  - *Cost & Pricing Hook:* Knows everyone's food stipend and nutritional bloodwork. Tells you candidly when menu fatigue raises what the crew is willing to pay for ripe tomatoes — and calls you out gently if you price fresh produce beyond the lower-stipend contractors' reach. Co-sponsors the emergency CO₂ drawdown bounty.
+- **3. Mateo Delgado (36, M, American — ECLSS & Water-Reclamation Engineer):** Ex-offshore desalination & nuclear secondary-loop tech from Corpus Christi. Easygoing, plays acoustic guitar, ruthlessly hawkish about closed-loop air and water.
+  - *Cost & Pricing Hook (**The Amortized Oxygen Yeller**):* If you burn unnecessary airlock cycles, vent cabin air, let rotting anoxic roots force heavy scrubbing, or dump high-EC reservoir water down his greywater drain, Mateo will unload the **exact nested amortized receipt** on you: amortized capital/launch cost of the **Arcadia Glacial Ice Rodwell Rig** + **O₂ electrolysis/ECLSS hardware** + **the amortized `$/kWh` reactor electricity required to split that water into the oxygen you just wasted**! Triggers the CO₂ scrubber degradation bounty when zeolite beds foul and `$2,000` emergency LiOH canisters start bleeding cash.
+- **4. Callum "Cal" MacLeod (39, M, Scottish — Power, ISRU & Heavy Equipment Lead):** Gruff ex-North Sea subsea electrician & excavator operator (`SEV-1` / drum excavator). Lives the unsentimental frontier risk ethos (`Section 9, Scene 2` — *"I made it possible to live here, now it's your job to stay alive"*).
+  - *Cost & Pricing Hook (**The Amortized Power Yeller**):* Has the exact amortized `$/kWh` of the **3 × 40 kWe bermed FSP reactors** and **320 m² ROSA solar field** burned into his skull — leave an empty grow tier's LEDs running at full blast and he'll march down the West tunnel citing reactor launch mass, Z-93 umbrella radiators, and his own life-support overhead. Grumbles fiercely if you charge luxury prices for lettuce, *willingly* overpays for real roasted Norland potatoes.
+
+---
+
+## 5. Hab 2 — Life Sciences, Geology & Agronomy ("The Wet Lab" · Wave 2)
+
+### Hab Culture & Basement Labs (`docs/art/HAB_PROGRAM.md`)
+Humid, crisp lab lighting, smelling of ethanol, wet basalt dust, and fresh foliage. Physically the crossroads of the base (`x = 0 m`).
+- **Crew Lab A:** Bioregenerative Ecology & Bio-ECLSS *(Dr. Keiko Takahashi)*
 - **Crew Lab B:** Analytical Geochemistry, Regolith & Water Assay *(Dr. Tessa Lindholm)*
-- **Crew Lab C:** Environmental Microbiology & Bio-ECLSS *(Dr. Kwame Mensah)*
+- **Crew Lab C:** Planetary Geology, Petrology & In-Situ Media Bench *(Dr. Kwame Mensah)*
 - **Player Lab (next to stair):** TIST Controlled-Environment Agriculture & Hydroponics *(The Player)*
 
-### Crew Profiles
+> **Placement Option Note:** Putting our **Planetary Geologist** in dedicated Lab C (folding hab-microbiome/bio-ECLSS cleanly into Keiko's Lab A) avoids double-booking two microbiologists. *Alternative:* Fold Planetary Geology + Geochemistry into Dr. Tessa Lindholm (Lab B) if you want two separate biology seats.
 
-#### 5. The Player — TIST Agronomist & Hydroponics Lead *(Player Lab, H2)*
-- **Mandate:** Sponsored by the **Texas Institute for Science and Technology (TIST)** to validate repeatable, closed-loop food production before the next Earth resupply window.
-- **Progression (`D-007`, `D-016`):** Moves from teaching baseline **Waldmann's Green butterhead lettuce** (NFT racks + 4-head peristaltic automation, `SOP-101..103`) → **Red Robin dwarf tomato** (DWC buckets, blossom-end rot & root management, `SOP-201`) → **Norland potato** (air-gap DWC, tuber hypoxia/lenticel physics, `SOP-202`), building transferable real-world hydroponics mastery.
-
-#### 6. Dr. Keiko Takahashi — Bioregenerative Ecology & SynBio Lead *(H2 Lab A)*
-- **Background:** 43, Japanese microbial ecologist and astrobiologist. Worked on real-world Mars biomanufacturing concepts (Pioneer Labs-style **Defined Mars Media**, perchlorate-reducing *Dechloromonas* consortia, nitrogen-fixing endophytes, and regolith-to-soil bioremediation).
-- **Personality *(grounded Hiroko Ai homage)*:** Quietly intense, unhurried, deeply observant, with a rare dry humor that surfaces when people talk about Mars as "dead rock." *Zero mystical cult tropes* — she is a rigorous bench scientist whose passion happens to be borderless: she believes sterile hydroponics keeps astronauts alive for two years, while living regolith ecology is what lets humanity stay for two hundred.
-- **Hook to the Player:** Your philosophical foil and closest long-term scientific collaborator. You chase clean, predictable, sterile-root yields for TIST's immediate SOPs; Keiko studies how to compost your spent roots, pruned lettuce leaves, and autoclave waste into detoxified Martian soil. She'll ask for your organic trimmings and failed-batch samples — and quietly plant the big Mars-scale questions in your head without pushing into post-Alpha politics.
-
-#### 7. Dr. Tessa Lindholm — Analytical Chemist: Regolith & Water Assay *(H2 Lab B · Berth 1)*
-- **Continuity note:** **Already modeled and animated as the first H2 NPC rig** (`tessa_rig.glb`, 34, F, Scandinavian/European, dark-blonde hair, 1.68 m, athletic astronaut build, H2 Berth 1 morning routine) in commit `110cf09`. Casting her as H2's Analytical Chemist matches her age, title, uniform, and berth seamlessly — subject to director confirmation.
-- **Background:** 34, Swedish analytical chemist specializing in ion chromatography, ICP-OES trace-element analysis, and Martian perchlorate/brine chemistry.
-- **Personality:** Crisp, methodical, dry Scandinavian wit, a relentless morning-routine creature (first up in Berth 1, immaculate bench, deeply serious about pour-over coffee and sourdough fermentation). Privately misses crisp autumn apples and pine woods.
-- **Hook to the Player:** Your next-door troubleshooting lifeline. She assays Mateo's melted subsurface ice before it enters potable storage — and when your handheld EC/pH probes drift or your nutrient chemistry throws a strange deficiency (calcium lockup, nitrate pH climb, precipitation), Tessa can run a precise 50 mL ion assay on your reservoir and roast you gently if you skipped buffer calibration.
-
-#### 8. Dr. Kwame Mensah — Environmental Microbiologist & Bio-ECLSS Researcher *(H2 Lab C)*
-- **Background:** 32, Ghanaian-British microbiologist focused on closed-habitat air/water biofilms, fungal control, and supplemental microalgae O₂/CO₂ scrubbers.
-- **Personality:** Warm, gregarious, cluttered notebook, undefeated at hab chess, serves as H2's natural social bridge between H1's wrench-turners and H3's terminal-dwellers. Runs Friday movie night in H2's West lounge.
-- **Hook to the Player:** Your sanitation and root-health watchdog. He monitors airborne spore counts and water-loop bacteria across H2 — if your potato tubers sit submerged too long (soft rot) or a reservoir runs warm and anoxic, Kwame's air samplers pick it up fast. Also the crew's most enthusiastic taste-tester whenever fresh produce hits the H2 kitchen.
+- **5. The Player (TIST Agronomist & Hydroponics Lead):** Pragmatic CEA engineer running `TIST-SOP-101..202` and fighting to undercut Company Town food prices and stay solvent.
+- **6. Dr. Keiko Takahashi (43, F, Japanese — Bioregenerative Ecology & Bio-ECLSS, Lab A):** *Grounded Hiroko Ai homage (zero cult mysticism).* Real-world Mars SynBio / Defined Mars Media & perchlorate remediation specialist. Monitors habitat mold/root-rot spores, converts your pruned stems and root mats into composted nutrient-recovery tea (cutting your purchased salt bills!), and quietly champions living Martian soil for the long horizon.
+- **7. Dr. Tessa Lindholm (34, F, Swedish — Analytical Chemist, Lab B · Berth 1):** *Already modeled as `tessa_rig.glb` in commit `110cf09`.* Crisp, dry Scandinavian wit, pour-over coffee & sourdough devotee. Runs paid/bartered 50 mL ICP assays when your reservoirs drift, tests leachate from Kwame's prototype basalt wool, and extracts local Martian evaporite salts (`CaSO₄` gypsum, `MgSO₄` kieserite) so you can buy fewer Earth-imported Hoagland chemicals.
+- **8. Dr. Kwame Mensah (34, M, British — Planetary Geologist & Igneous Petrologist, Lab C):** Warm, gregarious, perpetually dusted in fine iron oxide, hab chess champion.
+  - **In-Situ Rockwool & Martian Growth Media Arc:** Commercial rockwool is spun molten basalt + limestone (~1500–1600 °C). Raw Martian basalt has high `FeO` and low calcium/alkali flux, making brittle glassy "shot" beads and alkaline/perchlorate leachate unless fluxed and acid-washed. You partner with Kwame (prospecting plagioclase-basalt + local carbonate/gypsum outcrops) and Nadya (H1 kiln) to test **Batch #1–#3 Martian Basalt Wool**, washed **vesicular scoria**, and sintered **expanded-basalt LECA** — slashing your substrate cost from ~$40/plug imported Earth Grodan to ~$2/plug local Martian wool!
 
 ---
 
-## 5. Hab 3 — Compute, Autonomy, Telemetry & Comms ("The Rack" / "East End")
+## 6. Hab 3 — Compute, Autonomy, Telemetry & Comms ("The Rack" · Wave 2)
 
-### Why a 12-Person Mars Outpost *Genuinely* Needs 4 "IT Nerds"
-In hard sci-fi, Hab 3 isn't a Hollywood hacker lair — it's an absolute engineering necessity dictated by orbital mechanics and physics:
+### Hard-Sci-Fi Justification
+Earth is **4–22 minutes one-way light delay** away (plus 2-week solar conjunction blackouts). No cloud SCADA, no remote Earth troubleshooting, no live rover driving. Hab 3 operates the outpost's **ruggedized local datacenter**, **optical lasercomm & Delay-Tolerant Networking (DTN)**, **autonomous surface rover/bot fleet**, and **embedded control firmware** (directly including your basement Lab PC and 4-head peristaltic dosing controller!).
 
-1. **No Cloud on Mars (4–22 Minute One-Way Light Delay + Blackouts):** Round-trip latency to Earth is 8–44 minutes, plus a ~2-week **solar conjunction blackout** every 26 months. Mission control cannot cloud-host SCADA, troubleshoot a stalled valve in real time, or teleoperate surface equipment. The outpost must run an **autonomous local datacenter and flight-software stack**.
-2. **Safety-Critical SCADA, Historian & Cosmic-Ray Maintenance:** Hundreds of hab sensors — pressure, O₂/CO₂, power inverters, water conductivity, radiation dosimeters, and *the player's own Lab PC + 4-head peristaltic dosing controller* — feed a ruggedized on-site compute cluster. Cosmic rays flip bits, flash wears out, sensors drift, and someone has to maintain local storage, time-series historians, and air-gapped safety PLCs.
-3. **Deep-Space Optical Lasercomm & Delay-Tolerant Networking (DTN):** Getting gigabytes of high-res science data (including the player's TIST agronomy telemetry) back to Earth requires maintaining an active optical lasercomm terminal pointed at Martian relay satellites, managing Ka-band fallbacks, and curating NASA-style **Bundle Protocol (DTN)** uplink queues.
-4. **Autonomous Surface Fleet & Teleops:** Twelve humans cannot spend half their week in EVA suits sweeping dust off solar arrays or hauling ice cores. H3 operates, repairs, and codes the **autonomous & teleoperated surface fleet** — ice-drill rigs, regolith haulers, electrostatic solar-dust bots, exterior inspection drones, and remote weather/seismic masts.
-
-### Hab Culture & Atmosphere
-Slightly warmer than H1 or H2 because waste heat from the basement server racks is deliberately routed into H3's thermal loop (running joke: East End is the only hab where you don't need a fleece in winter). Soft white noise of rack blowers, click of mechanical keyboards, color-coded zip ties everywhere, fierce tabletop board-game nights, and a lovingly maintained local media/wiki archive.
-
-**H3 Basement Bays:** Compute Core & DTN Comms Vault · Robotics & Teleops Bench · Embedded Firmware & SMD Rework Lab · RF, Optics & Instrumentation Bay.
-
-### Crew Profiles
-
-#### 9. Priya Subramanian — Outpost Systems Architect & Comms/DTN Lead *(H3 Steward)*
-- **Background:** 35, Indian-American former JPL flight-software and Delay-Tolerant Networking engineer.
-- **Personality:** Sharp, unflappable, deadpan humor, fueled by masala chai (her private ration treasure). Treats server uptime and clean packet queues with quiet reverence because on Mars, telemetry *is* survival.
-- **Hook to the Player:** Gatekeeper of the **TIST Earth-uplink bandwidth queue**. Completing TIST procedures requires packaging and transmitting verified lab logs back to Texas through her optical link. Build good rapport with Priya and she prioritizes your TIST packets, improves your Lab PC alert/logging dashboard, and shares Earth-side TIST advisor replies promptly.
-
-#### 10. Devon Kowalski — Autonomy, Rover Fleet & Teleops Engineer
-- **Background:** 29, Polish-American field-robotics engineer (CMU/MIT autonomous excavation & SLAM background). Youngest crew member on Mars.
-- **Personality:** High-energy, nocturnal, talks at 1.4× speed when explaining dust-storm LiDAR filtering, gives every exterior bot a pet name (*Gopher-2*, *Sweeper-Actual*). Runs an affectionate running war with Cal (H1) over human driving vs. autonomous pathing.
-- **Hook to the Player:** Your window to the outside world. Devon watches exterior cameras and surface weather all shift — he can give early heads-ups on approaching dust storms (letting you prep power/lighting), share spare stepper/pump brackets from his robotics drawer, or ask you to eyeball an exterior sensor near H2's airlock on a quick EVA.
-
-#### 11. Owen "Ollie" Halvorsen — Embedded Firmware & Sensor-Mesh Engineer
-- **Background:** 38, Canadian embedded Linux / industrial PLC & instrumentation specialist (ex-mining telemetry & Arctic weather networks).
-- **Personality:** Quiet, dry, perpetually holding a soldering iron or logic analyzer, wears vintage faded technical-conference tees under his hab vest. Curates the outpost's prized local film/music/ebook server. Zero patience for undocumented hacks; instant respect for anyone who actually reads a sensor datasheet.
-- **Hook to the Player:** **Direct mechanical tie to your hydroponics equipment!** Ollie maintains the embedded firmware on your **4-head peristaltic dosing controller** and repairs noisy EC/pH analog front-ends. Help him out (or trade fresh herbs/tomatoes) and he can realistically flash firmware upgrades onto your lab gear — smarter bunk-skip alert triggers, probe-drift warnings, or cleaner dosing rules.
-
-#### 12. Lin Mei-Hua ("Mei") — Optical Comms, RF & Instrumentation Engineer
-- **Background:** 33, Taiwanese-American photonics/RF engineer specializing in free-space optical links and precision optical radiometry.
-- **Personality:** Crisp, competitive at board games, secretly the outpost's best artist (shoots blue-tinted Martian twilight astrophotography with jury-rigged optics). Obsessive about signal-to-noise ratios and optical efficiency.
-- **Hook to the Player:** **Direct tie to your LED grow lighting & optical sensors.** Mei owns the outpost's calibrated quantum PAR spectrometer and thermal camera. She can audit your rack PPFD coverage, troubleshoot RF interference between an LED driver and your EC probe cable, and prioritize your personal/TIST Earth-mail sync windows during bad weather.
+- **9. Priya Subramanian (35, F, American — Outpost Systems Architect & Comms/DTN Lead, H3 Steward):** Ex-JPL flight software & DTN engineer. Unflappable, deadpan, masala-chai devotee. Manages the local compute stack, runs the **SCADA utility metering & cost-breakdown telemetry** feeding your Lab PC, and schedules your light-delayed TIST uplinks & emails with Dr. Harlan Reeves back in Texas.
+- **10. Devon Kowalski (29, M, American — Autonomy, Rover Fleet & Teleops Engineer):** Energetic, nocturnal field-robotics nerd (youngest on Mars); names every rover (*Gopher-2*, *Sweeper-Actual*). Provides early dust-storm / SPE telemetry alerts and rover outcrop maps for Kwame's basalt prospecting — also your most enthusiastic late-night impulse buyer whenever cherry tomatoes are priced within his snack stipend.
+- **11. Owen "Ollie" Halvorsen (38, M, Canadian — Embedded Firmware & Sensor-Mesh Engineer):** Quiet, dry embedded-Linux/PLC veteran with a soldering iron and the hab's beloved local movie/music archive. **Direct gameplay partner in Act II:** upgrades your 4-head peristaltic controller from basic static dosing to **phase-aware multi-stage controller logic** (automatically shifting Part A vs. Part B ratios as tomatoes/potatoes transition from vegetative growth to fruiting/tuberization, plus rock-solid failsafes for the **Solar Storm Automation Gauntlet**!). Price-conscious shopper who appreciates honest math over marketing hype.
+- **12. Lin Mei-Hua "Mei" (33, F, American — Optical Comms, RF & Instrumentation Engineer):** Photonics/RF specialist and Martian twilight astrophotographer. Owns a calibrated quantum PAR spectrometer and thermal camera — audits real PPFD light uniformity when you lock in **fixed-height vertically densified LED tiers**, and tracks down RF noise messing with EC/pH analog probe lines.
 
 ---
 
-## 6. Incentives & Non-Lab Base Life (Open Brainstorm for Director)
+## 7. The Martian Company Town Economy (`$`) & Gameplay Loop
 
-> Addressing the director's note: *"I've gotta figure out some incentive structure for actually completing the lab work though, and for getting them to do something OTHER than lab work. The casual crew requests sounds great though."*
+### A. Real Dollars (`$`) — Bottom-Up Amortized Billing & Player-Set Pricing
+No arbitrary "video game prices": every utility line item on your Lab PC traces bottom-up to real **Starship V3 (`100 t`, `D-022`) landed hardware cost, service lifetime, and nested energy cost** *(exact `$/kWh`, `$/L`, `$/kg O₂`, and `$/kg food` formulas maintained by the Space Economics model)*:
+- **Electricity (`$/kWh`):** Amortized hardware + launch + maintenance cost of the **3 × 40 kWe bermed FSP reactors**, **320 m² ROSA solar field**, and `250 kWh` Li-Ion BESS.
+- **Water (`$/L`) & Oxygen (`$/kg O₂`):** Amortized cost of the **Arcadia Glacial Ice Rodwell Rig**, water purification, and **O₂ electrolysis/ECLSS stacks** *plus* the amortized `$/kWh` electricity needed to run them!
+- **Player-Set Food Prices Around the Hab:** When you stock fresh harvests upstairs in the H2 galley crisper or post availability across H1–H3, **you choose the sale price (`$/100 g` or `$/kg`) for each crop**, testing real market-clearing dynamics (directly paying off Meridian BizDev's skeptical, razor-sharp audio message in `Section 9, Scene 1`!):
+  - *Priced too high (near/above Earth-import commissary rates):* Crew shrugs and sticks to their subsidized pouch rations; your produce risks wilting unsold while your utility meter keeps ticking.
+  - *Smart undercut (market-clearing sweet spot):* Steady purchases across all 11 crew & their sponsors; strong margins to cover power/water/lease and fund upgrades — and Meridian's bean-counters take respectful notice as you displace real Earth food mass on Ship 5!
+  - *Friendly discount:* Thinner cash margin, high crew goodwill — faster machine-shop priority from Nadya, early warnings from H1/H3, and warmer hab morale.
 
-Design principle from `docs/ROADMAP.md`: **no artificial chores and no goofy arcade currencies.** Every incentive should feel like a real 12-person Mars mission constraint, and every reason to leave the basement should feel optional, human, and rewarding.
+Your Lab PC displays a clean, brutally honest **Monthly / Sol P&L Ledger (`$`)**:
 
-### A. Incentives for Completing TIST Lab Procedures (`SOP-101..202+`)
+| Outflows (What Bleeds Your Account) | Inflows (How You Stay Solvent & Grow) |
+|---|---|
+| **Amortized Utility Bills (to Site Operator):** Metered `$/kWh` (FSP/ROSA power) + `$/L` DI water + any wasted `$/kg O₂` / airlock charges + daily basement lab lease. | **TIST Grant Tranches:** Lump sums for completing commissioning milestones (`SOP-101..202`) and post-tutorial optimization/ISRU deliverables (via Dr. Harlan Reeves). |
+| **Earth-Import Consumables:** Landed Starship cost of Earth rockwool plugs, analytical Hoagland A/B salts, pH buffers, replacement tubing/probes. | **Player-Priced Local Food Sales:** Undercutting the Company Town commissary by setting your own prices on fresh lettuce, tomatoes, potatoes, and specialty greens across H1–H3! |
+| **Contractor Services / Hardware:** Paying Nadya's shop for custom rack brackets/fixed-LED mounts, buying extra DWC buckets/racks, paying Tessa for ICP ion assays or Ollie for custom controller boards. | **Emergency & Specialist Bounties:** High-paying crisis payouts (e.g., **CO₂ scrubber degradation drawdown bounty** from Mateo/Samira; paid substrate validation trials with Kwame's geology sponsor; root-biomass buyouts from Keiko). |
 
-| Pillar | How It Works (Alpha-Feasible) | Why It Feels Grounded & Motivating |
-|---|---|---|
-| **1. Protocol-Gated Base Stores (Hardware & Seed Vault)** | On Sol 1, advanced seeds and high-draw hardware sit sealed in **TIST Cargo Lockers** until baseline competence is verified. Completing `SOP-101/102` (Lettuce + Automation) signs off release of **Red Robin Dwarf Tomato** seeds & DWC buckets (`SOP-201`); proving fruiting stability unlocks **Norland Potato** seed tubers & air-gap DWC (`SOP-202`), lab-grade low-drift probes, or higher-efficiency LED bars. | Real NASA/university science protocol: you don't burn scarce flight-qualified seed stock or water/power margin before proving your baseline loop doesn't crash. |
-| **2. Wave 3 Cargo Mass Allocation ("kg to Mars" Scoreboard)** | Each completed TIST SOP transmitted through Priya's optical link earns verified **Science Standing / Next-Shipment Cargo Allocation (kg)** on your Lab PC dossier. Over the ~2-year Alpha window, your cumulative kg determines how big a greenhouse expansion TIST funds on the next Earth ship. | Gives the 2-year pre-resupply Alpha arc (`D-004`, `S1`) a tangible finish line without needing M4 colony politics. |
-| **3. Cross-Hab Specialist Upgrades (Trust → Capability)** | Clean SOPs + zero infrastructure incidents unlock practical favors from H1 & H3 specialists: **Mateo** raises your daily DI water allowance; **Cal** wires a higher-amp breaker for multi-rack expansion; **Ollie** flashes smarter peristaltic/alert firmware; **Tessa** runs free ICP ion diagnostics on mystery reservoir issues. | Turns your lab success into genuine peer respect across the base, yielding concrete mechanical upgrades. |
-| **4. Visible Crew Morale & Galley Impact** | Delivering surplus harvests upstairs to the H2 galley (or filling a crewmate's casual request) unlocks appreciative crew notes, spoken/text reactions, Samira's micronutrient reports, and — post-M3 (`D-017`) — watching NPCs dynamically cook with your produce. | Makes the 12-person outpost feel alive and gives every gram of lettuce, tomato, and potato an emotional payoff beyond spreadsheet numbers. |
+### B. Why Every Engineering Optimization Hits Your Wallet Directly
+- **Locking In Fixed LED Heights (Vertical Densification):** Fitting 2–3 stacked compact lettuce/brassica tiers inside the same leased floor area cuts your **lease cost per kg** in half!
+- **Ollie's Phase-Aware Part A vs. Part B Dosing Logic:** Stops fruiting tomatoes and potatoes from drifting into nutrient imbalance mid-cycle — eliminating expensive full-reservoir dumps!
+- **Kwame's In-Situ Martian Basalt Rockwool & Scoria:** Crushes your per-plant substrate cost by ~90% compared to Earth-shipped Grodan plugs!
+- **Tessa's Local Evaporites + Keiko's Compost Recovery:** Cuts your Earth-shipped Hoagland salt burn rate!
+- **Surviving the Solar Storm Automation Gauntlet:** Passing a 5-sol storm-haven lockdown with zero dead crops saves thousands of dollars in lost harvest revenue while the utility meter keeps ticking!
 
-### B. Grounded Reasons to Leave the Basement Lab (Non-Lab Base Life)
-
-1. **Casual Crew Requests Across H1, H2 & H3 *(Highest-ROI Alpha Feature, Ticket `N3`)*:**
-   - Short, non-urgent, zero-punishment favors posted on the Lab PC inbox or mentioned in passing:
-     - *Samira (H1):* "Menu fatigue is hitting West End hard — can you spare 200 g of crisp lettuce before Friday?"
-     - *Nadya (H1):* "I machined those spare reservoir brackets you asked for; come grab them from H1's shop when you've got five minutes."
-     - *Tessa (H2):* "Drop a 50 mL sample from Reservoir B on my bench across the hall — I want to verify your Ca²⁺ curve."
-     - *Keiko (H2):* "Don't throw away your harvested lettuce roots; bring them to Lab A for my perchlorate-compost trial."
-     - *Ollie (H3):* "Walk down the East tunnel with your spare pH probe — I built a cleaner shield harness for it."
-     - *Cal (H1):* "If you actually manage to grow a real potato on Mars, bring me two and I'll forgive your LED power draw."
-2. **Upstairs Galley Drop-Offs & Evening Decompression:**
-   - Carrying harvested produce up the central stair to H2's kitchen counter/crisper rather than vanishing it into an abstract inventory screen. Lets you naturally cross paths with H2 crew eating, making coffee, or unwinding in the West lounge between bunk time-skips.
-3. **Optional Light EVA / Exterior Tasks (Uses the Existing Functional Airlocks!):**
-   - Keeps Mars visibly *outside the walls* instead of feeling like an underground bunker:
-     - Inspecting/wiping an exterior **solar-irradiance / optical-depth sensor** near H2's airlock for Mei/Devon.
-     - Scooping a **basaltic regolith sample** outside for Keiko & Tessa's soil trials.
-     - Walking the exterior berm between H1, H2, and H3 during Martian sunset or checking an exterior vent/seal for Nadya.
-4. **H3 Comms / Earth-Mail & Weather Events:**
-   - Checking delayed Earth messages from your TIST advisor (and mission news) on the lounge/comms terminal.
-   - Rare **Martian weather beats** across the 2 years: a regional **dust storm** (Cal asks you to drop LED duty cycles to save battery — real agronomy tradeoff!) or a **solar particle event (SPE)** where nearby crew shelter in the basement **storm haven** for a few hours, creating low-cost ensemble storytelling moments.
+### C. Grounded Reasons to Leave the Basement Lab
+- **Local Sales & Casual Crew Requests (`N3`):** Carrying fresh harvests upstairs to H2's galley or through the brick tunnels to H1/H3 buyers (earning tips, referrals, and contractor discounts — feeding into post-M3 `D-017` dynamic NPC cooking).
+- **Cross-Hab Engineering Errands:** Picking up Nadya's fixed-height rack mounts in H1's shop, dropping a 50 mL sample at Tessa's bench, inspecting Kwame's newest spun basalt wool in Lab C, or hauling your dosing controller through the East tunnel to Ollie's rework bench in H3.
+- **Optional Light EVAs (Functional Airlocks):** Grabbing fresh basalt/scoria outcrops with Kwame or checking an exterior sensor with Mei/Devon.
+- **Storm-Haven Shelter & Comms:** Multi-sol SPE shelter timeskip with crew + checking delayed Earth/TIST financial and advisor notices.
 
 ---
 
-## 7. Open Creative Questions for the Director
+## 8. Open Creative Questions for the Director
 
-Before any of this gets locked into code, dialogue, or NPC tickets (`N1`–`N3`, `D2`, `S1`), here are 5 quick decisions to steer:
+1. **TIST Earth Instructor (`Dr. Harlan Reeves`):** Does a warm, pragmatic 61-year-old Texas CEA lab-veteran (teaching operations, crop lifecycles, scientific reproducibility, and giving you the candid off-the-record Arcadia/Company Town briefing before Ship 4 launches `2037-06-25`, then staying in touch via delayed Earth email) nail the Prologue mentor vibe?
+2. **Outpost / Future Town Name:** Any favorite among **Truth & Consequences** (*"Consequences"*), **New Paris**, **Schiaparelli Crossing**, or **Dry Gulch** — or another name sparking for you?
+3. **Company Town Pricing & Failure Feel:**
+   - Do you want the **utility billing & cash-flow squeeze (`$`)** to stay covered by TIST during the Earth Prologue + initial Mars commissioning, then ramp cleanly into real profit-and-loss pressure in Act II as you set your own hab food prices?
+   - For the **insolvency failure state**: should hitting `$0` give a short **TIST credit-line warning / 30-sol turnaround ultimatum** before booking your ticket home on Ship 5?
+4. **Deep Seed Vault for Creative Problem-Solving (e.g., CO₂ Drawdown Crisis):** Beyond our 3 core Alpha crops (`Waldmann's Green Lettuce`, `Red Robin Dwarf Tomato`, `Norland Potato`), how many extra fast-growing/specialty seed packets (e.g., *pak choi / radish / dwarf amaranth / basil*) would you want in TIST's vault for Act II creative challenges?
+5. **Geologist Seat & Tessa:** Good with **Dr. Kwame Mensah as dedicated Planetary Geologist in H2 Lab C** (with microbiome folded into Keiko's Lab A) and keeping `110cf09`'s **Dr. Tessa Lindholm** in H2 Lab B?
 
-1. **Dr. Tessa Lindholm & Roster Names:** Commit `110cf09` already built **Dr. Tessa Lindholm** (34, F, H2 Berth 1) as our first rigged NPC. Do you want to keep her name/look and cast her as H2's Analytical Chemist, or tweak/rename her? Are there any other names on the 12-person roster you want swapped or adjusted?
-2. **Narrative Density — Quiet vs. Chatty?** Where do you want the tone dial for crew interactions in Alpha:
-   - **Understated / Minimal** (brief natural greetings, crisp Lab PC messages, galley reactions — preserving quiet Martian solitude), or
-   - **Ensemble / Character-Driven** (multi-beat conversations and small recurring personal arcs across the 2 years)?
-3. **Hab 3's Exact Nerd Flavor:** Does the **Local Compute + Optical Lasercomm + Autonomous Rover Fleet + Embedded Firmware** rationale feel 100% authentic to you? Should Hab 3 lean slightly more **sysadmin/homelab-in-space**, more **robotics/hardware-hacker**, or right down the middle as drafted?
-4. **Preferred Incentive Mix for TIST Lab Work:** Which of the 4 lab incentives should we prioritize first for Ticket `D2`? *(Recommendation: **Protocol-Gated Stores** for immediate progression + **Casual Crew Requests & Cross-Hab Upgrades** for human payoff, with **Wave 3 Cargo kg** as the overarching 2-year Alpha scoreboard.)*
-5. **Non-Lab Scope & Overarching Mission Identity:**
-   - How much **optional exterior EVA activity** do you want in Alpha versus keeping non-lab interactions mostly indoors across H1, H2, H3, and the brick tunnels?
-   - Does the 12-person outpost have a single overarching mission/program name (e.g., an international NASA-led Mars consortium where **TIST** specifically sponsors H2's agronomy program), or do you have a specific mission name/org in mind?
+
+
+## 9. Assorted Scenes
+
+1. You're sent an audio message from the business development office of the company that owns the habitat calling you out for trying to sell food to the locals. "Wow, our oxygen consumption rates and our food sales both went down a few weeks after the agronomist landed, I wonder what's going on over there?" he asks, sarcastically. He asks if you know how incredibly competent at your job you have to be to make a Martian colony profitable, that it has to be profitable to exist. He points out that if they thought they could make more money by growing food locally, they would, but they found the return on investment and it was 27 goddam years. NASA BVAD and Ho et al. (2022)., check it out. So go ahead, try to sell your greens, find out what a market clearing price is and where your plants fall on it. Good luck.
+2. Player character complains about cutting corners and taking risks. One of the construction crew invites player character outside. Construction crewmember tells you to take your helmet off, asks why when you refuse. You've got hands, don't you? Your hands not work or something? Player calls them crazy. Crewmember stares you down, intentionally hyperventilates for a bit, exhales, does something with his suit to depressurize it, then takes their own helmet off. Stares you down for a very long 10 seconds, then puts helmet back on. Gives you a speech about how how the whole planet is risk, the venture is risk. You can either have a Martian settlement with risk or you can have no settlement. Construction crewmember is living in those habs, and he's getting paid lots of money and he wants to go back to Earth and spend it, so trust that he made it good enough to live in. Says "I made it *possible* to live here, now it's your job to stay alive". Then lets you go back inside.
+
+
+
+
