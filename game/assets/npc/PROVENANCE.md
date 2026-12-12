@@ -16,14 +16,13 @@ All 3D character meshes, morph targets, skeleton definitions, skinning weights, 
 3. **AmbientCG Photogrammetric PBR Materials** (`https://ambientcg.com/`)
    - License: CC0 1.0 Universal
    - Cached locally in `%TEMP%\wp_pbr_cache\` (excluded from git) and baked into `harlan_reeves.glb`:
-     - **`Fabric036`** (`https://ambientcg.com/view?id=Fabric036`) — Fine matte plain cotton weave used for Harlan's rolled-sleeve washed sage-khaki utility shirt, heathered dark-charcoal crew-neck undershirt tee, olive NATO watch strap, and embroidered TIST chest patch.
-     - **`Fabric030`** (`https://ambientcg.com/view?id=Fabric030`) — Solid heavy woven canvas used for Harlan's unzipped faded navy-slate field/utility vest.
+     - **`Fabric036`** (`https://ambientcg.com/view?id=Fabric036`) — Fine matte plain cotton weave used for Harlan's rolled-sleeve washed sage-khaki utility shirt, heathered dark-charcoal crew-neck undershirt tee, olive NATO watch strap, and small subtle embroidered TIST chest emblem.
      - **`Fabric066`** (`https://ambientcg.com/view?id=Fabric066`) — Fine tight utility twill/ripstop weave used for Harlan's dark slate-brown work chinos.
      - **`Leather026`** (`https://ambientcg.com/view?id=Leather026`) — Worn full-grain leather used for Harlan's scuffed chestnut waterproof lace-up work boots and dark-brown leather belt.
 4. **Original Project-Authored Pipeline & Assets (`tools/blender/build_harlan_stage3.py`, `tools/blender/build_human_blender.py`, `game/scripts/npc/human_npc_rig.gd`)**
-   - Headless **Blender 5.3.1 + MPFB2** procedural/tailored garment sculpting & **Cycles** ray-traced AO (`48 spp`) + High-to-Low sculpted tangent-space normal bakes (`Outfit_ShirtAndTee`, `Outfit_Vest`, `Outfit_Chinos`, `Outfit_Boots`).
+   - Headless **Blender 5.3.1 + MPFB2** procedural/tailored garment sculpting & **Cycles** ray-traced AO (`48 spp`) + High-to-Low sculpted tangent-space normal bakes (`Outfit_ShirtAndTee`, `Outfit_Chinos`, `Outfit_Boots`).
    - Slim matte-gunmetal rectangular half-rim reading glasses (`Spectacles` + clear AR `SpectaclesLenses`).
-   - Combined 1-draw-call `FieldAccessories` mesh: embroidered burnt-orange/maroon TIST chest pocket patch, stainless pocket dial thermometer, black Sharpie marker, laminated yellow-and-white pH/EC card, left-wrist brushed-steel analog field watch on olive NATO strap, and plain worn gold wedding band (`ring_01_l`).
+   - Combined 1-draw-call `FieldAccessories` mesh: subtle ~3.5 cm embroidered burnt-orange/maroon TIST chest pocket emblem, left-wrist brushed-steel analog field watch on olive NATO strap, and plain worn gold wedding band (`ring_01_l`).
    - Single-draw-call chipped cream-and-burnt-orange ceramic TIST coffee mug filled with glossy opaque strong black coffee (`BoneAttachment3D` on `hand_l` in `human_npc_rig.gd`).
    - Grounded skeletal animations (`idle_standing` right-leg contrapposto, `explain_gesture`, `nod_approve`, and `walk` unhurried `0.98 m/s` West Texas amble) with exact skinned boot-sole floor grounding (`y = 0.000 m`) and automatic optional Mixamo `.fbx` retargeting hook.
 

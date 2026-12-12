@@ -135,6 +135,13 @@ class Fit:
         self.arm, self.order, self.parents, self.bones, self.weights = rig
         if len(self.order) != 53 or self.bones["hand_l"][0] >= 0:
             raise ValueError("Unexpected game_engine rig or handedness")
+        # Keep the covered elbow skin and fabric on the same bend gradient.
+        # Leave the exposed forearms, wrists and hands on the original rig.
+        for side,sign in (("l",-1),("r",1)):
+            span = elbow_span(self,self.skin,side)
+            for i in np.flatnonzero((self.skin[:,0]*sign>.25)&(span>-.14)&(span<.105)):
+                t = float((span[i]+.14)/.245)
+                self.weights[i] = [("upperarm_"+side,1-t),("lowerarm_"+side,t)]
         print(f"[Fit] eye height {self.eyes[:, 1].mean():.4f}, forward depth {self.front:.4f}")
 
     def indices(self, group):
@@ -161,12 +168,10 @@ class Fit:
     def exposed(self, poly):
         for i, _ in poly:
             x, y, z = self.skin[i]
-            if y > self.bones["neck_01"][1] - .125 and abs(x) < .166:
+            if y > self.bones["neck_01"][1] - .125 and abs(x) < .118:
                 return True
             side = "l" if x < 0 else "r"
-            elbow = self.bones["lowerarm_"+side]
-            if abs(x) > .25 and y > .8 and (np.dot(self.skin[i]-elbow, unit(self.bones["hand_"+side]-elbow)) > -.045
-                                  or any(b.startswith(("lowerarm", "hand")) for b, w in self.weights[i])):
+            if abs(x) > .25 and y > .8 and elbow_span(self,self.skin[i],side) > -.060:
                 return True
         return False
 
@@ -208,12 +213,54 @@ def transfer(fit, points):
     return result
 
 
+def elbow_span(fit, points, side):
+    shoulder,elbow,wrist = (fit.bones[b+"_"+side] for b in ("upperarm","lowerarm","hand"))
+    axis = unit(unit(elbow-shoulder)+unit(wrist-elbow))
+    return (points-elbow)@axis
+
+
+def shirt_weights(fit, points, weights):
+    # Cloth bridges the armpit. Smooth the transferred influence field
+    # over the sleeve head, including its coincident topstitching.
+    pts = np.asarray(points)
+    for side,sign in (("l",-1),("r",1)):
+        upper,lower = "upperarm_"+side,"lowerarm_"+side
+        span = elbow_span(fit,pts,side)
+        lateral = pts[:,0]*sign
+        ids = np.flatnonzero(((lateral>.105)|((lateral>0)&(pts[:,1]>1.43)))&(span<-.085))
+        groups = sorted({b for i in ids for b,_ in weights[i]})
+        table = np.zeros((len(ids),len(groups)))
+        for j,i in enumerate(ids):
+            for b,w in weights[i]:
+                table[j,groups.index(b)] = w
+        for i in ids:
+            if lateral[i]<.13 and pts[i,1]<1.45:
+                continue
+            d = pts[ids]-pts[i]
+            mix = np.exp(-np.einsum("ij,ij->i",d,d)/(.047**2))@table
+            top = np.argsort(mix)[-4:][::-1]
+            mix /= mix[top].sum()
+            weights[i] = [(groups[k],float(mix[k])) for k in top if mix[k]>0]
+        # Keep a monotone gradient through the bent elbow. A nearest-skin
+        # transfer alone jumps between the two opposing sides of the fold.
+        for i in np.flatnonzero((pts[:,0]*sign>.24)&(span>=-.15)):
+            t = np.clip((span[i]+.14)/.245,0,1)
+            blend = np.clip((span[i]+.15)/.065,0,1)*np.clip((abs(pts[i,0])-.24)/.038,0,1)
+            row = {b:w*(1-blend) for b,w in weights[i]}
+            row[upper] = row.get(upper,0.)+blend*(1-t)
+            row[lower] = row.get(lower,0.)+blend*t
+            top = sorted(row.items(),key=lambda item:-item[1])[:4]
+            total = sum(w for _,w in top)
+            weights[i] = [(b,float(w/total)) for b,w in top if w>0]
+
+
 class Pattern:
     """One draw surface. Each panel gets a metrically scaled, padded UV island."""
     def __init__(self, name):
         self.name = name
         self.vertices, self.bindings, self.charts = [], [], []
         self.bind = None
+        self.seams = {}
 
     def points(self, pts):
         start = len(self.vertices)
@@ -224,10 +271,23 @@ class Pattern:
     def chart(self, kind, faces, uv, size):
         self.charts.append((kind, faces, np.array(uv), np.maximum(size, .006)))
 
-    def grid(self, kind, rows, wrap=False, reverse=False, caps=False):
+    def grid(self, kind, rows, wrap=False, reverse=False, caps=False, sewn=False):
         rows = np.array(rows)
         h, w, _ = rows.shape
-        idx = self.points(rows.reshape(-1, 3)).reshape(h, w)
+        if sewn:
+            # Independent texture islands can still share a single skinning
+            # vertex. Match only the cut pattern, never trim or pocket relief.
+            idx = np.empty((h,w),dtype=int)
+            for j,i in np.ndindex(h,w):
+                point = rows[j,i]
+                key = tuple(np.round(point,8))
+                if key not in self.seams:
+                    self.seams[key] = len(self.vertices)
+                    self.vertices.append(point)
+                    self.bindings.append(self.bind)
+                idx[j,i] = self.seams[key]
+        else:
+            idx = self.points(rows.reshape(-1, 3)).reshape(h, w)
         if wrap:
             idx = np.column_stack((idx, idx[:, 0]))
             rows = np.concatenate((rows, rows[:, :1]), axis=1)
@@ -304,6 +364,8 @@ class Pattern:
         auto = iter(transfer(fit, [p for p,b in zip(self.vertices,self.bindings) if b is None]))
         weights = [next(auto) if b is None else ([(b,1.)] if isinstance(b,str) else b)
                    for b in self.bindings]
+        if self.name == "Outfit_ShirtAndTee":
+            shirt_weights(fit,self.vertices,weights)
         self.weights = weights
         obj, _ = P.create_blender_mesh_obj(self.name, np.array(self.vertices), coords, polys, weights, fit.arm)
         triangulate(obj)
@@ -342,125 +404,98 @@ def panel(x, y, layer=0., back=False):
     return np.array([x, y, depth])
 
 
-def pocket(g, kind, stitch, x, y, width, height, layer, cargo=False):
-    def point(u,v,lift):
-        p = panel(x+u*width, y+v*height, layer)
-        p[2] -= lift + (.005*math.cos(u*math.pi*3)**4 if cargo else 0.)
-        return p
-    us = np.linspace(-.5,.5,9 if cargo else 5)
-    g.grid(kind, [[point(u,v+.06*(2*u)**4*(v<0),d) for u in us]
-                  for v,d in [(-.51,0),(-.48,.005),(-.37,.009),(.45,.010),(.49,.005)]], reverse=True)
-    for u in (-.5,.5):
-        g.grid(kind, [[point(u,v,0),point(u,v,.009)] for v in (-.43,.47)], reverse=u<0)
-    g.tube(stitch, [point(u,v,.010) for u,v in [(-.46,.44),(-.46,-.40),(0,-.46),(.46,-.40),(.46,.44)]], .00095,4)
-    # A folded down, pointed flap, with a return edge and press stud.
-    g.grid(kind, [[point(u,v+.08*abs(2*u),lift) for u in us]
-                  for v,lift in ((.19,.010),(.19,.014),(.42,.015),(.50,.002))], reverse=True)
-    g.disk("zip" if cargo else "button",point(0,.28,.016),-Z,.004,.003,8)
+CHEST_POCKET_X = .069
+POCKET_Y = 1.329
+PATCH_Y = POCKET_Y - .013
+PATCH_RADIUS = .0175
+POCKET_FACE = (-.37,.45)
 
 
-CHEST_POCKET_X = .069  # Move the pocket and kit together, clear of the closer zipper.
+def pocket(g, sign):
+    """Two patch pockets with inset stitching, a folded flap and a horn button."""
+    x = sign*CHEST_POCKET_X
+
+    def point(u, v, lift):
+        return panel(x+.091*u, POCKET_Y+.116*v)-Z*lift
+
+    us = np.linspace(-.5,.5,9)
+    pocket_rows = [[point(u, v+.06*(2*u)**4*(v<0), d) for u in us]
+                   for v,d in ((-.51,0),(-.48,.005),(POCKET_FACE[0],.009),(POCKET_FACE[1],.009),(.49,.005))]
+    g.grid("sage", pocket_rows, reverse=True)
+    for i in (0,-1):
+        edge = np.array([row[i] for row in pocket_rows[1:]])
+        g.grid("sage",[edge,edge+.010*Z],reverse=i==0)
+    seam = [point(-.46,.44,.0095)]
+    seam += [point(u,-.44+.06*(2*u)**4,.009) for u in np.linspace(-.46,.46,9)]
+    g.tube("thread", seam+[point(.46,.44,.0095)], .0008, 4)
+    flap = [[point(u,v+.075*abs(2*u),lift) for u in us]
+            for v,lift in ((.19,.009),(.19,.013),(.42,.014),(.50,.002))]
+    g.grid("sage",flap,reverse=True)
+    g.tube("thread",[point(u,.22+.075*abs(2*u),.0135) for u in us],.00075,4)
+    g.disk("button",point(0,.29,.015),-Z,.0045,.003,10)
 
 
-def torso(shirt, vest, fit):
-    for g, cloth, stitch, layer in ((shirt,"sage","thread",0.), (vest,"navy","seam",.020)):
-        outer = g is vest
-        levels = [1.00,1.009,1.06,1.10,1.17,1.24,1.30,1.34,1.38,1.42,1.46,1.50,1.525,1.55]
-        if not outer:
-            levels = [1.056,1.08]+levels[3:]
-        else:
-            levels = sorted(levels + [1.36, 1.40, 1.44, 1.48, 1.515, 1.54])
-        for sign in (-1,1):
-            fronts, backs = [], []
-            for y in levels:
-                gap = (np.interp(y, [1,1.12,1.28,1.41,1.46,1.55], [.095,.089,.105,.112,.093,.067])
-                       if outer else max(0.,(y-1.402)*.46))
-                width = np.interp(y,SECTIONS[:,0],SECTIONS[:,1])+layer
-                # Keep the shirt yoke under the binding. The sleeve cap fills
-                # the armhole without a projecting square corner at its top.
-                if outer:
-                    edge = min(width, np.interp(y, [1.34,1.36,1.40,1.44,1.48,1.515,1.55],
-                                                [.204,.201,.191,.193,.199,.198,.191]))
-                else:
-                    edge = min(width, np.interp(y, [1.38,1.46,1.50,1.55], [.203,.193,.183,.171]))
-                for back, rows in ((False,fronts),(True,backs)):
-                    start = 0 if back and not outer else gap
-                    row = []
-                    # Match the vest's front and rear columns exactly across
-                    # the shoulder. Extra back columns run to the centre seam.
-                    if outer and back:
-                        for x in np.linspace(0, gap, 5, endpoint=False):
-                            yy = y - max(0,y-1.49)*.30*(x/.20)**2
-                            row.append(panel(sign*x,yy,layer,True))
-                    for t in np.linspace(0,1,11):
-                        arc = math.sin(t*math.pi/2)
-                        if y > 1.34:
-                            arc += (t-arc)*min(1., (y-1.34)/.06)
-                        x = sign*(start+(edge-start)*arc)
-                        yy = y - max(0,y-1.49)*.30*(abs(x)/.20)**2
-                        p = panel(x,yy,layer,back)
-                        if abs(edge-width)<1e-6 and t==1:
-                            p[2] = np.interp(yy,SECTIONS[:,0],SECTIONS[:,4])
-                        row.append(p)
-                    rows.append(np.array(row))
-            g.grid(cloth,fronts,reverse=sign>0)
-            g.grid(cloth,backs,reverse=sign<0)
-            # Shaped shoulder bridge, spanning the offset front/back neck cut.
-            front = fronts[-1]
-            rear = backs[-1][-len(front):] if outer else np.array([panel(p[0],p[1],layer,True) for p in front])
-            # Round the yoke over the shoulder rather than meeting at a peak.
-            arch = []
-            for angle in np.linspace(0, math.pi, 9 if outer else 5):
-                f = .5-.5*math.cos(angle)
-                rise = (.025 if outer else .015)*math.sin(angle)
-                arch.append((1-f)*front+f*rear + Y*rise)
-            g.grid(cloth,arch,reverse=sign>0)
-            g.tube(stitch,arch[len(arch)//2]+Y*.0006,.00145,5)
-            g.tube(stitch,backs[levels.index(1.46)],.0016,4)
-            g.tube(stitch,fronts[levels.index(1.46)],.0012,4)
-            if outer:
-                edge = np.array([row[0] for row in fronts])
-                g.grid("seam",[edge,edge+Z*.0035],reverse=sign<0)
-                g.tube("seam",edge+sign*.002*X,.003,5)
-                g.tube("zip",edge-Z*.002,.00155,4)
-                for y in np.arange(1.012,1.516,.009):
-                    p = np.array([np.interp(y,edge[:,1],col) for col in edge.T])
-                    g.box("zip",p-Z*.0025,(.005,.003,.002))
-                g.box("zip",edge[1]+Y*.009-Z*.005,(.008,.021,.003))
-                start = levels.index(1.34)
-                rim = ([r[-1] for r in fronts[start:]] + [r[-1] for r in arch[1:-1]]
-                       + [r[-1] for r in reversed(backs[start:])])
-                g.grid("navy", [rim, np.array(rim)-sign*.006*X], reverse=sign<0)
-                g.tube("seam", rim, .0042, 7)
-                g.grid("seam",[fronts[0], fronts[0]+Y*.005+Z*.004], reverse=sign>0)
-                pocket(g,"navy","seam",sign*.149,1.152,.069,.142,layer,True)
-                for y in (1.372,1.229):
-                    line = [panel(sign*x,y+.006*t,layer)-Z*.006 for t,x in enumerate(np.linspace(.132,.176,4))]
-                    g.tube("seam",line,.004,5)
-                    g.tube("zip",np.array(line)-Z*.003,.0014,4)
-                    g.box("zip",line[0]-Z*.005-Y*.006,(.004,.016,.002))
-            else:
-                pocket(g,"sage","thread",sign*CHEST_POCKET_X,1.329,.091,.116,layer)
-                line = [row[0] for row in fronts]
-                g.tube("thread",line,.0012,4)
-                # Folded collar points follow the unbuttoned V.
-                g.grid("sage",[[panel(sign*x,y)-Z*d for x,y,d in row] for row in (
-                    ((.046,1.470,.007),(.069,1.457,.011),(.091,1.440,.010)),
-                    ((.034,1.486,.011),(.060,1.503,.018),(.094,1.487,.005)),
-                    ((.066,1.550,.003),(.080,1.554,.008),(.101,1.537,.004)))],reverse=sign>0)
-        # Stand collar wrapping the nape, radiused outer fold and inner return.
-        extent = 2.405 if outer else 2.23
-        angles = np.linspace(-extent, extent, 27 if outer else 21)
-        profile = ((.087,1.528),(.084,1.573),(.082,1.585),(.080,1.588),
-                   (.077,1.588),(.075,1.584),(.074,1.548)) if outer else (
-                   (.086,1.525),(.082,1.562),(.080,1.571),(.076,1.571),(.074,1.548))
-        collar = np.array([[[(r+layer)*math.sin(t), y-.026*(t/extent)**2,
-                             -.020+(r+layer)*math.cos(t)] for t in angles] for r,y in profile])
-        g.grid(cloth, collar)
-        if outer:
-            g.tube("seam", collar[2], .0015, 5)
-            for end in (0, -1):
-                g.tube("seam", collar[:,end], .0018, 6, caps=True)
+def torso(shirt, fit):
+    """Cut two fronts and a continuous back. Share seam vertices across UV islands."""
+    levels = [1.054,1.078,1.095,1.12,1.16,1.21,1.26,1.30,1.33,
+              1.35,1.365,1.39,1.425,1.465,1.50,1.536]
+    underarm = levels.index(1.35)
+    neck = .084
+    neckline = {}
+    for sign, side in ((-1,"l"), (1,"r")):
+        fronts, backs = [], []
+        for j,y in enumerate(levels):
+            gap = np.interp(y,[1.402,1.50,levels[-1]],[0.,.052,neck])
+            width = np.interp(y,SECTIONS[:,0],SECTIONS[:,1])
+            edge = width if j<underarm else (.1864,.183,.179,.177,.180,.186,.190)[j-underarm]
+            # Ease from the closed side seam into the set-in sleeve opening.
+            ease = np.clip((y-1.35)/.075,0.,1.)
+            for back,rows in ((False,fronts),(True,backs)):
+                start = neck if back else gap
+                xs = list(np.linspace(0,neck,5,endpoint=False)) if back else []
+                for t in np.linspace(0,1,11):
+                    arc = (1-ease)*math.sin(t*math.pi/2)+ease*t
+                    xs.append(start+(edge-start)*arc)
+                row = []
+                for x in xs:
+                    yy = y - max(0,y-1.48)*.32*(x/.19)**2
+                    p = panel(sign*x,yy,back=back)
+                    if j<=underarm and x>=edge-1e-7:
+                        p[2] = np.interp(yy,SECTIONS[:,0],SECTIONS[:,4])
+                    # Keep the bottom edge inside the waistband even in flexion.
+                    tuck = np.clip((1.112-y)/.037,0.,1.)
+                    p[0] *= 1-.055*tuck
+                    p[2] = -.033+(p[2]+.033)*(1-.09*tuck)
+                    row.append(p)
+                rows.append(np.array(row))
+        shirt.grid("sage",fronts,reverse=sign>0,sewn=True)
+        shirt.grid("sage",backs,reverse=sign<0,sewn=True)
+        front, rear = fronts[-1], backs[-1][-len(fronts[-1]):]
+        arch = []
+        for angle in np.linspace(0,math.pi,9):
+            t = .5-.5*math.cos(angle)
+            rise = (.028+.005*np.cos(np.linspace(0,math.pi,len(front))))*math.sin(angle)
+            arch.append((1-t)*front+t*rear+rise[:,None]*Y)
+        shirt.grid("sage",arch,reverse=sign>0,sewn=True)
+        # A dropped back yoke with a double row of topstitching.
+        for offset in (0.,.003):
+            seam = backs[levels.index(1.465)].copy()
+            seam[:,1] += offset
+            seam[:,2] += .0006
+            shirt.tube("thread",seam,.00075,4)
+        shirt.tube("thread",arch[4]+Y*.0005,.001,5)
+        shirt.tube("thread",[row[0] for row in fronts if row[0,1]>=1.39],.001,4)
+        neckline[sign] = ([row[0] for row in fronts[-2:]] +
+                          [row[0] for row in arch[1:-1]] + list(backs[-1][5::-1]))
+        # March from the armpit along the front, over the shoulder and
+        # back down. The sleeve starts on this exact loop, with no end cap.
+        hole = np.array([r[-1] for r in fronts[underarm:]] +
+                        [r[-1] for r in arch[1:-1]] +
+                        [r[-1] for r in reversed(backs[underarm+1:])])
+        sleeve(shirt,fit,side,hole)
+        pocket(shirt,sign)
+
+    collar(shirt,neckline)
     placket = np.linspace(1.075,1.409,12)
     shirt.grid("sage",[[panel(x,y)-Z*.002 for x in (-.014,0,.014)] for y in placket],reverse=True)
     for x in (-.011,.011):
@@ -472,27 +507,66 @@ def torso(shirt, vest, fit):
     shirt.grid("tee",tee,reverse=True)
     shirt.tube("rib",tee[-1],.004,6)
     shirt.tube("tee",np.array(tee[-1])-Y*.005,.0012,4)
-    for side in "lr":
-        sleeve(shirt,fit,side)
 
 
-def sleeve(g,fit,side):
+def collar(g,neckline):
+    # Fit the stand to the actual neckline, then roll it back over itself.
+    base = np.array(neckline[-1]+neckline[1][-2::-1])
+    radial = base*[1,0,1]+.018*Z
+    radial /= np.linalg.norm(radial,axis=1)[:,None]
+    rise = .017+.013*np.clip((base[:,1]-1.50)/.045,0,1)
+    # Keep the upper edge below the jaw. The front ends feed into the points.
+    top = base.copy()
+    top[:,1] = np.minimum(base[:,1]+rise,1.578)
+    rolled = [base, top+.001*radial, top+.005*radial+.001*Y,
+              top+.009*radial-.002*Y, base+.014*radial-.004*Y]
+    g.grid("sage",rolled,sewn=True)
+    g.tube("thread",rolled[-1],.0009,4)
+    for sign, end in ((-1,0),(1,-1)):
+        # The crease along the fold stands proud of the shirt front.
+        rows = []
+        for row in (((.031,1.449,.008),(.067,1.442,.012),(.096,1.435,.009)),
+                    ((.029,1.462,.012),(.064,1.475,.020),(.101,1.479,.009)),
+                    ((.043,1.495,.009),(.066,1.508,.019),(.096,1.519,.007)),
+                    ((.055,1.519,.007),(.074,1.538,.011),(.084,1.542,.004))):
+            rows.append([panel(sign*x,y)-Z*d for x,y,d in row])
+        rows[-1][0] = rolled[2][end]
+        g.grid("sage",rows,reverse=sign>0)
+        edge = np.array(rows[0]+[row[-1] for row in rows[1:]])
+        g.grid("sage",[edge,edge+.003*Z],reverse=sign<0)
+        g.tube("thread",edge,.00085,4)
+
+
+def sleeve(g,fit,side,hole):
     shoulder, elbow, wrist = (fit.bones[b+"_"+side] for b in ("upperarm","lowerarm","hand"))
+    sign = -1 if side=="l" else 1
     a, b = unit(elbow-shoulder), unit(wrist-elbow)
-    # Transport the cross-section through the bent elbow without twisting the seam.
-    def section(center, axis, r):
+    def section(center, axis, radius):
         u = unit(np.cross(axis,Z))
-        return circle(center,u*r,np.cross(axis,u)*r,16)
-    rings = [section(shoulder+t*(elbow-shoulder),unit(a+max(0,t-.7)*3*b),r)
-             for t,r in ((-.20,.046),(-.10,.073),(.04,.086),(.19,.079),(.33,.067),
-                         (.54,.062),(.74,.058),(.82,.060),(.91,.056),(1,.062))]
+        return circle(center, sign*u*radius, np.cross(axis,u)*radius, len(hole))
+
+    # More fabric over the deltoid than under the arm. Interpolate to a
+    # slanted biceps ring with tangent continuity at the rounded shoulder.
+    phase = np.arange(len(hole))*TAU/len(hole)
+    t = .41+.13*np.cos(phase)
+    biceps = section(shoulder,a,.066)+(elbow-shoulder)*t[:,None]
+    tangent = sign*.041*X - (.010*np.cos(phase)+.005)[:,None]*Y
+    control = hole+tangent
+    control[:,2] -= .004*np.sin(phase)
+    rings = []
+    for u in np.linspace(0,1,6):
+        rings.append((1-u)**3*hole + 3*u*(1-u)**2*control +
+                     3*u*u*(1-u)*(biceps-.022*a) + u**3*biceps)
+    rings += [section(shoulder+t*(elbow-shoulder),unit(a+max(0,t-.7)*3*b),r)
+              for t,r in ((.63,.061),(.74,.058),(.82,.060),(.91,.056),(1,.062))]
     rings += [section(elbow+t*(wrist-elbow),unit(b+max(0,1-t*5)*a),r)
               for t,r in ((.10,.056),(.18,.058),(.24,.052),(.31,.053),(.44,.048))]
-    g.grid("sage",rings,wrap=True,caps=True)
+    g.grid("sage",rings,wrap=True,reverse=sign<0,sewn=True)
+    g.tube("thread",np.vstack([hole,hole[0]]),.00115,5)
     cuff = [section(elbow+t*(wrist-elbow),b,r) for t,r in
             ((.27,.052),(.28,.058),(.33,.059),(.35,.056),(.37,.058),(.46,.053),(.48,.051),(.48,.044),(.42,.044))]
-    g.grid("sage",cuff,wrap=True)
-    g.grid("thread",[cuff[5],cuff[5]+b*.002],wrap=True)
+    g.grid("sage",cuff,wrap=True,reverse=sign<0)
+    g.grid("thread",[cuff[5],cuff[5]+b*.002],wrap=True,reverse=sign<0)
 
 
 def chinos(g,fit):
@@ -625,43 +699,27 @@ def spectacles(frame_mesh,lenses,fit):
 
 
 def accessories(g,fit):
-    # Fit markings in the plane tangent to the shirt. From the front, screen
-    # right runs toward anatomical left (-X).
-    center = panel(-CHEST_POCKET_X,1.316)-Z*.012
-    right = unit(panel(-CHEST_POCKET_X-.010,1.316)-panel(-CHEST_POCKET_X+.010,1.316))
-    normal = unit(np.cross(right,Y))
-    def at(x,y,d):
-        return center+x*right+y*Y+d*normal
-    def label(kind,x,y,d,w,h,t=.001):
-        g.box(kind,at(x,y,d),(w,h,t),(right,Y,normal))
-    g.disk("patch",center,normal,.029,.004,28)
-    g.disk("maroon",at(0,0,.002),normal,.025,.0015,28)
-    g.grid("tan",[circle(at(0,0,.003),right*r,Y*r,28) for r in (.023,.024)],wrap=True,reverse=True)
-    for i,letter in enumerate("TIST"):
-        x = (i-1.5)*.0096
-        if letter=="S":
-            for y in (-.006,0,.006):
-                label("cream",x,y,.0036,.007,.002)
-            for s in (-1,1):
-                label("cream",x-s*.0027,s*.003,.0036,.0017,.005)
-        else:
-            label("cream",x,0,.0036,.002,.013)
-            label("cream",x,.006,.0036,.008 if letter=="T" else .005,.002)
-            if letter=="I":
-                label("cream",x,-.006,.0036,.005,.002)
-    label("cream",0,-.012,.0036,.021,.001)
-    label("card",.020,.081,-.004,.034,.035,.002)
-    label("yellow",.020,.095,-.0027,.034,.008)
-    for i in range(3):
-        label("steel",.020,.090-i*.003,-.0025,.027,.0009)
-    for i,col in enumerate(("patch","yellow","olive","navy")):
-        label(col,.008+i*.008,.080,-.002,.006,.004)
-    for x,kind,r in ((-.030,"steel",.0032),(-.012,"ink",.005)):
-        g.disk(kind,at(x,.072,-.003),Y,r,.044,9)
-        label(kind,x,.062,.005,.0028,.034,.002)
-        label(kind,x,.078,.002,.003,.003,.008)
-    g.disk("steel",at(-.030,.095,-.002),Y,.009,.004)
-    g.disk("card",at(-.030,.097,-.002),Y,.007,.001)
+    # One shallow, sewn disc. Map the entire face to a generous atlas
+    # island for the lettering, with screen right toward anatomical left.
+    def surface(x,y):
+        # Match the two lifted pocket rows. The underlying torso curves
+        # away from their chord by several millimetres across the badge.
+        lo,hi = (POCKET_Y+.116*v for v in POCKET_FACE)
+        u = (y-lo)/(hi-lo)
+        return (1-u)*panel(x,lo)+u*panel(x,hi)-.0105*Z
+
+    center = surface(-CHEST_POCKET_X,PATCH_Y)
+    right = unit(surface(-CHEST_POCKET_X-.010,PATCH_Y)-surface(-CHEST_POCKET_X+.010,PATCH_Y))
+    n = 32
+    ring = circle(center, right*PATCH_RADIUS,Y*PATCH_RADIUS,n)
+    rim = np.array([surface(x,y) for x,y,_ in ring])
+    g.grid("patch",[rim+.002*Z,rim],wrap=True)
+    outline = g.points(rim)
+    mid = g.points([center-.0003*Z])[0]
+    uv = list(circle(np.array([.5,.5]),np.array([.49,0]),np.array([0,.49]),n))
+    uv.append((.5,.5))
+    faces = [[(mid,n),(outline[i],i),(outline[(i+1)%n],(i+1)%n)] for i in range(n)]
+    g.chart("embroidery",faces,uv,(.138,.138))
 
     bones = fit.bones
     wrist, elbow = bones["hand_l"],bones["lowerarm_l"]
@@ -678,10 +736,10 @@ def accessories(g,fit):
     for k in range(12):
         t = TAU*k/12
         along = math.cos(t)*axis+math.sin(t)*tangent
-        g.box("card",face+.0063*radial+.015*along,(.0034,.0016,.0007),
+        g.box("ivory",face+.0063*radial+.015*along,(.0034,.0016,.0007),
               (along,np.cross(radial,along),radial))
     for t,length in ((-1.02,.009),(1.12,.013)):
-        g.tube("card",[face+radial*.007,face+radial*.007+length*(axis*math.cos(t)+tangent*math.sin(t))],.00085,4)
+        g.tube("ivory",[face+radial*.007,face+radial*.007+length*(axis*math.cos(t)+tangent*math.sin(t))],.00085,4)
     g.disk("gold",face+.007*radial,radial,.0018,.0015,8)
     g.disk("steel",face+.022*axis,axis,.003,.004,8)
 
@@ -710,10 +768,10 @@ def groom(fit):
     origin = np.array([0.,EYE+.008,-fit.front+.073])
     def scalp(t,f):
         a = abs((t+math.pi)%TAU-math.pi)
-        # Front corners rise before narrowing to short sideburns above the ear.
-        low = np.interp(a,[0,.38,.68,.87,1.12,1.30,1.65,1.94,2.35,math.pi],
-                        [.50,.54,.63,.53,.03,.13,.16,-.22,-.64,-.88])
-        low += .032*math.sin(4*t)*math.exp(-(a/.94)**2)
+        # Recede gently above the temples, then dip in front of each ear.
+        low = np.interp(a,[0,.36,.64,.79,.94,1.07,1.16,1.28,1.40,1.52,1.65,1.94,2.35,math.pi],
+                        [.401,.432,.516,.494,.265,-.084,-.236,-.246,.052,.157,.16,-.22,-.64,-.88])
+        low += .021*math.sin(4*t)*math.exp(-(a/.94)**2)
         e = low+(math.pi/2-low)*f
         direction = unit(np.array([.076*math.sin(t)*math.cos(e),.106*math.sin(e),-.102*math.cos(t)*math.cos(e)]))
         hit,_,_,_ = tree.ray_cast(Vector(origin),Vector(direction))
@@ -728,16 +786,21 @@ def groom(fit):
         p = np.array(hit)
         # Raise the forelock and round the anterior crown. Fade the asymmetric
         # sweep out before the pole, where all azimuths must meet at one point.
-        root = min(1., .30+f*9)
-        wave = math.exp(-((t-.18)/.64)**2-((f-.36)/.33)**2)
-        loft = .014*math.exp(-((t-.08)/1.02)**2-((f-.27)/.33)**2)*min(1., (1-f)/.28)
-        p += direction*root*(.003+.003*math.sin(f*math.pi/2)+.006*wave)
-        p += (.94*Y-.34*Z)*loft*root
-        p += X*.006*wave*math.sin(math.pi*f)
+        root = min(1., .35+f*8)
+        wave = math.exp(-((t-.16)/.70)**2-((f-.35)/.35)**2)
+        roll = math.exp(-((t+.13)/.31)**2-((f-.23)/.24)**2)
+        part = math.exp(-((t+.36-.14*f)/.10)**2-((f-.29)/.33)**2)
+        sides = math.exp(-((a-1.28)/.65)**2-((f-.38)/.29)**2)
+        fade = min(1., (1-f)/.30)
+        loft = .015*math.exp(-((t-.08)/1.08)**2-((f-.29)/.34)**2)
+        shell = .0036+.003*math.sin(f*math.pi/2)+fade*(.008*wave+.004*sides+.002*roll-.0015*part)
+        p += direction*root*shell
+        p += (.94*Y-.34*Z)*(loft+.002*roll)*root*fade
+        p += X*.009*wave*math.sin(math.pi*f)
         return p
 
-    n = 64
-    levels = [0,.025,.055,.095,.15,.22,.30,.39,.48,.57,.66,.75,.83,.9,.955]
+    n = 88
+    levels = [0,.018,.037,.063,.095,.15,.22,.30,.39,.48,.57,.66,.75,.83,.9,.955]
     angles = np.linspace(-math.pi,math.pi,n,endpoint=False)
     volume = np.array([[scalp(t,f) for t in angles] for f in levels])
     # Gentle azimuthal smoothing retains the directional ridge at the part.
@@ -753,11 +816,11 @@ def groom(fit):
         uv.append(((i+.5)/n,1.))
     rng = np.random.default_rng(31159)
     cv,cu,cf = [],[],[]
-    for k in range(64):
-        t = rng.uniform(-.68,.68)
-        start = rng.uniform(.00,.11) if k<32 else rng.uniform(.13,.67)
+    for k in range(80):
+        t = rng.uniform(-.72,.72)
+        start = rng.uniform(.014,.069) if k<40 else rng.uniform(.10,.63)
         length = min(rng.uniform(.24,.39), .91-start)
-        drift = .34 if t>-.31 else -.15
+        drift = rng.uniform(.31,.47) if t>-.35 else rng.uniform(-.24,-.14)
         # Stagger the subregions of the strand texture to avoid a repeated
         # bright streak where adjacent cards overlap at the part.
         u0 = rng.uniform(.012,.31)
@@ -766,10 +829,10 @@ def groom(fit):
             u = j/5
             f = min(.985,start+length*u)
             for i in (-1,1):
-                p = scalp(t+drift*u+i*.092*(1-.42*u),f)
+                p = scalp(t+drift*math.sin(1.35*u)+i*.084*(1-.46*u),f)
                 # Embed both ends in the continuous cap. Only the middle
                 # catches the light, without free-standing tips on the crown.
-                p += unit(p-origin)*(-.0012+.0036*math.sin(u*math.pi))
+                p += unit(p-origin)*(-.0015+.0044*math.sin(u*math.pi))
                 if abs(p[0]) > .048:
                     p[0] = np.sign(p[0])*(.048+.008*math.tanh((abs(p[0])-.048)/.008))
                 cv.append(p)
@@ -777,12 +840,11 @@ def groom(fit):
             if j:
                 v = base+2*j
                 cf.append([(i,i) for i in (v-2,v,v+1,v-1)])
-    # The thirteen named pieces share twelve primitives. Keep HairCards as
-    # disconnected editable strands on Hair, with a separate half of the atlas.
+    # Editable hair cards and scalp share one material and one draw surface.
     split = len(verts)
     v = np.array(verts+cv)
     # Only ~6 mm separates the skull apex from HEIGHT. Blend into a
-    # curved envelope there, retaining the 14 mm lift further forward.
+    # curved envelope there, retaining the forelock lift further forward.
     crown = HEIGHT - 3.0*v[:,0]**2 - 1.85*(v[:,2]-origin[2])**2
     v[:,1] -= .002*np.logaddexp(0., (v[:,1]-crown)/.002)
     top = v[:split,1].max()
@@ -802,17 +864,15 @@ def groom(fit):
 SWATCH = {
     "sage": ("848C78",.88,0,"Fabric036"), "thread": ("656C5B",.87,0),
     "tee": ("35383D",.91,0,"Fabric036"), "rib": ("292B30",.92,0,"Fabric036"),
-    "button": ("665F4F",.53,0), "navy": ("2F3E4E",.90,0,"Fabric030"),
-    "seam": ("222E3A",.92,0), "zip": ("5E6268",.36,.75),
+    "button": ("665F4F",.53,0),
     "slate": ("3E3A36",.89,0,"Fabric066"), "trouser_seam": ("514841",.87,0),
     "belt": ("3D281B",.64,0,"Leather026"), "brass": ("9B7F46",.34,.82),
     "leather": ("6A3D22",.58,0,"Leather026"), "scuff": ("7E4F31",.62,0,"Leather026"),
     "rubber": ("1E1D1C",.90,0), "welt": ("432C21",.69,0,"Leather026"),
     "stitch": ("99755A",.79,0), "lace": ("30231C",.80,0),
     "metal": ("2C3034",.26,.65), "pad": ("BCADA0",.42,0),
-    "patch": ("B84A24",.88,0,"Fabric036"), "maroon": ("5E1D1A",.85,0,"Fabric036"),
-    "tan": ("D09450",.80,0), "cream": ("F7DFB0",.83,0),
-    "yellow": ("E8C645",.39,0), "card": ("F0EFEA",.34,0),
+    "patch": ("9B4326",.88,0,"Fabric036"), "embroidery": ("521E1B",.87,0,"Fabric036"),
+    "ivory": ("F0EFEA",.34,0),
     "ink": ("1C2020",.38,0), "steel": ("969BA0",.28,.85),
     "olive": ("4B543E",.86,0,"Fabric036"), "gold": ("C29B48",.30,.90),
 }
@@ -858,7 +918,7 @@ def maps(obj,albedo,normal=None,orm=None,rough=.8,strength=.8,alpha=False):
     return next(n for n in mat.node_tree.nodes if n.type=="BSDF_PRINCIPLED")
 
 
-SCAN_REPEATS = {"Fabric036": 6, "Fabric030": 4, "Fabric066": 6, "Leather026": 2}
+SCAN_REPEATS = {"Fabric036": 6, "Fabric066": 6, "Leather026": 2}
 
 
 def repeat_scan(arr, resolution, tiles):
@@ -877,8 +937,39 @@ def repeat_scan(arr, resolution, tiles):
     return np.tile(reduced, (tiles, tiles) + (1,) * (arr.ndim - 2))
 
 
+def embroider(albedo, normal):
+    """Satin stitch on the pocket disc, including the relief of the thread."""
+    h,w = albedo.shape[:2]
+    y,x = np.indices((h,w),np.float32)
+    x = (x+.5-w/2)/(.49*(w-8))
+    y = (h/2-y-.5)/(.49*(h-8))
+    r,theta = np.hypot(x,y),np.arctan2(y,x)
+    # Round-ended strokes retain their weight when the atlas is mipmapped.
+    paths = [[(-.13,.18),(.13,.18)],[(0,.18),(0,-.18)]]
+    glyphs = [(-.51,paths),(-.18,[[(-.08,.18),(.08,.18)],paths[1],[(-.08,-.18),(.08,-.18)]]),
+              (.16,[[(.10,.15),(.06,.18),(-.07,.18),(-.11,.13),(-.10,.05),
+                     (.10,-.04),(.11,-.13),(.06,-.18),(-.07,-.18),(-.11,-.15)]]),(.51,paths)]
+    dist = np.ones_like(r)
+    for offset,glyph in glyphs:
+        for path in glyph:
+            for (a,b),(c,d) in zip(path,path[1:]):
+                dx,dy = c-a,d-b
+                u = np.clip(((x-offset-a)*dx+(y-b)*dy)/(dx*dx+dy*dy),0,1)
+                dist = np.minimum(dist,np.hypot(x-offset-a-u*dx,y-b-u*dy))
+    letters = np.clip((.043-dist)*90,0,1)
+    seam = np.clip((.021-abs(r-.846))*90,0,1)*np.clip(1+2*np.sin(42*theta),0,1)
+    hem = np.clip((r-.76)*60,0,1)
+    weave = albedo[:,:,0]/rgb("521E1B")[0]
+    thread = .95+.05*np.cos(163*x+22*y)
+    field = rgb("521E1B")+hem[:,:,None]*(rgb("9B4326")-rgb("521E1B"))
+    field += (.90*letters+.45*seam)[:,:,None]*(rgb("E3DAC8")-field)
+    albedo[:] = field*(weave*thread)[:,:,None]
+    relief = (letters+.65*seam+.35*hem)*thread
+    normal[:] = P.blend_normals_udn_01(normal,P.height_to_normal_01(relief),.52)
+
+
 def surface_maps(g,scans,ao=None,baked=None):
-    size = 2048 if g.name in ("Outfit_ShirtAndTee","Outfit_Vest","Outfit_Chinos") else 1024
+    size = 2048 if g.name in ("Outfit_ShirtAndTee","Outfit_Chinos") else 1024
     alb = np.zeros((size,size,3),np.float32)
     orm = np.zeros((1024,1024,3),np.float32)
     orm[:,:,0] = 1 if ao is None else np.clip(ao,.14,1.)
@@ -908,6 +999,8 @@ def surface_maps(g,scans,ao=None,baked=None):
                 detail[q] = bump[q]
                 orm[q][:,:,1] += np.clip(variance[q]*.52,-.10 if r<.7 else -.035,.10 if r<.7 else .035)
                 orm[q][:,:,0] *= .6+.4*contact[q]
+            if kind == "embroidery":
+                embroider(alb[hi],detail[q])
     if ao is not None:
         alb *= (.88+.12*P.resize_bilinear(orm[:,:,0],size,size))[:,:,None]
     if baked is not None:
@@ -993,7 +1086,7 @@ def sculpt(fit,name):
     def apply(mesh):
         if name=="Body":
             face(mesh)
-        elif name!="Outfit_Boots":
+        elif name=="Outfit_Chinos":
             folds(mesh)
         co,normals = (np.empty((len(mesh.vertices),3),np.float32) for _ in range(2))
         mesh.vertices.foreach_get("co",co.ravel())
@@ -1020,13 +1113,33 @@ def sculpt(fit,name):
                 radial = rel-t[:,None]*axis
                 theta = np.arctan2(radial@frame(axis)[0],radial@frame(axis)[1])
                 delta += .00065*np.exp(-((t-.087)/.081)**2)*(np.linalg.norm(radial,axis=1)<.066)*np.cos(5*theta+4*t)
+        elif name=="Outfit_ShirtAndTee":
+            # Tension radiates from the shoulder seam and the armhole.
+            # Suppress wrinkles across the pocket flaps and central placket.
+            ax = abs(x)
+            pocket = np.clip((.071-abs(y-POCKET_Y))/.012,0,1)*np.clip((.13-ax)/.015,0,1)
+            front = np.clip((depth-.02)/.05,0,1)
+            free = np.clip((ax-.014)/.018,0,1)*(1-pocket*front)
+            chest = np.exp(-((ax-.144)/.078)**2-((y-1.409)/.085)**2)
+            delta = .00095*free*chest*np.sin(146*y-74*ax+2*np.sin(24*ax)+17*depth)
+            shoulder = np.exp(-((ax-.211)/.064)**2-((y-1.491)/.05)**2)
+            delta += .00086*shoulder*np.sin(160*ax+76*y+39*depth)
+            waist = np.exp(-((y-1.118)/.062)**2)
+            delta += .00122*waist*free*np.sin(132*x+67*depth+1.8*np.sin(37*y+11*x))
+            # Compressed folds follow the elbow in rest space on either arm.
+            for side in "lr":
+                elbow = fit.bones["lowerarm_"+side]
+                axis = unit(fit.bones["hand_"+side]-fit.bones["upperarm_"+side])
+                rel = co[:,[0,2,1]]*[1,1,-1]-elbow
+                t = rel@axis
+                band = np.exp(-((t+.016)/.060)**2)*np.clip((.15-np.linalg.norm(rel,axis=1))/.045,0,1)
+                delta += .00132*band*np.sin(199*t+37*depth+1.2*np.cos(45*x))
+            delta = np.clip(delta,-.0017,.0017)
         elif name=="Outfit_Boots":
             delta = .00075*np.sin(245*depth+45*x)*np.exp(-((depth-.119)/.027)**2-((y-.096)/.022)**2)
         else:
             delta = .0012*np.sin(84*x+26*depth+np.sin(31*y))*np.exp(-((y-1.125)/.106)**2)
             delta += .0011*np.sin(115*y+30*x)*np.exp(-((y-.83)/.12)**2)
-            # Pocket edges, placket relief and piping are on the subdivided source.
-            delta -= .00055*np.exp(-((abs(x)-.012)/.002)**2)*(depth>.11)*(y>1.09)*(y<1.40)
         co += normals*delta[:,None]
         mesh.vertices.foreach_set("co",co.ravel())
     return apply
@@ -1054,7 +1167,7 @@ def face_parts(fit):
         for mask,col in ((np.exp(-((r-46)/12)**2),"8C6F3F"),(np.exp(-((r-111)/7)**2),"221D18"),
                          (np.clip((33-r)/3,0,1),"0F0E0D")):
             iris += mask[:,:,None]*(rgb(col)-iris)
-        upper = np.clip((cy-yy-34)/100,0,1)*np.clip((270-r)/70,0,1)
+        upper = np.clip((cy-yy-21)/96,0,1)*np.clip((270-r)/70,0,1)
         alb = iris*(1-.32*upper)[:,:,None]
     bsdf = maps(eyes,alb,rough=.03)
     bsdf.inputs["Coat Weight"].default_value = .92
@@ -1083,26 +1196,31 @@ def hair_maps(hair):
     for fringe in (False,True):
         y,x = np.indices((1024,1024),np.float32)
         v = 1-y/1023.
-        # Coherent strand phase follows the part, widening to silver temples.
+        # Sweep away from a shallow part without cutting a line through
+        # the opaque underlayer. Vary the silver fraction within each lock.
         t = (x-512)*TAU/1024
         temple = np.exp(-((abs(t)-1.26)/.44)**2)*(1-v)
-        # Smooth, monotonic phase through the part. Correlate adjacent
-        # fibres so charcoal locks and silver streaks survive mip filtering.
-        bend = 26 if fringe else 58
-        phase = x-bend*v*np.tanh((x-455)/104)+4*np.sin(5*v+x*.038)
+        bend = 21 if fringe else 74
+        flow = np.sin(1.9*v)*np.exp(-(t/1.65)**4)
+        part = x-454-19*v
+        phase = x-bend*flow*np.tanh(part/108)+3*np.sin(6*v+x*.038)
         index = np.floor(phase).astype(np.int32)%1024
         seed = rng.random(1024).astype(np.float32)[index]
-        locks = rng.random(256).astype(np.float32)[index//4]
-        density = .35 if fringe else .32+.21*temple
-        silver = np.where(seed<.28, seed/.28, locks) < density
-        tone = (.84+.09*np.sin(phase*2.8)+.10*v+.05*np.sin(.13*phase)).astype(np.float32)
+        locks = rng.random(128).astype(np.float32)[index//8]
+        density = .34+.19*temple+.19*(locks-.5)
+        silver = seed < density
+        tone = .84+.08*np.sin(phase*2.8)+.09*v+.06*np.sin(.13*phase)
+        tone *= 1-.15*np.exp(-(part/14)**2)*(1-v)
         color = np.where(silver[:,:,None],rgb("B4B0A8"),rgb("363330"))*tone[:,:,None]
-        alpha = np.clip((v-.055*seed)/.085,0,1)
+        # Root coverage varies independently of strand pigment. Maintain
+        # continuous coverage past the first few millimetres of hairline.
+        jitter = rng.random(1024).astype(np.float32)[index]
+        alpha = np.clip((v-.017*jitter)/.053,0,1)
         alpha = alpha*alpha*(3-2*alpha)
         if fringe:
-            alpha *= .84*np.clip((.70+.28*seed-v)*5,0,1)*np.sin(math.pi*x/1024)**.8
+            alpha *= .68*np.clip((.69+.27*jitter-v)*5,0,1)*np.sin(math.pi*x/1024)**.8
         albedo = np.dstack([color,alpha])
-        orm = np.dstack([.83+.17*v,.62-.13*silver,np.zeros_like(v)])
+        orm = np.dstack([.83+.17*v,.66-.09*silver,np.zeros_like(v)])
         layers.append((albedo,P.height_to_normal_01(tone,1.7),orm))
     maps(hair,*(np.concatenate(pair,axis=1) for pair in zip(*layers)),strength=.72,alpha=True)
 
@@ -1384,7 +1502,7 @@ def animate(fit,boots,motion):
 
 
 MESHES = {"Body","Eyes","Eyebrows","Eyelashes","Hair","Spectacles","SpectaclesLenses",
-          "Outfit_ShirtAndTee","Outfit_Vest","Outfit_Chinos","Outfit_Boots","FieldAccessories"}
+          "Outfit_ShirtAndTee","Outfit_Chinos","Outfit_Boots","FieldAccessories"}
 
 
 def check_scene():
@@ -1400,7 +1518,7 @@ def check_scene():
             raise ValueError(f"{obj.name} requires one material and a UV map")
         mesh.calc_tangents(uvmap=mesh.uv_layers.active.name)
         mesh.free_tangents()
-    if {o.name for o in objects}!=MESHES or len(objects)>12 or not 18000<=total<=43000:
+    if {o.name for o in objects}!=MESHES or len(objects)!=11 or not 18000<=total<=43000:
         raise ValueError(f"Mesh budget failure: {total} triangles, {[o.name for o in objects]}")
     height = max(v.co.z for o in objects for v in o.data.vertices)
     if abs(height-HEIGHT)>.0001:
@@ -1427,7 +1545,7 @@ def check_glb(path,fit):
     meshes = {node["name"]:doc["meshes"][node["mesh"]] for node in nodes if "mesh" in node}
     surfaces = [p for mesh in meshes.values() for p in mesh["primitives"]]
     tris = sum(doc["accessors"][p["indices"]]["count"]//3 for p in surfaces)
-    if set(meshes)!=MESHES or len(surfaces)>12 or not 18000<=tris<=43000:
+    if set(meshes)!=MESHES or len(surfaces)!=11 or not 18000<=tris<=43000:
         raise ValueError(f"GLB budget failure: {tris} tris, {len(surfaces)} surfaces {list(meshes)}")
     for name,expected in (("Body",["eyes_closed","smile_warm"]),("Eyelashes",["eyes_closed"])):
         if meshes[name].get("extras",{}).get("targetNames")!=expected:
@@ -1444,14 +1562,14 @@ def build_harlan_reeves_stage3():
         fit = Fit(assets)
         body = face_parts(fit)
         hair_maps(groom(fit))
-        shirt,vest,pants,shoes = [Pattern("Outfit_"+s) for s in ("ShirtAndTee","Vest","Chinos","Boots")]
+        shirt,pants,shoes = [Pattern("Outfit_"+s) for s in ("ShirtAndTee","Chinos","Boots")]
         frame_mesh,lenses,kit = [Pattern(s) for s in ("Spectacles","SpectaclesLenses","FieldAccessories")]
-        torso(shirt,vest,fit)
+        torso(shirt,fit)
         chinos(pants,fit)
         boots(shoes,fit)
         spectacles(frame_mesh,lenses,fit)
         accessories(kit,fit)
-        clothes = (shirt,vest,pants,shoes)
+        clothes = (shirt,pants,shoes)
         for g in (*clothes,frame_mesh,lenses,kit):
             g.build(fit)
         surface_maps(kit,scans)

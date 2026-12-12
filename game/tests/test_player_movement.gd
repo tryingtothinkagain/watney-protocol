@@ -496,8 +496,37 @@ func _run() -> void:
 	)
 	player.call("set_hyperspeed", false, false)
 
+	print("[Test 10] Standing 6'0\" player stature (1.83 m / 1.72 m eye height) & dim Fresnel hover outline shader...")
+	player.set("_crouching", false)
+	player.call("_apply_crouch")
+	var col_shape := player.get_node_or_null("CollisionShape3D") as CollisionShape3D
+	var cap_shape := col_shape.shape as CapsuleShape3D if col_shape != null else null
+	var pivot_node := player.get_node_or_null("Pivot") as Node3D
+	_assert(
+		cap_shape != null and absf(cap_shape.height - 1.83) < 0.005,
+		"Standing capsule height is 1.83 m / 6'0\" (got %.3f m)" % (cap_shape.height if cap_shape != null else -1.0)
+	)
+	_assert(
+		col_shape != null and absf(col_shape.position.y - 0.915) < 0.005,
+		"Standing capsule center y is 0.915 m (got %.3f m)" % (col_shape.position.y if col_shape != null else -1.0)
+	)
+	_assert(
+		pivot_node != null and absf(pivot_node.position.y - 1.72) < 0.005,
+		"Standing camera eye height Pivot.y is 1.72 m (got %.3f m)" % (pivot_node.position.y if pivot_node != null else -1.0)
+	)
+	var hover_mat: Variant = player.get("_hover_glow_mat")
+	var is_outline_shader := false
+	var shader_path := ""
+	if hover_mat is ShaderMaterial and (hover_mat as ShaderMaterial).shader != null:
+		shader_path = String((hover_mat as ShaderMaterial).shader.resource_path)
+		is_outline_shader = shader_path.ends_with("hover_outline.gdshader")
+	_assert(
+		is_outline_shader,
+		"Hover highlight uses ShaderMaterial with hover_outline.gdshader (got '%s')" % shader_path
+	)
+
 	if _failures == 0:
-		print("PASS: all WalkPlayer movement acceleration, deceleration, air, modal, stair, airlock handrail/roof, and hyperspeed 5x checks succeeded.")
+		print("PASS: all WalkPlayer movement acceleration, deceleration, air, modal, stair, airlock handrail/roof, hyperspeed 5x, 6'0\" stature, and hover outline checks succeeded.")
 		quit(0)
 	else:
 		print("FAILED: %d check(s) failed." % _failures)

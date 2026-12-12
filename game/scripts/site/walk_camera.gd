@@ -17,6 +17,7 @@ extends CharacterBody3D
 @export var jump_velocity: float = 3.2
 
 const SETTINGS_PATH := "user://settings.cfg"
+const HOVER_OUTLINE_SHADER := preload("res://shaders/hover_outline.gdshader")
 const BASE_LOOK_SENS := 0.0012
 const DEFAULT_SENS_SCALE := 0.75
 const MIN_SENS_SCALE := 0.05
@@ -52,7 +53,7 @@ var _hovered_target: Object = null
 var _reticle: ColorRect = null
 var _prompt_label: Label = null
 var _prompt_box: PanelContainer = null
-var _hover_glow_mat: StandardMaterial3D = null
+var _hover_glow_mat: Material = null
 var _glow_target: Object = null
 var _glow_meshes: Array[MeshInstance3D] = []
 var _hydro_mgr: Node = null
@@ -80,10 +81,10 @@ var _last_prompt_text: String = ""
 var _last_prompt_box_sz: Vector2 = Vector2.ZERO
 var _last_reticle_color: Color = Color(-1.0, -1.0, -1.0, -1.0)
 
-const STAND_HEIGHT := 1.7
-const CROUCH_HEIGHT := 1.15
-const CAM_STAND_Y := 1.55
-const CAM_CROUCH_Y := 1.05
+const STAND_HEIGHT := 1.83
+const CROUCH_HEIGHT := 1.18
+const CAM_STAND_Y := 1.72
+const CAM_CROUCH_Y := 1.08
 const SPAWN_LIVING := Vector3(0.0, 0.4, 2.8)
 const SPAWN_BASEMENT := Vector3(0.0, -2.5, 0.2)
 const SPAWN_STAIR_TOP := Vector3(-1.55, 0.45, 1.35)
@@ -785,16 +786,15 @@ func _build_interact_hud() -> void:
 	hs_lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_hyperspeed_badge.add_child(hs_lbl)
 
-	# Subtle translucent cyan-white ghost overlay material for hovered clickable meshes
-	_hover_glow_mat = StandardMaterial3D.new()
-	_hover_glow_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	_hover_glow_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	_hover_glow_mat.albedo_color = Color(0.76, 0.95, 1.0, 0.16)
-	_hover_glow_mat.emission_enabled = true
-	_hover_glow_mat.emission = Color(0.55, 0.90, 1.0)
-	_hover_glow_mat.emission_energy_multiplier = 0.55
-	_hover_glow_mat.cull_mode = BaseMaterial3D.CULL_BACK
-	_hover_glow_mat.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
+	# Dim grazing-angle Fresnel rim-only outline shader for hovered clickable meshes & NPCs
+	var rim_mat := ShaderMaterial.new()
+	rim_mat.shader = HOVER_OUTLINE_SHADER
+	rim_mat.set_shader_parameter("rim_color", Color(0.68, 0.89, 1.0))
+	rim_mat.set_shader_parameter("rim_start", 0.54)
+	rim_mat.set_shader_parameter("rim_end", 0.94)
+	rim_mat.set_shader_parameter("rim_power", 1.9)
+	rim_mat.set_shader_parameter("rim_strength", 0.34)
+	_hover_glow_mat = rim_mat
 
 
 func _unhandled_input(event: InputEvent) -> void:

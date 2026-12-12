@@ -7,7 +7,7 @@
 
 [sub_resource type="CapsuleShape3D" id="CapsuleShape3D_walk"]
 radius = 0.35
-height = 1.7
+height = 1.83
 
 [node name="EarthTutorialRoot" type="Node3D"]
 
@@ -25,11 +25,11 @@ floor_stop_on_slope = true
 script = ExtResource("3")
 
 [node name="CollisionShape3D" type="CollisionShape3D" parent="WalkPlayer"]
-transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.85, 0)
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.915, 0)
 shape = SubResource("CapsuleShape3D_walk")
 
 [node name="Pivot" type="Node3D" parent="WalkPlayer"]
-transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 1.55, 0)
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 1.72, 0)
 
 [node name="Camera3D" type="Camera3D" parent="WalkPlayer/Pivot"]
 fov = 75.0
