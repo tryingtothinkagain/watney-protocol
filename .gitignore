@@ -27,3 +27,4 @@ __pycache__/
 
 *.blend1
 *.bak
+tools/blender/out/
