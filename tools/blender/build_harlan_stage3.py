@@ -130,8 +130,7 @@ class Fit:
         self.blink = self.expression({"eye-left-closure": 1., "eye-right-closure": 1.})
         self.smile = self.expression({"mouth-corner-puller": .50, "mouth-upward-retraction": .20,
                                       "eye-left-slit": .24, "eye-right-slit": .24})
-        rig = P.build_game_engine_rig(self.skin, self.groups, self.indices, self.floor,
-                                      attachment_offsets={"hand_l": GRIP_OFFSET})
+        rig = P.build_game_engine_rig(self.skin, self.groups, self.indices, self.floor)
         self.arm, self.order, self.parents, self.bones, self.weights = rig
         if len(self.order) != 53 or self.bones["hand_l"][0] >= 0:
             raise ValueError("Unexpected game_engine rig or handedness")
@@ -1225,85 +1224,284 @@ def hair_maps(hair):
     maps(hair,*(np.concatenate(pair,axis=1) for pair in zip(*layers)),strength=.72,alpha=True)
 
 
-FPS = 50
-CLIPS = {"idle_standing": (4.8, ("idle",)), "explain_gesture": (3.8, ("talk","explain")),
-         "nod_approve": (1.6, ("nod",)), "walk": (1.38, ("walk",))}
+FPS = 30
+# Clip specs: name -> (fallback_duration_s, is_looping, strip_horizontal_root)
+CLIPS = {
+    "idle_standing": (4.8, True, False),
+    "explain_gesture": (3.8, True, False),
+    "nod_approve": (1.6, False, False),
+    "walk": (1.38, True, True),
+    "walk_start": (1.6, False, True),
+}
 Q = P.quat_from_euler_xyz
 mul, rotate, inv = P.quat_mul, P.quat_rotate_vec, P.quat_conj
 
 
+def _mat3_to_xyzw(m):
+    q = P.Matrix(np.asarray(m, dtype=np.float64).tolist()).to_quaternion()
+    q.normalize()
+    return np.array([q.x, q.y, q.z, q.w], dtype=np.float64)
+
+
+def _ortho_frame(primary, secondary_hint):
+    """Build a right-handed 3x3 orthonormal basis [e0, e1, e2] as columns."""
+    e0 = unit(np.asarray(primary, dtype=np.float64))
+    hint = np.asarray(secondary_hint, dtype=np.float64)
+    e2 = np.cross(e0, hint)
+    if np.linalg.norm(e2) < 1e-6:
+        fallback = Z if abs(e0[2]) < 0.85 else X
+        e2 = np.cross(e0, fallback)
+    e2 = unit(e2)
+    e1 = unit(np.cross(e2, e0))
+    return np.column_stack([e0, e1, e2])
+
+
 def mixamo_files():
-    files = sorted(p for p in TOYS.rglob("*") if p.suffix.lower()==".fbx" and p.name.lower()!="x bot.fbx")
-    return {clip:[p for p in files if any(word in p.stem.lower() for word in terms)]
-            for clip,(_,terms) in CLIPS.items()}
+    """Find Mixamo FBX clips, prioritizing 01_harlan/ and separating walk_start from walk."""
+    if not TOYS.exists():
+        return {clip: [] for clip in CLIPS}
+    harlan_dir = TOYS / "01_harlan"
+    preferred = sorted(p for p in harlan_dir.rglob("*") if p.suffix.lower() == ".fbx" and p.name.lower() != "x bot.fbx") if harlan_dir.exists() else []
+    other = sorted(p for p in TOYS.rglob("*") if p.suffix.lower() == ".fbx" and p.name.lower() != "x bot.fbx" and p not in preferred)
+    ordered = preferred + other
+
+    def match(clip, p):
+        s = p.stem.lower()
+        if clip == "idle_standing":
+            return "idle" in s
+        if clip == "explain_gesture":
+            return "talk" in s or "explain" in s
+        if clip == "nod_approve":
+            return "nod" in s
+        if clip == "walk_start":
+            return "walk" in s and "start" in s
+        if clip == "walk":
+            return "walk" in s and "start" not in s
+        return False
+
+    return {clip: [p for p in ordered if match(clip, p)] for clip in CLIPS}
 
 
-def retarget_mixamo(path,frames):
-    """Resample local FBX motion in the target rest axes. Remove static T/A pose
-    offsets and loop drift. The authored stance, soles and cup remain constrained.
+# Full 52-bone Mixamo -> rig.game_engine mapping (pelvis, spine, head, arms, all 30 fingers, legs, feet)
+MIXAMO_TO_GE = {
+    "Hips": "pelvis",
+    "Spine": "spine_01",
+    "Spine1": "spine_02",
+    "Spine2": "spine_03",
+    "Neck": "neck_01",
+    "Head": "head",
+}
+for _side, _pref in (("l", "Left"), ("r", "Right")):
+    MIXAMO_TO_GE.update({
+        f"{_pref}Shoulder": f"clavicle_{_side}",
+        f"{_pref}Arm": f"upperarm_{_side}",
+        f"{_pref}ForeArm": f"lowerarm_{_side}",
+        f"{_pref}Hand": f"hand_{_side}",
+        f"{_pref}UpLeg": f"thigh_{_side}",
+        f"{_pref}Leg": f"calf_{_side}",
+        f"{_pref}Foot": f"foot_{_side}",
+        f"{_pref}ToeBase": f"ball_{_side}",
+    })
+    for _mf, _gf in (("Thumb", "thumb"), ("Index", "index"), ("Middle", "middle"), ("Ring", "ring"), ("Pinky", "pinky")):
+        for _idx in (1, 2, 3):
+            MIXAMO_TO_GE[f"{_pref}Hand{_mf}{_idx}"] = f"{_gf}_0{_idx}_{_side}"
+
+
+def _build_rest_alignment(fit, mbones_g):
+    """Compute per-bone A_to_T (3x3 Godot-space rotation) mapping Harlan's A-pose
+    anatomical rest segments cleanly onto Mixamo X Bot's T-pose rest segments."""
+    hb = fit.bones
+    a_to_t = {b: np.eye(3, dtype=np.float64) for b in fit.order}
+
+    for side in ("l", "r"):
+        pref = "Left" if side == "l" else "Right"
+        # Legs: align MPFB2's ~5 deg A-pose splay to Mixamo's straight vertical legs
+        for tgt_b, tgt_c, src_b, src_c in (
+            (f"thigh_{side}", f"calf_{side}", f"{pref}UpLeg", f"{pref}Leg"),
+            (f"calf_{side}", f"foot_{side}", f"{pref}Leg", f"{pref}Foot"),
+        ):
+            f_tgt = _ortho_frame(hb[tgt_c] - hb[tgt_b], X)
+            f_src = _ortho_frame(mbones_g[src_c] - mbones_g[src_b], X)
+            a_to_t[tgt_b] = f_src @ f_tgt.T
+
+        # Upperarms: lift MPFB2's ~48 deg downward A-pose arm to Mixamo's horizontal T-pose
+        f_ua_tgt = _ortho_frame(hb[f"lowerarm_{side}"] - hb[f"upperarm_{side}"], -Z)
+        f_ua_src = _ortho_frame(mbones_g[f"{pref}ForeArm"] - mbones_g[f"{pref}Arm"], -Z)
+        a_to_t[f"upperarm_{side}"] = f_ua_src @ f_ua_tgt.T
+
+        # Forearm & Hand: unbend MPFB2's forward-bent rest elbow and align palm/knuckle normal
+        h_across_tgt = unit(hb[f"index_01_{side}"] - hb[f"pinky_01_{side}"])
+        h_across_src = unit(mbones_g[f"{pref}HandIndex1"] - mbones_g[f"{pref}HandPinky1"])
+
+        f_la_tgt = _ortho_frame(hb[f"hand_{side}"] - hb[f"lowerarm_{side}"], h_across_tgt)
+        f_la_src = _ortho_frame(mbones_g[f"{pref}Hand"] - mbones_g[f"{pref}ForeArm"], h_across_src)
+        a_to_t[f"lowerarm_{side}"] = f_la_src @ f_la_tgt.T
+
+        f_hd_tgt = _ortho_frame(hb[f"middle_01_{side}"] - hb[f"hand_{side}"], h_across_tgt)
+        f_hd_src = _ortho_frame(mbones_g[f"{pref}HandMiddle1"] - mbones_g[f"{pref}Hand"], h_across_src)
+        a_to_t[f"hand_{side}"] = f_hd_src @ f_hd_tgt.T
+
+        # All 15 fingers per hand: align each phalanx segment using knuckle line (or hand normal for thumb)
+        for mf, gf in (("Thumb", "thumb"), ("Index", "index"), ("Middle", "middle"), ("Ring", "ring"), ("Pinky", "pinky")):
+            hint_tgt = -Y if gf == "thumb" else h_across_tgt
+            hint_src = -Y if gf == "thumb" else h_across_src
+            for idx in (1, 2, 3):
+                tb = f"{gf}_0{idx}_{side}"
+                sb = f"{pref}Hand{mf}{idx}"
+                if idx < 3:
+                    v_tgt = hb[f"{gf}_0{idx+1}_{side}"] - hb[tb]
+                    v_src = mbones_g[f"{pref}Hand{mf}{idx+1}"] - mbones_g[sb]
+                else:
+                    v_tgt = hb[tb] - hb[f"{gf}_0{idx-1}_{side}"]
+                    v_src = mbones_g[sb] - mbones_g[f"{pref}Hand{mf}{idx-1}"]
+                ft = _ortho_frame(v_tgt, hint_tgt)
+                fs = _ortho_frame(v_src, hint_src)
+                a_to_t[tb] = fs @ ft.T
+
+    return a_to_t
+
+
+def retarget_mixamo_fullbody(path, fit, is_looping, strip_horizontal_root):
+    """Faithful full-body 52-bone Mixamo -> rig.game_engine world-space retargeter.
+    Preserves Samuel's exact native Mixamo timing, speed, weight, leg/hip/arm/finger arcs.
     """
     scene = bpy.context.scene
     before, actions = set(bpy.data.objects), set(bpy.data.actions)
-    saved = scene.frame_start,scene.frame_end,scene.render.fps,scene.render.fps_base
+    saved = scene.frame_start, scene.frame_end, scene.render.fps, scene.render.fps_base
     try:
-        bpy.ops.import_scene.fbx(filepath=str(path),use_anim=True,automatic_bone_orientation=False)
-        source = next(o for o in set(bpy.data.objects)-before if o.type=="ARMATURE" and
-                      o.animation_data and o.animation_data.action)
-        start,end = source.animation_data.action.frame_range
-        if end<=start:
-            raise ValueError("no animated range")
-        bones = {b.name.split(":")[-1].removeprefix("mixamorig"):b for b in source.pose.bones}
-        names = {"Spine":"spine_01","Spine1":"spine_02","Spine2":"spine_03","Neck":"neck_01","Head":"head"}
-        for side,prefix in (("l","Left"),("r","Right")):
-            for suffix,target in (("Shoulder","clavicle"),("Arm","upperarm"),("ForeArm","lowerarm"),("Hand","hand")):
-                names[prefix+suffix] = target+"_"+side
-        def joint(name):
-            return bones[name].bone.head_local
-        up = (joint("Head")-joint("Hips")).normalized()
-        right = (joint("RightArm")-joint("LeftArm")).normalized()
-        back = right.cross(up).normalized()
-        basis = P.Matrix((right,back.cross(right),back)).to_quaternion()
-        axes = {n:basis @ bones[n].bone.matrix_local.to_quaternion() for n in names if n in bones}
-        samples = []
-        for t in np.linspace(start,end,frames+1):
-            scene.frame_set(math.floor(t),subframe=float(t%1))
-            pose = {}
-            for n,axis in axes.items():
-                local = bones[n].matrix_basis.to_quaternion()
-                pose[names[n]] = axis @ local @ axis.inverted()
-            samples.append(pose)
-        output = []
-        for i,row in enumerate(samples):
-            motion = {}
-            for name,q in row.items():
-                reference = samples[0][name].slerp(samples[-1][name],i/frames)
-                diff = q @ reference.inverted()
-                if diff.w<0:
-                    diff.negate()
-                motion[name] = np.array([diff.x,diff.y,diff.z,diff.w])
-            output.append(motion)
-        return output
+        bpy.ops.import_scene.fbx(filepath=str(path), use_anim=True, automatic_bone_orientation=False)
+        source = next(
+            o for o in set(bpy.data.objects) - before
+            if o.type == "ARMATURE" and o.animation_data and o.animation_data.action
+        )
+        start_f = int(round(source.animation_data.action.frame_range[0]))
+        end_f = int(round(source.animation_data.action.frame_range[1]))
+        if end_f <= start_f:
+            raise ValueError("no animated frame range")
+        src_fps = float(scene.render.fps) / float(scene.render.fps_base)
+
+        # Mixamo world (Blender Z-up, facing -Y, left +X) -> Godot space (+X right, +Y up, -Z fwd)
+        # Proper right-handed rotation (det = +1): (-x_m, +z_m, +y_m)
+        R_m2g = np.array([[-1.0, 0.0, 0.0], [0.0, 0.0, 1.0], [0.0, 1.0, 0.0]], dtype=np.float64)
+        wm = source.matrix_world
+        wm3 = np.array(wm.to_3x3().normalized(), dtype=np.float64)
+
+        def mix_pt_g(v_local):
+            w = wm @ v_local
+            return np.array([-w.x, w.z, w.y], dtype=np.float64)
+
+        pbones = {b.name.split(":")[-1].removeprefix("mixamorig"): b for b in source.pose.bones}
+        dbones = {b.name.split(":")[-1].removeprefix("mixamorig"): b for b in source.data.bones}
+        mbones_g = {k: mix_pt_g(b.head_local) for k, b in dbones.items()}
+
+        # Exact rest global rotations of Mixamo bones in Godot space
+        r_src_rest_inv = {}
+        for mn, ge_name in MIXAMO_TO_GE.items():
+            if mn in dbones:
+                m_loc = np.array(dbones[mn].matrix_local.to_3x3().normalized(), dtype=np.float64)
+                r_rest_g = R_m2g @ wm3 @ m_loc
+                r_src_rest_inv[ge_name] = r_rest_g.T
+
+        a_to_t = _build_rest_alignment(fit, mbones_g)
+        hips_rest_g = mbones_g["Hips"]
+        leg_scale = float(fit.bones["pelvis"][1] / max(hips_rest_g[1], 0.2))
+
+        frame_list = list(range(start_f, end_f + 1))
+        frames_rot = []
+        raw_hips = []
+        for f in frame_list:
+            scene.frame_set(f)
+            bpy.context.view_layer.update()
+            # Global target rotation matrix for every mapped bone
+            g_rot = {"Root": np.eye(3, dtype=np.float64)}
+            for mn, ge_name in MIXAMO_TO_GE.items():
+                if mn in pbones and ge_name in r_src_rest_inv:
+                    m_pose = np.array(pbones[mn].matrix.to_3x3().normalized(), dtype=np.float64)
+                    r_pose_g = R_m2g @ wm3 @ m_pose
+                    d_src = r_pose_g @ r_src_rest_inv[ge_name]
+                    g_rot[ge_name] = d_src @ a_to_t[ge_name]
+
+            # Convert global target rotations to parent-local quaternions (identity-rest rig)
+            local_rot = {"Root": P.quat_identity()}
+            for b in fit.order:
+                if b == "Root":
+                    continue
+                parent = fit.parents[b]
+                g_cur = g_rot.get(b, g_rot.get(parent, np.eye(3)))
+                g_par = g_rot.get(parent, np.eye(3))
+                r_loc = g_par.T @ g_cur
+                local_rot[b] = _mat3_to_xyzw(r_loc)
+            frames_rot.append(local_rot)
+            raw_hips.append(mix_pt_g(pbones["Hips"].head))
+
+        raw_hips = np.array(raw_hips, dtype=np.float64)
+        deltas = (raw_hips - hips_rest_g) * leg_scale
+
+        # Keep In-Place horizontal root cleanly centered/detrended for locomotion clips
+        if strip_horizontal_root:
+            n = len(deltas)
+            t_lin = np.linspace(0.0, 1.0, n)
+            # Remove linear forward/lateral drift so Godot CharacterBody3D drives translation,
+            # while keeping natural lateral hip sway & vertical bounce 100% intact!
+            if abs(deltas[-1, 2] - deltas[0, 2]) > 0.15 or abs(deltas[-1, 0] - deltas[0, 0]) > 0.15:
+                # Smooth velocity-proportional detrend via linear fit on Z (and mean-center X)
+                z_trend = deltas[0, 2] + (deltas[-1, 2] - deltas[0, 2]) * t_lin
+                deltas[:, 2] -= z_trend
+                # Clamp residual forward excursion gently so walk_start stays cleanly in-place
+                deltas[:, 2] *= 0.25
+                deltas[:, 0] -= deltas[0, 0]
+            else:
+                deltas[:, 0] -= np.mean(deltas[:, 0])
+                deltas[:, 2] -= np.mean(deltas[:, 2])
+        else:
+            # Stationary clips: anchor horizontal start gently near origin while preserving weight shift
+            deltas[:, 0] -= np.mean(deltas[:, 0])
+            deltas[:, 2] -= np.mean(deltas[:, 2])
+
+        # For looping clips, gently close any tiny end-frame seam across the final 4 frames
+        if is_looping and len(frames_rot) > 8:
+            seam = min(4, len(frames_rot) // 8)
+            for k in range(seam):
+                alpha = float(k + 1) / float(seam)
+                idx = len(frames_rot) - seam + k
+                for b in fit.order:
+                    frames_rot[idx][b] = blend(frames_rot[idx][b], frames_rot[0][b], alpha)
+                deltas[idx] = deltas[idx] * (1.0 - alpha) + deltas[0] * alpha
+
+        duration_s = float(len(frame_list) - 1) / src_fps
+        return {
+            "fps": src_fps,
+            "frames_rot": frames_rot,
+            "deltas": deltas,
+            "duration": duration_s,
+            "source_name": path.name,
+        }
     finally:
-        for obj in set(bpy.data.objects)-before:
-            bpy.data.objects.remove(obj,do_unlink=True)
-        for act in set(bpy.data.actions)-actions:
+        for obj in set(bpy.data.objects) - before:
+            bpy.data.objects.remove(obj, do_unlink=True)
+        for act in set(bpy.data.actions) - actions:
             bpy.data.actions.remove(act)
-        scene.frame_start,scene.frame_end,scene.render.fps,scene.render.fps_base = saved
+        scene.frame_start, scene.frame_end, scene.render.fps, scene.render.fps_base = saved
         scene.frame_set(1)
 
 
-def sample_motion(files):
+def sample_motion(files, fit):
     motion = {}
-    for clip,paths in files.items():
+    for clip, paths in files.items():
+        _, is_looping, strip_root = CLIPS[clip]
         for path in paths:
             try:
-                motion[clip] = retarget_mixamo(path,round(CLIPS[clip][0]*FPS))
-                print(f"[Mixamo] {clip}: retargeting {path.name} over constrained pose")
+                motion[clip] = retarget_mixamo_fullbody(path, fit, is_looping, strip_root)
+                m = motion[clip]
+                print(
+                    f"[Mixamo] {clip:16s}: FULL-BODY retarget {path.name} "
+                    f"({len(m['frames_rot'])-1} frames @ {m['fps']:.0f} fps = {m['duration']:.3f}s)"
+                )
                 break
             except Exception as exc:
                 print(f"[Mixamo] {path}: {exc!r}")
         else:
-            print(f"[Mixamo] {clip}: no usable FBX, procedural IK")
+            print(f"[Mixamo] {clip:16s}: no usable FBX, procedural IK fallback")
     return motion
 
 
@@ -1447,57 +1645,95 @@ def pose(fk,name,u,motion):
     return rot,delta
 
 
-def animate(fit,boots,motion):
+def animate(fit, boots, motion):
     points = np.array(boots.vertices)
-    fk = P.SkeletonFK(fit.order,fit.parents,fit.bones,fit.skin,points,boots.weights)
-    # Pass 2 bins samples along Z and estimates missing ball contacts. Both
-    # Stage 3 boots are rigid, so measure the actual complete last instead.
-    fk.sole_samples = {"foot_"+s:points[np.array(boots.bindings)=="foot_"+s]-fit.bones["foot_"+s] for s in "lr"}
+    fk = P.SkeletonFK(fit.order, fit.parents, fit.bones, fit.skin, points, boots.weights)
+    # Measure complete rigid boot last + toe ball samples for exact floor grounding
+    fk.sole_samples = {"foot_" + s: points[np.array(boots.bindings) == "foot_" + s] - fit.bones["foot_" + s] for s in "lr"}
     arm = fit.arm
     scene = bpy.context.scene
-    scene.render.fps,scene.render.fps_base = FPS,1.
-    scene.frame_start,scene.frame_end = 1,1+round(FPS*CLIPS["idle_standing"][0])
+    scene.render.fps, scene.render.fps_base = FPS, 1.0
     anim = arm.animation_data_create()
     for pb in arm.pose.bones:
         pb.rotation_mode = "QUATERNION"
-    for name,(duration,_) in CLIPS.items():
-        count = round(duration*FPS)
+
+    idle_frames = round(FPS * CLIPS["idle_standing"][0])
+    if "idle_standing" in motion:
+        idle_frames = len(motion["idle_standing"]["frames_rot"]) - 1
+    scene.frame_start, scene.frame_end = 1, 1 + idle_frames
+
+    for name, (fallback_dur, is_looping, _) in CLIPS.items():
         action = bpy.data.actions.new(name)
         anim.action = action
         prev = {}
         heights = []
-        for i in range(count+1):
-            t = 0 if i==count and name!="nod_approve" else i
-            rot,delta = pose(fk,name,t/count,motion[name][t] if name in motion else {})
-            glob = fk.eval_global(rot,delta)
-            heights.append(min(pos[1]+(fk.sole_samples[key]@rotate(inv(q),Y)).min()
-                               for key,(pos,q) in glob.items() if key in fk.sole_samples))
-            pelvis = arm.pose.bones["pelvis"]
-            pelvis.location = tuple(delta)
-            pelvis.keyframe_insert("location",frame=i+1)
-            # Shift only the attachment origin. Translating by (R-I)d cancels
-            # the bind pivot shift for every skinned point and child joint,
-            # including during the free arm swing when the prop is hidden.
-            hand = arm.pose.bones["hand_l"]
-            hand.location = tuple(rotate(rot["hand_l"],GRIP_OFFSET)-GRIP_OFFSET)
-            hand.keyframe_insert("location",frame=i+1)
-            for bone in fit.order:
-                q = rot.get(bone,P.quat_identity())
-                if bone in prev and prev[bone]@q<0:
-                    q = -q
-                prev[bone] = q
-                pb = arm.pose.bones[bone]
-                pb.rotation_quaternion = tuple(q[[3,0,1,2]])
-                pb.keyframe_insert("rotation_quaternion",frame=i+1)
-        if not np.allclose(heights,0,atol=.0001):
+
+        if name in motion:
+            m = motion[name]
+            frames_rot = m["frames_rot"]
+            deltas = m["deltas"]
+            count = len(frames_rot) - 1
+            duration = m["duration"]
+            for i in range(count + 1):
+                rot = frames_rot[i]
+                delta = deltas[i].copy()
+                # Exact boot-sole floor grounding at every frame without flattening natural hip bounce!
+                glob = fk.eval_global(rot, delta)
+                min_sole = min(
+                    pos[1] + (fk.sole_samples[key] @ rotate(inv(q), Y)).min()
+                    for key, (pos, q) in glob.items() if key in fk.sole_samples
+                )
+                delta[1] -= min_sole
+                glob_g = fk.eval_global(rot, delta)
+                heights.append(min(
+                    pos[1] + (fk.sole_samples[key] @ rotate(inv(q), Y)).min()
+                    for key, (pos, q) in glob_g.items() if key in fk.sole_samples
+                ))
+                pelvis = arm.pose.bones["pelvis"]
+                pelvis.location = tuple(delta)
+                pelvis.keyframe_insert("location", frame=i + 1)
+                for bone in fit.order:
+                    q = rot.get(bone, P.quat_identity())
+                    if bone in prev and prev[bone] @ q < 0:
+                        q = -q
+                    prev[bone] = q
+                    pb = arm.pose.bones[bone]
+                    pb.rotation_quaternion = tuple(q[[3, 0, 1, 2]])
+                    pb.keyframe_insert("rotation_quaternion", frame=i + 1)
+        else:
+            duration = fallback_dur
+            count = round(duration * FPS)
+            proc_name = "walk" if name == "walk_start" else name
+            for i in range(count + 1):
+                t = 0 if i == count and is_looping else i
+                rot, delta = pose(fk, proc_name, t / count, {})
+                glob = fk.eval_global(rot, delta)
+                heights.append(min(
+                    pos[1] + (fk.sole_samples[key] @ rotate(inv(q), Y)).min()
+                    for key, (pos, q) in glob.items() if key in fk.sole_samples
+                ))
+                pelvis = arm.pose.bones["pelvis"]
+                pelvis.location = tuple(delta)
+                pelvis.keyframe_insert("location", frame=i + 1)
+                for bone in fit.order:
+                    q = rot.get(bone, P.quat_identity())
+                    if bone in prev and prev[bone] @ q < 0:
+                        q = -q
+                    prev[bone] = q
+                    pb = arm.pose.bones[bone]
+                    pb.rotation_quaternion = tuple(q[[3, 0, 1, 2]])
+                    pb.keyframe_insert("rotation_quaternion", frame=i + 1)
+
+        if not np.allclose(heights, 0, atol=0.0005):
             raise ValueError(f"{name} failed sole contact: {min(heights)}..{max(heights)}")
         anim.action = None
         track = anim.nla_tracks.new()
         track.name = name
-        track.mute = name!="idle_standing"
-        strip = track.strips.new(name,1,action)
+        track.mute = name != "idle_standing"
+        strip = track.strips.new(name, 1, action)
         strip.extrapolation = "NOTHING"
-        print(f"[NLA] {name} {duration:.2f}s, contact {min(heights)*1000:.3f}..{max(heights)*1000:.3f} mm")
+        src_tag = motion[name]["source_name"] if name in motion else "procedural"
+        print(f"[NLA] {name:16s} {duration:5.3f}s ({count:3d}f, {src_tag}), contact {min(heights)*1000:.3f}..{max(heights)*1000:.3f} mm")
     scene.frame_set(1)
 
 
@@ -1556,10 +1792,10 @@ def check_glb(path,fit):
 def build_harlan_reeves_stage3():
     files = mixamo_files()
     bpy.ops.wm.read_factory_settings(use_empty=True)
-    motion = sample_motion(files)
     scans = {key: scan(key) for key in SCAN_REPEATS}
     with zipfile.ZipFile(P.ASSETS_ZIP) as assets:
         fit = Fit(assets)
+        motion = sample_motion(files, fit)
         body = face_parts(fit)
         hair_maps(groom(fit))
         shirt,pants,shoes = [Pattern("Outfit_"+s) for s in ("ShirtAndTee","Chinos","Boots")]

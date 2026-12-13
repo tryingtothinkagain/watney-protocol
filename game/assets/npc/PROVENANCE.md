@@ -24,7 +24,14 @@ All 3D character meshes, morph targets, skeleton definitions, skinning weights, 
    - Slim matte-gunmetal rectangular half-rim reading glasses (`Spectacles` + clear AR `SpectaclesLenses`).
    - Combined 1-draw-call `FieldAccessories` mesh: subtle ~3.5 cm embroidered burnt-orange/maroon TIST chest pocket emblem, left-wrist brushed-steel analog field watch on olive NATO strap, and plain worn gold wedding band (`ring_01_l`).
    - Single-draw-call chipped cream-and-burnt-orange ceramic TIST coffee mug filled with glossy opaque strong black coffee (`BoneAttachment3D` on `hand_l` in `human_npc_rig.gd`).
-   - Grounded skeletal animations (`idle_standing` right-leg contrapposto, `explain_gesture`, `nod_approve`, and `walk` unhurried `0.98 m/s` West Texas amble) with exact skinned boot-sole floor grounding (`y = 0.000 m`) and automatic optional Mixamo `.fbx` retargeting hook.
+5. **Adobe Mixamo Motion Capture Animations** (`https://www.mixamo.com/`)
+   - License: Adobe Mixamo royalty-free for commercial games (no attribution legally required).
+   - Cached locally in `C:\Users\Samuel\Documents\Mars\Blender Toys\01_harlan\` (never committed to git) and retargeted full-body (52 bones + exact boot-sole grounding) onto `rig.game_engine` via `tools/blender/build_harlan_stage3.py`:
+     - `harlan_idle_breathing.fbx` → `idle_standing` (loop)
+     - `harlan_talk_explain.fbx` → `explain_gesture` (loop)
+     - `harlan_nod_approve.fbx` → `nod_approve` (one-shot)
+     - `harlan_walk_amble.fbx` → `walk` (In-Place loop)
+     - `harlan_walk_amble_start.fbx` → `walk_start` (In-Place one-shot transition)
 
 ## Reproducibility
 Cache upstream CC0 archives under `%TEMP%\mh_cc0_work` and `%TEMP%\wp_pbr_cache` (never committed to git) and run headless Blender 5.3.1:

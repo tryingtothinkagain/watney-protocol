@@ -21,6 +21,7 @@ const SUPPORTED_STATES := [
 	"explain_gesture",
 	"nod_approve",
 	"walk",
+	"walk_start",
 ]
 
 const STATE_ALIASES := {
@@ -32,6 +33,7 @@ const LOOPING_STATES := {
 	"explain_gesture": true,
 	"nod_approve": false,
 	"walk": true,
+	"walk_start": false,
 }
 
 @export var character_id: String = "harlan_reeves"
@@ -185,7 +187,7 @@ func play_state(state_name: String, blend_time: float = 0.28) -> void:
 	_current_state = canonical
 
 	if _mug_root != null:
-		_mug_root.visible = show_tist_coffee_mug and (canonical != "walk")
+		_mug_root.visible = show_tist_coffee_mug and (canonical not in ["walk", "walk_start"])
 
 	if _anim_player == null:
 		return
@@ -322,6 +324,8 @@ func _on_animation_finished(anim_name: StringName) -> void:
 	if nm == "nod_approve" or nm.ends_with("/nod_approve"):
 		var target := "explain_gesture" if _is_speaking else _return_state_after_oneshot
 		play_state(target, 0.30)
+	elif nm == "walk_start" or nm.ends_with("/walk_start"):
+		play_state("walk", 0.18)
 
 
 func _install_look_at_modifier() -> void:
@@ -430,9 +434,9 @@ func _attach_tist_coffee_mug() -> void:
 
 		_mug_root = Node3D.new()
 		_mug_root.name = "TistCoffeeMugProp"
-		# Seated snugly inside curled left fingers with handle oriented toward fingers (+X = character left);
-		# _keep_mug_upright() levels global +Y every frame
-		_mug_root.position = Vector3(-0.024, -0.048, -0.030)
+		# Position is updated cleanly in _keep_mug_upright() relative to hand_l wrist so the
+		# handle seats directly inside his curled left fingers with zero hand or thigh clipping.
+		_mug_root.position = Vector3(-0.085, 0.026, -0.052)
 		attach.add_child(_mug_root)
 
 		var st := SurfaceTool.new()
@@ -480,13 +484,14 @@ func _attach_tist_coffee_mug() -> void:
 		coffee_m.radial_segments = 16
 		append_part.call(coffee_m, Transform3D(Basis.IDENTITY, Vector3(0.0, 0.041, 0.0)), Color(0.03, 0.015, 0.008))
 
-		# Handle oriented toward left hand fingers (-X in mug local = character's left palm/fingers)
+		# Handle oriented backward (+Z in leveled mug frame) so Harlan's lowered left fingers
+		# hook naturally through the handle with the ceramic barrel hanging cleanly forward & clear of thigh!
 		var handle_m := TorusMesh.new()
 		handle_m.inner_radius = 0.016
 		handle_m.outer_radius = 0.023
 		handle_m.rings = 12
 		handle_m.ring_segments = 8
-		append_part.call(handle_m, Transform3D(Basis.from_euler(Vector3(PI * 0.5, 0.0, 0.0)), Vector3(-0.040, 0.0, 0.0)), Color(0.76, 0.72, 0.65))
+		append_part.call(handle_m, Transform3D(Basis.from_euler(Vector3(0.0, 0.0, PI * 0.5)), Vector3(0.0, 0.008, 0.042)), Color(0.76, 0.72, 0.65))
 
 		# Exposed stoneware chip on the rim (#746B61)
 		var chip_m := BoxMesh.new()
@@ -509,8 +514,12 @@ func _attach_tist_coffee_mug() -> void:
 
 
 func _keep_mug_upright() -> void:
-	## Keeps Harlan's ceramic TIST coffee mug level with world gravity (no spilled coffee!).
+	## Keeps Harlan's ceramic TIST coffee mug level with world gravity (no spilled coffee!)
+	## and seated cleanly at his lowered left fingers with the handle hooked naturally in hand.
 	if _mug_root == null or not _mug_root.visible or not _mug_root.is_inside_tree():
+		return
+	var attach := _mug_root.get_parent() as Node3D
+	if attach == null:
 		return
 	var fwd := -global_transform.basis.z
 	fwd.y = 0.0
@@ -519,7 +528,12 @@ func _keep_mug_upright() -> void:
 	else:
 		fwd = fwd.normalized()
 	var right := fwd.cross(Vector3.UP).normalized()
-	# Slight natural 4-deg tilt toward torso while keeping coffee level
+	# Place mug cleanly below wrist (-0.098 Y), slightly outward (-0.022 right = character left),
+	# and forward (+0.056 fwd) so the +Z handle loop rests squarely inside his left fingers
+	# and the ceramic barrel clears his hand & chinos with zero clipping!
+	var world_off := -right * 0.022 - Vector3.UP * 0.098 + fwd * 0.056
+	_mug_root.global_position = attach.global_position + world_off
+	# Slight natural 3-deg tilt while keeping strong black coffee level
 	var mug_basis := Basis(right, Vector3.UP, -fwd).rotated(right, deg_to_rad(3.0))
 	_mug_root.global_basis = mug_basis
 

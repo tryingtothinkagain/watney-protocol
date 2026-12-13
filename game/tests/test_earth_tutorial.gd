@@ -74,7 +74,7 @@ func _run_suite() -> void:
 		_assert(anim_p != null, "Harlan rig has AnimationPlayer", failures)
 		if anim_p != null:
 			var anim_list: PackedStringArray = anim_p.get_animation_list()
-			for req_anim in ["idle_standing", "explain_gesture", "nod_approve", "walk"]:
+			for req_anim in ["idle_standing", "explain_gesture", "nod_approve", "walk", "walk_start"]:
 				var has_a := false
 				for an in anim_list:
 					if an == req_anim or an.ends_with("/" + req_anim):
