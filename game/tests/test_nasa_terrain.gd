@@ -106,13 +106,25 @@ func _run() -> void:
 	_assert(near_mi.cast_shadow == GeometryInstance3D.SHADOW_CASTING_SETTING_OFF, "TerrainNear skips self-shadow casting to eliminate CSM shadow acne & save 4x shadow passes")
 	_assert(mid_mi.cast_shadow == GeometryInstance3D.SHADOW_CASTING_SETTING_OFF and far_mi.cast_shadow == GeometryInstance3D.SHADOW_CASTING_SETTING_OFF, "TerrainMid and TerrainFar skip shadow passes for 144Hz FPS")
 
-	print("[2/7] Verifying strictly flat Outpost Pad, Starship Olympus Pad & East Solar Terrace...")
+	print("[2/7] Verifying strictly flat Block 1 + Block 2 Outpost Pad, Starship Olympus Pad & East Solar Terrace...")
 	for pt: Vector2 in [
 		Vector2(0.0, 0.0), Vector2(-54.0, -24.0), Vector2(54.0, 28.0),
 		Vector2(-30.0, 5.5), Vector2(30.0, 11.2), Vector2(0.0, 20.0),
+		Vector2(-30.0, 30.0), Vector2(0.0, 30.0), Vector2(30.0, 30.0),
+		Vector2(-52.0, 30.0), Vector2(-64.0, 44.0), Vector2(48.0, 44.0),
 	]:
 		var h := MarsLandscapeBuilder.sample_terrain_height(pt.x, pt.y)
 		_assert(absf(h - MarsLandscapeBuilder.PAD_Y) < 1e-5, "Outpost pad (%.1f, %.1f) == PAD_Y (-0.02), got %.5f" % [pt.x, pt.y, h])
+
+	# Verify zero rocks spawn inside Block 1 + Block 2 (H4-H6) + West Roof Casting Apron (-64..+54, -24..+44)
+	var base_rocks: Array = (res["streamer"] as Node).call("get_active_rock_records")
+	var pad_intruders := 0
+	for rec: Dictionary in base_rocks:
+		var rx: float = float(rec["x"])
+		var rz: float = float(rec["z"])
+		if rx >= -64.0 and rx <= 54.0 and rz >= -24.0 and rz <= 44.0:
+			pad_intruders += 1
+	_assert(pad_intruders == 0, "Zero rocks inside extended Block 1 + Block 2 pad & West Casting Apron (intruders=%d)" % pad_intruders)
 
 	var sp_max_err := 0.0
 	for ri in range(0, 37, 6):
@@ -320,13 +332,26 @@ func _run() -> void:
 	var plain_ejecta := MarsLandscapeBuilder.compute_crater_ejecta_boost(500.0, 0.0)
 	_assert(bullseye_ejecta > 1.5 and is_equal_approx(plain_ejecta, 1.0), "Crater ejecta boulder boost active on Bullseye Crater rim (%.2fx vs %.2fx open plain)" % [bullseye_ejecta, plain_ejecta])
 
-	# Verify MarsWindDustParticles hides indoors/orbit and emits outdoors at ankle height
-	streamer.call("update_for_position", Vector3(0.0, 1.5, 0.0), false) # inside H2 living room
-	_assert(not dust_gp.visible and not dust_gp.emitting, "MarsWindDustParticles suppressed indoors inside H2")
-	streamer.call("update_for_position", Vector3(-97.4, 83.0, -233.2), false) # Main Menu Cam 01 orbit
+	# Verify MarsWindDustParticles intermittent gust envelope (dead calm by default, gentle during brief gust, muted indoors/orbit)
+	streamer.call("set_wind_gust_active", false)
+	streamer.call("update_for_position", Vector3(0.0, 1.7, 24.0), false) # outdoors during calm interval
+	_assert(not dust_gp.emitting, "MarsWindDustParticles stays dead calm outdoors between intermittent gusts")
+	streamer.call("set_wind_gust_active", true)
+	streamer.call("update_for_position", Vector3(0.0, 1.5, 0.0), false) # inside H2 living room during gust
+	_assert(not dust_gp.visible and not dust_gp.emitting, "MarsWindDustParticles suppressed indoors inside H2 even during gust")
+	streamer.call("update_for_position", Vector3(-97.4, 83.0, -233.2), false) # Main Menu Cam 01 orbit during gust
 	_assert(not dust_gp.visible and not dust_gp.emitting, "MarsWindDustParticles suppressed at 83 m Cam 01 orbit")
-	streamer.call("update_for_position", Vector3(0.0, 1.7, 24.0), false) # outdoors north of H2 airlock
-	_assert(dust_gp.visible and dust_gp.emitting, "MarsWindDustParticles emits outdoors at ankle-to-knee height")
+	streamer.call("update_for_position", Vector3(0.0, 1.7, 24.0), false) # outdoors during brief intermittent gust
+	var dust_pmat := dust_gp.process_material as ParticleProcessMaterial
+	_assert(
+		dust_gp.visible and dust_gp.emitting and dust_gp.amount <= 24 and dust_pmat != null and dust_pmat.initial_velocity_max <= 2.8,
+		"MarsWindDustParticles emits gentle slow (%.1f-%.1f m/s, n=%d) dust veil only during intermittent outdoor gusts" % [
+			dust_pmat.initial_velocity_min if dust_pmat != null else 0.0,
+			dust_pmat.initial_velocity_max if dust_pmat != null else 0.0,
+			dust_gp.amount
+		]
+	)
+	streamer.call("set_wind_gust_active", false)
 
 	streamer.call("update_for_position", Vector3(0.0, 0.0, 0.0), false)
 	_assert(

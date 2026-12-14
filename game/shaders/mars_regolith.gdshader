@@ -27,10 +27,11 @@ uniform float ripple_strength : hint_range(0.0, 1.0) = 0.34;
 uniform float micro_normal_strength : hint_range(0.0, 1.5) = 0.88;
 uniform float parallax_depth : hint_range(0.0, 0.08) = 0.024;
 
-// Graded outpost pad zone (matching H1/H2/H3 footprint & EVA north apron)
-uniform float pad_x_half = 48.0;
-uniform float pad_z_min = -18.0;
-uniform float pad_z_max = 22.0;
+// Graded outpost pad zone (Block 1 H1-H3 + Block 2 H4-H6 & West Roof Casting Apron: x in [-64,+54], z in [-24,+44])
+uniform float pad_x_center = -5.0;
+uniform float pad_x_half = 59.0;
+uniform float pad_z_min = -24.0;
+uniform float pad_z_max = 44.0;
 
 // Starship Landing Pad + ICON Project Olympus flat circular pad
 uniform vec2 starship_pad_xz = vec2(180.0, 300.0);
@@ -254,7 +255,7 @@ void sample_hex_pbr(
 
 // Smooth signed distance to the graded outpost pad box (negative inside, positive outside)
 float pad_signed_dist(vec2 xz) {
-	vec2 center = vec2(0.0, (pad_z_min + pad_z_max) * 0.5);
+	vec2 center = vec2(pad_x_center, (pad_z_min + pad_z_max) * 0.5);
 	vec2 half_ext = vec2(pad_x_half, (pad_z_max - pad_z_min) * 0.5);
 	vec2 q = abs(xz - center) - half_ext;
 	return length(max(q, vec2(0.0))) + min(max(q.x, q.y), 0.0);
@@ -353,49 +354,43 @@ void fragment() {
 	float pbr_ao = 1.0;
 
 	if (has_pbr_detail && detail_fade > 0.002) {
-		// Organic Perseverance-style geology balance:
-		//  - Angular volcanic basalt gravel & pebble lag (~40% of open plains, ridges & crater rims)
-		//  - Prevailing-wind-rippled ferric ochre sand (~40% of lee drifts, swales & plains)
-		//  - Sun-baked cracked desert playa silt (~20% of compacted basins & graded outpost/Starship pads)
+		// Authentic Arcadia Planitia regolith balance (ZERO Earth 15 cm dried wet-mud cracks!):
+		//  - Angular volcanic basalt gravel & fine lag grit (scoured flats, ridges, crater rims & graded pads)
+		//  - Prevailing-wind-rippled fine butterscotch ferric sand (aeolian lee drifts, swales & plains;
+		//    smoothed/compacted on graded Outpost & Starship pads)
 		float biome_n1 = fbm2(rot_a * xz * 0.042 + vec2(5.1, 14.3));
-		float biome_n2 = fbm2(rot_b * xz * 0.068 + vec2(21.7, 3.9));
 		float gravel_micro_patch = fbm2(rot_a * xz * 0.16 + vec2(11.2, 3.4));
+		float pad_grit_var = fbm2(rot_b * xz * 0.085 + vec2(14.7, 6.2));
 
-		float w_gravel = clamp(
+		float w_gravel_nat = clamp(
 			smoothstep(0.24, 0.66, biome_n1 * 0.72 + gravel_micro_patch * 0.28) * 0.92 + steep_mask * 0.95 + lag_macro * 0.22,
 			0.0,
 			1.0
-		) * (1.0 - any_pad_mask * 0.52);
-		float w_silt = clamp(
-			smoothstep(0.46, 0.80, biome_n2) * 0.62 + any_pad_mask * 0.88,
+		);
+		// Graded pads are finely crushed compacted basaltic grit + rolled ferric dust (no mud cracks, no big dunes!)
+		float w_gravel = mix(w_gravel_nat, 0.58 + pad_grit_var * 0.26, any_pad_mask);
+		float w_sand_nat = clamp(
+			smoothstep(0.20, 0.72, 1.0 - biome_n1 * 0.82) * 0.94,
 			0.0,
 			1.0
-		) * (1.0 - steep_mask * 0.80);
-		float w_sand = clamp(
-			smoothstep(0.22, 0.72, 1.0 - biome_n1 * 0.85) * 0.90,
-			0.0,
-			1.0
-		) * (1.0 - any_pad_mask * 0.94) * (1.0 - steep_mask * 0.55);
+		) * (1.0 - steep_mask * 0.55);
+		float w_sand = mix(w_sand_nat, 0.54 - pad_grit_var * 0.22, any_pad_mask);
 
 		// Close-range 2-tap tangent micro-parallax offset (< 16 m around boots!)
-		// Weighted cleanly across ALL 3 scanned height maps and attenuated at grazing angles & graded pads
 		vec2 xz_p = xz;
-		float p_strength = parallax_depth * parallax_fade * (1.0 - any_pad_mask * 0.75);
+		float p_strength = parallax_depth * parallax_fade * (1.0 - any_pad_mask * 0.68);
 		if (p_strength > 0.0002) {
 			vec2 view_xz = view_dir_w.xz / max(abs(view_dir_w.y), 0.58);
-			float ws_n = max(w_sand + w_gravel + w_silt, 0.001);
+			float ws_n = max(w_sand + w_gravel, 0.001);
 			float fs = w_sand / ws_n;
 			float fg = w_gravel / ws_n;
-			float fc = w_silt / ws_n;
 			vec2 wind_xz = rot2d(0.28) * xz;
 			float h_tap1 = texture(sand_rah_tex, wind_xz * 0.28).b * fs
-				+ texture(gravel_rah_tex, xz * 0.58).b * fg
-				+ texture(silt_rah_tex, xz * 0.42).b * fc;
+				+ texture(gravel_rah_tex, xz * 0.58).b * fg;
 			vec2 xz_mid = xz - view_xz * ((h_tap1 - 0.5) * p_strength * 0.55);
 			vec2 wind_mid = rot2d(0.28) * xz_mid;
 			float h_tap2 = texture(sand_rah_tex, wind_mid * 0.28).b * fs
-				+ texture(gravel_rah_tex, xz_mid * 0.58).b * fg
-				+ texture(silt_rah_tex, xz_mid * 0.42).b * fc;
+				+ texture(gravel_rah_tex, xz_mid * 0.58).b * fg;
 			xz_p = xz - view_xz * (((h_tap1 + h_tap2) * 0.5 - 0.5) * p_strength);
 		}
 
@@ -428,36 +423,24 @@ void fragment() {
 			sample_hex_pbr(gravel_albedo_tex, gravel_normal_tex, gravel_rah_tex, xz_p * sc_g, dx_w * sc_g, dy_w * sc_g, hg, alb_g, nxy_g, rah_g);
 		}
 
-		vec3 alb_c = macro_mars_col;
-		vec2 nxy_c = vec2(0.0);
-		vec3 rah_c = vec3(0.93, 1.0, 0.48);
-		if (w_silt > 0.02) {
-			const float sc_c = 0.42; // ~2.38 m sun-baked cracked desert playa silt crust!
-			HexTileInfo hc = compute_hex_tile(xz_p * sc_c * 0.52);
-			sample_hex_pbr(silt_albedo_tex, silt_normal_tex, silt_rah_tex, xz_p * sc_c, dx_w * sc_c, dy_w * sc_c, hc, alb_c, nxy_c, rah_c);
-		}
-
 		// Distance-adaptive height-blend transition:
 		//  - Razor-sharp (0.14) at 0..30 m so dark basalt pebbles poke crisply through sand around your boots!
 		//  - Silky seamless (0.58) at 120..460 m so 300 m Cam 01 orbit NEVER shows sharp camo-patch edges!
 		float h_blend_w = mix(0.14, 0.58, smoothstep(26.0, 130.0, cam_dist));
 		float e_s = (w_sand > 0.02) ? (rah_s.b * 0.52 + w_sand * 0.96) : -1.0;
-		float e_g = (w_gravel > 0.02) ? (rah_g.b * 0.74 + w_gravel * 1.06) : -1.0;
-		float e_c = (w_silt > 0.02) ? (rah_c.b * 0.56 + w_silt * 0.98) : -1.0;
-		float max_e = max(e_s, max(e_g, e_c)) - h_blend_w;
+		float e_g = (w_gravel > 0.02) ? (rah_g.b * 0.72 + w_gravel * 1.04) : -1.0;
+		float max_e = max(e_s, e_g) - h_blend_w;
 		float bs = max(e_s - max_e, 0.0);
 		float bg = max(e_g - max_e, 0.0);
-		float bc = max(e_c - max_e, 0.0);
-		float bsum = max(bs + bg + bc, 1e-5);
+		float bsum = max(bs + bg, 1e-5);
 		bs /= bsum;
 		bg /= bsum;
-		bc /= bsum;
 
-		// Color-grade each photographed CC0 albedo onto real NASA Perseverance / Arcadia Planitia palette:
+		// Color-grade photographed CC0 albedos onto real NASA Perseverance / Arcadia Planitia palette:
 		//  - Sand: warm dusty butterscotch ferric oxide
 		//  - Gravel: bold charcoal-slate volcanic pebbles up close (< 50 m), harmonizing cleanly into
 		//    cohesive Arcadia Planitia chromaticity at orbital distances (150..460 m -> ZERO camo blotches!)
-		//  - Silt: slightly paler desiccated ferric playa crust with dark mud cracks
+		//  - Graded pads: dusty compacted ferric sand + fine crushed basaltic grit (zero mud cracks!)
 		float far_harmonize = smoothstep(42.0, 145.0, cam_dist);
 		float lum_s = dot(alb_s, vec3(0.299, 0.587, 0.114));
 		vec3 mars_sand = macro_mars_col * clamp(0.82 + lum_s * 0.62, 0.74, 1.20) * vec3(1.02, 1.01, 0.97);
@@ -466,16 +449,16 @@ void fragment() {
 		float pebble_hi = smoothstep(0.24, 0.56, lum_g);
 		vec3 basalt_stone = mix(vec3(0.16, 0.14, 0.13), vec3(0.46, 0.35, 0.27), pebble_hi);
 		vec3 dust_matrix = macro_mars_col * clamp(0.62 + lum_g * 0.95, 0.54, 1.15);
-		vec3 mars_gravel_near = mix(basalt_stone, dust_matrix, 0.44 + (1.0 - rah_g.b) * 0.30);
+		vec3 mars_gravel_near = mix(basalt_stone, dust_matrix, 0.44 + (1.0 - rah_g.b) * 0.30 + any_pad_mask * 0.22);
 		vec3 mars_gravel_far = macro_mars_col * clamp(0.76 + lum_g * 0.68, 0.72, 1.18) * vec3(0.97, 0.96, 0.95);
 		vec3 mars_gravel = mix(mars_gravel_near, mars_gravel_far, far_harmonize);
 
-		float lum_c = dot(alb_c, vec3(0.299, 0.587, 0.114));
-		vec3 mars_silt = macro_mars_col * clamp(0.62 + lum_c * 1.06, 0.52, 1.20) * vec3(1.02, 1.03, 1.01);
-
-		vec3 blended_alb = mars_sand * bs + mars_gravel * bg + mars_silt * bc;
-		vec3 blended_rah = rah_s * bs + rah_g * bg + rah_c * bc;
-		vec2 blended_nxy = nxy_s * (bs * 0.85) + nxy_g * (bg * 1.28) + nxy_c * (bc * 0.95);
+		vec3 blended_alb = mars_sand * bs + mars_gravel * bg;
+		vec3 blended_rah = rah_s * bs + rah_g * bg;
+		// Flatten sand ripple relief smoothly on artificially graded/compacted outpost & Starship pads
+		float pad_ripple_atten = 1.0 - any_pad_mask * 0.80;
+		float pad_grit_atten = 1.0 - any_pad_mask * 0.38;
+		vec2 blended_nxy = nxy_s * (bs * 0.85 * pad_ripple_atten) + nxy_g * (bg * 1.25 * pad_grit_atten);
 
 		col = mix(col, blended_alb, detail_fade * 0.94);
 		pbr_nxy = blended_nxy * detail_fade * micro_normal_strength;
@@ -485,9 +468,9 @@ void fragment() {
 		pbr_ao = mix(1.0, clamp(0.54 + blended_rah.g * 0.46, 0.54, 1.0), detail_fade);
 	}
 
-	// --- 2b. MID-TO-FAR 2-SCALE ROCKY SCREE & FRACTURED TERRAIN DETAIL (35 m -> 1,750 m!) ---
-	// Dual-scale crisp mipmapped scree (7 m & 28 m wavelengths) with gentle anisotropic sharpness keeps
-	// crater walls & distant ridges visibly gritty and rocky — NEVER airbrushed clay, ZERO camo blotches!
+	// --- 2b. MID-TO-FAR 2-SCALE ROCKY SCREE & BASALTIC LAG DETAIL (35 m -> 1,750 m!) ---
+	// Dual-scale crisp mipmapped rocky gravel/scree (7 m & 28 m wavelengths) keeps crater walls &
+	// distant ridges visibly gritty and rocky — NEVER airbrushed clay, ZERO mud cracks, ZERO camo blotches!
 	vec2 macro_nxy = vec2(0.0);
 	if (has_pbr_detail && macro_pbr_fade > 0.002) {
 		vec2 dx_m = dFdx(xz) * 0.68; // gentle sharpening keeps 100..600 m crater walls razor-crisp!
@@ -509,8 +492,8 @@ void fragment() {
 			sample_hex_pbr(gravel_albedo_tex, gravel_normal_tex, gravel_rah_tex, p_m1, dx_m * sc_m1, dy_m * sc_m1, hm1, alb_m1, nxy_m1, rah_m1);
 		}
 
-		// Scale 2 (~28.5 m broad geological fracture & scree grain, crisp across 140..1,750 m)
-		const float sc_m2 = 0.035;
+		// Scale 2 (~28.5 m broad rocky ejecta & volcanic lag grain, crisp across 140..1,750 m)
+		const float sc_m2 = 0.036;
 		float m2_fade = smoothstep(90.0, 260.0, cam_dist) * (1.0 - smoothstep(550.0, 1750.0, cam_dist));
 		vec3 alb_m2 = vec3(0.5);
 		vec2 nxy_m2 = vec2(0.0);
@@ -518,7 +501,7 @@ void fragment() {
 		if (m2_fade > 0.002) {
 			vec2 p_m2 = (xz + m_warp) * sc_m2;
 			HexTileInfo hm2 = compute_hex_tile(p_m2 * 0.42);
-			sample_hex_pbr(silt_albedo_tex, silt_normal_tex, silt_rah_tex, p_m2, dx_m * sc_m2, dy_m * sc_m2, hm2, alb_m2, nxy_m2, rah_m2);
+			sample_hex_pbr(gravel_albedo_tex, gravel_normal_tex, gravel_rah_tex, p_m2, dx_m * sc_m2, dy_m * sc_m2, hm2, alb_m2, nxy_m2, rah_m2);
 		}
 
 		float lum_m1 = dot(alb_m1, vec3(0.299, 0.587, 0.114));

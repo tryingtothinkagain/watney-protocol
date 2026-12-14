@@ -14,6 +14,9 @@ extends RefCounted
 ##    ultra-low while preserving per-facility frustum culling.
 
 const MarsTrailSignpost := preload("res://scripts/site/mars_trail_signpost.gd")
+const MarsBermBuilder := preload("res://scripts/site/mars_berm_builder.gd")
+const Wave2ConstructionController := preload("res://scripts/site/wave2_construction_controller.gd")
+const Hab1CrewRoutines := preload("res://scripts/site/hab1_crew_routines.gd")
 
 static var _mats: Dictionary = {}
 
@@ -75,12 +78,13 @@ static func build_surface_infrastructure(parent: Node3D, height_fn: Callable) ->
 	facilities["Lavacrete_3D_Gantry"] = Vector3(gantry_pos.x, float(height_fn.call(gantry_pos.x, gantry_pos.y)), gantry_pos.y)
 
 	# 7. Pressurized Mars Surface Rover (SEV-1) + Charging Bollard + Utility Cart
-	var rover_pos := Vector2(-16.0, 21.0)
-	var charger_pos := Vector2(-19.6, 18.2)
+	# Positioned on North Street clear of Block 1 airlock ramps AND Block 2 gantry south rail
+	var rover_pos := Vector2(-17.5, 16.0)
+	var charger_pos := Vector2(-21.0, 14.2)
 	_build_pressurized_rover(root, height_fn, mats, rover_pos, -0.38, charger_pos)
 	facilities["Pressurized_Rover_SEV1"] = Vector3(rover_pos.x, float(height_fn.call(rover_pos.x, rover_pos.y)), rover_pos.y)
 
-	var cart_pos := Vector2(15.0, 20.0)
+	var cart_pos := Vector2(15.5, 16.0)
 	_build_utility_cart(root, height_fn, mats, cart_pos, 0.30)
 	facilities["Utility_Cart"] = Vector3(cart_pos.x, float(height_fn.call(cart_pos.x, cart_pos.y)), cart_pos.y)
 
@@ -109,17 +113,40 @@ static func build_surface_infrastructure(parent: Node3D, height_fn: Callable) ->
 	var signpost_info := MarsTrailSignpost.build_trail_signpost(root, height_fn)
 	facilities["Mars_Trailhead_Signpost"] = signpost_info["world_pos"]
 
+	# 11. Live Arbitrary-Speed Wave 2 (Block 2: H4-H6) Construction Site
+	var wave2_ctrl := Wave2ConstructionController.new()
+	wave2_ctrl.setup(height_fn, root)
+	root.add_child(wave2_ctrl)
+	facilities["Wave2_H4"] = Vector3(-30.0, float(height_fn.call(-30.0, 30.0)), 30.0)
+	facilities["Wave2_H5"] = Vector3(0.0, float(height_fn.call(0.0, 30.0)), 30.0)
+	facilities["Wave2_H6"] = Vector3(30.0, float(height_fn.call(30.0, 30.0)), 30.0)
+	facilities["Wave2_Casting_Apron"] = Vector3(-52.0, float(height_fn.call(-52.0, 30.0)), 30.0)
+
+	# 12. Floating T-Pose Hab 1 Advance Crew & Seeded-Random Daily Life Routines
+	var h1_crew := Hab1CrewRoutines.new()
+	h1_crew.setup(-30.0)
+	root.add_child(h1_crew)
+
 	# Batch static primitive meshes per facility (or per FSP unit) for tight frustum culling at 144 FPS
 	var batched_meshes := 0
 	for child in root.get_children():
 		if child is Node3D:
-			if child.name == "OlympusPad" or child.name == "Starship_Ship4" or child.name == "MarsTrailheadSignpost":
-				# Already pre-batched by PBR material!
+			if (
+				child.name == "OlympusPad"
+				or child.name == "Starship_Ship4"
+				or child.name == "MarsTrailheadSignpost"
+				or child.name == "Wave2ConstructionSite"
+				or child.name == "Hab1CrewRoutines"
+			):
+				# Already pre-batched or dynamic animated controllers!
 				batched_meshes += _count_direct_meshes(child as Node3D)
 			elif child.name == "FSP_PowerFarm":
 				for sub in child.get_children():
 					if sub is Node3D:
-						batched_meshes += _batch_facility_primitives(sub as Node3D)
+						if sub.name == "FSPReactorBerms":
+							batched_meshes += _count_direct_meshes(sub as Node3D)
+						else:
+							batched_meshes += _batch_facility_primitives(sub as Node3D)
 			else:
 				batched_meshes += _batch_facility_primitives(child as Node3D)
 
@@ -128,6 +155,8 @@ static func build_surface_infrastructure(parent: Node3D, height_fn: Callable) ->
 		"fsp_root": fsp_root,
 		"olympus_pad": olympus_info["pad_root"],
 		"starship": olympus_info["ship_root"],
+		"wave2_controller": wave2_ctrl,
+		"hab1_crew_routines": h1_crew,
 		"olympus_draw_calls": int(olympus_info["draw_calls"]),
 		"facilities": facilities,
 		"batched_mesh_count": batched_meshes,
@@ -148,22 +177,16 @@ static func _build_fsp_farm(
 	farm_root.name = "FSP_PowerFarm"
 	parent.add_child(farm_root)
 
+	# Ultra-quality bulldozed conical regolith radiation-shielding berms (all 3 batched into 1 ArrayMesh + 1 cobble MultiMesh)
+	MarsBermBuilder.build_fsp_reactor_berms(farm_root, positions, height_fn)
+
 	for idx in range(positions.size()):
 		var p := positions[idx]
 		var unit := Node3D.new()
 		unit.name = "FSP_Unit_%d" % (idx + 1)
 		var gy := float(height_fn.call(p.x, p.y))
-		var min_y := _sample_min_height(height_fn, p.x, p.y, 5.4)
 		unit.position = Vector3(p.x, gy, p.y)
 		farm_root.add_child(unit)
-
-		var skirt_drop := maxf(0.85, (gy - min_y) + 0.65)
-
-		# a. Compacted basaltic regolith radiation-shielding berm ring (2.65 m tall, 10.8 m OD)
-		# U-notch oriented toward -X (away from habs) for robotic maintenance access
-		var berm_mesh := _make_regolith_berm_ring_mesh(1.65, 5.40, 2.65, skirt_drop, 32, 101 + idx * 37)
-		_add_custom_mesh(unit, berm_mesh, mats["regolith_berm"], Vector3.ZERO, Vector3.ZERO, true)
-		_add_berm_ring_collision(unit, 3.52, 2.65, 2.30, 8)
 
 		# b. Recessed reactor pit liner collar + stainless 316L reactor vessel head + B4C/W biological shield
 		_add_cyl(unit, 1.62, 1.62, 0.36, mats["steel_dark"], Vector3(0.0, 0.08, 0.0), Vector3.ZERO, true, 24)
@@ -2479,124 +2502,26 @@ static func _build_olympus_pad(
 			Vector3(0.0, -vang, 0.0)
 		)
 
-	# --- D. OUTER SEGMENTED 3D-PRINTED CONTAINMENT BLAST BERM WALL (r = 26.2..31.8 m, h = 3.20 m) ---
-	# 100% continuous unbroken 3.20 m containment wall across the entire Hab/ROSA/FSP-facing arc!
-	var breach_half_outer := 0.225 # ~13.0 m clear opening at r = 29.0 m, centered at ENE +22 deg
+	# --- D & D2. ULTRA-QUALITY BULLDOZED BLAST CONTAINMENT BERM + OVERLAPPING OUTER SHADOW BAFFLE CHICANE ---
+	# 100% continuous unbroken 3.28 m earthen containment berm across the entire Hab/ROSA/FSP-facing arc,
+	# preserving the exact +22 deg ENE cargo breach (breach_half_outer = 0.225) and overlapping [-3.2..+47.2 deg]
+	# outer shadow baffle chicane (0 direct/oblique Raptor LOS leaks!) with seamless mars_berm.gdshader toe blend!
+	var breach_half_outer := MarsBermBuilder.STARSHIP_BREACH_HALF_OUTER # ~13.0 m clear opening at r = 29.0 m, ENE +22 deg
 	var wall_start := breach_ang + breach_half_outer
 	var wall_span := TAU - 2.0 * breach_half_outer
-	var wall_segs := 44
-	var wall_rings: Array = []
-	for wi in range(wall_segs + 1):
-		var u := float(wi) / float(wall_segs)
-		var ang := wall_start + u * wall_span
-		var ca := cos(ang); var sa := sin(ang)
-		# Smoothly sculpt monumental ramped gateway piers at the breach edges
-		var edge_t := minf(float(wi) / 3.0, float(wall_segs - wi) / 3.0)
-		var h_scale := lerpf(0.32, 1.0, clampf(edge_t, 0.0, 1.0))
-		# Subtle ICON ribbed modular buttress undulation on outer wall face
-		var rib := 0.24 * maxf(0.0, sin(u * TAU * 18.0))
-		var h_wall := 3.20 * h_scale
-		var h_step := 1.65 * h_scale
-		var pts: Array[Vector3] = [
-			Vector3(ca * 26.2, -0.45, sa * 26.2),
-			Vector3(ca * 28.0, h_wall, sa * 28.0),
-			Vector3(ca * 29.5, h_wall, sa * 29.5),
-			Vector3(ca * (30.5 + rib), h_step, sa * (30.5 + rib)),
-			Vector3(ca * (31.8 + rib), -0.55, sa * (31.8 + rib)),
-		]
-		wall_rings.append(pts)
+	var baffle_half := MarsBermBuilder.STARSHIP_BAFFLE_HALF
+	var baffle_start := breach_ang - baffle_half
+	var baffle_span := 2.0 * baffle_half
 
-	st_lava.set_smooth_group(0)
-	for wi in range(wall_segs):
-		var r0: Array[Vector3] = wall_rings[wi]
-		var r1: Array[Vector3] = wall_rings[wi + 1]
-		for p in range(4):
-			# Outward-upward CW winding: (p11 - p00).cross(p01 - p00) -> +Y / outward
-			_add_quad_cw(st_lava, r0[p], r0[p + 1], r1[p + 1], r1[p])
-	# Close both gateway end caps watertightly
-	st_lava.set_smooth_group(-1)
-	var cap0: Array[Vector3] = wall_rings[0]
-	var cap1: Array[Vector3] = wall_rings[wall_segs]
-	for k in range(1, 4):
-		_st_tri_cw(st_lava, cap0[0], cap0[k + 1], cap0[k], Vector2(0, 0), Vector2(1, 1), Vector2(0, 1))
-		_st_tri_cw(st_lava, cap1[0], cap1[k], cap1[k + 1], Vector2(0, 0), Vector2(0, 1), Vector2(1, 1))
+	MarsBermBuilder.build_starship_blast_berms(root, Vector3(pad_xz.x, pad_y, pad_xz.y), height_fn)
 
 	# Low 3D-printed safety curbs guiding rovers smoothly through the baffled ENE (+22 deg) breach
+	st_lava.set_smooth_group(-1)
 	for side: float in [-1.0, 1.0]:
 		var curb_c := breach_dir * 23.0 + breach_perp * (side * 5.85)
 		var curb_xf := Transform3D(Basis(Vector3.UP, -breach_ang), Vector3(curb_c.x, 0.22, curb_c.y))
 		_st_add_box(st_lava, Vector3(13.5, 0.56, 0.72), curb_xf)
 		_add_col_box(root, Vector3(13.5, 0.65, 0.78), Vector3(curb_c.x, 0.28, curb_c.y), Vector3(0.0, -breach_ang, 0.0))
-
-	# Segmented solid layer-1 colliders along the main outer containment blast berm wall
-	var col_segs := 18
-	var col_arc_len := (wall_span * 29.0 / float(col_segs)) * 1.08
-	for ci in range(col_segs):
-		var ang := wall_start + (float(ci) + 0.5) / float(col_segs) * wall_span
-		_add_col_box(
-			root,
-			Vector3(4.6, 3.25, col_arc_len),
-			Vector3(cos(ang) * 28.9, 1.55, sin(ang) * 28.9),
-			Vector3(0.0, -ang, 0.0)
-		)
-
-	# --- D2. OVERLAPPING CURVED OUTER SHADOW BAFFLE BERM (MUNITION-BUNKER CHICANE!) ---
-	# Sweeps breach_ang ± 0.44 rad ([-3.2 deg .. +47.2 deg], ~37 m arc) at r = 40.5..45.4 m,
-	# leaving an ~8.7 m-wide rover drive-around chicane aisle between main berm (r_out = 31.8 m)
-	# and shadow baffle (r_in = 40.5 m) while overlapping each side of the breach by +11.4 m laterally:
-	# mathematically ZERO direct line-of-sight from the Raptor engines out through the breach in ANY direction!
-	var baffle_half := 0.44
-	var baffle_start := breach_ang - baffle_half
-	var baffle_span := 2.0 * baffle_half
-	var baffle_segs := 16
-	var baffle_rings: Array = []
-	for bi in range(baffle_segs + 1):
-		var u := float(bi) / float(baffle_segs)
-		var ang := baffle_start + u * baffle_span
-		var ca := cos(ang); var sa := sin(ang)
-		var edge_t := minf(float(bi) / 2.2, float(baffle_segs - bi) / 2.2)
-		var h_scale := lerpf(0.32, 1.0, clampf(edge_t, 0.0, 1.0))
-		var rib := 0.24 * maxf(0.0, sin(u * TAU * 6.0))
-		# Sample exact terrain elevation along the curved baffle (r = 42.8 m) so skirt never floats!
-		var b_ly := float(height_fn.call(pad_xz.x + ca * 42.8, pad_xz.y + sa * 42.8)) - pad_y
-		var h_wall := b_ly + 3.20 * h_scale
-		var h_step := b_ly + 1.65 * h_scale
-		var b_pts: Array[Vector3] = [
-			Vector3(ca * 40.5, b_ly - 0.65, sa * 40.5),
-			Vector3(ca * 42.1, h_wall, sa * 42.1),
-			Vector3(ca * 43.4, h_wall, sa * 43.4),
-			Vector3(ca * (44.3 + rib), h_step, sa * (44.3 + rib)),
-			Vector3(ca * (45.4 + rib), b_ly - 0.70, sa * (45.4 + rib)),
-		]
-		baffle_rings.append(b_pts)
-
-	st_lava.set_smooth_group(0)
-	for bi in range(baffle_segs):
-		var r0: Array[Vector3] = baffle_rings[bi]
-		var r1: Array[Vector3] = baffle_rings[bi + 1]
-		for p in range(4):
-			_add_quad_cw(st_lava, r0[p], r0[p + 1], r1[p + 1], r1[p])
-	# Close both baffle gateway ends watertightly
-	st_lava.set_smooth_group(-1)
-	var bcap0: Array[Vector3] = baffle_rings[0]
-	var bcap1: Array[Vector3] = baffle_rings[baffle_segs]
-	for k in range(1, 4):
-		_st_tri_cw(st_lava, bcap0[0], bcap0[k + 1], bcap0[k], Vector2(0, 0), Vector2(1, 1), Vector2(0, 1))
-		_st_tri_cw(st_lava, bcap1[0], bcap1[k], bcap1[k + 1], Vector2(0, 0), Vector2(0, 1), Vector2(1, 1))
-
-	# Segmented solid layer-1 colliders along the curved outer shadow baffle berm
-	var bcol_segs := 8
-	var bcol_arc_len := (baffle_span * 42.8 / float(bcol_segs)) * 1.08
-	for ci in range(bcol_segs):
-		var ang := baffle_start + (float(ci) + 0.5) / float(bcol_segs) * baffle_span
-		var ca := cos(ang); var sa := sin(ang)
-		var b_ly := float(height_fn.call(pad_xz.x + ca * 42.8, pad_xz.y + sa * 42.8)) - pad_y
-		_add_col_box(
-			root,
-			Vector3(4.5, 3.25, bcol_arc_len),
-			Vector3(ca * 42.8, b_ly + 1.55, sa * 42.8),
-			Vector3(0.0, -ang, 0.0)
-		)
 
 	# --- E. BAFFLED CARGO GATE BEACON BOLLARDS, CHICANE ENTRY MARKERS & PERIMETER STROBES ---
 	st_steel.set_smooth_group(-1)

@@ -241,7 +241,7 @@ static func build_under_stair_mep(sb: Node, parent: Node3D, sd: Dictionary) -> v
 	sump_col.mesh = null
 
 
-static func build_bulk_storage(sb: Node, parent: Node3D) -> void:
+static func build_bulk_storage(sb: Node, parent: Node3D, is_h1: bool = false) -> void:
 	## Outfits Basement Shared Storage across H1, H2, and H3 with NASA/hard-engineering
 	## mission consumables: ECLSS gas bottles & CO2/HEPA/RO filtration, spill-pallet fluid drums,
 	## mechanical/electrical/EVA wear parts, bulk agronomy nutrient salts/plug bales, and Nomex CTBs.
@@ -465,53 +465,56 @@ static func build_bulk_storage(sb: Node, parent: Node3D) -> void:
 	# =========================================================================
 
 	# 3A. Agronomy Bulk Nutrient-Salt & Plug-Bale Rack (x = 10.64, z = 3.55..5.35, facing West -X)
-	var ag_x := 10.64
-	var ag_cz := 4.45
-	var ag_len := 1.80
-	var ag_tiers := [0.16, 0.72, 1.32]
-	_build_industrial_rack(sb, root, Vector3(ag_x, ftop, ag_cz), ag_len, 0.56, 1.96, ag_tiers, -PI * 0.5, rack_m, shelf_m)
+	# Omitted in H1 so the NE solid-slab corner houses the ISS-inspired fold-away Countermeasure Gym (H1-GYM-01).
+	if not is_h1:
+		var ag_x := 10.64
+		var ag_cz := 4.45
+		var ag_len := 1.80
+		var ag_tiers := [0.16, 0.72, 1.32]
+		_build_industrial_rack(sb, root, Vector3(ag_x, ftop, ag_cz), ag_len, 0.56, 1.96, ag_tiers, -PI * 0.5, rack_m, shelf_m)
 
-	# Tier 0 (y = 0.16): 4 sealed cylindrical 20 L dry nutrient-salt buckets + acid/base pH carboys
-	var salt_defs := [
-		[ag_cz - 0.68, "CA(NO3)2", "NUTRIENT", Color(0.24, 0.52, 0.36)],
-		[ag_cz - 0.32, "KH2PO4",   "NUTRIENT", Color(0.22, 0.44, 0.68)],
-		[ag_cz + 0.04, "MGSO4",    "NUTRIENT", Color(0.46, 0.38, 0.62)],
-		[ag_cz + 0.40, "FE-DTPA",  "CHELATE",  Color(0.68, 0.38, 0.18)],
-	]
-	for s_def: Array in salt_defs:
-		var sz: float = float(s_def[0])
-		var lid_m: Material = sb.call("_pbr_mat", "powdercoat", s_def[3])
-		sb.call("_prop_cyl", 0.145, 0.132, 0.38, hdpe_wht_m, Vector3(ag_x, ftop + 0.365, sz), root, Vector3.ZERO, true, 16)
-		sb.call("_prop_cyl", 0.154, 0.154, 0.032, lid_m, Vector3(ag_x, ftop + 0.57, sz), root, Vector3.ZERO, false, 16)
-		_add_decal_quad(root, Vector2(0.20, 0.14), _mat_stencil("SALT_" + String(s_def[1]), Color(0.94, 0.94, 0.92), s_def[3], String(s_def[1]), String(s_def[2])), Vector3(ag_x - 0.148, ftop + 0.37, sz), -PI * 0.5)
-	# Acid/base pH carboys (HNO3 / KOH) inside mini spill tray at north end of Tier 0
-	sb.call("_prop_pbr_box", Vector3(0.48, 0.045, 0.32), spill_yel_m, Vector3(ag_x, ftop + 0.195, ag_cz + 0.72), root, false, false)
-	for ci in range(2):
-		var cx := ag_x - 0.11 + float(ci) * 0.22
-		sb.call("_prop_pbr_box", Vector3(0.18, 0.32, 0.22), hdpe_wht_m, Vector3(cx, ftop + 0.37, ag_cz + 0.72), root, false, false)
-		sb.call("_prop_cyl", 0.024, 0.026, 0.038, cap_red_m if ci == 0 else hdpe_blu_m, Vector3(cx, ftop + 0.545, ag_cz + 0.72), root, Vector3.ZERO, false, 10)
+		# Tier 0 (y = 0.16): 4 sealed cylindrical 20 L dry nutrient-salt buckets + acid/base pH carboys
+		var salt_defs := [
+			[ag_cz - 0.68, "CA(NO3)2", "NUTRIENT", Color(0.24, 0.52, 0.36)],
+			[ag_cz - 0.32, "KH2PO4",   "NUTRIENT", Color(0.22, 0.44, 0.68)],
+			[ag_cz + 0.04, "MGSO4",    "NUTRIENT", Color(0.46, 0.38, 0.62)],
+			[ag_cz + 0.40, "FE-DTPA",  "CHELATE",  Color(0.68, 0.38, 0.18)],
+		]
+		for s_def: Array in salt_defs:
+			var sz: float = float(s_def[0])
+			var lid_m: Material = sb.call("_pbr_mat", "powdercoat", s_def[3])
+			sb.call("_prop_cyl", 0.145, 0.132, 0.38, hdpe_wht_m, Vector3(ag_x, ftop + 0.365, sz), root, Vector3.ZERO, true, 16)
+			sb.call("_prop_cyl", 0.154, 0.154, 0.032, lid_m, Vector3(ag_x, ftop + 0.57, sz), root, Vector3.ZERO, false, 16)
+			_add_decal_quad(root, Vector2(0.20, 0.14), _mat_stencil("SALT_" + String(s_def[1]), Color(0.94, 0.94, 0.92), s_def[3], String(s_def[1]), String(s_def[2])), Vector3(ag_x - 0.148, ftop + 0.37, sz), -PI * 0.5)
+		# Acid/base pH carboys (HNO3 / KOH) inside mini spill tray at north end of Tier 0
+		sb.call("_prop_pbr_box", Vector3(0.48, 0.045, 0.32), spill_yel_m, Vector3(ag_x, ftop + 0.195, ag_cz + 0.72), root, false, false)
+		for ci in range(2):
+			var cx := ag_x - 0.11 + float(ci) * 0.22
+			sb.call("_prop_pbr_box", Vector3(0.18, 0.32, 0.22), hdpe_wht_m, Vector3(cx, ftop + 0.37, ag_cz + 0.72), root, false, false)
+			sb.call("_prop_cyl", 0.024, 0.026, 0.038, cap_red_m if ci == 0 else hdpe_blu_m, Vector3(cx, ftop + 0.545, ag_cz + 0.72), root, Vector3.ZERO, false, 10)
 
-	# Tier 1 (y = 0.72): Compressed rockwool & coco-coir starter plug bales with strapping bands
-	var bale_mesh: Mesh = sb.call("_mesh_superellipsoid", Vector3(0.44, 0.24, 0.38), 0.32, 0.28, false, 12, 8)
-	for bi in range(4):
-		var bz := ag_cz - 0.64 + float(bi) * 0.42
-		for lay in range(2):
-			var by := ftop + 0.855 + float(lay) * 0.24
-			sb.call("_prop_mesh", bale_mesh, bale_rw_m if (bi + lay) % 2 == 0 else bale_coir_m, Vector3(ag_x, by, bz), root, Vector3.ZERO, true)
-			sb.call("_prop_pbr_box", Vector3(0.45, 0.245, 0.022), strap_m, Vector3(ag_x, by, bz - 0.10), root, false, false)
-			sb.call("_prop_pbr_box", Vector3(0.45, 0.245, 0.022), strap_m, Vector3(ag_x, by, bz + 0.10), root, false, false)
+		# Tier 1 (y = 0.72): Compressed rockwool & coco-coir starter plug bales with strapping bands
+		var bale_mesh: Mesh = sb.call("_mesh_superellipsoid", Vector3(0.44, 0.24, 0.38), 0.32, 0.28, false, 12, 8)
+		for bi in range(4):
+			var bz := ag_cz - 0.64 + float(bi) * 0.42
+			for lay in range(2):
+				var by := ftop + 0.855 + float(lay) * 0.24
+				sb.call("_prop_mesh", bale_mesh, bale_rw_m if (bi + lay) % 2 == 0 else bale_coir_m, Vector3(ag_x, by, bz), root, Vector3.ZERO, true)
+				sb.call("_prop_pbr_box", Vector3(0.45, 0.245, 0.022), strap_m, Vector3(ag_x, by, bz - 0.10), root, false, false)
+				sb.call("_prop_pbr_box", Vector3(0.45, 0.245, 0.022), strap_m, Vector3(ag_x, by, bz + 0.10), root, false, false)
 
-	# Tier 2 (y = 1.32): Sealed dry seed-vault canisters & pH buffer jugs
-	for vi in range(6):
-		var vz := ag_cz - 0.68 + float(vi) * 0.27
-		sb.call("_prop_cyl", 0.092, 0.092, 0.30, steel_m if vi < 3 else hdpe_wht_m, Vector3(ag_x, ftop + 1.485, vz), root, Vector3.ZERO, false, 14)
-		sb.call("_prop_cyl", 0.096, 0.096, 0.028, drum_grn_m if vi < 3 else cap_red_m, Vector3(ag_x, ftop + 1.645, vz), root, Vector3.ZERO, false, 14)
-	_add_decal_quad(root, Vector2(0.50, 0.10), _mat_stencil("BAY_AGRO", Color(0.18, 0.22, 0.26), Color(0.26, 0.58, 0.40), "AGRONOMY", "SALTS PLUGS"), Vector3(ag_x - 0.285, ftop + 1.94, ag_cz), -PI * 0.5)
+		# Tier 2 (y = 1.32): Sealed dry seed-vault canisters & pH buffer jugs
+		for vi in range(6):
+			var vz := ag_cz - 0.68 + float(vi) * 0.27
+			sb.call("_prop_cyl", 0.092, 0.092, 0.30, steel_m if vi < 3 else hdpe_wht_m, Vector3(ag_x, ftop + 1.485, vz), root, Vector3.ZERO, false, 14)
+			sb.call("_prop_cyl", 0.096, 0.096, 0.028, drum_grn_m if vi < 3 else cap_red_m, Vector3(ag_x, ftop + 1.645, vz), root, Vector3.ZERO, false, 14)
+		_add_decal_quad(root, Vector2(0.50, 0.10), _mat_stencil("BAY_AGRO", Color(0.18, 0.22, 0.26), Color(0.26, 0.58, 0.40), "AGRONOMY", "SALTS PLUGS"), Vector3(ag_x - 0.285, ftop + 1.94, ag_cz), -PI * 0.5)
 
-	# 3B. Crew Nomex Cargo Transfer Bag (CTB) Rack (x = 10.64, z = 1.50..3.26, facing West -X)
+	# 3B. Crew Nomex Cargo Transfer Bag (CTB) Rack (x = 10.64; shifted slightly south in H1 to clear Gym resistive rack z=3.1..4.7)
 	var ct_x := 10.64
-	var ct_cz := 2.38
-	var ct_len := 1.76
+	var ct_cz := 1.92 if is_h1 else 2.38
+	var ct_len := 1.42 if is_h1 else 1.76
+	var ct_cols := 3 if is_h1 else 4
 	var ct_tiers := [0.16, 0.72, 1.32]
 	_build_industrial_rack(sb, root, Vector3(ct_x, ftop, ct_cz), ct_len, 0.56, 1.96, ct_tiers, -PI * 0.5, rack_m, shelf_m)
 
@@ -524,8 +527,8 @@ static func build_bulk_storage(sb: Node, parent: Node3D) -> void:
 	]
 	for tier_i in range(ct_tiers.size()):
 		var ty := ftop + float(ct_tiers[tier_i]) + 0.14
-		for bi in range(4):
-			var bz := ct_cz - 0.62 + float(bi) * 0.41
+		for bi in range(ct_cols):
+			var bz := (ct_cz - 0.41 + float(bi) * 0.41) if is_h1 else (ct_cz - 0.62 + float(bi) * 0.41)
 			var m_def: Array = ctb_manifest[(bi + tier_i) % ctb_manifest.size()]
 			_add_nomex_ctb(sb, root, ctb_mesh, Vector3(ct_x, ty, bz), -PI * 0.5, m_def[2], strap_m, m_def[0], m_def[1], m_def[3])
 			# Stack a second CTB on lower two tiers for rich realistic expedition density

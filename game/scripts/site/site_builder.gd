@@ -94,9 +94,16 @@ var _last_day_t: float = -1.0
 var _last_night_dim: float = -1.0
 var mars_clock: Node = null
 var _mars_ground_mat: ShaderMaterial = null
+var _h1_gym_treadmill_pivot: Node3D = null
+var _h1_gym_bike_pivot: Node3D = null
+var _h1_gym_treadmill_target_deg: float = 86.0
+var _h1_gym_bike_target_deg: float = 82.0
+var _h1_gym_treadmill_in_use: bool = false
+var _h1_gym_bike_in_use: bool = false
 
 func _ready() -> void:
 	print("SiteBuilder: building blockout…")
+	add_to_group("h1_gym_controller")
 	_build_ground()
 	MarsSurfaceInfraBuilder.build_surface_infrastructure(self, MarsLandscapeBuilder.sample_terrain_height)
 	_build_hab_instance("H1", -HAB_SPACING_X, false, true)
@@ -129,8 +136,10 @@ func _build_hab_instance(hab_name: String, offset_x: float, has_west_tunnel: boo
 	var basement_root := _build_h2_basement(hab_root, has_west_tunnel, has_east_tunnel)
 	if hab_root.name == "H2_PLAYER":
 		_build_player_lab_fitout(basement_root)
+	elif hab_root.name == "H1":
+		_build_h1_basement_fitout(basement_root)
 	HabUtilitiesBuilder.build_under_stair_mep(self, basement_root, _stair_dims())
-	HabUtilitiesBuilder.build_bulk_storage(self, basement_root)
+	HabUtilitiesBuilder.build_bulk_storage(self, basement_root, hab_root.name == "H1")
 	_trim_csg_to_roof()
 	_cut_csg_tunnel_portals(has_west_tunnel, has_east_tunnel)
 	if _print_csg != null:
@@ -1602,10 +1611,11 @@ func _build_h2_living(hab_root: Node3D) -> Node3D:
 	var wall_off := WALL_T * 0.5 + 0.005
 	var berth_acc := Color(0.62, 0.42, 0.30)
 	var hyg_acc := Color(0.32, 0.54, 0.62)
-	_add_wall_plaque(root, Vector3(-4.6 + wall_off, up_plaque_y, B1_DOOR_Z + 0.72), PI * 0.5, "CREW Q-01", "BERTH 1", berth_acc)
-	_add_wall_plaque(root, Vector3(-4.6 + wall_off, up_plaque_y, B2_DOOR_Z - 0.72), PI * 0.5, "CREW Q-02", "BERTH 2", berth_acc)
-	_add_wall_plaque(root, Vector3(4.6 - wall_off, up_plaque_y, B1_DOOR_Z + 0.72), -PI * 0.5, "CREW Q-03", "BERTH 3", berth_acc)
-	_add_wall_plaque(root, Vector3(4.6 - wall_off, up_plaque_y, B2_DOOR_Z - 0.72), -PI * 0.5, "CREW Q-04", "BERTH 4", berth_acc)
+	var is_h1 := (hab_root.name == "H1")
+	_add_wall_plaque(root, Vector3(-4.6 + wall_off, up_plaque_y, B1_DOOR_Z + 0.72), PI * 0.5, "CREW Q-01", "B1 · NADYA" if is_h1 else "BERTH 1", berth_acc)
+	_add_wall_plaque(root, Vector3(-4.6 + wall_off, up_plaque_y, B2_DOOR_Z - 0.72), PI * 0.5, "CREW Q-02", "B2 · CAL" if is_h1 else "BERTH 2", berth_acc)
+	_add_wall_plaque(root, Vector3(4.6 - wall_off, up_plaque_y, B1_DOOR_Z + 0.72), -PI * 0.5, "CREW Q-03", "B3 · MATEO" if is_h1 else "BERTH 3", berth_acc)
+	_add_wall_plaque(root, Vector3(4.6 - wall_off, up_plaque_y, B2_DOOR_Z - 0.72), -PI * 0.5, "CREW Q-04", "B4 · DR. SAMIRA" if is_h1 else "BERTH 4", berth_acc)
 	_add_wall_plaque(root, Vector3(-2.15 - wall_off, up_plaque_y, HYG_DOOR_Z - 0.72), -PI * 0.5, "HAB H-01", "HYGIENE", hyg_acc)
 	_add_wall_plaque(root, Vector3(2.15 + wall_off, up_plaque_y, HYG_DOOR_Z - 0.72), PI * 0.5, "HAB H-02", "HYGIENE", hyg_acc)
 	_floor(root, -4.6, -2.15, -5.1, 0.3, y0, Color(0.53, 0.49, 0.45), 3)
@@ -1671,6 +1681,8 @@ func _build_h2_living(hab_root: Node3D) -> Node3D:
 	_build_teleops_props(root, ftop)
 	_build_kitchen_props(root, ftop)
 	_build_dining_props(root, ftop)
+	if is_h1:
+		_build_h1_living_fitout(root, ftop)
 
 	# Airlock entryway dark floor pad (trimmed to match beefy prefab cassette)
 	_floor(root, -2.25, 2.25, 4.8, H2_Z1, y0, Color(0.32, 0.33, 0.35), 3)
@@ -3251,7 +3263,11 @@ func _build_h2_basement(hab_root: Node3D, has_west_tunnel: bool, has_east_tunnel
 	_wall_z(root, LAB_Z, seg_start, wx1, y0, h)
 
 	# Lab dividers (floor-to-ceiling; embed into SHELL_S and LAB_N centerlines)
+	# H1 Rev 2.1 omits ONLY the x = +5.575 divider so B-03 + B-04 form one 10.85 m NOC / SOC Command Bay.
+	var is_h1 := (hab_root.name == "H1")
 	for div_x: float in LAB_DIVS:
+		if is_h1 and is_equal_approx(div_x, 5.575):
+			continue
 		_wall_x(root, div_x, wz0, LAB_Z, y0, h)
 		_csg_t_into_z(div_x, LAB_Z, y0, h, true) # T:LAB_N|LAB_DIV (/SPINE flat)
 		_csg_t_into_z(div_x, wz0, y0, h, false) # T:SHELL_S|LAB_DIV
@@ -3261,13 +3277,21 @@ func _build_h2_basement(hab_root: Node3D, has_west_tunnel: bool, has_east_tunnel
 	# Player lab closest to stair (east) — sealed cleanroom concrete/resin floors
 	_lab_bay(root, -11.0, LAB_DIVS[0], -5.1, LAB_Z, y0, h, Color(0.41, 0.44, 0.47), "CREW LAB A")
 	_lab_bay(root, LAB_DIVS[0], LAB_DIVS[1], -5.1, LAB_Z, y0, h, Color(0.43, 0.42, 0.46), "CREW LAB B")
-	_lab_bay(root, LAB_DIVS[1], LAB_DIVS[2], -5.1, LAB_Z, y0, h, Color(0.46, 0.42, 0.40), "CREW LAB C")
-	_lab_bay(root, LAB_DIVS[2], 11.0, -5.1, LAB_Z, y0, h, Color(0.38, 0.45, 0.41), "AGRONOMY LAB")
+	if is_h1:
+		_lab_bay(root, LAB_DIVS[1], 11.0, -5.1, LAB_Z, y0, h, Color(0.39, 0.41, 0.45), "NOC / TELEOPS")
+	else:
+		_lab_bay(root, LAB_DIVS[1], LAB_DIVS[2], -5.1, LAB_Z, y0, h, Color(0.46, 0.42, 0.40), "CREW LAB C")
+		_lab_bay(root, LAB_DIVS[2], 11.0, -5.1, LAB_Z, y0, h, Color(0.38, 0.45, 0.41), "AGRONOMY LAB")
 
 	# Physical anodized door plaques on basement spine walls beside discrete enclosed rooms
 	var b_plaque_y := basement_top + 1.54
 	var b_wall_off := WALL_T * 0.5 + 0.005
 	var lab_specs := [
+		[lab_doors[0], "BAY B-01", "MACHINE / FAB SHOP", Color(0.74, 0.52, 0.22)],
+		[lab_doors[1], "BAY B-02", "UTILITIES: WATER & POWER", Color(0.26, 0.54, 0.72)],
+		[lab_doors[2], "NOC B-03", "NOC / TELEOPS COMMAND", Color(0.82, 0.56, 0.18)],
+		[lab_doors[3], "NOC B-04", "NOC / TELEOPS COMMAND", Color(0.82, 0.56, 0.18)],
+	] if is_h1 else [
 		[lab_doors[0], "LAB B-01", "LAB A", Color(0.38, 0.50, 0.64)],
 		[lab_doors[1], "LAB B-02", "LAB B", Color(0.38, 0.50, 0.64)],
 		[lab_doors[2], "LAB B-03", "LAB C", Color(0.38, 0.50, 0.64)],
@@ -3290,13 +3314,59 @@ func _build_h2_basement(hab_root: Node3D, has_west_tunnel: bool, has_east_tunnel
 	_wall_z(root, NORTH_Z, storm_door_x - storm_jamb, storm_door_x + storm_jamb, door_top_y, header_h)
 	_cur_hab_doors["storm_haven"] = _add_prefab_door(root, Vector2(storm_door_x, NORTH_Z), basement_top, 1.0, BASEMENT_DOOR_H, "HATCH", "z", 1.0)
 
-	_wall_z(root, NORTH_Z, storm_door_x + storm_jamb, med_door_x - med_jamb, y0, h)
-	_wall_z(root, NORTH_Z, med_door_x - med_jamb, med_door_x + med_jamb, door_top_y, header_h)
-	_cur_hab_doors["medical"] = _add_prefab_door(root, Vector2(med_door_x, NORTH_Z), basement_top, LAB_DOOR_HALF * 2.0, BASEMENT_DOOR_H, "SLIDE", "z", 1.0)
-
-	_wall_z(root, NORTH_Z, med_door_x + med_jamb, MED_EAST_X, y0, h)
+	if is_h1:
+		# H1 Rev 2.1: Dr. Samira's MED M-01 uses a positive-pressure glazed bulkhead facing the basement spine
+		_wall_z(root, NORTH_Z, storm_door_x + storm_jamb, NORTH_DIV_X + t2, y0, h)
+		var med_knee_h := (basement_top + 0.96) - y0 # solid lower wall up to +0.96 m above floor
+		var med_glass_y0 := y0 + med_knee_h
+		var med_glass_h := door_top_y - med_glass_y0 # clear clinical glass window 0.96..2.10 m
+		var med_frame_m := _pbr_mat("brushed_steel", Color(0.68, 0.72, 0.75))
+		var med_glass_m := StandardMaterial3D.new()
+		med_glass_m.albedo_color = Color(0.72, 0.88, 0.92, 0.24)
+		med_glass_m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		med_glass_m.roughness = 0.06
+		med_glass_m.metallic = 0.08
+		for wing: Array in [[NORTH_DIV_X + t2, med_door_x - med_jamb], [med_door_x + med_jamb, MED_EAST_X - t2]]:
+			var wx_a: float = float(wing[0])
+			var wx_b: float = float(wing[1])
+			var w_len := wx_b - wx_a
+			var w_cx := (wx_a + wx_b) * 0.5
+			_wall_z(root, NORTH_Z, wx_a, wx_b, y0, med_knee_h)
+			_wall_z(root, NORTH_Z, wx_a, wx_b, door_top_y, header_h)
+			# Brushed-titanium positive-pressure bulkhead frame + center mullion + sealed glazing
+			_prop_pbr_box(Vector3(w_len, 0.055, WALL_T + 0.02), med_frame_m, Vector3(w_cx, med_glass_y0 + 0.0275, NORTH_Z), root, false, false)
+			_prop_pbr_box(Vector3(w_len, 0.055, WALL_T + 0.02), med_frame_m, Vector3(w_cx, door_top_y - 0.0275, NORTH_Z), root, false, false)
+			for mx: float in [wx_a + 0.03, w_cx, wx_b - 0.03]:
+				_prop_pbr_box(Vector3(0.055, med_glass_h, WALL_T * 0.65), med_frame_m, Vector3(mx, med_glass_y0 + med_glass_h * 0.5, NORTH_Z), root, false, false)
+			var g_mi := MeshInstance3D.new()
+			g_mi.name = "H1_MedGlassBulkhead"
+			var g_bm := BoxMesh.new()
+			g_bm.size = Vector3(w_len - 0.06, med_glass_h - 0.09, 0.024)
+			g_mi.mesh = g_bm
+			g_mi.material_override = med_glass_m
+			g_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			g_mi.position = Vector3(w_cx, med_glass_y0 + med_glass_h * 0.5, NORTH_Z)
+			g_mi.set_meta("no_batch", true)
+			var g_body := StaticBody3D.new()
+			g_body.collision_layer = 1
+			g_body.collision_mask = 0
+			var g_cs := CollisionShape3D.new()
+			var g_bs := BoxShape3D.new()
+			g_bs.size = Vector3(w_len, med_glass_h, 0.14)
+			g_cs.shape = g_bs
+			g_body.add_child(g_cs)
+			g_mi.add_child(g_body)
+			root.add_child(g_mi)
+		_wall_z(root, NORTH_Z, med_door_x - med_jamb, med_door_x + med_jamb, door_top_y, header_h)
+		_wall_z(root, NORTH_Z, MED_EAST_X - t2, MED_EAST_X, y0, h)
+		_cur_hab_doors["medical"] = _add_prefab_door(root, Vector2(med_door_x, NORTH_Z), basement_top, LAB_DOOR_HALF * 2.0, BASEMENT_DOOR_H, "SLIDE", "z", 1.0)
+	else:
+		_wall_z(root, NORTH_Z, storm_door_x + storm_jamb, med_door_x - med_jamb, y0, h)
+		_wall_z(root, NORTH_Z, med_door_x - med_jamb, med_door_x + med_jamb, door_top_y, header_h)
+		_cur_hab_doors["medical"] = _add_prefab_door(root, Vector2(med_door_x, NORTH_Z), basement_top, LAB_DOOR_HALF * 2.0, BASEMENT_DOOR_H, "SLIDE", "z", 1.0)
+		_wall_z(root, NORTH_Z, med_door_x + med_jamb, MED_EAST_X, y0, h)
 	_add_wall_plaque(root, Vector3(storm_door_x + 0.76, b_plaque_y, NORTH_Z - b_wall_off), PI, "SHL S-01", "STORM HAVEN", Color(0.76, 0.56, 0.24))
-	_add_wall_plaque(root, Vector3(med_door_x - 0.76, b_plaque_y, NORTH_Z - b_wall_off), PI, "MED M-01", "MEDICAL", Color(0.70, 0.30, 0.28))
+	_add_wall_plaque(root, Vector3(med_door_x - 0.76, b_plaque_y, NORTH_Z - b_wall_off), PI, "MED M-01", "MEDBAY M-01" if is_h1 else "MEDICAL", Color(0.70, 0.30, 0.28))
 
 	# North-room vertical partitions (embed into NORTH_Z and SHELL_N)
 	_wall_x(root, NORTH_DIV_X, NORTH_Z, wz1, y0, h)
@@ -3416,6 +3486,483 @@ func _build_player_lab_fitout(parent: Node3D) -> void:
 		var nl := nx1 - nx0
 		_prop_pbr_box(Vector3(nl, wall_h, p_t), panel_m, Vector3(ncx, wall_yc, z1 - p_t * 0.5), lab_root, false, false)
 		_prop_pbr_box(Vector3(nl, 0.085, 0.022), base_m, Vector3(ncx, ftop + 0.043, z1 - 0.011), lab_root, false, false)
+
+func _mark_subtree_no_batch(node: Node) -> void:
+	if node is MeshInstance3D:
+		(node as MeshInstance3D).set_meta("no_batch", true)
+	for ch: Node in node.get_children():
+		_mark_subtree_no_batch(ch)
+
+func set_h1_gym_state(treadmill_in_use: bool, bike_in_use: bool, immediate: bool = false) -> void:
+	## Smoothly deploys (0 deg flat on floor) or stows (+86/+82 deg flush against North wall)
+	## Hab 1's ISS-inspired fold-away treadmill and cycle ergometer.
+	_h1_gym_treadmill_in_use = treadmill_in_use
+	_h1_gym_bike_in_use = bike_in_use
+	_h1_gym_treadmill_target_deg = 0.0 if treadmill_in_use else 86.0
+	_h1_gym_bike_target_deg = 0.0 if bike_in_use else 82.0
+	if immediate:
+		if _h1_gym_treadmill_pivot != null and is_instance_valid(_h1_gym_treadmill_pivot):
+			_h1_gym_treadmill_pivot.rotation_degrees.x = _h1_gym_treadmill_target_deg
+		if _h1_gym_bike_pivot != null and is_instance_valid(_h1_gym_bike_pivot):
+			_h1_gym_bike_pivot.rotation_degrees.x = _h1_gym_bike_target_deg
+
+func _build_h1_living_fitout(root: Node3D, ftop: float) -> void:
+	## Hab 1 Rev 2.1 Living Deck upgrades (strictly clear of NW lounge colliders, airlock console & dining paths):
+	## 1. Ruggedized EVA Mudroom / Boot & Tool Lockers flanking the +Z airlock vestibule.
+	## 2. Overhead wall-mounted 687-Sol Wave 2 Countdown Board (H1_CountdownLabel, group "h1_countdown_board").
+	## 3. Lived-in H1 Galley Cards Table touches + NW Lounge crew-rec touches (zero NW sofa collider changes).
+	var fit := Node3D.new()
+	fit.name = "H1_LivingFitout"
+	root.add_child(fit)
+
+	var steel_m := _pbr_mat("brushed_steel", Color(0.64, 0.67, 0.71))
+	var steel_dk_m := _pbr_mat("brushed_steel", Color(0.32, 0.35, 0.39))
+	var locker_m := _pbr_mat("powdercoat", Color(0.24, 0.27, 0.31))
+	var locker_door_m := _pbr_mat("powdercoat", Color(0.33, 0.36, 0.40))
+	var hazard_m := _pbr_mat("powdercoat", Color(0.84, 0.60, 0.16))
+	var eva_org_m := _pbr_mat("powdercoat", Color(0.76, 0.34, 0.16))
+	var rubber_m := _pbr_mat("rubber", Color(0.14, 0.15, 0.17))
+	var wood_m := _pbr_mat("wood", Color(0.54, 0.41, 0.30))
+	var bezel_m := _pbr_mat("powdercoat", Color(0.14, 0.15, 0.18))
+	var ceramic_m := _pbr_mat("ceramic", Color(0.84, 0.80, 0.74))
+
+	# --- 1. RUGGEDIZED EVA MUDROOM / BOOT & TOOL LOCKERS FLANKING +Z AIRLOCK VESTIBULE ---
+	# West EVA Suit & Boot Locker Bank: x in [-4.25..-2.45], z in [4.96..5.48]
+	# East EVA Field-Tool & Sample Locker Bank: x in [+2.45..+4.05], z in [4.96..5.48]
+	for bank: Array in [
+		[-3.35, 1.80, 4, "EVA SUIT & BOOT LOCKERS"],
+		[3.25, 1.60, 3, "EVA FIELD TOOLS & SAMPLES"],
+	]:
+		var bx: float = float(bank[0])
+		var bw: float = float(bank[1])
+		var bays: int = int(bank[2])
+		var bz := 5.22
+		var bh := 2.02
+		# Heavy bolted steel locker carcass + yellow hazard dust-kickplate
+		_prop_pbr_box(Vector3(bw, bh, 0.48), locker_m, Vector3(bx, ftop + bh * 0.5, bz), fit, true, true)
+		_prop_pbr_box(Vector3(bw + 0.02, 0.09, 0.50), hazard_m, Vector3(bx, ftop + 0.045, bz), fit, false, false)
+		var bay_w := (bw - 0.08) / float(bays)
+		for bi in range(bays):
+			var cx := bx - bw * 0.5 + 0.04 + (float(bi) + 0.5) * bay_w
+			_prop_pbr_box(Vector3(bay_w - 0.03, bh - 0.22, 0.024), locker_door_m, Vector3(cx, ftop + 1.06, bz - 0.245), fit, false, false)
+			_add_bar_handle(fit, Vector3(cx + bay_w * 0.28, ftop + 1.08, bz - 0.260), 0.22, "y", Vector3(0.0, 0.0, -1.0), steel_m, 0.008)
+			# Ventilated drying louvers at top & boot-dryer vent at bottom
+			for ly: float in [1.74, 1.80, 1.86, 0.28, 0.34]:
+				_prop_pbr_box(Vector3(bay_w - 0.14, 0.016, 0.012), steel_dk_m, Vector3(cx, ftop + ly, bz - 0.258), fit, false, false)
+		# Low mudroom donning bench + slotted boot grate right in front (z = 4.68)
+		_prop_pbr_box(Vector3(bw - 0.12, 0.042, 0.36), wood_m, Vector3(bx, ftop + 0.44, 4.72), fit, true, true)
+		for lx: float in [bx - bw * 0.38, bx + bw * 0.38]:
+			_prop_pbr_box(Vector3(0.045, 0.42, 0.32), steel_dk_m, Vector3(lx, ftop + 0.21, 4.72), fit, false, true)
+		_prop_pbr_box(Vector3(bw - 0.24, 0.025, 0.30), rubber_m, Vector3(bx, ftop + 0.08, 4.72), fit, false, false)
+		# Spare EVA boots (West) or ruggedized orange sample cases (East) under bench
+		if bx < 0.0:
+			for boot_x: float in [bx - 0.52, bx - 0.34, bx + 0.32, bx + 0.50]:
+				_prop_pbr_box(Vector3(0.11, 0.24, 0.24), rubber_m, Vector3(boot_x, ftop + 0.21, 4.72), fit, false, false)
+		else:
+			for case_x: float in [bx - 0.38, bx + 0.36]:
+				_prop_pbr_box(Vector3(0.42, 0.22, 0.28), eva_org_m, Vector3(case_x, ftop + 0.20, 4.72), fit, false, false)
+				_prop_pbr_box(Vector3(0.12, 0.03, 0.03), steel_m, Vector3(case_x, ftop + 0.24, 4.57), fit, false, false)
+
+	# --- 2. NE GALLEY / BRIEFING AREA: 687-SOL WAVE 2 COUNTDOWN BOARD ---
+	# Mounted prominently on SHELL_N (z = 5.45, facing South -Z) above the shared Dining & Cards Table
+	var cb_x := 6.20
+	var cb_y := ftop + 1.68
+	var cb_z := 5.45
+	_prop_pbr_box(Vector3(2.15, 0.92, 0.055), bezel_m, Vector3(cb_x, cb_y, cb_z), fit, false, true)
+	_emissive_box(Vector3(2.03, 0.80, 0.012), Color(0.05, 0.09, 0.13), Color(0.06, 0.14, 0.20), 0.45, Vector3(cb_x, cb_y, cb_z - 0.030), fit)
+	_emissive_box(Vector3(2.03, 0.032, 0.014), Color(0.85, 0.52, 0.12), Color(0.95, 0.58, 0.14), 1.35, Vector3(cb_x, cb_y + 0.385, cb_z - 0.032), fit)
+
+	var cd_lbl := Label3D.new()
+	cd_lbl.name = "H1_CountdownLabel"
+	cd_lbl.add_to_group("h1_countdown_board")
+	cd_lbl.text = "WAVE 2  ·  H4–H6 ARRIVAL COUNTDOWN\n687 SOLS REMAINING\nSOL 001  ·  PHASE 1 SITE PREP  ·  BUS 500V NOMINAL"
+	cd_lbl.font_size = 42
+	cd_lbl.pixel_size = 0.0020
+	cd_lbl.modulate = Color(0.96, 0.88, 0.72)
+	cd_lbl.outline_size = 4
+	cd_lbl.outline_modulate = Color(0.04, 0.06, 0.09)
+	cd_lbl.position = Vector3(cb_x, cb_y - 0.02, cb_z - 0.042)
+	cd_lbl.rotation = Vector3(0.0, PI, 0.0)
+	fit.add_child(cd_lbl)
+
+	# Lived-in Dining & Cards Table accents (tabletop at x=5.55, z=3.55, y=ftop+0.783)
+	var card_deck_m := _pbr_mat("ceramic", Color(0.82, 0.22, 0.20))
+	var card_wht_m := _pbr_mat("ceramic", Color(0.94, 0.92, 0.88))
+	_prop_pbr_box(Vector3(0.068, 0.024, 0.092), card_deck_m, Vector3(6.22, ftop + 0.795, 3.50), fit, false, false, Vector3(0.0, 0.18, 0.0))
+	for ci in range(4):
+		var ca := float(ci) * 0.42 - 0.55
+		_prop_pbr_box(Vector3(0.064, 0.004, 0.088), card_wht_m, Vector3(6.04 + float(ci) * 0.032, ftop + 0.786 + float(ci) * 0.001, 3.62 + (ci % 2) * 0.04), fit, false, false, Vector3(0.0, ca, 0.0))
+	for mug_p: Vector3 in [Vector3(4.86, ftop + 0.835, 3.32), Vector3(6.14, ftop + 0.835, 3.78)]:
+		_prop_cyl(0.040, 0.038, 0.10, ceramic_m, mug_p, fit, Vector3.ZERO, false, 12)
+
+	# --- 3. NW LOUNGE REC DETAIL (zero colliders inside NW lounge sofa test box!) ---
+	# Mateo's acoustic guitar resting on a compact wire stand tucked just south-east of the TV partition
+	var g_x := -6.68
+	var g_z := 2.52
+	var g_wood := _pbr_mat("wood", Color(0.68, 0.46, 0.26))
+	var g_body := _mesh_superellipsoid(Vector3(0.36, 0.44, 0.10), 0.58, 0.42, false, 14, 10)
+	_prop_mesh(g_body, g_wood, Vector3(g_x, ftop + 0.34, g_z), fit, Vector3(-0.18, -0.35, 0.0), false)
+	_prop_pbr_box(Vector3(0.055, 0.50, 0.028), bezel_m, Vector3(g_x + 0.02, ftop + 0.78, g_z - 0.07), fit, false, false, Vector3(-0.18, -0.35, 0.0))
+	_prop_cyl(0.052, 0.052, 0.012, bezel_m, Vector3(g_x - 0.01, ftop + 0.40, g_z + 0.048), fit, Vector3(PI * 0.5 - 0.18, -0.35, 0.0), false, 14)
+
+func _build_h1_teleop_rig(
+	parent: Node3D,
+	rig_name: String,
+	cx: float,
+	ftop: float,
+	cz: float,
+	primary_col: Color,
+	accent_col: Color
+) -> void:
+	## Curved triple-monitor + dual HOTAS heavy-equipment teleoperations station facing South (-Z).
+	var rig := Node3D.new()
+	rig.name = rig_name
+	rig.position = Vector3(cx, ftop, cz)
+	parent.add_child(rig)
+
+	var frame_m := _pbr_mat("powdercoat", Color(0.20, 0.22, 0.26))
+	var deck_m := _pbr_mat("powdercoat", Color(0.28, 0.31, 0.35))
+	var bezel_m := _pbr_mat("powdercoat", Color(0.13, 0.14, 0.17))
+	var steel_m := _pbr_mat("brushed_steel", Color(0.68, 0.71, 0.75))
+	var leather_m := _pbr_mat("leather", Color(0.18, 0.19, 0.22))
+	var hazard_m := _pbr_mat("powdercoat", Color(0.84, 0.56, 0.14))
+	var estop_m := _pbr_mat("powdercoat", Color(0.82, 0.14, 0.12))
+
+	var dh := 0.76
+	# Curved wraparound operator console desk (facing South -Z: monitors at z = -0.36, operator chair at z = +0.60)
+	_prop_pbr_box(Vector3(1.56, 0.048, 0.68), deck_m, Vector3(0.0, dh, -0.10), rig, true, true)
+	for side: float in [-1.0, 1.0]:
+		_prop_pbr_box(Vector3(0.68, 0.048, 0.56), deck_m, Vector3(side * 0.96, dh, 0.08), rig, true, true, Vector3(0.0, -side * 0.42, 0.0))
+		# Heavy side pedestals + cable shroud
+		_prop_pbr_box(Vector3(0.36, dh - 0.04, 0.58), frame_m, Vector3(side * 0.94, (dh - 0.04) * 0.5, -0.02), rig, true, true)
+		_prop_pbr_box(Vector3(0.38, 0.045, 0.60), hazard_m, Vector3(side * 0.94, 0.024, -0.02), rig, false, false)
+	# Under-desk dual excavator/crane foot pedal assembly
+	_prop_pbr_box(Vector3(0.62, 0.032, 0.28), frame_m, Vector3(0.0, 0.016, -0.14), rig, false, false)
+	for px: float in [-0.16, 0.16]:
+		_prop_pbr_box(Vector3(0.11, 0.022, 0.22), steel_m, Vector3(px, 0.085, -0.14), rig, false, false, Vector3(0.36, 0.0, 0.0))
+
+	# Curved triple-monitor telemetry array (screen faces North +Z toward operator!)
+	var mon_y := dh + 0.37
+	var mon_defs := [
+		[Vector3(0.0, mon_y, -0.34), 0.0, primary_col],
+		[Vector3(-0.74, mon_y, -0.22), 0.36, accent_col],
+		[Vector3(0.74, mon_y, -0.22), -0.36, primary_col.lerp(accent_col, 0.5)],
+	]
+	for md: Array in mon_defs:
+		var mp: Vector3 = md[0]
+		var myaw: float = float(md[1])
+		var mcol: Color = md[2]
+		_prop_pbr_box(Vector3(0.70, 0.42, 0.034), bezel_m, mp, rig, false, true, Vector3(0.0, myaw, 0.0))
+		var fwd := Vector3(sin(myaw), 0.0, cos(myaw)) # faces operator (+Z)
+		_emissive_box(Vector3(0.65, 0.37, 0.008), mcol.darkened(0.42), mcol, 0.82, mp + fwd * 0.020, rig, myaw)
+		_prop_cyl(0.022, 0.024, 0.30, steel_m, Vector3(mp.x, dh + 0.15, mp.z - 0.03), rig, Vector3.ZERO, false, 10)
+		_prop_cyl(0.09, 0.10, 0.014, frame_m, Vector3(mp.x, dh + 0.032, mp.z - 0.03), rig, Vector3.ZERO, false, 12)
+
+	# Ruggedized tactile keyboard + illuminated dual HOTAS sticks + red mushroom E-Stop button
+	_prop_pbr_box(Vector3(0.44, 0.024, 0.16), bezel_m, Vector3(0.0, dh + 0.036, 0.08), rig, false, false)
+	var stick_base := _mesh_superellipsoid(Vector3(0.16, 0.044, 0.18), 0.36, 0.30, false, 12, 8)
+	var stick_head := _mesh_superellipsoid(Vector3(0.048, 0.056, 0.058), 0.65, 0.55, false, 10, 8)
+	for sx: float in [-0.46, 0.46]:
+		_prop_mesh(stick_base, frame_m, Vector3(sx, dh + 0.046, 0.14), rig, Vector3.ZERO, false)
+		_prop_cyl(0.024, 0.038, 0.038, leather_m, Vector3(sx, dh + 0.076, 0.14), rig, Vector3.ZERO, false, 12)
+		_prop_cyl(0.019, 0.016, 0.14, bezel_m, Vector3(sx, dh + 0.145, 0.14), rig, Vector3(-0.10, 0.0, 0.0), false, 12)
+		_prop_mesh(stick_head, leather_m, Vector3(sx, dh + 0.210, 0.132), rig, Vector3(-0.10, 0.0, 0.0), false)
+		_emissive_box(Vector3(0.06, 0.010, 0.012), accent_col, accent_col, 1.3, Vector3(sx, dh + 0.070, 0.225), rig)
+	# Red E-Stop housing & mushroom cap on right wing
+	_prop_pbr_box(Vector3(0.11, 0.055, 0.11), hazard_m, Vector3(0.86, dh + 0.052, 0.18), rig, false, false)
+	_prop_cyl(0.036, 0.026, 0.038, estop_m, Vector3(0.86, dh + 0.095, 0.18), rig, Vector3.ZERO, false, 14)
+
+	# Ergonomic operator swivel chair facing South (-Z) toward the monitors
+	_build_task_chair(parent, Vector3(cx, ftop, cz + 0.62), PI)
+
+func _build_h1_basement_fitout(parent: Node3D) -> void:
+	## Hab 1 Rev 2.1 Basement Fitout (ZERO extra OmniLight3Ds; strictly clears doors, switches, stairs & columns):
+	## 1. Merged B-03 + B-04 (x=0..11, z=-5.1..-0.8): NOC / SOC & Heavy-Equipment Teleops Command Bay
+	##    with TeleopRig_1, TeleopRig_2, 3.6m live H1_NOC_StatusLabel wall, and survey drafting table.
+	## 2. B-01 (x=-11..-5.575, z=-5.1..-0.8): Machine, Fabrication & Print-Nozzle Rebuild Shop.
+	## 3. B-02 (x=-5.575..0, z=-5.1..-0.8): Outpost Utilities Lab (Water RO/CDRA + 500V DC HVDC Power).
+	## 4. MED M-01 (x=-6.7..-2.4, z=0.8..5.5): Dr. Samira's Positive-Pressure ER / Trauma Bay.
+	## 5. NE Solid-Slab Alcove (x=7.2..10.9, z=2.8..5.4): ISS Fold-Away Countermeasure Gym (H1-GYM-01).
+	var fit := Node3D.new()
+	fit.name = "H1_BasementFitout"
+	parent.add_child(fit)
+
+	var ftop := BASEMENT_Y + FLOOR_T * 0.5 # -2.68 m
+	var steel_m := _pbr_mat("brushed_steel", Color(0.66, 0.69, 0.73))
+	var steel_dk_m := _pbr_mat("brushed_steel", Color(0.30, 0.33, 0.37))
+	var brass_m := _pbr_mat("brushed_brass", Color(0.76, 0.58, 0.24))
+	var frame_m := _pbr_mat("powdercoat", Color(0.22, 0.25, 0.29))
+	var cab_lt_m := _pbr_mat("powdercoat", Color(0.42, 0.45, 0.49))
+	var bezel_m := _pbr_mat("powdercoat", Color(0.13, 0.14, 0.17))
+	var hazard_m := _pbr_mat("powdercoat", Color(0.84, 0.58, 0.16))
+	var red_tool_m := _pbr_mat("powdercoat", Color(0.68, 0.18, 0.16))
+	var blue_bin_m := _pbr_mat("powdercoat", Color(0.20, 0.42, 0.66))
+	var wood_m := _pbr_mat("wood", Color(0.56, 0.44, 0.30))
+	var rubber_m := _pbr_mat("rubber", Color(0.14, 0.15, 0.17))
+	var med_wht_m := _pbr_mat("ceramic", Color(0.88, 0.90, 0.91))
+	var med_teal_m := _pbr_mat("leather", Color(0.22, 0.54, 0.56))
+	var esd_mat_m := _pbr_mat("rubber", Color(0.18, 0.32, 0.46))
+
+	# =========================================================================
+	# 1. MERGED B-03 + B-04: NOC / SOC & HEAVY-EQUIPMENT TELEOPS COMMAND BAY
+	#    (x in [0.15..10.85], z in [-5.05..-0.95], clear of North doors & switches)
+	# =========================================================================
+	_build_h1_teleop_rig(fit, "TeleopRig_1", 2.80, ftop, -3.78, Color(0.82, 0.48, 0.16), Color(0.18, 0.62, 0.74))
+	_build_h1_teleop_rig(fit, "TeleopRig_2", 7.40, ftop, -3.78, Color(0.16, 0.64, 0.72), Color(0.24, 0.76, 0.46))
+
+	# 3.6 m x 1.3 m Wall-Mounted Live NOC / SOC & Wave 2 (H4-H6) Construction Status Wall on West divider (x = +0.20)
+	var nw_x := 0.20
+	var nw_y := ftop + 1.48
+	var nw_z := -2.95
+	_prop_pbr_box(Vector3(0.065, 1.34, 3.64), bezel_m, Vector3(nw_x, nw_y, nw_z), fit, false, true)
+	_emissive_box(Vector3(0.014, 1.22, 3.50), Color(0.04, 0.08, 0.12), Color(0.06, 0.14, 0.22), 0.42, Vector3(nw_x + 0.036, nw_y, nw_z), fit)
+	_emissive_box(Vector3(0.018, 0.036, 3.50), Color(0.86, 0.54, 0.14), Color(0.95, 0.60, 0.16), 1.35, Vector3(nw_x + 0.038, nw_y + 0.59, nw_z), fit)
+	# Slim telemetry shelf below the status wall
+	_prop_pbr_box(Vector3(0.36, 0.040, 2.40), frame_m, Vector3(nw_x + 0.19, ftop + 0.74, nw_z), fit, true, true)
+	_prop_pbr_box(Vector3(0.18, 0.024, 0.46), bezel_m, Vector3(nw_x + 0.20, ftop + 0.77, nw_z - 0.35), fit, false, false)
+
+	var noc_lbl := Label3D.new()
+	noc_lbl.name = "H1_NOC_StatusLabel"
+	noc_lbl.add_to_group("h1_noc_status_board")
+	noc_lbl.text = "H1 NOC / SOC  ·  WAVE 2 (H4–H6) TELEOPS\nSOL 001  |  PHASE 1: SITE PREP  |  ACTIVE: H4\nWALL HEIGHT: 0.00 m  |  500V DC BUS: NOMINAL\nSHIFT CREW: NADYA (GANTRY) · CAL (EXCAVATOR)"
+	noc_lbl.font_size = 46
+	noc_lbl.pixel_size = 0.0022
+	noc_lbl.modulate = Color(0.86, 0.95, 0.98)
+	noc_lbl.outline_size = 4
+	noc_lbl.outline_modulate = Color(0.03, 0.05, 0.08)
+	noc_lbl.position = Vector3(nw_x + 0.052, nw_y - 0.02, nw_z)
+	noc_lbl.rotation = Vector3(0.0, PI * 0.5, 0.0)
+	fit.add_child(noc_lbl)
+
+	# East-wall Survey & Blueprint Drafting Table (x = 9.95, z = -2.95)
+	var dt_x := 9.95
+	var dt_z := -2.95
+	_prop_pbr_box(Vector3(1.16, 0.048, 2.04), wood_m, Vector3(dt_x, ftop + 0.88, dt_z), fit, true, true)
+	for lx: float in [dt_x - 0.48, dt_x + 0.48]:
+		for lz: float in [dt_z - 0.88, dt_z + 0.88]:
+			_prop_pbr_box(Vector3(0.055, 0.86, 0.055), frame_m, Vector3(lx, ftop + 0.43, lz), fit, false, true)
+	# Illuminated blueprint light-table pad + rolled survey drawings
+	_emissive_box(Vector3(0.76, 0.014, 1.18), Color(0.14, 0.30, 0.42), Color(0.18, 0.46, 0.62), 0.68, Vector3(dt_x - 0.04, ftop + 0.912, dt_z + 0.14), fit)
+	for rz: float in [dt_z - 0.78, dt_z - 0.64]:
+		_prop_cyl(0.032, 0.032, 0.78, med_wht_m, Vector3(dt_x + 0.06, ftop + 0.935, rz), fit, Vector3(0.0, 0.0, PI * 0.5), false, 12)
+
+	# =========================================================================
+	# 2. B-01 (SW): MACHINE, FABRICATION & PRINT-NOZZLE REBUILD SHOP
+	#    (x in [-10.85..-5.725], z in [-5.05..-0.95])
+	# =========================================================================
+	# Heavy steel workbench along South wall (x = -8.35, z = -4.58)
+	var wb_x := -8.35
+	var wb_z := -4.58
+	_prop_pbr_box(Vector3(3.90, 0.065, 0.80), wood_m, Vector3(wb_x, ftop + 0.88, wb_z), fit, true, true)
+	for lx: float in [wb_x - 1.82, wb_x, wb_x + 1.82]:
+		_prop_pbr_box(Vector3(0.07, 0.85, 0.74), frame_m, Vector3(lx, ftop + 0.425, wb_z), fit, false, true)
+	# Under-bench red mechanic tool drawer chests + heavy bench vise
+	_prop_pbr_box(Vector3(1.10, 0.76, 0.68), red_tool_m, Vector3(wb_x - 1.15, ftop + 0.40, wb_z + 0.02), fit, true, true)
+	_prop_pbr_box(Vector3(1.10, 0.76, 0.68), red_tool_m, Vector3(wb_x + 1.15, ftop + 0.40, wb_z + 0.02), fit, true, true)
+	_prop_pbr_box(Vector3(0.24, 0.18, 0.30), blue_bin_m, Vector3(wb_x - 0.18, ftop + 1.00, wb_z + 0.24), fit, false, true)
+	_prop_cyl(0.012, 0.012, 0.26, steel_m, Vector3(wb_x - 0.18, ftop + 0.98, wb_z + 0.42), fit, Vector3(0.0, 0.0, PI * 0.5), false, 10)
+	# Overhead perforated steel tool pegboard + hanging tools + spare parts bins
+	_prop_pbr_box(Vector3(3.60, 0.78, 0.036), steel_dk_m, Vector3(wb_x, ftop + 1.56, -5.04), fit, false, false)
+	for ti in range(9):
+		var tx := wb_x - 1.44 + float(ti) * 0.36
+		_prop_pbr_box(Vector3(0.045, 0.26 + float(ti % 3) * 0.06, 0.020), steel_m if ti % 2 == 0 else hazard_m, Vector3(tx, ftop + 1.58, -5.00), fit, false, false)
+	for bi in range(6):
+		_prop_pbr_box(Vector3(0.24, 0.14, 0.20), blue_bin_m if bi % 2 == 0 else hazard_m, Vector3(wb_x - 1.35 + float(bi) * 0.54, ftop + 1.00, wb_z - 0.26), fit, false, false)
+
+	# 5-Axis Bench CNC Mill / Lathe Silhouette along West wall (x = -10.38, z = -2.85)
+	var cnc_x := -10.38
+	var cnc_z := -2.85
+	_prop_pbr_box(Vector3(0.92, 0.84, 1.80), frame_m, Vector3(cnc_x, ftop + 0.42, cnc_z), fit, true, true)
+	_prop_pbr_box(Vector3(0.88, 0.94, 1.56), cab_lt_m, Vector3(cnc_x - 0.02, ftop + 1.31, cnc_z), fit, true, true)
+	_prop_pbr_box(Vector3(0.94, 0.075, 1.82), hazard_m, Vector3(cnc_x, ftop + 0.84, cnc_z), fit, false, false)
+	# Viewing bay + CNC spindle & chuck silhouette + glowing control pendant
+	_prop_pbr_box(Vector3(0.06, 0.56, 0.96), bezel_m, Vector3(cnc_x + 0.43, ftop + 1.32, cnc_z), fit, false, false)
+	_prop_cyl(0.085, 0.065, 0.34, steel_m, Vector3(cnc_x + 0.14, ftop + 1.46, cnc_z), fit, Vector3.ZERO, false, 14)
+	_prop_pbr_box(Vector3(0.14, 0.36, 0.28), bezel_m, Vector3(cnc_x + 0.50, ftop + 1.36, cnc_z + 0.72), fit, false, false)
+	_emissive_box(Vector3(0.012, 0.22, 0.22), Color(0.12, 0.34, 0.46), Color(0.18, 0.56, 0.70), 0.75, Vector3(cnc_x + 0.575, ftop + 1.40, cnc_z + 0.72), fit)
+
+	# 3D Lavacrete Print-Nozzle Rebuild Jig & Parts Rack along East wall (x = -6.16, z = -2.95)
+	var jg_x := -6.16
+	var jg_z := -2.95
+	_prop_pbr_box(Vector3(0.68, 0.86, 1.85), frame_m, Vector3(jg_x, ftop + 0.43, jg_z), fit, true, true)
+	_prop_pbr_box(Vector3(0.72, 0.045, 1.88), steel_m, Vector3(jg_x, ftop + 0.88, jg_z), fit, false, false)
+	# Calibration gantry holding conical lavacrete print-nozzle assembly + spare auger shaft
+	for gz: float in [jg_z - 0.52, jg_z + 0.12]:
+		_prop_cyl(0.024, 0.024, 0.82, steel_m, Vector3(jg_x, ftop + 1.30, gz), fit, Vector3.ZERO, false, 10)
+	_prop_pbr_box(Vector3(0.12, 0.08, 0.72), hazard_m, Vector3(jg_x, ftop + 1.70, jg_z - 0.20), fit, false, false)
+	_prop_cyl(0.13, 0.055, 0.42, brass_m, Vector3(jg_x, ftop + 1.32, jg_z - 0.20), fit, Vector3.ZERO, false, 16)
+	_prop_cyl(0.048, 0.048, 0.58, steel_dk_m, Vector3(jg_x - 0.06, ftop + 0.96, jg_z + 0.52), fit, Vector3(PI * 0.5, 0.0, 0.0), false, 12)
+
+	# =========================================================================
+	# 3. B-02 (SOUTH-CENTER): OUTPOST UTILITIES LAB (WATER / ECLSS + 500V DC POWER)
+	#    (x in [-5.425..-0.15], z in [-5.05..-0.95])
+	# =========================================================================
+	# West Bench (Mateo — Rodwell RO / CDRA Plumbing Manifold Test Bench: x = -4.85, z = -3.40)
+	var mw_x := -4.85
+	var mw_z := -3.40
+	_prop_pbr_box(Vector3(0.84, 0.86, 2.55), frame_m, Vector3(mw_x, ftop + 0.43, mw_z), fit, true, true)
+	_prop_pbr_box(Vector3(0.88, 0.045, 2.58), steel_m, Vector3(mw_x, ftop + 0.88, mw_z), fit, false, false)
+	# Twin horizontal fiberglass RO membrane pressure vessels + brass valves & manifold piping
+	for rv_y: float in [ftop + 1.24, ftop + 1.58]:
+		_prop_cyl(0.11, 0.11, 1.38, med_wht_m, Vector3(mw_x - 0.16, rv_y, mw_z - 0.25), fit, Vector3(PI * 0.5, 0.0, 0.0), false, 16)
+		_prop_cyl(0.118, 0.118, 0.05, blue_bin_m, Vector3(mw_x - 0.16, rv_y, mw_z + 0.45), fit, Vector3(PI * 0.5, 0.0, 0.0), false, 14)
+		_prop_cyl(0.022, 0.022, 0.42, brass_m, Vector3(mw_x - 0.16, rv_y, mw_z + 0.68), fit, Vector3(PI * 0.5, 0.0, 0.0), false, 10)
+	# Vertical manifold gauges + recessed test sink basin
+	_prop_pbr_box(Vector3(0.46, 0.024, 0.54), steel_dk_m, Vector3(mw_x + 0.06, ftop + 0.91, mw_z + 0.72), fit, false, false)
+	for gi in range(3):
+		_prop_cyl(0.055, 0.055, 0.028, steel_m, Vector3(mw_x - 0.34, ftop + 1.38, mw_z + 0.52 + float(gi) * 0.22), fit, Vector3(0.0, 0.0, PI * 0.5), false, 14)
+
+	# East Bench (Cal — 500 V DC HVDC Inverter, Breaker & Oscilloscope Diagnostic Bench: x = -0.72, z = -3.40)
+	var pw_x := -0.72
+	var pw_z := -3.40
+	_prop_pbr_box(Vector3(0.84, 0.86, 2.55), frame_m, Vector3(pw_x, ftop + 0.43, pw_z), fit, true, true)
+	_prop_pbr_box(Vector3(0.88, 0.045, 2.58), esd_mat_m, Vector3(pw_x, ftop + 0.88, pw_z), fit, false, false)
+	# 500V DC HVDC Inverter test chassis with cooling heatsink fins + high-voltage hazard strip
+	_prop_pbr_box(Vector3(0.56, 0.38, 0.72), steel_dk_m, Vector3(pw_x + 0.08, ftop + 1.09, pw_z - 0.55), fit, false, true)
+	_prop_pbr_box(Vector3(0.58, 0.045, 0.74), hazard_m, Vector3(pw_x + 0.08, ftop + 1.28, pw_z - 0.55), fit, false, false)
+	# Dual-channel oscilloscope + glowing green waveform screen
+	_prop_pbr_box(Vector3(0.32, 0.26, 0.42), bezel_m, Vector3(pw_x + 0.14, ftop + 1.04, pw_z + 0.35), fit, false, true)
+	_emissive_box(Vector3(0.012, 0.17, 0.24), Color(0.06, 0.24, 0.14), Color(0.16, 0.82, 0.44), 0.95, Vector3(pw_x - 0.025, ftop + 1.06, pw_z + 0.38), fit)
+	# Wall-mounted 500V DC HVDC Breaker Cabinet above bench
+	_prop_pbr_box(Vector3(0.22, 0.78, 0.92), cab_lt_m, Vector3(-0.26, ftop + 1.72, pw_z - 0.15), fit, false, true)
+	_prop_pbr_box(Vector3(0.24, 0.065, 0.94), hazard_m, Vector3(-0.26, ftop + 2.08, pw_z - 0.15), fit, false, false)
+	_emissive_box(Vector3(0.014, 0.032, 0.18), Color(0.18, 0.85, 0.42), Color(0.18, 0.92, 0.48), 1.35, Vector3(-0.375, ftop + 1.92, pw_z - 0.15), fit)
+
+	# =========================================================================
+	# 4. MED M-01 (NW-CENTER): DR. SAMIRA'S POSITIVE-PRESSURE ER / TRAUMA BAY
+	#    (x in [-6.55..-2.55], z in [0.95..5.40], door at x=-4.55 z=0.80)
+	# =========================================================================
+	# Articulated Clinical Exam / Trauma Bed centered at (-4.55, ftop, 3.72)
+	var bed_x := -4.55
+	var bed_z := 3.72
+	_prop_pbr_box(Vector3(0.68, 0.46, 1.48), med_wht_m, Vector3(bed_x, ftop + 0.23, bed_z), fit, true, true)
+	_prop_pbr_box(Vector3(0.96, 0.10, 2.04), steel_m, Vector3(bed_x, ftop + 0.51, bed_z), fit, true, true)
+	_prop_pbr_box(Vector3(0.90, 0.13, 1.96), med_teal_m, Vector3(bed_x, ftop + 0.625, bed_z), fit, false, true)
+	_prop_pbr_box(Vector3(0.84, 0.12, 0.42), med_teal_m, Vector3(bed_x, ftop + 0.72, bed_z + 0.72), fit, false, false, Vector3(-0.26, 0.0, 0.0))
+	for sx: float in [-0.47, 0.47]:
+		_prop_cyl(0.014, 0.014, 1.24, steel_m, Vector3(bed_x + sx, ftop + 0.76, bed_z - 0.06), fit, Vector3(PI * 0.5, 0.0, 0.0), false, 10)
+	# Overhead articulated clinical exam lamp ring (purely emissive lens, ZERO extra OmniLight3D)
+	_prop_cyl(0.024, 0.024, 0.56, med_wht_m, Vector3(bed_x, BASEMENT_CEIL_Y - 0.28, bed_z + 0.10), fit, Vector3.ZERO, false, 12)
+	_prop_cyl(0.24, 0.28, 0.075, med_wht_m, Vector3(bed_x, BASEMENT_CEIL_Y - 0.58, bed_z + 0.10), fit, Vector3.ZERO, false, 18)
+	_emissive_box(Vector3(0.32, 0.016, 0.32), Color(0.94, 0.98, 1.0), Color(0.94, 0.98, 1.0), 1.4, Vector3(bed_x, BASEMENT_CEIL_Y - 0.62, bed_z + 0.10), fit)
+
+	# Rolling Vitals Monitor Cart & IV Stand beside bed head (-5.45, ftop, 4.20)
+	var vm_x := -5.45
+	var vm_z := 4.20
+	_prop_pbr_box(Vector3(0.46, 0.88, 0.46), med_wht_m, Vector3(vm_x, ftop + 0.46, vm_z), fit, true, true)
+	_prop_pbr_box(Vector3(0.42, 0.32, 0.06), bezel_m, Vector3(vm_x, ftop + 1.12, vm_z), fit, false, false, Vector3(0.0, 0.48, 0.0))
+	_emissive_box(Vector3(0.36, 0.25, 0.012), Color(0.05, 0.14, 0.18), Color(0.14, 0.82, 0.52), 0.92, Vector3(vm_x + 0.025, ftop + 1.12, vm_z - 0.032), fit, 0.48)
+	_prop_cyl(0.014, 0.016, 1.85, steel_m, Vector3(vm_x + 0.26, ftop + 0.925, vm_z + 0.32), fit, Vector3.ZERO, false, 10)
+	_prop_cyl(0.045, 0.045, 0.20, Color(0.86, 0.94, 0.98) if false else med_wht_m, Vector3(vm_x + 0.26, ftop + 1.66, vm_z + 0.32), fit, Vector3.ZERO, false, 10)
+
+	# Sterile Pharmacy & Medical Supply Locker along East wall (x = -2.84, z = 3.45)
+	var ph_x := -2.84
+	var ph_z := 3.45
+	_prop_pbr_box(Vector3(0.48, 2.02, 2.30), med_wht_m, Vector3(ph_x, ftop + 1.01, ph_z), fit, true, true)
+	_prop_pbr_box(Vector3(0.024, 0.06, 2.24), red_tool_m, Vector3(ph_x - 0.25, ftop + 1.92, ph_z), fit, false, false)
+	for pi in range(3):
+		var pz := ph_z - 0.72 + float(pi) * 0.72
+		_add_bar_handle(fit, Vector3(ph_x - 0.255, ftop + 1.12, pz), 0.26, "y", Vector3(-1.0, 0.0, 0.0), steel_m, 0.008)
+
+	# Blood & Water Clinical Assay Workbench along West wall (x = -6.20, z = 2.65)
+	var aw_x := -6.20
+	var aw_z := 2.65
+	_prop_pbr_box(Vector3(0.62, 0.86, 1.80), med_wht_m, Vector3(aw_x, ftop + 0.43, aw_z), fit, true, true)
+	_prop_pbr_box(Vector3(0.66, 0.040, 1.84), steel_m, Vector3(aw_x, ftop + 0.88, aw_z), fit, false, false)
+	# Compact bench centrifuge + optical microscope + clinical terminal
+	_prop_cyl(0.16, 0.18, 0.24, med_wht_m, Vector3(aw_x + 0.02, ftop + 1.02, aw_z - 0.48), fit, Vector3.ZERO, false, 16)
+	_prop_pbr_box(Vector3(0.18, 0.34, 0.22), bezel_m, Vector3(aw_x + 0.04, ftop + 1.07, aw_z + 0.06), fit, false, false)
+	_prop_pbr_box(Vector3(0.08, 0.30, 0.42), bezel_m, Vector3(aw_x - 0.14, ftop + 1.18, aw_z + 0.56), fit, false, false)
+	_emissive_box(Vector3(0.012, 0.24, 0.36), Color(0.10, 0.24, 0.30), Color(0.18, 0.62, 0.74), 0.82, Vector3(aw_x - 0.095, ftop + 1.18, aw_z + 0.56), fit)
+
+	# =========================================================================
+	# 5. BASEMENT NE SOLID-SLAB ALCOVE: ISS FOLD-AWAY COUNTERMEASURE GYM (H1-GYM-01)
+	#    (x in [7.20..10.90], z in [2.80..5.42], clears col (6.70, 2.35) & shifted Bay 3B)
+	# =========================================================================
+	var gym_root := Node3D.new()
+	gym_root.name = "H1_Gym_Root"
+	fit.add_child(gym_root)
+
+	_add_wall_plaque(gym_root, Vector3(8.65, ftop + 2.15, 5.46), PI, "H1-GYM-01", "COUNTERMEASURE GYM", Color(0.24, 0.68, 0.54))
+
+	# Elastomeric vibration-damping EPDM rubber floor mat on the solid sintered-basalt slab
+	_prop_pbr_box(Vector3(3.52, 0.018, 2.48), rubber_m, Vector3(9.05, ftop + 0.009, 4.14), gym_root, false, false)
+	_prop_pbr_box(Vector3(3.54, 0.020, 0.045), hazard_m, Vector3(9.05, ftop + 0.010, 2.91), gym_root, false, false)
+	_prop_pbr_box(Vector3(0.045, 0.020, 2.48), hazard_m, Vector3(7.30, ftop + 0.010, 4.14), gym_root, false, false)
+
+	# 5A. H1_Gym_TreadmillPivot (ISS T2 / COLBERT-inspired fold-down treadmill on North wall x = 7.95)
+	var tm_x := 7.95
+	var tm_z := 5.34
+	# Fixed wall shock-isolator mounting frame
+	_prop_pbr_box(Vector3(1.12, 1.82, 0.08), frame_m, Vector3(tm_x, ftop + 0.94, 5.44), gym_root, true, true)
+	_prop_pbr_box(Vector3(1.16, 0.08, 0.14), hazard_m, Vector3(tm_x, ftop + 0.08, 5.38), gym_root, false, false)
+
+	var tm_pivot := Node3D.new()
+	tm_pivot.name = "H1_Gym_TreadmillPivot"
+	tm_pivot.position = Vector3(tm_x, ftop + 0.09, tm_z)
+	tm_pivot.rotation_degrees.x = _h1_gym_treadmill_target_deg # stowed +86 deg against North wall by default
+	gym_root.add_child(tm_pivot)
+	_h1_gym_treadmill_pivot = tm_pivot
+
+	# Running deck extending South (-Z) from wall hinge (local z in [-1.60..0.0])
+	_prop_pbr_box(Vector3(0.96, 0.11, 1.60), frame_m, Vector3(0.0, 0.0, -0.80), tm_pivot, false, true)
+	_prop_pbr_box(Vector3(0.68, 0.018, 1.44), rubber_m, Vector3(0.0, 0.062, -0.80), tm_pivot, false, false)
+	for rz_off: float in [-0.08, -1.52]:
+		_prop_cyl(0.052, 0.052, 0.72, steel_m, Vector3(0.0, 0.0, rz_off), tm_pivot, Vector3(0.0, 0.0, PI * 0.5), false, 14)
+	# ISS SLD bungee load-harness side rails & telemetry console pod
+	for sx: float in [-0.46, 0.46]:
+		_prop_cyl(0.020, 0.022, 0.96, steel_m, Vector3(sx, 0.50, -0.14), tm_pivot, Vector3.ZERO, false, 10)
+		_prop_cyl(0.018, 0.018, 0.78, hazard_m, Vector3(sx, 0.96, -0.46), tm_pivot, Vector3(PI * 0.5, 0.0, 0.0), false, 10)
+		# Bungee load-harness tether cord & waist strap anchors
+		_prop_cyl(0.012, 0.012, 0.68, blue_bin_m, Vector3(sx * 0.88, 0.42, -0.82), tm_pivot, Vector3(0.0, 0.0, sx * 0.18), false, 8)
+	_prop_pbr_box(Vector3(0.56, 0.18, 0.12), bezel_m, Vector3(0.0, 1.04, -0.14), tm_pivot, false, false, Vector3(-0.35, 0.0, 0.0))
+	_emissive_box(Vector3(0.42, 0.10, 0.012), Color(0.08, 0.24, 0.18), Color(0.18, 0.78, 0.54), 0.75, Vector3(0.0, 1.04, -0.205), tm_pivot)
+	_mark_subtree_no_batch(tm_pivot)
+
+	# 5B. H1_Gym_BikePivot (ISS CEVIS-inspired wall-stowing cycle ergometer on North wall x = 9.35)
+	var bk_x := 9.35
+	var bk_z := 5.34
+	_prop_pbr_box(Vector3(0.76, 1.38, 0.08), frame_m, Vector3(bk_x, ftop + 0.72, 5.44), gym_root, true, true)
+
+	var bk_pivot := Node3D.new()
+	bk_pivot.name = "H1_Gym_BikePivot"
+	bk_pivot.position = Vector3(bk_x, ftop + 0.09, bk_z)
+	bk_pivot.rotation_degrees.x = _h1_gym_bike_target_deg # stowed +82 deg flush against North wall by default
+	gym_root.add_child(bk_pivot)
+	_h1_gym_bike_pivot = bk_pivot
+
+	# Cycle ergometer base, flywheel shroud, crankset, saddle mast & handlebars (local z in [-0.98..0.0])
+	_prop_pbr_box(Vector3(0.54, 0.06, 0.96), frame_m, Vector3(0.0, 0.0, -0.48), bk_pivot, false, true)
+	_prop_cyl(0.24, 0.24, 0.12, cab_lt_m, Vector3(0.0, 0.34, -0.26), bk_pivot, Vector3(0.0, 0.0, PI * 0.5), false, 18)
+	_prop_cyl(0.045, 0.045, 0.34, steel_m, Vector3(0.0, 0.30, -0.50), bk_pivot, Vector3(0.0, 0.0, PI * 0.5), false, 12)
+	_prop_cyl(0.022, 0.024, 0.72, steel_dk_m, Vector3(0.0, 0.42, -0.76), bk_pivot, Vector3(0.22, 0.0, 0.0), false, 10)
+	_prop_pbr_box(Vector3(0.20, 0.075, 0.28), rubber_m, Vector3(0.0, 0.80, -0.84), bk_pivot, false, false)
+	_prop_cyl(0.022, 0.024, 0.86, steel_dk_m, Vector3(0.0, 0.52, -0.24), bk_pivot, Vector3(-0.20, 0.0, 0.0), false, 10)
+	_prop_cyl(0.018, 0.018, 0.48, rubber_m, Vector3(0.0, 0.96, -0.32), bk_pivot, Vector3(0.0, 0.0, PI * 0.5), false, 10)
+	_prop_pbr_box(Vector3(0.26, 0.14, 0.06), bezel_m, Vector3(0.0, 0.98, -0.24), bk_pivot, false, false, Vector3(-0.40, 0.0, 0.0))
+	_mark_subtree_no_batch(bk_pivot)
+
+	# 5C. H1_Gym_ResistiveRack (ISS ARED / NASA E4D-inspired dual-flywheel pulley & squat bar on East wall)
+	var rr_root := Node3D.new()
+	rr_root.name = "H1_Gym_ResistiveRack"
+	rr_root.position = Vector3(10.74, ftop, 3.95)
+	gym_root.add_child(rr_root)
+
+	# Knurled aluminum footplate + wall-anchored dual guide columns
+	_prop_pbr_box(Vector3(0.92, 0.036, 1.54), steel_m, Vector3(-0.34, 0.028, 0.0), rr_root, false, false)
+	_prop_pbr_box(Vector3(0.18, 2.16, 1.56), frame_m, Vector3(0.12, 1.08, 0.0), rr_root, true, true)
+	for rz: float in [-0.56, 0.56]:
+		_prop_pbr_box(Vector3(0.10, 2.12, 0.10), steel_dk_m, Vector3(-0.04, 1.06, rz), rr_root, false, true)
+		# Dual inertial flywheel vacuum-resistance canisters at base
+		_prop_cyl(0.19, 0.19, 0.24, steel_m, Vector3(-0.14, 0.26, rz), rr_root, Vector3(0.0, 0.0, PI * 0.5), false, 18)
+		_prop_cyl(0.195, 0.195, 0.035, hazard_m, Vector3(-0.27, 0.26, rz), rr_root, Vector3(0.0, 0.0, PI * 0.5), false, 18)
+		# Upper pulley sheaves + vertical tension cables
+		_prop_cyl(0.075, 0.075, 0.04, brass_m, Vector3(-0.14, 2.02, rz), rr_root, Vector3(0.0, 0.0, PI * 0.5), false, 14)
+		_prop_cyl(0.008, 0.008, 1.72, steel_m, Vector3(-0.14, 1.14, rz), rr_root, Vector3.ZERO, false, 8)
+	# Horizontal knurled squat / deadlift bar racked cleanly across the dual columns
+	_prop_cyl(0.020, 0.020, 1.62, steel_m, Vector3(-0.20, 1.28, 0.0), rr_root, Vector3(PI * 0.5, 0.0, 0.0), false, 14)
+	for bz_end: float in [-0.74, 0.74]:
+		_prop_cyl(0.044, 0.044, 0.08, hazard_m, Vector3(-0.20, 1.28, bz_end), rr_root, Vector3(PI * 0.5, 0.0, 0.0), false, 14)
 
 func _build_stair_stack(hab_root: Node3D) -> Node3D:
 	## Upgraded W–E ship's stair across H1/H2/H3:
@@ -4615,10 +5162,11 @@ func _build_interior_lights(hab_root: Node3D) -> void:
 	var fx_lab_c := _ceiling_panel_fixture(down_root, Vector3(2.79, b_fix_y, -2.95), Vector2(1.40, 0.44), 1.40, 7.2, warm_5500k)
 	var fx_lab_p := _ceiling_panel_fixture(down_root, Vector3(8.36, b_fix_y, -2.95), Vector2(1.50, 0.46), 1.55, 7.5, par_warm)
 	# All lab lights start OFF by default except H2_PLAYER's Player Lab
-	_add_switch_panel(down_root, Vector3(-7.50, -1.33, -0.955), PI, "LAB A", [{"label": "LAB A", "fx": fx_lab_a}], false)
-	_add_switch_panel(down_root, Vector3(-1.95, -1.33, -0.955), PI, "LAB B", [{"label": "LAB B", "fx": fx_lab_b}], false)
-	_add_switch_panel(down_root, Vector3(3.63, -1.33, -0.955), PI, "LAB C", [{"label": "LAB C", "fx": fx_lab_c}], false)
-	_add_switch_panel(down_root, Vector3(9.20, -1.33, -0.955), PI, "PLAYER LAB", [{"label": "PLAYER LAB", "fx": fx_lab_p}], is_player_hab)
+	var is_h1 := (hab_root.name == "H1")
+	_add_switch_panel(down_root, Vector3(-7.50, -1.33, -0.955), PI, "FAB SHOP" if is_h1 else "LAB A", [{"label": "FAB SHOP" if is_h1 else "LAB A", "fx": fx_lab_a}], false)
+	_add_switch_panel(down_root, Vector3(-1.95, -1.33, -0.955), PI, "UTILITIES" if is_h1 else "LAB B", [{"label": "UTILITIES" if is_h1 else "LAB B", "fx": fx_lab_b}], false)
+	_add_switch_panel(down_root, Vector3(3.63, -1.33, -0.955), PI, "NOC WEST" if is_h1 else "LAB C", [{"label": "NOC WEST" if is_h1 else "LAB C", "fx": fx_lab_c}], false)
+	_add_switch_panel(down_root, Vector3(9.20, -1.33, -0.955), PI, "NOC EAST" if is_h1 else "PLAYER LAB", [{"label": "NOC EAST" if is_h1 else "PLAYER LAB", "fx": fx_lab_p}], is_player_hab)
 
 	var fx_storm := _ceiling_panel_fixture(down_root, Vector3(-8.85, b_fix_y, 2.95), Vector2(0.95, 0.36), 1.15, 6.5, storm_warm)
 	var fx_med := _ceiling_panel_fixture(down_root, Vector3(-4.55, b_fix_y, 2.95), Vector2(1.25, 0.44), 1.50, 6.8, clean_5500k)
@@ -4758,12 +5306,14 @@ func _build_interior_lights(hab_root: Node3D) -> void:
 		[_add_ambient_probe(down_root, "Amb_LabB", -5.495, -0.08, dn_y0, dn_y1, -5.17, -0.88, amb_lab)],
 		[[fx_lab_b["light"], 1.0]], 0.24, 1.0, true, hab_tag, "lab_b"
 	)
+	var labc_x1 := 5.575 if is_h1 else 5.495
+	var plab_x0 := 5.575 if is_h1 else 5.655
 	var z_lab_c := _register_ambient_zone(
-		[_add_ambient_probe(down_root, "Amb_LabC", 0.08, 5.495, dn_y0, dn_y1, -5.17, -0.88, amb_lab)],
+		[_add_ambient_probe(down_root, "Amb_LabC", 0.08, labc_x1, dn_y0, dn_y1, -5.17, -0.88, amb_lab)],
 		[[fx_lab_c["light"], 1.0]], 0.24, 1.0, true, hab_tag, "lab_c"
 	)
 	var z_player_lab := _register_ambient_zone(
-		[_add_ambient_probe(down_root, "Amb_PlayerLab", 5.655, 11.07, dn_y0, dn_y1, -5.17, -0.88, amb_player)],
+		[_add_ambient_probe(down_root, "Amb_PlayerLab", plab_x0, 11.07, dn_y0, dn_y1, -5.17, -0.88, amb_player)],
 		[[fx_lab_p["light"], 1.0]], 0.28, 1.0, true, hab_tag, "player_lab"
 	)
 	var z_storm := _register_ambient_zone(
@@ -4847,6 +5397,10 @@ func _build_interior_lights(hab_root: Node3D) -> void:
 	_add_spill_link(z_lab_b, z_spine, d_labb, "slide", SPILL)
 	_add_spill_link(z_lab_c, z_spine, d_labc, "slide", SPILL)
 	_add_spill_link(z_player_lab, z_spine, d_plab, "slide", SPILL)
+	if is_h1:
+		# Merged 10.85 m H1 NOC / SOC bay: open ambient cross-fill between west & east halves
+		_add_spill_link(z_lab_c, z_player_lab, null, "open", 0.72)
+		_add_spill_link(z_player_lab, z_lab_c, null, "open", 0.72)
 	_add_spill_link(z_storm, z_spine, d_storm, "slide", SPILL)
 	_add_spill_link(z_med, z_spine, d_med, "slide", SPILL)
 
@@ -4933,8 +5487,17 @@ func _on_ambient_probe_entered(rp: ReflectionProbe, notifier: VisibleOnScreenNot
 	if is_instance_valid(rp) and not _probe_prime_queue.has(rp):
 		_probe_prime_queue.append(rp)
 
-func _process(_delta: float) -> void:
+func _process(delta: float) -> void:
 	_update_hab_light_culling(false)
+	# Smoothly fold/deploy Hab 1 ISS-inspired gym units (zero cost when stationary)
+	if _h1_gym_treadmill_pivot != null and is_instance_valid(_h1_gym_treadmill_pivot):
+		var cur_tx := _h1_gym_treadmill_pivot.rotation_degrees.x
+		if absf(cur_tx - _h1_gym_treadmill_target_deg) > 0.05:
+			_h1_gym_treadmill_pivot.rotation_degrees.x = move_toward(cur_tx, _h1_gym_treadmill_target_deg, 150.0 * delta)
+	if _h1_gym_bike_pivot != null and is_instance_valid(_h1_gym_bike_pivot):
+		var cur_bx := _h1_gym_bike_pivot.rotation_degrees.x
+		if absf(cur_bx - _h1_gym_bike_target_deg) > 0.05:
+			_h1_gym_bike_pivot.rotation_degrees.x = move_toward(cur_bx, _h1_gym_bike_target_deg, 150.0 * delta)
 	# Stagger ReflectionProbe atlas priming to at most 1 probe at a time (zero camera-pan GPU spikes at 144 Hz)
 	if _priming_probe != null:
 		_priming_frames_left -= 1

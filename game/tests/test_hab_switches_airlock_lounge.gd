@@ -33,6 +33,7 @@ func _run() -> void:
 	_test_airlock_auto_close(scene)
 	_test_lounge_nw_corner(scene)
 	_test_l1_shadow_budget_and_culling(scene)
+	_test_h1_rev21_interior(scene)
 
 	if _failures == 0:
 		print("PASS: all default light states, 50% night dimming, L1 shadow budget/culling, basement switch, airlock auto-close, and NW lounge checks succeeded across H1/H2/H3.")
@@ -482,6 +483,73 @@ func _test_l1_shadow_budget_and_culling(scene: Node) -> void:
 			scene.call("_update_hab_light_culling", true)
 			_assert(ext_dir.visible, "Outdoor low-elevation Martian crater at %s keeps ExteriorDirectionalLights ENABLED" % str(crater_pos))
 
+	cam.queue_free()
+
+
+func _test_h1_rev21_interior(scene: Node) -> void:
+	print("[Test 5] Hab 1 Rev 2.1 merged NOC/SOC, Medbay M-01, ISS Fold-Away Gym, Countdown Board & <=24 shadow omnis...")
+	var h1 := scene.get_node_or_null("H1") as Node3D
+	_assert(h1 != null, "H1 root node exists")
+	if h1 == null:
+		return
+
+	# 5a. Verify H1 omits ONLY x=+5.575 South-row divider while H2 & H3 preserve theirs (via real physics raycast)
+	var space: PhysicsDirectSpaceState3D = h1.get_world_3d().direct_space_state
+	for entry: Array in [["H1", -30.0, false], ["H2_PLAYER", 0.0, true], ["H3", 30.0, true]]:
+		var hname: String = entry[0]
+		var hx: float = float(entry[1])
+		var expect_wall: bool = bool(entry[2])
+		var q := PhysicsRayQueryParameters3D.create(
+			Vector3(hx + 4.5, -1.4, -2.2),
+			Vector3(hx + 6.6, -1.4, -2.2),
+			1
+		)
+		var hit: Dictionary = space.intersect_ray(q)
+		var has_div := not hit.is_empty() and absf((hit["position"] as Vector3).x - (hx + 5.575)) < 0.35
+		_assert(
+			has_div == expect_wall,
+			"%s x=+5.575 South-row divider %s (hit=%s)" % [hname, "preserved" if expect_wall else "omitted for merged NOC/SOC", str(hit.get("position", "none"))]
+		)
+
+	# 5b. Named telemetry / countdown boards & groups
+	var noc_boards := get_nodes_in_group("h1_noc_status_board")
+	var noc_lbl := h1.find_child("H1_NOC_StatusLabel", true, false) as Label3D
+	_assert(noc_lbl != null and noc_boards.has(noc_lbl), "H1_NOC_StatusLabel exists inside group 'h1_noc_status_board'")
+
+	var cd_boards := get_nodes_in_group("h1_countdown_board")
+	var cd_lbl := h1.find_child("H1_CountdownLabel", true, false) as Label3D
+	_assert(cd_lbl != null and cd_boards.has(cd_lbl), "H1_CountdownLabel exists inside group 'h1_countdown_board'")
+
+	# 5c. NOC teleop rigs + MED M-01 positive-pressure glass bulkhead
+	_assert(h1.find_child("TeleopRig_1", true, false) != null, "H1 NOC TeleopRig_1 exists")
+	_assert(h1.find_child("TeleopRig_2", true, false) != null, "H1 NOC TeleopRig_2 exists")
+	_assert(h1.find_child("H1_MedGlassBulkhead", true, false) != null, "H1 MED M-01 positive-pressure glass bulkhead exists")
+
+	# 5d. ISS-inspired fold-away gym units + dynamic deploy/stow API + non-batched pivot meshes
+	var tm_piv := h1.find_child("H1_Gym_TreadmillPivot", true, false) as Node3D
+	var bk_piv := h1.find_child("H1_Gym_BikePivot", true, false) as Node3D
+	var rr_rack := h1.find_child("H1_Gym_ResistiveRack", true, false) as Node3D
+	_assert(tm_piv != null and bk_piv != null and rr_rack != null, "H1 ISS Gym nodes (TreadmillPivot, BikePivot, ResistiveRack) exist")
+	if tm_piv != null and bk_piv != null:
+		_assert(tm_piv.get_child_count() >= 5 and bk_piv.get_child_count() >= 5, "Gym pivot meshes preserved unbatched for live folding animation")
+		_assert(scene.is_in_group("h1_gym_controller"), "SiteBuilder registered in group 'h1_gym_controller'")
+		_assert(absf(tm_piv.rotation_degrees.x - 86.0) < 0.5 and absf(bk_piv.rotation_degrees.x - 82.0) < 0.5, "H1 Gym starts stowed flush against North wall (tm=%.1f, bk=%.1f)" % [tm_piv.rotation_degrees.x, bk_piv.rotation_degrees.x])
+		scene.call("set_h1_gym_state", true, true, true)
+		_assert(absf(tm_piv.rotation_degrees.x) < 0.5 and absf(bk_piv.rotation_degrees.x) < 0.5, "set_h1_gym_state(true, true) deploys treadmill & bike flat to 0 deg (tm=%.1f, bk=%.1f)" % [tm_piv.rotation_degrees.x, bk_piv.rotation_degrees.x])
+		scene.call("set_h1_gym_state", false, false, true)
+		_assert(absf(tm_piv.rotation_degrees.x - 86.0) < 0.5 and absf(bk_piv.rotation_degrees.x - 82.0) < 0.5, "set_h1_gym_state(false, false) stows treadmill & bike back to wall (tm=%.1f, bk=%.1f)" % [tm_piv.rotation_degrees.x, bk_piv.rotation_degrees.x])
+
+	# 5e. Active shadow-casting OmniLight3D budget strictly <= 24 inside Hab 1
+	var omnis: Array[OmniLight3D] = []
+	_collect_omnis(scene, omnis)
+	var cam := Camera3D.new()
+	scene.add_child(cam)
+	cam.make_current()
+	for h1_pos: Vector3 in [Vector3(-25.0, -1.4, -2.5), Vector3(-21.0, -1.4, 4.0), Vector3(-30.0, 1.5, 2.5)]:
+		cam.global_position = h1_pos
+		scene.call("_update_hab_light_culling", true)
+		var active_h1 := _count_active_shadow_omnis(omnis)
+		_assert(active_h1 <= 24, "Inside Hab 1 at %s keeps active shadow omnis <= 24 (got %d)" % [str(h1_pos), active_h1])
 	cam.queue_free()
 
 

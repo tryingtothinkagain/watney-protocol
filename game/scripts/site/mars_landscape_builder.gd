@@ -43,14 +43,15 @@ const HIRISE_DEFAULT_MAX_ELEV: float = 17.3869
 
 const PAD_Y: float = -0.02
 const PAD_SLAB_THICKNESS: float = 0.12 # top = -0.02, bottom = -0.14 (clears tunnel crown at -0.16)
-const PAD_X_MIN: float = -54.0
+# Extended flat Outpost pad covering Block 1 (H1-H3) + Block 2 (H4-H6 at z=+30) + West Roof Casting Apron (-52,+30)
+const PAD_X_MIN: float = -64.0
 const PAD_X_MAX: float = 54.0
 const PAD_Z_MIN: float = -24.0
-const PAD_Z_MAX: float = 28.0
-const PAD_CX: float = 0.0
-const PAD_CZ: float = 2.0
-const PAD_HX: float = 54.0
-const PAD_HZ: float = 26.0
+const PAD_Z_MAX: float = 44.0
+const PAD_CX: float = -5.0
+const PAD_CZ: float = 10.0
+const PAD_HX: float = 59.0
+const PAD_HZ: float = 34.0
 
 # Exact H1 (-30), H2 (0), H3 (+30) exterior wall-centerline cutout dimensions from site_builder.gd
 const HAB_SPACING_X: float = 30.0
@@ -565,6 +566,10 @@ static func build_landscape(parent: Node3D, regolith_mat: ShaderMaterial) -> Dic
 			regolith_mat.set_shader_parameter("has_pbr_detail", true)
 		else:
 			regolith_mat.set_shader_parameter("has_pbr_detail", false)
+		regolith_mat.set_shader_parameter("pad_x_center", PAD_CX)
+		regolith_mat.set_shader_parameter("pad_x_half", PAD_HX)
+		regolith_mat.set_shader_parameter("pad_z_min", PAD_Z_MIN)
+		regolith_mat.set_shader_parameter("pad_z_max", PAD_Z_MAX)
 		regolith_mat.set_shader_parameter("haze_start", 380.0)
 		regolith_mat.set_shader_parameter("haze_end", 9600.0)
 
@@ -1051,8 +1056,8 @@ static func _is_rock_excluded(x: float, z: float, margin: float) -> bool:
 	# 1. Strict exclusion across graded outpost pad (H1/H2/H3, EVA ramps, buried tunnels)
 	if x >= PAD_X_MIN - margin and x <= PAD_X_MAX + margin and z >= PAD_Z_MIN - margin and z <= PAD_Z_MAX + margin:
 		return true
-	# 2. North EVA rover & exit corridor directly north of H1/H2/H3 airlock ramps
-	if absf(x) < 28.0 + margin * 0.5 and z > PAD_Z_MAX and z < 52.0 + margin:
+	# 2. North EVA rover & exit corridor directly north of Block 2 (H4-H6) apron
+	if absf(x) < 28.0 + margin * 0.5 and z > PAD_Z_MAX and z < PAD_Z_MAX + 22.0 + margin:
 		return true
 	# 3. East Solar Farm flat terrace reserve (ROSA arrays)
 	if x > 62.0 - margin and x < 126.0 + margin and z > -20.0 - margin and z < 28.0 + margin:
@@ -1413,20 +1418,20 @@ static func _build_wind_dust_particles(root: Node3D) -> GPUParticles3D:
 
 	var pmat := ParticleProcessMaterial.new()
 	pmat.emission_shape = ParticleProcessMaterial.EMISSION_SHAPE_BOX
-	pmat.emission_box_extents = Vector3(24.0, 0.16, 24.0)
-	pmat.direction = Vector3(0.95, 0.01, -0.30) # prevailing WSW -> ENE Martian saltation breeze
+	pmat.emission_box_extents = Vector3(24.0, 0.14, 24.0)
+	pmat.direction = Vector3(0.95, 0.008, -0.30) # prevailing WSW -> ENE gentle Martian gust
 	pmat.spread = 8.0
-	pmat.initial_velocity_min = 3.2
-	pmat.initial_velocity_max = 5.0
-	pmat.gravity = Vector3(0.0, -0.02, 0.0)
+	pmat.initial_velocity_min = 1.4 # slow, authentic 6-8 mbar Mars intermittent gust speed (NOT fast/constant!)
+	pmat.initial_velocity_max = 2.6
+	pmat.gravity = Vector3(0.0, -0.015, 0.0)
 	pmat.scale_min = 0.85
-	pmat.scale_max = 1.45
+	pmat.scale_max = 1.35
 	var grad := Gradient.new()
-	grad.offsets = PackedFloat32Array([0.0, 0.30, 0.70, 1.0])
+	grad.offsets = PackedFloat32Array([0.0, 0.32, 0.68, 1.0])
 	grad.colors = PackedColorArray([
 		Color(0.84, 0.57, 0.38, 0.0),
-		Color(0.84, 0.57, 0.38, 0.028), # ultra-subtle translucent sunlit dust veil (zero blobs!)
-		Color(0.82, 0.55, 0.37, 0.024),
+		Color(0.84, 0.57, 0.38, 0.020), # whisper-faint sunlit dust veil during intermittent gusts only
+		Color(0.82, 0.55, 0.37, 0.017),
 		Color(0.80, 0.52, 0.35, 0.0),
 	])
 	var gtex := GradientTexture1D.new()
@@ -1444,14 +1449,14 @@ static func _build_wind_dust_particles(root: Node3D) -> GPUParticles3D:
 	qmat.roughness = 1.0
 
 	var quad := QuadMesh.new()
-	quad.size = Vector2(9.5, 0.58) # wide, low-slung horizontal saltation shimmer sheet
+	quad.size = Vector2(8.5, 0.50) # wide, low-slung horizontal saltation shimmer sheet
 	quad.material = qmat
 
 	var gp := GPUParticles3D.new()
 	gp.name = "MarsWindDustParticles"
-	gp.amount = 48
-	gp.lifetime = 4.4
-	gp.preprocess = 2.0
+	gp.amount = 22
+	gp.lifetime = 5.4
+	gp.preprocess = 0.0 # starts dead calm until an intermittent gust arrives!
 	gp.visibility_aabb = AABB(Vector3(-34.0, -3.0, -34.0), Vector3(68.0, 8.0, 68.0))
 	gp.process_material = pmat
 	gp.draw_pass_1 = quad
@@ -1581,9 +1586,14 @@ class MarsTerrainStreamer extends Node3D:
 	const _SHADOW_RING_SPLIT: int = 42
 	const _MID_RING_SPLIT: int = 140
 	const _N_RINGS: int = 160
-	const _PAD_CX: float = 0.0
-	const _PAD_CZ: float = 2.0
-	const _PAD_HX: float = 54.0
+	const _PAD_CX: float = -5.0
+	const _PAD_CZ: float = 10.0
+	const _PAD_HX: float = 59.0
+
+	# Intermittent Mars 6-8 mbar wind gust envelope (~80% eerily dead-calm, brief 6.5-9.5 s gentle gusts every 32-58 s)
+	var wind_gust_active: bool = false
+	var _wind_gust_timer: float = 26.0
+	var _wind_rng: RandomNumberGenerator = RandomNumberGenerator.new()
 
 	var collider_body: StaticBody3D = null
 	var collider_shape_node: CollisionShape3D = null
@@ -1684,6 +1694,7 @@ class MarsTerrainStreamer extends Node3D:
 		_normal_fn = normal_fn
 		_excl_fn = excl_fn
 		_ejecta_fn = ejecta_fn
+		_wind_rng.seed = 904127
 		_height_buf.resize(PATCH_GRID * PATCH_GRID)
 		_mid_height_buf.resize(MID_GRID * MID_GRID)
 
@@ -1855,11 +1866,27 @@ class MarsTerrainStreamer extends Node3D:
 		far_rocks_mmi = streaming_rock_mmis[5]
 
 
-	func _process(_delta: float) -> void:
+	func _process(delta: float) -> void:
 		_sync_rock_atmospheric_uniforms()
+		_step_wind_gust_envelope(delta)
 		var pos := _resolve_tracking_position()
 		if pos != Vector3.INF:
 			update_for_position(pos, false)
+
+
+	func _step_wind_gust_envelope(delta: float) -> void:
+		_wind_gust_timer -= maxf(delta, 0.0)
+		if _wind_gust_timer <= 0.0:
+			wind_gust_active = not wind_gust_active
+			if wind_gust_active:
+				_wind_gust_timer = _wind_rng.randf_range(6.5, 9.5) # brief gentle 6.5-9.5 s WSW gust
+			else:
+				_wind_gust_timer = _wind_rng.randf_range(34.0, 58.0) # ~80-85% eerily still calm!
+
+
+	func set_wind_gust_active(active: bool) -> void:
+		wind_gust_active = active
+		_wind_gust_timer = 8.0 if active else 42.0
 
 
 	func _sync_rock_atmospheric_uniforms() -> void:
@@ -1897,13 +1924,18 @@ class MarsTerrainStreamer extends Node3D:
 		var gy: float = float(_height_fn.call(world_pos.x, world_pos.z))
 		var indoors := _is_position_indoors_or_underground(world_pos, gy)
 		var high_alt := (world_pos.y - gy) > 12.0
-		var should_emit := not indoors and not high_alt
-		if should_emit:
-			dust_particles.position = Vector3(world_pos.x, gy + 0.24, world_pos.z)
-			if not dust_particles.visible:
-				dust_particles.visible = true
-			if not dust_particles.emitting:
-				dust_particles.emitting = true
+		var outdoors_ground := not indoors and not high_alt
+		if outdoors_ground:
+			dust_particles.position = Vector3(world_pos.x, gy + 0.22, world_pos.z)
+			if wind_gust_active:
+				if not dust_particles.visible:
+					dust_particles.visible = true
+				if not dust_particles.emitting:
+					dust_particles.emitting = true
+			else:
+				# Gently stop emitting during calm intervals so existing ribbons drift & fade naturally
+				if dust_particles.emitting:
+					dust_particles.emitting = false
 		else:
 			if dust_particles.emitting:
 				dust_particles.emitting = false
