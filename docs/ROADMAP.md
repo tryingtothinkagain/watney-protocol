@@ -64,7 +64,7 @@ Multi-tray, reservoirs, instruments, schedules, inventories (water/power/nutrien
 Tutorial/onboarding, pre-resupply pressure, shipment calendar beats, open lab mastery. **Creative signoff required.**
 
 ### M4+ — Post-Alpha (forbidden until M3 accepted)
-Automation depth, staff, modules, import-politics, multi-colony, genetics.
+Automation depth, staff, modules, import-politics, multi-colony, genetics, and Act II bioregenerative utilities (e.g., **Duckweed Greywater Biofilter** — mechanism & pricing note in `docs/design/DUCKWEED_GREYWATER_NOTE.md`).
 
 ## Archive note
 

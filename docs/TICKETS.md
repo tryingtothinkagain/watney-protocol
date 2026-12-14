@@ -59,3 +59,4 @@ Legacy Dec 2 ticket files live in `docs/tickets/` for reference; active work is 
 | F4 | Earth-tension / politics meter | later | |
 | F6 | Genetics | later | |
 | F7 | Multi-colony | later | |
+| B8 | **Duckweed (*Lemna* / *Wolffia*) Greywater Biofilter (`Act II`)** | later | Mechanism, failure modes & unit economics spec in `docs/design/DUCKWEED_GREYWATER_NOTE.md` (no models/code yet) |
