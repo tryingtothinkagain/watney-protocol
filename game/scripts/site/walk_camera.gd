@@ -979,6 +979,23 @@ func _clear_hover_glow() -> void:
 	_glow_target = null
 
 
+func _is_humanoid_npc_target(target: Object, glow_root: Node) -> bool:
+	if glow_root != null:
+		if glow_root is HumanNpcRig:
+			return true
+		for child in glow_root.get_children():
+			if child is HumanNpcRig:
+				return true
+		var gn := String(glow_root.name).to_lower()
+		if gn.find("harlan") >= 0 or gn.find("crew") >= 0 or gn.find("npc") >= 0:
+			return true
+	if target is Node:
+		var tn := String((target as Node).name).to_lower()
+		if tn.find("harlan") >= 0 or tn.find("npc") >= 0:
+			return true
+	return false
+
+
 func _apply_hover_glow(target: Object) -> void:
 	if target == _glow_target:
 		return
@@ -990,6 +1007,10 @@ func _apply_hover_glow(target: Object) -> void:
 		return
 	_glow_target = target
 	_collect_hover_meshes(glow_root, glow_root, _glow_meshes)
+	# Suppress Fresnel white rim overlay on humanoid NPCs so looking at faces stays clean
+	# while keeping _glow_meshes populated for floating hover prompt placement above their head!
+	if _is_humanoid_npc_target(target, glow_root):
+		return
 	for mi in _glow_meshes:
 		mi.material_overlay = _hover_glow_mat
 

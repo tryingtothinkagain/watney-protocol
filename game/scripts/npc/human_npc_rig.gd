@@ -462,6 +462,9 @@ func _install_look_at_modifier() -> void:
 
 
 func _configure_rendering_hygiene() -> void:
+	if NpcUltraMaterials.is_ultra_rig(_model_root):
+		NpcUltraMaterials.apply(_model_root)
+		return
 	for mi in _find_all_mesh_instances(_model_root):
 		mi.gi_mode = GeometryInstance3D.GI_MODE_DYNAMIC
 		if mi.name in ["Eyes", "Eyebrows", "Eyelashes", "Spectacles", "SpectaclesLenses", "LabAccessories", "FieldAccessories"]:
