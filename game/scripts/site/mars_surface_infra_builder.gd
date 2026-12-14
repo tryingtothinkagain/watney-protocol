@@ -63,10 +63,34 @@ static func build_surface_infrastructure(parent: Node3D, height_fn: Callable) ->
 	_build_ice_rodwell_rig(root, height_fn, mats, rodwell_pos)
 	facilities["Ice_Rodwell_Rig"] = Vector3(rodwell_pos.x, float(height_fn.call(rodwell_pos.x, rodwell_pos.y)), rodwell_pos.y)
 
-	# 5. Sabatier ISRU Propellant & Cryogenic Tank Farm (DRA 5.0)
-	var isru_pos := Vector2(-89.0, -12.0)
-	_build_sabatier_isru_plant(root, height_fn, mats, isru_pos)
+	# 5. Sabatier ISRU Propellant & Cryogenic Tank Farm (Option A4 Pad-Side Depot: +100, +310)
+	# Relocated 281 m from H6 (meets 20%-TNT NASA-STD-8719.12 IBD) & 81 m West of Olympus Pad,
+	# with 3 m East blast berm, 26 m² process radiator, Micro-Rodwell (+90, +316), 80 m cryo manifold & HVDC feeder!
+	var pad_pos := Vector2(180.0, 300.0)
+	var isru_pos := Vector2(100.0, 310.0)
+	var micro_rod_pos := Vector2(90.0, 316.0)
+	_build_sabatier_isru_plant(root, height_fn, mats, isru_pos, pad_pos, micro_rod_pos)
 	facilities["Sabatier_ISRU_Plant"] = Vector3(isru_pos.x, float(height_fn.call(isru_pos.x, isru_pos.y)), isru_pos.y)
+	facilities["PadSide_Micro_Rodwell"] = Vector3(micro_rod_pos.x, float(height_fn.call(micro_rod_pos.x, micro_rod_pos.y)), micro_rod_pos.y)
+
+	# 5B. Block 1 External Habitat Thermal Radiator Arrays (ATCS: 109 m² Planform Total @ z = -14.5 m)
+	# Strictly South of z = -10.0 m ROSA feeder, oriented N-S (edge-on to noon -Z sun!)
+	var rad_specs: Array[Dictionary] = [
+		{"name": "H1_Thermal_Radiators", "hab_x": -30.0, "wings": 3, "wing_len": 6.0, "wing_h": 2.5, "pitch": 3.4},
+		{"name": "H2_Thermal_Radiators", "hab_x": 0.0, "wings": 2, "wing_len": 5.0, "wing_h": 2.5, "pitch": 4.4},
+		{"name": "H3_Thermal_Radiators", "hab_x": 30.0, "wings": 3, "wing_len": 5.2, "wing_h": 2.5, "pitch": 3.2},
+	]
+	for rspec in rad_specs:
+		var r_name: String = str(rspec["name"])
+		var r_x: float = float(rspec["hab_x"])
+		var r_xz := Vector2(r_x, -14.5)
+		_build_hab_thermal_radiators(root, height_fn, mats, r_name, r_xz, int(rspec["wings"]), float(rspec["wing_len"]), float(rspec["wing_h"]), float(rspec["pitch"]))
+		facilities[r_name] = Vector3(r_xz.x, float(height_fn.call(r_xz.x, r_xz.y)), r_xz.y)
+
+	# 5C. Exterior Perchlorate RO Reject Brine Evaporator, 4x Salt-Cake Hazmat Drums & H1 N2/Ar COPV Dock
+	var brine_pos := Vector2(-45.5, 4.0)
+	_build_perchlorate_brine_skid(root, height_fn, mats, brine_pos)
+	facilities["H1_Perchlorate_Brine_Skid"] = Vector3(brine_pos.x, float(height_fn.call(brine_pos.x, brine_pos.y)), brine_pos.y)
 
 	# 6. Heavy Construction Fleet Yard (Autonomous Excavator + Stowed 3D-Printer Gantry)
 	var exc_pos := Vector2(-47.0, -19.5)
@@ -103,7 +127,6 @@ static func build_surface_infrastructure(parent: Node3D, height_fn: Callable) ->
 
 	# 9. ICON Project Olympus Sintered-Regolith Landing Pad & SpaceX Starship (Ship 4)
 	# Locked landmark coordinates: (x = 180.0, z = 300.0) (~350 m from H2, straight out H2 airlock)
-	var pad_pos := Vector2(180.0, 300.0)
 	var olympus_info := _build_olympus_pad_and_starship(root, height_fn, mats, pad_pos)
 	var pad_gy: float = float(olympus_info["pad_y"])
 	facilities["Olympus_Landing_Pad"] = Vector3(pad_pos.x, pad_gy, pad_pos.y)
@@ -381,6 +404,21 @@ static func _build_h1_substation(
 	_add_box(root, Vector3(0.95, 0.52, 1.10), mats["steel_dark"], Vector3(-3.25, 0.46, 0.0), Vector3.ZERO, true, true)
 	_add_box(root, Vector3(0.98, 0.08, 1.14), mats["copper_bus"], Vector3(-3.25, 0.75, 0.0), Vector3.ZERO, false, false)
 
+	# Paschen Arc-Protection Realism (8.75 mbar CO2): 3x 1-bar N2 Hermetically Pressurized
+	# Solid-State 500V DC Breaker Canisters w/ bolted flanges & dome pressure sight-gauges
+	_add_box(root, Vector3(1.65, 0.22, 0.72), mats["steel_dark"], Vector3(-0.35, 0.36, 1.54), Vector3.ZERO, true, true)
+	for ci in range(3):
+		var cx := -0.88 + float(ci) * 0.53
+		_add_cyl(root, 0.21, 0.21, 0.88, mats["stainless"], Vector3(cx, 0.92, 1.54), Vector3.ZERO, true, 16)
+		_add_cyl(root, 0.24, 0.24, 0.07, mats["steel_dark"], Vector3(cx, 0.52, 1.54), Vector3.ZERO, false, 14)
+		_add_cyl(root, 0.24, 0.24, 0.07, mats["steel_dark"], Vector3(cx, 1.34, 1.54), Vector3.ZERO, false, 14)
+		_add_cyl(root, 0.22, 0.22, 0.10, mats["safety_amber"], Vector3(cx, 1.10, 1.54), Vector3.ZERO, false, 14)
+		# Pressurized dome cap + front pressure sight-gauge dial + green N2 OK diode
+		_add_sphere(root, 0.20, mats["stainless"], Vector3(cx, 1.38, 1.54), Vector3(1.0, 0.42, 1.0), false, 12, 8)
+		_add_cyl(root, 0.055, 0.055, 0.05, mats["optic_lens"], Vector3(cx, 0.96, 1.75), Vector3(PI * 0.5, 0.0, 0.0), false, 10)
+		_add_box(root, Vector3(0.035, 0.035, 0.03), mats["emissive_green"], Vector3(cx + 0.09, 0.96, 1.75), Vector3.ZERO, false, false)
+	_add_col_box(root, Vector3(1.75, 1.55, 0.80), Vector3(-0.35, 0.80, 1.54))
+
 	# Armored HVDC feeder bus duct running East into H1 West utility bulkhead (x = -41.3, local x = +6.2)
 	_add_box(root, Vector3(3.45, 0.34, 0.46), mats["alu_truss"], Vector3(4.55, 1.85, -0.15), Vector3.ZERO, false, true)
 	_add_box(root, Vector3(3.45, 0.08, 0.50), mats["copper_bus"], Vector3(4.55, 2.04, -0.15), Vector3.ZERO, false, false)
@@ -502,6 +540,16 @@ static func _build_rosa_solar_field(
 	_add_box(mppt, Vector3(0.45, 0.58, 0.24), mats["safety_amber"], Vector3(-1.38, 1.15, 0.35), Vector3.ZERO, false, false)
 	_add_box(mppt, Vector3(0.04, 0.06, 0.06), mats["emissive_green"], Vector3(-1.32, 1.66, 0.42), Vector3.ZERO, false, false)
 	_add_box(mppt, Vector3(0.04, 0.06, 0.06), mats["emissive_amber"], Vector3(-1.32, 1.66, 0.28), Vector3.ZERO, false, false)
+	# Paschen Arc-Protection: 2x 1-bar N2 Pressurized Solid-State 500V DC Breaker Canisters
+	for bi in range(2):
+		var bz := -0.34 + float(bi) * 0.68
+		_add_cyl(mppt, 0.17, 0.17, 0.76, mats["stainless"], Vector3(-1.58, 0.82, bz), Vector3.ZERO, true, 14)
+		_add_cyl(mppt, 0.20, 0.20, 0.06, mats["steel_dark"], Vector3(-1.58, 0.46, bz), Vector3.ZERO, false, 12)
+		_add_cyl(mppt, 0.20, 0.20, 0.06, mats["steel_dark"], Vector3(-1.58, 1.18, bz), Vector3.ZERO, false, 12)
+		_add_cyl(mppt, 0.18, 0.18, 0.08, mats["safety_amber"], Vector3(-1.58, 0.96, bz), Vector3.ZERO, false, 12)
+		_add_sphere(mppt, 0.16, mats["stainless"], Vector3(-1.58, 1.22, bz), Vector3(1.0, 0.42, 1.0), false, 10, 6)
+		_add_cyl(mppt, 0.045, 0.045, 0.05, mats["optic_lens"], Vector3(-1.75, 0.84, bz), Vector3(0.0, 0.0, PI * 0.5), false, 8)
+		_add_box(mppt, Vector3(0.03, 0.03, 0.03), mats["emissive_green"], Vector3(-1.76, 0.96, bz), Vector3.ZERO, false, false)
 
 	# Armored Solar HVDC Power Feeder running West behind H3/H2/H1 along z = -10.0 to H1 Substation
 	# Kept as a sibling of ROSA_Solar_Field so the 125 m conduit does not stretch the solar array's cull AABB!
@@ -625,14 +673,16 @@ static func _build_ice_rodwell_rig(
 
 
 # ---------------------------------------------------------------------------
-# 5. SABATIER ISRU PROPELLANT & CRYOGENIC TANK FARM (DRA 5.0)
+# 5. SABATIER ISRU PAD-SIDE PROPELLANT DEPOT (+100, +310), MICRO-RODWELL & CRYO LINE
 # ---------------------------------------------------------------------------
 
 static func _build_sabatier_isru_plant(
 	parent: Node3D,
 	height_fn: Callable,
 	mats: Dictionary,
-	center_xz: Vector2
+	center_xz: Vector2,
+	pad_xz: Vector2,
+	micro_rod_xz: Vector2
 ) -> Node3D:
 	var root := Node3D.new()
 	root.name = "Sabatier_ISRU_Plant"
@@ -714,7 +764,8 @@ static func _build_sabatier_isru_plant(
 	_add_col_box(root, Vector3(4.5, 3.4, 2.7), Vector3(ch4_xz.x, ch4_ly + 1.7, ch4_xz.y))
 
 	# d. 2 x Vertical N2/Ar Buffer-Gas COPV Cylinders in a Rack
-	var copv_p := Vector3(-6.8, sk.y, 1.8)
+	var copv_gy := float(height_fn.call(center_xz.x - 6.8, center_xz.y + 1.8))
+	var copv_p := Vector3(-6.8, copv_gy - gy, 1.8)
 	_add_box(root, Vector3(1.15, 0.32, 2.15), mats["steel_dark"], copv_p + Vector3(0.0, 0.06, 0.0), Vector3.ZERO, true, true)
 	for cz: float in [-0.52, 0.52]:
 		_add_cyl(root, 0.38, 0.38, 1.85, mats["alu_truss"], copv_p + Vector3(0.0, 1.25, cz), Vector3.ZERO, true, 16)
@@ -722,8 +773,14 @@ static func _build_sabatier_isru_plant(
 		_add_cyl(root, 0.09, 0.09, 0.24, mats["safety_amber"], copv_p + Vector3(0.0, 2.52, cz), Vector3.ZERO, false, 10)
 	_add_col_box(root, Vector3(1.2, 2.6, 2.2), copv_p + Vector3(0.0, 1.3, 0.0))
 
-	# e. ZBO Cryocooler Skid & Matte-White Z-93 Vertical Radiator Wing (4.2 m x 2.0 m)
-	var zbo_p := Vector3(-7.4, sk.y, -2.8)
+	# d2. Mobile 200 bar N2/Ar COPV Buffer-Gas Swap Cradle (docked beside depot for Utility_Cart pickup)
+	var swap_gy := float(height_fn.call(center_xz.x - 6.8, center_xz.y + 5.2))
+	var swap_p := Vector3(-6.8, swap_gy - gy, 5.2)
+	_build_copv_swap_cradle_local(root, mats, swap_p)
+
+	# e. ZBO Cryocooler Skid & 8.4 m² Matte-White Z-93 Vertical Radiator Wing (4.2 m x 2.0 m)
+	var zbo_gy := float(height_fn.call(center_xz.x - 7.4, center_xz.y - 3.0))
+	var zbo_p := Vector3(-7.4, zbo_gy - gy, -3.0)
 	_add_box(root, Vector3(1.35, 1.05, 1.85), mats["steel_dark"], zbo_p + Vector3(0.0, 0.42, 0.0), Vector3.ZERO, true, true)
 	_add_box(root, Vector3(0.10, 2.10, 4.20), mats["z93_white"], zbo_p + Vector3(0.0, 2.22, 0.0), Vector3.ZERO, true, true)
 	_add_box(root, Vector3(0.14, 0.10, 4.30), mats["alu_truss"], zbo_p + Vector3(0.0, 1.18, 0.0), Vector3.ZERO, false, false)
@@ -731,20 +788,38 @@ static func _build_sabatier_isru_plant(
 	for rz: float in [-1.85, 0.0, 1.85]:
 		_add_cyl(root, 0.055, 0.055, 2.35, mats["alu_truss"], zbo_p + Vector3(0.0, 1.12, rz), Vector3.ZERO, false, 8)
 
+	# e2. 26 m² (8.5 m x 3.0 m) Vertical Matte-White Z-93 Sabatier/SOEC Process Rejection Radiator Wing
+	# Oriented N-S (edge-on to noon -Z sun) alongside the ZBO wing, rejecting ~28 kWth exothermic heat!
+	var proc_xz := Vector2(-10.2, -1.6)
+	var proc_gy := float(height_fn.call(center_xz.x + proc_xz.x, center_xz.y + proc_xz.y))
+	var proc_p := Vector3(proc_xz.x, proc_gy - gy, proc_xz.y)
+	_add_box(root, Vector3(0.11, 3.00, 8.50), mats["z93_white"], proc_p + Vector3(0.0, 2.35, 0.0), Vector3.ZERO, true, true)
+	_add_box(root, Vector3(0.16, 0.12, 8.64), mats["alu_truss"], proc_p + Vector3(0.0, 0.85, 0.0), Vector3.ZERO, false, true)
+	_add_box(root, Vector3(0.16, 0.12, 8.64), mats["alu_truss"], proc_p + Vector3(0.0, 3.88, 0.0), Vector3.ZERO, false, true)
+	for pz: float in [-4.0, -2.0, 0.0, 2.0, 4.0]:
+		var s_gy := float(height_fn.call(center_xz.x + proc_xz.x, center_xz.y + proc_xz.y + pz))
+		var s_ly := s_gy - gy
+		_add_cyl(root, 0.065, 0.072, 3.95, mats["steel_dark"], Vector3(proc_xz.x, s_ly + 1.85, proc_xz.y + pz), Vector3.ZERO, true, 8)
+		_add_box(root, Vector3(0.45, 0.22, 0.45), mats["steel_dark"], Vector3(proc_xz.x, s_ly + 0.04, proc_xz.y + pz), Vector3.ZERO, false, false)
+	# Twin stainless high-temp process heat-pipe headers linking reactor skid to 26 m² radiator
+	_add_strut(root, sk + Vector3(-2.15, 2.15, 0.0), proc_p + Vector3(0.0, 3.55, -0.9), 0.065, mats["stainless"], false)
+	_add_strut(root, sk + Vector3(-2.15, 1.25, 0.0), proc_p + Vector3(0.0, 1.15, -0.9), 0.065, mats["stainless"], false)
+	_add_col_box(root, Vector3(0.55, 3.95, 8.70), proc_p + Vector3(0.0, 1.98, 0.0))
+
 	# Overhead stainless cryogenic transfer manifolds linking reactor skid to LOX & LCH4 tanks
 	_add_strut(root, sk + Vector3(1.4, 2.35, -0.5), Vector3(1.4, 3.50, -3.4), 0.06, mats["stainless"], false)
 	_add_strut(root, Vector3(1.4, 3.50, -3.4), Vector3(1.4, 3.50, 0.6), 0.06, mats["stainless"], false)
 	_add_strut(root, sk + Vector3(-0.2, 2.35, 1.2), ch4_c + Vector3(0.0, 1.54, 0.0), 0.06, mats["stainless"], false)
 
-	# f. Low Compacted Regolith Blast / Deflection Berm along hab-facing East edge (x_local = +5.6)
+	# f. 3.0 m-Tall Compacted Basalt-Regolith East-Facing Blast / Plume Berm shielding depot from Olympus Pad (+180, +300)
 	var berm_pts: Array[Vector2] = [
-		Vector2(3.6, -6.8),
-		Vector2(5.4, -4.5),
-		Vector2(5.8, -0.8),
-		Vector2(5.4, 3.2),
-		Vector2(3.4, 6.2),
+		Vector2(4.6, -9.4),
+		Vector2(6.9, -6.2),
+		Vector2(7.5, -1.2),
+		Vector2(7.0, 4.4),
+		Vector2(4.4, 8.8),
 	]
-	var blast_berm_mesh := _make_linear_regolith_berm_mesh(berm_pts, 1.85, 1.25, 3.80, 1.05, 507)
+	var blast_berm_mesh := _make_linear_regolith_berm_mesh(berm_pts, 3.00, 1.55, 5.60, 1.60, 507, height_fn, center_xz, gy)
 	_add_custom_mesh(root, blast_berm_mesh, mats["regolith_berm"], Vector3.ZERO, Vector3.ZERO, true)
 	for bi in range(berm_pts.size() - 1):
 		var a := berm_pts[bi]
@@ -752,11 +827,274 @@ static func _build_sabatier_isru_plant(
 		var mid := (a + b) * 0.5
 		var seg_len := a.distance_to(b)
 		var yaw := atan2(b.x - a.x, b.y - a.y)
+		var b_gy := float(height_fn.call(center_xz.x + mid.x, center_xz.y + mid.y))
 		var cs_holder := Node3D.new()
-		cs_holder.position = Vector3(mid.x, 0.90, mid.y)
+		cs_holder.position = Vector3(mid.x, (b_gy - gy) + 1.45, mid.y)
 		cs_holder.rotation.y = yaw
 		root.add_child(cs_holder)
-		_add_col_box(cs_holder, Vector3(2.8, 1.85, seg_len + 0.4), Vector3.ZERO)
+		_add_col_box(cs_holder, Vector3(4.2, 3.0, seg_len + 0.5), Vector3.ZERO)
+
+	# g. Dedicated Pad-Side Micro-Rodwell (+90.0, +316.0) feeding Sabatier's 44.2 L/sol H2O stoichiometry
+	_build_padside_micro_rodwell(parent, height_fn, mats, micro_rod_xz, center_xz + Vector2(sk.x, sk.z))
+
+	# h. ~80 m Vacuum-Jacketed Stainless/MLI Cryo Transfer Manifold to Olympus Pad West Rim (+146.5, +300.0)
+	_build_sabatier_pad_cryo_manifold(parent, height_fn, mats, center_xz, pad_xz)
+
+	# i. Buried/Armored 500 V DC HVDC Depot Feeder Line connecting (+100, +310) back to Outpost Grid (z = -10)
+	var hvdc_root := Node3D.new()
+	hvdc_root.name = "Sabatier_HVDC_Feeder"
+	parent.add_child(hvdc_root)
+	_add_terrain_conduit(hvdc_root, height_fn, mats, [
+		Vector2(center_xz.x - 4.0, center_xz.y - 6.0),
+		Vector2(82.0, 255.0),
+		Vector2(66.0, 175.0),
+		Vector2(56.0, 95.0),
+		Vector2(52.0, 32.0),
+		Vector2(52.0, -10.0),
+	], 0.11, mats["steel_dark"], mats["copper_bus"], true)
+
+	return root
+
+
+static func _build_copv_swap_cradle_local(parent: Node3D, mats: Dictionary, base_p: Vector3) -> void:
+	# Mobile 200 bar N2/Ar COPV Buffer-Gas Swap Cradle (3 horizontal COPV bottles + quick-disconnect manifold)
+	_add_box(parent, Vector3(2.25, 0.22, 1.35), mats["steel_dark"], base_p + Vector3(0.0, 0.08, 0.0), Vector3.ZERO, true, true)
+	for sx: float in [-0.95, 0.95]:
+		_add_box(parent, Vector3(0.14, 0.92, 1.24), mats["safety_amber"], base_p + Vector3(sx, 0.56, 0.0), Vector3.ZERO, true, true)
+	for cz: float in [-0.36, 0.0, 0.36]:
+		_add_cyl(parent, 0.16, 0.16, 1.72, mats["alu_truss"], base_p + Vector3(0.0, 0.58, cz), Vector3(0.0, 0.0, PI * 0.5), true, 14)
+		_add_sphere(parent, 0.16, mats["alu_truss"], base_p + Vector3(-0.86, 0.58, cz), Vector3(0.6, 1.0, 1.0), false, 10, 6)
+		_add_sphere(parent, 0.16, mats["alu_truss"], base_p + Vector3(0.86, 0.58, cz), Vector3(0.6, 1.0, 1.0), false, 10, 6)
+	# Quick-disconnect manifold header + amber beacon
+	_add_box(parent, Vector3(0.24, 0.32, 0.92), mats["stainless"], base_p + Vector3(1.12, 0.58, 0.0), Vector3.ZERO, false, false)
+	_add_cyl(parent, 0.045, 0.045, 0.10, mats["emissive_green"], base_p + Vector3(1.12, 0.80, 0.32), Vector3.ZERO, false, 8)
+	_add_col_box(parent, Vector3(2.35, 1.10, 1.45), base_p + Vector3(0.0, 0.55, 0.0))
+
+
+static func _build_padside_micro_rodwell(
+	parent: Node3D,
+	height_fn: Callable,
+	mats: Dictionary,
+	pos_xz: Vector2,
+	sabatier_skid_xz: Vector2
+) -> Node3D:
+	var root := Node3D.new()
+	root.name = "PadSide_Micro_Rodwell"
+	var gy := float(height_fn.call(pos_xz.x, pos_xz.y))
+	root.position = Vector3(pos_xz.x, gy, pos_xz.y)
+	parent.add_child(root)
+
+	# Compact 2.6 x 2.2 m skid base embedded into HiRISE terrain
+	_add_box(root, Vector3(2.6, 0.45, 2.2), mats["steel_dark"], Vector3(0.0, 0.04, 0.0), Vector3.ZERO, true, true)
+	# 3.5 m vertical lattice thermal drill mast + casing head
+	var mast_h := 3.5
+	for sx: float in [-0.28, 0.28]:
+		for sz: float in [-0.28, 0.28]:
+			_add_cyl(root, 0.032, 0.035, mast_h, mats["alu_truss"], Vector3(-0.55 + sx, 0.25 + mast_h * 0.5, sz), Vector3.ZERO, true, 8)
+	for bi in range(4):
+		var by := 0.75 + float(bi) * 0.82
+		_add_box(root, Vector3(0.62, 0.06, 0.62), mats["steel_dark"], Vector3(-0.55, by, 0.0), Vector3.ZERO, false, false)
+	_add_cyl(root, 0.11, 0.14, 0.55, mats["stainless"], Vector3(-0.55, 0.35, 0.0), Vector3.ZERO, true, 12)
+	_add_cyl(root, 0.045, 0.045, 3.25, mats["stainless"], Vector3(-0.55, 1.85, 0.0), Vector3.ZERO, true, 10)
+	_add_box(root, Vector3(0.45, 0.42, 0.45), mats["safety_amber"], Vector3(-0.55, 3.55, 0.0), Vector3.ZERO, true, true)
+	# 500 L Gold-MLI Vertical Meltwater Buffer Tank (r = 0.46 m, h = 1.05 m)
+	_add_cyl(root, 0.46, 0.46, 1.05, mats["mli_gold"], Vector3(0.62, 0.88, -0.15), Vector3.ZERO, true, 16)
+	_add_sphere(root, 0.46, mats["mli_gold"], Vector3(0.62, 1.40, -0.15), Vector3(1.0, 0.45, 1.0), false, 12, 8)
+	_add_box(root, Vector3(0.62, 0.58, 0.56), mats["alu_truss"], Vector3(0.62, 0.54, 0.65), Vector3.ZERO, false, true)
+	_add_box(root, Vector3(0.04, 0.05, 0.05), mats["emissive_green"], Vector3(0.62, 0.74, 0.95), Vector3.ZERO, false, false)
+	_add_col_box(root, Vector3(2.6, 3.7, 2.2), Vector3(0.0, 1.85, 0.0))
+
+	# Short ~12 m foil-wrapped heat-traced meltwater line feeding Sabatier skid directly
+	var pipe_root := Node3D.new()
+	pipe_root.name = "MicroRodwell_Transfer_Pipe"
+	parent.add_child(pipe_root)
+	_add_elevated_insulated_pipe(pipe_root, height_fn, mats, [
+		Vector2(pos_xz.x + 1.15, pos_xz.y - 0.35),
+		Vector2(sabatier_skid_xz.x - 1.5, sabatier_skid_xz.y + 1.2),
+		Vector2(sabatier_skid_xz.x, sabatier_skid_xz.y),
+	], 0.62, 0.058, mats["mli_silver"], mats["steel_dark"])
+	return root
+
+
+static func _build_sabatier_pad_cryo_manifold(
+	parent: Node3D,
+	height_fn: Callable,
+	mats: Dictionary,
+	depot_xz: Vector2,
+	pad_xz: Vector2
+) -> Node3D:
+	# ~80 m Vacuum-Jacketed Stainless/MLI Cryo Transfer Manifold (LOX + LCH4 twin lines)
+	# Curves neatly around the South end of the 3 m East blast berm straight to Olympus Pad West rim!
+	var root := Node3D.new()
+	root.name = "Sabatier_Pad_Cryo_Manifold"
+	parent.add_child(root)
+
+	var pad_rim_xz := Vector2(pad_xz.x - 33.5, pad_xz.y) # (+146.5, +300.0) outside Olympus 31.5 m berm!
+	# Twin parallel lines (LOX north +0.26 m, LCH4 south -0.26 m) with 2 thermal U-expansion loops!
+	var center_pts: Array[Vector2] = [
+		Vector2(depot_xz.x + 1.4, depot_xz.y - 4.8),
+		Vector2(depot_xz.x + 4.8, depot_xz.y - 10.6), # clears South end of 3 m East blast berm
+		Vector2(114.0, 300.0),
+		# Expansion Loop #1 (horizontal U-loop for 90K cryogenic contraction)
+		Vector2(121.0, 300.0),
+		Vector2(121.0, 303.2),
+		Vector2(124.2, 303.2),
+		Vector2(124.2, 300.0),
+		# Expansion Loop #2
+		Vector2(135.0, 300.0),
+		Vector2(135.0, 296.8),
+		Vector2(138.2, 296.8),
+		Vector2(138.2, 300.0),
+		pad_rim_xz,
+	]
+	var lox_pts: Array = []
+	var ch4_pts: Array = []
+	for pt in center_pts:
+		lox_pts.append(pt + Vector2(0.0, 0.26))
+		ch4_pts.append(pt + Vector2(0.0, -0.26))
+	_add_elevated_insulated_pipe(root, height_fn, mats, lox_pts, 0.78, 0.082, mats["mli_gold"], mats["steel_dark"])
+	_add_elevated_insulated_pipe(root, height_fn, mats, ch4_pts, 0.78, 0.082, mats["mli_silver"], mats["steel_dark"])
+
+	# Pad-Rim Cryo Isolation Valve & Quick-Disconnect Manifold Skid at (+146.5, +300.0)
+	var v_gy := float(height_fn.call(pad_rim_xz.x, pad_rim_xz.y))
+	var vp := Vector3(pad_rim_xz.x, v_gy, pad_rim_xz.y)
+	_add_box(root, Vector3(2.2, 0.40, 2.6), mats["steel_dark"], vp + Vector3(0.0, 0.04, 0.0), Vector3.ZERO, true, true)
+	_add_box(root, Vector3(1.5, 1.35, 1.8), mats["alu_truss"], vp + Vector3(0.0, 0.88, 0.0), Vector3.ZERO, true, true)
+	_add_cyl(root, 0.16, 0.16, 0.45, mats["safety_amber"], vp + Vector3(0.85, 0.92, 0.36), Vector3(0.0, 0.0, PI * 0.5), false, 12)
+	_add_cyl(root, 0.16, 0.16, 0.45, mats["safety_amber"], vp + Vector3(0.85, 0.92, -0.36), Vector3(0.0, 0.0, PI * 0.5), false, 12)
+	_add_cyl(root, 0.06, 0.06, 0.12, mats["emissive_amber"], vp + Vector3(0.0, 1.68, 0.0), Vector3.ZERO, false, 8)
+	_add_col_box(root, Vector3(2.3, 1.75, 2.7), vp + Vector3(0.0, 0.85, 0.0))
+
+	return root
+
+
+# ---------------------------------------------------------------------------
+# 5B. BLOCK 1 EXTERNAL HABITAT THERMAL RADIATOR ARRAYS (ATCS — 109 m² PLANFORM)
+# ---------------------------------------------------------------------------
+
+static func _build_hab_thermal_radiators(
+	parent: Node3D,
+	height_fn: Callable,
+	mats: Dictionary,
+	node_name: String,
+	center_xz: Vector2,
+	wing_count: int,
+	wing_len: float,
+	wing_h: float,
+	pitch_x: float
+) -> Node3D:
+	var root := Node3D.new()
+	root.name = node_name
+	var gy := float(height_fn.call(center_xz.x, center_xz.y))
+	root.position = Vector3(center_xz.x, gy, center_xz.y)
+	parent.add_child(root)
+
+	var x_span := float(wing_count - 1) * pitch_x
+	var bot_h := 0.78
+	var mid_h := bot_h + wing_h * 0.5
+	var top_h := bot_h + wing_h
+
+	# N-S oriented vertical Matte-White Silver-Teflon wing panels (edge-on to noon -Z sun!)
+	for wi in range(wing_count):
+		var lx := -x_span * 0.5 + float(wi) * pitch_x
+		var w_gy := float(height_fn.call(center_xz.x + lx, center_xz.y))
+		var w_ly := w_gy - gy
+
+		# Primary vertical two-sided Silver-Teflon fin wing (thickness 0.09 m along X, span wing_len along Z)
+		_add_box(root, Vector3(0.09, wing_h, wing_len), mats["z93_white"], Vector3(lx, w_ly + mid_h, 0.0), Vector3.ZERO, true, true)
+		# Dark titanium top/bottom collector headers & vertical stiffener ribs
+		_add_box(root, Vector3(0.15, 0.11, wing_len + 0.14), mats["steel_dark"], Vector3(lx, w_ly + bot_h, 0.0), Vector3.ZERO, false, true)
+		_add_box(root, Vector3(0.15, 0.11, wing_len + 0.14), mats["steel_dark"], Vector3(lx, w_ly + top_h, 0.0), Vector3.ZERO, false, true)
+		for ri in range(4):
+			var rz := -wing_len * 0.45 + float(ri) * (wing_len * 0.90 / 3.0)
+			_add_box(root, Vector3(0.12, wing_h, 0.06), mats["alu_truss"], Vector3(lx, w_ly + mid_h, rz), Vector3.ZERO, false, false)
+		# 3 grounded dark titanium support stanchions with baseplates
+		for sz_frac: float in [-0.42, 0.0, 0.42]:
+			var sz := sz_frac * wing_len
+			var s_gy := float(height_fn.call(center_xz.x + lx, center_xz.y + sz))
+			var s_ly := s_gy - gy
+			_add_cyl(root, 0.055, 0.062, bot_h + 0.45, mats["steel_dark"], Vector3(lx, s_ly + (bot_h - 0.15) * 0.5, sz), Vector3.ZERO, true, 8)
+			_add_box(root, Vector3(0.42, 0.16, 0.42), mats["steel_dark"], Vector3(lx, s_ly + 0.04, sz), Vector3.ZERO, false, false)
+		_add_col_box(root, Vector3(0.45, top_h, wing_len + 0.2), Vector3(lx, w_ly + top_h * 0.5, 0.0))
+
+	# Cross-header manifold at North end of wings (z_local = +wing_len * 0.5 + 0.35)
+	var hdr_z := wing_len * 0.5 + 0.35
+	_add_cyl(root, 0.062, 0.062, x_span + 0.55, mats["glycol_supply"], Vector3(0.0, 0.88, hdr_z), Vector3(0.0, 0.0, PI * 0.5), false, 10)
+	_add_cyl(root, 0.062, 0.062, x_span + 0.55, mats["glycol_return"], Vector3(0.0, 0.64, hdr_z), Vector3(0.0, 0.0, PI * 0.5), false, 10)
+	# Twin insulated propylene-glycol supply/return pipes bridging North into Habitat South utility bulkhead (z_world = -5.4)
+	var hab_south_local_z := (-5.4) - center_xz.y # +9.1 m north!
+	var pipe_len := hab_south_local_z - hdr_z
+	var pipe_mid_z := (hdr_z + hab_south_local_z) * 0.5
+	_add_cyl(root, 0.058, 0.058, pipe_len, mats["glycol_supply"], Vector3(-0.18, 0.88, pipe_mid_z), Vector3(PI * 0.5, 0.0, 0.0), true, 10)
+	_add_cyl(root, 0.058, 0.058, pipe_len, mats["glycol_return"], Vector3(0.18, 0.64, pipe_mid_z), Vector3(PI * 0.5, 0.0, 0.0), true, 10)
+	# Support A-frames clearing the z = -10.0 ROSA ground conduit cleanly underneath
+	for sup_z: float in [hdr_z + 0.4, 4.5, hab_south_local_z - 0.8]:
+		var sup_gy := float(height_fn.call(center_xz.x, center_xz.y + sup_z))
+		var sup_ly := sup_gy - gy
+		_add_box(root, Vector3(0.68, 0.08, 0.12), mats["steel_dark"], Vector3(0.0, 0.76, sup_z), Vector3.ZERO, false, false)
+		_add_cyl(root, 0.036, 0.036, 0.96, mats["steel_dark"], Vector3(-0.28, sup_ly + 0.38, sup_z), Vector3.ZERO, false, 8)
+		_add_cyl(root, 0.036, 0.036, 0.96, mats["steel_dark"], Vector3(0.28, sup_ly + 0.38, sup_z), Vector3.ZERO, false, 8)
+	# Bulkhead wall penetration flange on Hab South exterior wall (z_world = -5.4)
+	_add_box(root, Vector3(0.88, 0.68, 0.22), mats["steel_dark"], Vector3(0.0, 0.78, hab_south_local_z - 0.04), Vector3.ZERO, false, false)
+
+	return root
+
+
+# ---------------------------------------------------------------------------
+# 5C. EXTERIOR PERCHLORATE RO BRINE EVAPORATOR, HAZMAT DRUMS & H1 COPV DOCK
+# ---------------------------------------------------------------------------
+
+static func _build_perchlorate_brine_skid(
+	parent: Node3D,
+	height_fn: Callable,
+	mats: Dictionary,
+	pos_xz: Vector2
+) -> Node3D:
+	var root := Node3D.new()
+	root.name = "H1_Perchlorate_Brine_Skid"
+	var gy := float(height_fn.call(pos_xz.x, pos_xz.y))
+	root.position = Vector3(pos_xz.x, gy, pos_xz.y)
+	parent.add_child(root)
+
+	# Secondary containment steel base skid
+	_add_box(root, Vector3(3.8, 0.28, 2.2), mats["steel_dark"], Vector3(0.0, 0.06, 0.0), Vector3.ZERO, true, true)
+	# 2.0 x 1.4 x 1.6 m Insulated Heated Brine-Evaporator Cabinet (West half)
+	_add_box(root, Vector3(2.0, 1.6, 1.4), mats["alu_truss"], Vector3(-0.78, 1.00, 0.0), Vector3.ZERO, true, true)
+	_add_box(root, Vector3(2.06, 0.14, 1.46), mats["mli_silver"], Vector3(-0.78, 1.84, 0.0), Vector3.ZERO, false, true)
+	_add_box(root, Vector3(2.04, 0.14, 0.04), mats["safety_stripe"], Vector3(-0.78, 0.42, 0.72), Vector3.ZERO, false, false)
+	_add_cyl(root, 0.14, 0.14, 0.55, mats["stainless"], Vector3(-1.25, 2.12, -0.25), Vector3.ZERO, false, 12)
+	_add_box(root, Vector3(0.05, 0.05, 0.04), mats["emissive_green"], Vector3(-0.12, 1.56, 0.72), Vector3.ZERO, false, false)
+	_add_box(root, Vector3(0.05, 0.05, 0.04), mats["emissive_amber"], Vector3(-0.24, 1.56, 0.72), Vector3.ZERO, false, false)
+
+	# Secondary containment pallet + 4x Sealed Yellow/Charcoal Hazmat ClO4- Salt-Cake Steel Drums (East half)
+	_add_box(root, Vector3(1.50, 0.18, 1.50), mats["safety_amber"], Vector3(1.02, 0.29, 0.0), Vector3.ZERO, true, true)
+	var drum_offs: Array[Vector2] = [
+		Vector2(0.66, -0.36), Vector2(1.38, -0.36),
+		Vector2(0.66, 0.36), Vector2(1.38, 0.36),
+	]
+	for doff in drum_offs:
+		_add_cyl(root, 0.28, 0.28, 0.88, mats["hazmat_yellow"], Vector3(doff.x, 0.82, doff.y), Vector3.ZERO, true, 16)
+		# Dark charcoal rolling hoops, lid ring & hazmat warning band
+		_add_cyl(root, 0.295, 0.295, 0.05, mats["steel_dark"], Vector3(doff.x, 0.56, doff.y), Vector3.ZERO, false, 14)
+		_add_cyl(root, 0.295, 0.295, 0.05, mats["steel_dark"], Vector3(doff.x, 1.08, doff.y), Vector3.ZERO, false, 14)
+		_add_cyl(root, 0.292, 0.292, 0.10, mats["safety_stripe"], Vector3(doff.x, 0.82, doff.y), Vector3.ZERO, false, 14)
+		_add_cyl(root, 0.285, 0.285, 0.04, mats["steel_dark"], Vector3(doff.x, 1.27, doff.y), Vector3.ZERO, false, 14)
+
+	# Distillate vapor return & brine feed insulated pipes running East to H1 West water bulkhead (x = -41.3 -> local +4.2)
+	var run_len := (-41.3 - pos_xz.x) - 0.22
+	_add_cyl(root, 0.055, 0.055, run_len, mats["mli_silver"], Vector3(0.22 + run_len * 0.5, 1.42, -0.35), Vector3(0.0, 0.0, PI * 0.5), true, 10)
+	_add_cyl(root, 0.048, 0.048, run_len, mats["glycol_return"], Vector3(0.22 + run_len * 0.5, 1.18, -0.35), Vector3(0.0, 0.0, PI * 0.5), false, 10)
+	_add_cyl(root, 0.04, 0.04, 1.48, mats["steel_dark"], Vector3(2.85, 0.72, -0.35), Vector3.ZERO, false, 8)
+	_add_box(root, Vector3(0.20, 0.56, 0.48), mats["steel_dark"], Vector3(4.15, 1.30, -0.35), Vector3.ZERO, false, false)
+	_add_col_box(root, Vector3(3.9, 1.9, 2.3), Vector3(0.0, 0.95, 0.0))
+
+	# Matching H1 N2/Ar Buffer-Gas COPV Docking Cradle right beside H1 West (-45.5, +0.8 -> local z = -3.2)
+	var dock_gy := float(height_fn.call(pos_xz.x, pos_xz.y - 3.2))
+	var dock_p := Vector3(0.0, dock_gy - gy, -3.2)
+	_build_copv_swap_cradle_local(root, mats, dock_p)
+	# Insulated N2/Ar makeup gas pipe running East into H1 West utility bulkhead
+	_add_cyl(root, 0.045, 0.045, 3.05, mats["alu_truss"], dock_p + Vector3(2.65, 0.62, 0.0), Vector3(0.0, 0.0, PI * 0.5), false, 10)
+	_add_box(root, Vector3(0.18, 0.42, 0.42), mats["steel_dark"], dock_p + Vector3(4.15, 0.62, 0.0), Vector3.ZERO, false, false)
 
 	return root
 
@@ -1426,7 +1764,10 @@ static func _make_linear_regolith_berm_mesh(
 	top_w: float,
 	base_w: float,
 	skirt_depth: float,
-	seed_val: int
+	seed_val: int,
+	height_fn: Callable = Callable(),
+	origin_xz: Vector2 = Vector2.ZERO,
+	origin_y: float = 0.0
 ) -> ArrayMesh:
 	## Sculpted linear/curved trapezoidal compacted regolith blast berm along a polyline.
 	var st := SurfaceTool.new()
@@ -1449,11 +1790,14 @@ static func _make_linear_regolith_berm_mesh(
 		var h := height * end_taper * (1.0 + 0.05 * sin(float(i * 3 + seed_val)))
 		var bw := base_w * 0.5
 		var tw := top_w * 0.5 * end_taper
+		var ly := 0.0
+		if height_fn.is_valid():
+			ly = float(height_fn.call(origin_xz.x + p.x, origin_xz.y + p.y)) - origin_y
 		var sl: Array[Vector3] = [
-			Vector3(p.x - nrm.x * bw, -skirt_depth, p.y - nrm.y * bw),
-			Vector3(p.x - nrm.x * tw, h, p.y - nrm.y * tw),
-			Vector3(p.x + nrm.x * tw, h, p.y + nrm.y * tw),
-			Vector3(p.x + nrm.x * bw, -skirt_depth, p.y + nrm.y * bw),
+			Vector3(p.x - nrm.x * bw, ly - skirt_depth, p.y - nrm.y * bw),
+			Vector3(p.x - nrm.x * tw, ly + h, p.y - nrm.y * tw),
+			Vector3(p.x + nrm.x * tw, ly + h, p.y + nrm.y * tw),
+			Vector3(p.x + nrm.x * bw, ly - skirt_depth, p.y + nrm.y * bw),
 		]
 		slices.append(sl)
 
@@ -2042,6 +2386,24 @@ static func _ensure_materials() -> Dictionary:
 	copper.roughness = 0.44
 	copper.metallic = 0.28
 	_mats["copper_bus"] = copper
+
+	var glyc_sup := StandardMaterial3D.new()
+	glyc_sup.albedo_color = Color(0.20, 0.45, 0.62)
+	glyc_sup.roughness = 0.46
+	glyc_sup.metallic = 0.22
+	_mats["glycol_supply"] = glyc_sup
+
+	var glyc_ret := StandardMaterial3D.new()
+	glyc_ret.albedo_color = Color(0.70, 0.34, 0.20)
+	glyc_ret.roughness = 0.46
+	glyc_ret.metallic = 0.22
+	_mats["glycol_return"] = glyc_ret
+
+	var haz_yel := StandardMaterial3D.new()
+	haz_yel.albedo_color = Color(0.82, 0.64, 0.12)
+	haz_yel.roughness = 0.52
+	haz_yel.metallic = 0.14
+	_mats["hazmat_yellow"] = haz_yel
 
 	var optic := StandardMaterial3D.new()
 	optic.albedo_color = Color(0.05, 0.09, 0.18)

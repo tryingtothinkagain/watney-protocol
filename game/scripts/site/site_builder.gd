@@ -140,6 +140,10 @@ func _build_hab_instance(hab_name: String, offset_x: float, has_west_tunnel: boo
 		_build_h1_basement_fitout(basement_root)
 	HabUtilitiesBuilder.build_under_stair_mep(self, basement_root, _stair_dims())
 	HabUtilitiesBuilder.build_bulk_storage(self, basement_root, hab_root.name == "H1")
+	if hab_root.name != "H1":
+		HabUtilitiesBuilder.build_local_cdra_ahu(self, basement_root, Vector3(9.45, BASEMENT_Y + FLOOR_T * 0.5, 5.14), PI, "LocalCDRA_AHU")
+	if hab_root.name == "H2_PLAYER":
+		HabUtilitiesBuilder.build_h2_chx_dehumidifier(self, basement_root)
 	_trim_csg_to_roof()
 	_cut_csg_tunnel_portals(has_west_tunnel, has_east_tunnel)
 	if _print_csg != null:
@@ -3286,17 +3290,29 @@ func _build_h2_basement(hab_root: Node3D, has_west_tunnel: bool, has_east_tunnel
 	# Physical anodized door plaques on basement spine walls beside discrete enclosed rooms
 	var b_plaque_y := basement_top + 1.54
 	var b_wall_off := WALL_T * 0.5 + 0.005
-	var lab_specs := [
-		[lab_doors[0], "BAY B-01", "MACHINE / FAB SHOP", Color(0.74, 0.52, 0.22)],
-		[lab_doors[1], "BAY B-02", "UTILITIES: WATER & POWER", Color(0.26, 0.54, 0.72)],
-		[lab_doors[2], "NOC B-03", "NOC / TELEOPS COMMAND", Color(0.82, 0.56, 0.18)],
-		[lab_doors[3], "NOC B-04", "NOC / TELEOPS COMMAND", Color(0.82, 0.56, 0.18)],
-	] if is_h1 else [
-		[lab_doors[0], "LAB B-01", "LAB A", Color(0.38, 0.50, 0.64)],
-		[lab_doors[1], "LAB B-02", "LAB B", Color(0.38, 0.50, 0.64)],
-		[lab_doors[2], "LAB B-03", "LAB C", Color(0.38, 0.50, 0.64)],
-		[lab_doors[3], "LAB B-04", "AGRONOMY LAB", Color(0.28, 0.58, 0.42)],
-	]
+	var is_h3 := (hab_root.name == "H3")
+	var lab_specs: Array
+	if is_h1:
+		lab_specs = [
+			[lab_doors[0], "BAY B-01", "MACHINE / FAB SHOP", Color(0.74, 0.52, 0.22)],
+			[lab_doors[1], "BAY B-02", "UTILITIES: WATER & POWER", Color(0.26, 0.54, 0.72)],
+			[lab_doors[2], "NOC B-03", "NOC / TELEOPS COMMAND", Color(0.82, 0.56, 0.18)],
+			[lab_doors[3], "NOC B-04", "NOC / TELEOPS COMMAND", Color(0.82, 0.56, 0.18)],
+		]
+	elif is_h3:
+		lab_specs = [
+			[lab_doors[0], "LAB B-01", "HUMAN FACTORS", Color(0.58, 0.40, 0.66)],
+			[lab_doors[1], "LAB B-02", "GEOPHYSICS", Color(0.26, 0.56, 0.72)],
+			[lab_doors[2], "LAB B-03", "BASALT CERAMICS", Color(0.76, 0.44, 0.24)],
+			[lab_doors[3], "LAB B-04", "SUITS & ROBOTICS", Color(0.32, 0.60, 0.54)],
+		]
+	else:
+		lab_specs = [
+			[lab_doors[0], "LAB B-01", "LAB A", Color(0.38, 0.50, 0.64)],
+			[lab_doors[1], "LAB B-02", "LAB B", Color(0.38, 0.50, 0.64)],
+			[lab_doors[2], "LAB B-03", "LAB C", Color(0.38, 0.50, 0.64)],
+			[lab_doors[3], "LAB B-04", "AGRONOMY LAB", Color(0.28, 0.58, 0.42)],
+		]
 	for ls: Array in lab_specs:
 		_add_wall_plaque(root, Vector3(float(ls[0]) - 0.76, b_plaque_y, LAB_Z + b_wall_off), 0.0, String(ls[1]), String(ls[2]), ls[3])
 
@@ -3794,39 +3810,10 @@ func _build_h1_basement_fitout(parent: Node3D) -> void:
 	_prop_cyl(0.048, 0.048, 0.58, steel_dk_m, Vector3(jg_x - 0.06, ftop + 0.96, jg_z + 0.52), fit, Vector3(PI * 0.5, 0.0, 0.0), false, 12)
 
 	# =========================================================================
-	# 3. B-02 (SOUTH-CENTER): OUTPOST UTILITIES LAB (WATER / ECLSS + 500V DC POWER)
-	#    (x in [-5.425..-0.15], z in [-5.05..-0.95])
+	# 3. B-02 (SOUTH-CENTER): CENTRAL OUTPOST UTILITIES CORE (WATER / UPA / OGA / 500V DC / CDRA)
+	#    (x in [-5.425..-0.15], z in [-5.10..-0.95] — built via HabUtilitiesBuilder)
 	# =========================================================================
-	# West Bench (Mateo — Rodwell RO / CDRA Plumbing Manifold Test Bench: x = -4.85, z = -3.40)
-	var mw_x := -4.85
-	var mw_z := -3.40
-	_prop_pbr_box(Vector3(0.84, 0.86, 2.55), frame_m, Vector3(mw_x, ftop + 0.43, mw_z), fit, true, true)
-	_prop_pbr_box(Vector3(0.88, 0.045, 2.58), steel_m, Vector3(mw_x, ftop + 0.88, mw_z), fit, false, false)
-	# Twin horizontal fiberglass RO membrane pressure vessels + brass valves & manifold piping
-	for rv_y: float in [ftop + 1.24, ftop + 1.58]:
-		_prop_cyl(0.11, 0.11, 1.38, med_wht_m, Vector3(mw_x - 0.16, rv_y, mw_z - 0.25), fit, Vector3(PI * 0.5, 0.0, 0.0), false, 16)
-		_prop_cyl(0.118, 0.118, 0.05, blue_bin_m, Vector3(mw_x - 0.16, rv_y, mw_z + 0.45), fit, Vector3(PI * 0.5, 0.0, 0.0), false, 14)
-		_prop_cyl(0.022, 0.022, 0.42, brass_m, Vector3(mw_x - 0.16, rv_y, mw_z + 0.68), fit, Vector3(PI * 0.5, 0.0, 0.0), false, 10)
-	# Vertical manifold gauges + recessed test sink basin
-	_prop_pbr_box(Vector3(0.46, 0.024, 0.54), steel_dk_m, Vector3(mw_x + 0.06, ftop + 0.91, mw_z + 0.72), fit, false, false)
-	for gi in range(3):
-		_prop_cyl(0.055, 0.055, 0.028, steel_m, Vector3(mw_x - 0.34, ftop + 1.38, mw_z + 0.52 + float(gi) * 0.22), fit, Vector3(0.0, 0.0, PI * 0.5), false, 14)
-
-	# East Bench (Cal — 500 V DC HVDC Inverter, Breaker & Oscilloscope Diagnostic Bench: x = -0.72, z = -3.40)
-	var pw_x := -0.72
-	var pw_z := -3.40
-	_prop_pbr_box(Vector3(0.84, 0.86, 2.55), frame_m, Vector3(pw_x, ftop + 0.43, pw_z), fit, true, true)
-	_prop_pbr_box(Vector3(0.88, 0.045, 2.58), esd_mat_m, Vector3(pw_x, ftop + 0.88, pw_z), fit, false, false)
-	# 500V DC HVDC Inverter test chassis with cooling heatsink fins + high-voltage hazard strip
-	_prop_pbr_box(Vector3(0.56, 0.38, 0.72), steel_dk_m, Vector3(pw_x + 0.08, ftop + 1.09, pw_z - 0.55), fit, false, true)
-	_prop_pbr_box(Vector3(0.58, 0.045, 0.74), hazard_m, Vector3(pw_x + 0.08, ftop + 1.28, pw_z - 0.55), fit, false, false)
-	# Dual-channel oscilloscope + glowing green waveform screen
-	_prop_pbr_box(Vector3(0.32, 0.26, 0.42), bezel_m, Vector3(pw_x + 0.14, ftop + 1.04, pw_z + 0.35), fit, false, true)
-	_emissive_box(Vector3(0.012, 0.17, 0.24), Color(0.06, 0.24, 0.14), Color(0.16, 0.82, 0.44), 0.95, Vector3(pw_x - 0.025, ftop + 1.06, pw_z + 0.38), fit)
-	# Wall-mounted 500V DC HVDC Breaker Cabinet above bench
-	_prop_pbr_box(Vector3(0.22, 0.78, 0.92), cab_lt_m, Vector3(-0.26, ftop + 1.72, pw_z - 0.15), fit, false, true)
-	_prop_pbr_box(Vector3(0.24, 0.065, 0.94), hazard_m, Vector3(-0.26, ftop + 2.08, pw_z - 0.15), fit, false, false)
-	_emissive_box(Vector3(0.014, 0.032, 0.18), Color(0.18, 0.85, 0.42), Color(0.18, 0.92, 0.48), 1.35, Vector3(-0.375, ftop + 1.92, pw_z - 0.15), fit)
+	HabUtilitiesBuilder.build_h1_central_utilities_core(self, fit)
 
 	# =========================================================================
 	# 4. MED M-01 (NW-CENTER): DR. SAMIRA'S POSITIVE-PRESSURE ER / TRAUMA BAY
@@ -4899,14 +4886,72 @@ func _build_tunnel(x0: float, x1: float, tunnel_name: String, label_text: String
 	# Flat poured concrete floor extending flush into both hab shell door thresholds
 	_floor(root, x0 - WALL_T * 0.5, x1 + WALL_T * 0.5, -half_chord - 0.14, half_chord + 0.14, BASEMENT_Y, SPINE_FLOOR_COL, 2)
 
-	# Concrete curb / utility toe-kick rails along both floor-to-arch junctions
+	# Concrete curb toe-kicks + full multi-line industrial utility chases tucked into both curved haunches
+	# (strictly outside |z| >= 0.84 m so full 1.48 m walking floor & 2.34 m center headroom remain 100% clear!)
 	var t_len := x1 - x0
 	var t_mid := (x0 + x1) * 0.5
 	var curb_col := Color(0.32, 0.31, 0.30)
-	var pipe_col := Color(0.42, 0.45, 0.48)
 	for side: float in [-1.0, 1.0]:
 		_box(Vector3(t_len, 0.12, 0.10), curb_col, Vector3(t_mid, y_floor + 0.06, side * (half_chord - 0.03)), root, 1.0, true)
-		_box(Vector3(t_len, 0.045, 0.045), pipe_col, Vector3(t_mid, y_floor + 0.15, side * (half_chord - 0.01)), root, 1.0, false)
+
+	var bus_charcoal_m := _pbr_mat("powdercoat", Color(0.18, 0.20, 0.23))
+	var bus_warn_m := _pbr_mat("powdercoat", Color(0.84, 0.58, 0.14))
+	var fiber_yel_m := _pbr_mat("powdercoat", Color(0.90, 0.76, 0.12))
+	var gly_sup_m := _pbr_mat("powdercoat", Color(0.18, 0.46, 0.76)) # 50 mm propylene-glycol supply (blue)
+	var gly_ret_m := _pbr_mat("powdercoat", Color(0.74, 0.34, 0.20)) # 50 mm propylene-glycol return (terracotta)
+	var pot_steel_m := _pbr_mat("brushed_steel", Color(0.74, 0.78, 0.82)) # 32 mm stainless potable supply
+	var gw_slate_m := _pbr_mat("powdercoat", Color(0.28, 0.40, 0.52)) # 40 mm greywater return
+	var clamp_m := _pbr_mat("brushed_steel", Color(0.34, 0.37, 0.41))
+	var brass_v_m := _pbr_mat("brushed_brass", Color(0.76, 0.58, 0.24))
+	var valve_red_m := _pbr_mat("powdercoat", Color(0.78, 0.18, 0.16))
+
+	# South haunch (z < 0): Armored 120V/208V Power Busway + Safety-Yellow Fiber-Optic SCADA/DTN Trunk Conduit
+	_prop_pbr_box(Vector3(t_len, 0.085, 0.11), bus_charcoal_m, Vector3(t_mid, y_floor + 0.24, -0.96), root, false, true)
+	_prop_cyl(0.022, 0.022, t_len, fiber_yel_m, Vector3(t_mid, y_floor + 0.43, -1.06), root, Vector3(0.0, 0.0, PI * 0.5), false, 12)
+
+	# North haunch (z > 0): 4-Pipe Thermal & Water Chase (Glycol Supply/Return + Potable + Greywater)
+	var north_pipes: Array = [
+		[0.64, 1.14, 0.032, gly_sup_m],  # 50 mm insulated propylene-glycol supply (blue)
+		[0.50, 1.10, 0.032, gly_ret_m],  # 50 mm insulated propylene-glycol return (terracotta)
+		[0.36, 1.03, 0.022, pot_steel_m], # 32 mm stainless potable supply
+		[0.23, 0.95, 0.026, gw_slate_m],  # 40 mm slate-blue greywater return
+	]
+	for np: Array in north_pipes:
+		var py: float = y_floor + float(np[0])
+		var pz: float = float(np[1])
+		var pr: float = float(np[2])
+		var pm: Material = np[3]
+		_prop_cyl(pr, pr, t_len, pm, Vector3(t_mid, py, pz), root, Vector3(0.0, 0.0, PI * 0.5), false, 14)
+
+	# Bolted steel wall-mount pipe/busway brackets & voltage warning collars every ~1.25 m
+	var num_br := maxi(2, int(round(t_len / 1.25)))
+	for bi in range(1, num_br):
+		var bx := lerpf(x0, x1, float(bi) / float(num_br))
+		_prop_pbr_box(Vector3(0.045, 0.34, 0.16), clamp_m, Vector3(bx, y_floor + 0.32, -1.03), root, false, false)
+		_prop_pbr_box(Vector3(0.06, 0.092, 0.118), bus_warn_m, Vector3(bx, y_floor + 0.24, -0.96), root, false, false)
+		_prop_pbr_box(Vector3(0.045, 0.54, 0.22), clamp_m, Vector3(bx, y_floor + 0.44, 1.08), root, false, false)
+
+	# Bulkhead Pressure Fire-Stop Glands & Isolation Handwheel Valves flanking both tunnel pressure hatches
+	var wheel_torus := TorusMesh.new()
+	wheel_torus.inner_radius = 0.038
+	wheel_torus.outer_radius = 0.056
+	wheel_torus.rings = 14
+	wheel_torus.ring_segments = 10
+	for end_x: float in [x0 + 0.18, x1 - 0.18]:
+		var inward_x := 1.0 if end_x < t_mid else -1.0
+		# Heavy bolted steel pressure fire-stop gland plates sealing busway & pipes into hab bulkheads
+		_prop_pbr_box(Vector3(0.08, 0.38, 0.24), clamp_m, Vector3(end_x - inward_x * 0.12, y_floor + 0.33, -1.02), root, false, false)
+		_prop_pbr_box(Vector3(0.08, 0.58, 0.30), clamp_m, Vector3(end_x - inward_x * 0.12, y_floor + 0.44, 1.06), root, false, false)
+		# Bulkhead isolation handwheel valves on each North-haunch fluid line (pointing inward -Z)
+		var vx := end_x + inward_x * 0.16
+		for vi in range(north_pipes.size()):
+			var np: Array = north_pipes[vi]
+			var vy: float = y_floor + float(np[0])
+			var vz: float = float(np[1])
+			var vr: float = float(np[2])
+			_prop_cyl(vr + 0.014, vr + 0.014, 0.08, brass_v_m, Vector3(vx, vy, vz), root, Vector3(0.0, 0.0, PI * 0.5), false, 12)
+			_prop_cyl(0.011, 0.011, 0.08, brass_v_m, Vector3(vx, vy, vz - 0.045), root, Vector3(PI * 0.5, 0.0, 0.0), false, 8)
+			_prop_mesh(wheel_torus, valve_red_m if vi < 2 else gly_sup_m, Vector3(vx, vy, vz - 0.085), root, Vector3(PI * 0.5, 0.0, 0.0), false)
 
 	# Overhead crown industrial LED strip fixtures + switchless motion-activated controller (default OFF)
 	var crown_y := yc + r_in - 0.045
@@ -5163,10 +5208,15 @@ func _build_interior_lights(hab_root: Node3D) -> void:
 	var fx_lab_p := _ceiling_panel_fixture(down_root, Vector3(8.36, b_fix_y, -2.95), Vector2(1.50, 0.46), 1.55, 7.5, par_warm)
 	# All lab lights start OFF by default except H2_PLAYER's Player Lab
 	var is_h1 := (hab_root.name == "H1")
-	_add_switch_panel(down_root, Vector3(-7.50, -1.33, -0.955), PI, "FAB SHOP" if is_h1 else "LAB A", [{"label": "FAB SHOP" if is_h1 else "LAB A", "fx": fx_lab_a}], false)
-	_add_switch_panel(down_root, Vector3(-1.95, -1.33, -0.955), PI, "UTILITIES" if is_h1 else "LAB B", [{"label": "UTILITIES" if is_h1 else "LAB B", "fx": fx_lab_b}], false)
-	_add_switch_panel(down_root, Vector3(3.63, -1.33, -0.955), PI, "NOC WEST" if is_h1 else "LAB C", [{"label": "NOC WEST" if is_h1 else "LAB C", "fx": fx_lab_c}], false)
-	_add_switch_panel(down_root, Vector3(9.20, -1.33, -0.955), PI, "NOC EAST" if is_h1 else "PLAYER LAB", [{"label": "NOC EAST" if is_h1 else "PLAYER LAB", "fx": fx_lab_p}], is_player_hab)
+	var is_h3 := (hab_root.name == "H3")
+	var sw_la := "FAB SHOP" if is_h1 else ("HUMAN FACTORS" if is_h3 else "LAB A")
+	var sw_lb := "UTILITIES" if is_h1 else ("GEOPHYSICS" if is_h3 else "LAB B")
+	var sw_lc := "NOC WEST" if is_h1 else ("BASALT CERAMICS" if is_h3 else "LAB C")
+	var sw_lp := "NOC EAST" if is_h1 else ("SUITS & ROBOTICS" if is_h3 else "PLAYER LAB")
+	_add_switch_panel(down_root, Vector3(-7.50, -1.33, -0.955), PI, sw_la, [{"label": sw_la, "fx": fx_lab_a}], false)
+	_add_switch_panel(down_root, Vector3(-1.95, -1.33, -0.955), PI, sw_lb, [{"label": sw_lb, "fx": fx_lab_b}], false)
+	_add_switch_panel(down_root, Vector3(3.63, -1.33, -0.955), PI, sw_lc, [{"label": sw_lc, "fx": fx_lab_c}], false)
+	_add_switch_panel(down_root, Vector3(9.20, -1.33, -0.955), PI, sw_lp, [{"label": sw_lp, "fx": fx_lab_p}], is_player_hab)
 
 	var fx_storm := _ceiling_panel_fixture(down_root, Vector3(-8.85, b_fix_y, 2.95), Vector2(0.95, 0.36), 1.15, 6.5, storm_warm)
 	var fx_med := _ceiling_panel_fixture(down_root, Vector3(-4.55, b_fix_y, 2.95), Vector2(1.25, 0.44), 1.50, 6.8, clean_5500k)

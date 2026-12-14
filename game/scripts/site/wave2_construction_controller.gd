@@ -746,13 +746,50 @@ func _build_phase4_conduits() -> void:
 	_conduits_root = Node3D.new()
 	_conduits_root.name = "Phase4_HVDC_Glycol_Conduits"
 	add_child(_conduits_root)
-	# Armored HVDC + insulated glycol line running along West utility corridor from H1 (-42, +6) to H4 (-42, +26) and along H4->H5->H6
-	var y_west: float = _sample_ground(-42.0, 16.0)
-	_add_box(_conduits_root, Vector3(0.28, 0.18, 20.0), Vector3(-42.0, y_west + 0.09, 16.0), _mats["steel_slate"], false)
-	_add_box(_conduits_root, Vector3(0.16, 0.14, 20.0), Vector3(-41.65, y_west + 0.08, 16.0), _mats["white_z93"], false)
-	var y_bus: float = _sample_ground(0.0, 23.6)
-	_add_box(_conduits_root, Vector3(72.0, 0.18, 0.28), Vector3(-6.0, y_bus + 0.09, 23.6), _mats["steel_slate"], false)
-	_add_box(_conduits_root, Vector3(72.0, 0.14, 0.16), Vector3(-6.0, y_bus + 0.08, 23.95), _mats["white_z93"], false)
+
+	# Armored, concrete-capped Buried North-Street Utilidor Trench (x = -42.0, z = +5.8 .. +24.6)
+	# Flush vehicle-driveable cover plates (+0.05 m proud w/ beveled curbs) so SEV-1/CON-EXC-01/CON-HAUL-01
+	# roll smoothly across carrying 500V DC HVDC, glycol S/R, heat-traced potable, greywater & fiber!
+	var trench_x: float = -42.0
+	var z_start: float = 5.8
+	var z_end: float = 24.6
+	var seg_count: int = 8
+	var seg_len: float = (z_end - z_start) / float(seg_count)
+	for si in range(seg_count):
+		var cz: float = z_start + (float(si) + 0.5) * seg_len
+		var gy: float = _sample_ground(trench_x, cz)
+		# Flush sintered-basalt / precast concrete driveable trench cover slab (1.60 m wide)
+		_add_box(_conduits_root, Vector3(1.60, 0.14, seg_len - 0.06), Vector3(trench_x, gy - 0.02, cz), _mats["sintered_basalt"], false)
+		# Ribbed armored steel expansion plate joint & flush safety side strips
+		_add_box(_conduits_root, Vector3(1.48, 0.04, 0.14), Vector3(trench_x, gy + 0.04, cz - seg_len * 0.48), _mats["steel_slate"], false)
+		_add_box(_conduits_root, Vector3(0.08, 0.04, seg_len - 0.12), Vector3(trench_x - 0.78, gy + 0.04, cz), _mats["amber_paint"], false)
+		_add_box(_conduits_root, Vector3(0.08, 0.04, seg_len - 0.12), Vector3(trench_x + 0.78, gy + 0.04, cz), _mats["amber_paint"], false)
+
+	# Above-ground Bulkhead Manifold Risers & Inspection Vaults at BOTH H1 (+5.8) and H4 (+24.6)
+	for rz: float in [z_start, z_end]:
+		var rgy: float = _sample_ground(trench_x, rz)
+		# Armored valve/gland bulkhead vault
+		_add_box(_conduits_root, Vector3(1.52, 1.05, 0.92), Vector3(trench_x, rgy + 0.52, rz), _mats["steel_slate"], true)
+		_add_box(_conduits_root, Vector3(1.58, 0.10, 0.98), Vector3(trench_x, rgy + 1.08, rz), _mats["titanium"], false)
+		# 5 visible color-coded utility risers emerging from buried trench into manifold chest:
+		# 1. 500V DC HVDC (amber/copper)  2. Glycol Supply (blue)  3. Glycol Return (terracotta)
+		# 4. Heat-Traced Potable (white/silver) + Greywater (slate)  5. Fiber SCADA/DTN (yellow)
+		_add_box(_conduits_root, Vector3(0.14, 0.95, 0.14), Vector3(trench_x - 0.52, rgy + 0.48, rz + (0.55 if rz < 15.0 else -0.55)), _mats["amber_paint"], false)
+		_add_box(_conduits_root, Vector3(0.11, 0.95, 0.11), Vector3(trench_x - 0.26, rgy + 0.48, rz + (0.55 if rz < 15.0 else -0.55)), _mats["glycol_supply"], false)
+		_add_box(_conduits_root, Vector3(0.11, 0.95, 0.11), Vector3(trench_x + 0.00, rgy + 0.48, rz + (0.55 if rz < 15.0 else -0.55)), _mats["glycol_return"], false)
+		_add_box(_conduits_root, Vector3(0.11, 0.95, 0.11), Vector3(trench_x + 0.26, rgy + 0.48, rz + (0.55 if rz < 15.0 else -0.55)), _mats["white_z93"], false)
+		_add_box(_conduits_root, Vector3(0.08, 0.95, 0.08), Vector3(trench_x + 0.50, rgy + 0.48, rz + (0.55 if rz < 15.0 else -0.55)), _mats["fiber_yellow"], false)
+		# Horizontal penetration stub eastward into H1/H4 West end wall (x = -41.3)
+		_add_box(_conduits_root, Vector3(0.95, 0.52, 0.56), Vector3(trench_x + 0.65, rgy + 0.72, rz), _mats["titanium"], false)
+
+	# Block 2 South-Curb Armored Utilidor Distribution Chase along H4 -> H5 -> H6 (z = +23.85 m, clear of CON-HAUL-01!)
+	var y_bus: float = _sample_ground(0.0, 23.85)
+	_add_box(_conduits_root, Vector3(72.0, 0.18, 0.68), Vector3(-6.0, y_bus + 0.09, 23.85), _mats["sintered_basalt"], false)
+	_add_box(_conduits_root, Vector3(72.0, 0.10, 0.12), Vector3(-6.0, y_bus + 0.20, 23.62), _mats["amber_paint"], false)
+	_add_box(_conduits_root, Vector3(72.0, 0.09, 0.09), Vector3(-6.0, y_bus + 0.20, 23.76), _mats["glycol_supply"], false)
+	_add_box(_conduits_root, Vector3(72.0, 0.09, 0.09), Vector3(-6.0, y_bus + 0.20, 23.90), _mats["glycol_return"], false)
+	_add_box(_conduits_root, Vector3(72.0, 0.09, 0.09), Vector3(-6.0, y_bus + 0.20, 24.04), _mats["white_z93"], false)
+	_add_box(_conduits_root, Vector3(72.0, 0.06, 0.06), Vector3(-6.0, y_bus + 0.20, 24.15), _mats["fiber_yellow"], false)
 
 
 func _build_excavator_rig() -> void:
@@ -980,5 +1017,20 @@ func _create_materials() -> Dictionary:
 	b_green.emission = Color(0.18, 0.92, 0.38)
 	b_green.emission_energy_multiplier = 2.4
 	out["beacon_green"] = b_green
+
+	var g_sup := StandardMaterial3D.new()
+	g_sup.albedo_color = Color(0.20, 0.45, 0.62)
+	g_sup.roughness = 0.48
+	out["glycol_supply"] = g_sup
+
+	var g_ret := StandardMaterial3D.new()
+	g_ret.albedo_color = Color(0.70, 0.34, 0.20)
+	g_ret.roughness = 0.48
+	out["glycol_return"] = g_ret
+
+	var f_yel := StandardMaterial3D.new()
+	f_yel.albedo_color = Color(0.88, 0.74, 0.14)
+	f_yel.roughness = 0.44
+	out["fiber_yellow"] = f_yel
 
 	return out
