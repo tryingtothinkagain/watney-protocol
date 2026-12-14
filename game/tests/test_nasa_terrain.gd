@@ -80,6 +80,13 @@ func _run() -> void:
 	_assert(bool(mat.get_shader_parameter("has_hirise_sfs_normal")), "Co-registered 4K NASA HiRISE SfS normal map bound to mars_regolith.gdshader")
 	var sfs_tex: Variant = mat.get_shader_parameter("hirise_sfs_normal_tex")
 	_assert(sfs_tex is Texture2D and (sfs_tex as Texture2D).get_width() == 4096, "hirise_sfs_normal_tex is a valid 4096x4096 Texture2D")
+	_assert(bool(res.get("has_pbr_detail", false)) and bool(mat.get_shader_parameter("has_pbr_detail")), "4 photographed CC0 PBR sets loaded and bound to mars_regolith.gdshader")
+	_assert(mat.get_shader_parameter("sand_albedo_tex") is Texture2D and mat.get_shader_parameter("gravel_albedo_tex") is Texture2D and mat.get_shader_parameter("silt_albedo_tex") is Texture2D, "sand_ripples, gravel_regolith, and silt_crust CC0 textures bound")
+	_assert(bool(res.get("has_sculpted_rocks", false)) and int(res.get("sculpted_rock_count", 0)) == 6, "All 6 sculpted Blender meshes extracted from mars_basalt_rocks.glb")
+	var rock_mats: Array = res.get("rock_shader_mats", [])
+	_assert(rock_mats.size() == 6 and (rock_mats[0] as ShaderMaterial).shader.resource_path.ends_with("mars_rock.gdshader"), "All 6 sculpted rocks bound with dusty-top mars_rock.gdshader")
+	var dust_gp: GPUParticles3D = res.get("dust_particles")
+	_assert(dust_gp != null and dust_gp.name == "MarsWindDustParticles", "MarsWindDustParticles GPUParticles3D created")
 	_assert(is_equal_approx(float(mat.get_shader_parameter("hirise_world_size")), 8192.0), "Shader hirise_world_size == 8192.0")
 
 	var near_mi: MeshInstance3D = res["terrain_mesh"]
@@ -96,7 +103,7 @@ func _run() -> void:
 	for v in far_v:
 		max_r = maxf(max_r, Vector2(v.x, v.z).length())
 	_assert(max_r >= 9950.0, "Horizon terrain reaches >= 10 km radius (got %.1f m)" % max_r)
-	_assert(near_mi.cast_shadow == GeometryInstance3D.SHADOW_CASTING_SETTING_ON, "TerrainNear casts directional shadows")
+	_assert(near_mi.cast_shadow == GeometryInstance3D.SHADOW_CASTING_SETTING_OFF, "TerrainNear skips self-shadow casting to eliminate CSM shadow acne & save 4x shadow passes")
 	_assert(mid_mi.cast_shadow == GeometryInstance3D.SHADOW_CASTING_SETTING_OFF and far_mi.cast_shadow == GeometryInstance3D.SHADOW_CASTING_SETTING_OFF, "TerrainMid and TerrainFar skip shadow passes for 144Hz FPS")
 
 	print("[2/7] Verifying strictly flat Outpost Pad, Starship Olympus Pad & East Solar Terrace...")
@@ -258,6 +265,18 @@ func _run() -> void:
 		if fn.y <= 0.0:
 			patch_inv += 1
 	_assert(patch_inv == 0 and pi.size() / 3 == 8192, "StreamingTerrainPatch valid (%d tris, %d inverted)" % [pi.size() / 3, patch_inv])
+
+	var bullseye_ejecta := MarsLandscapeBuilder.compute_crater_ejecta_boost(-550.0, -1100.0)
+	var plain_ejecta := MarsLandscapeBuilder.compute_crater_ejecta_boost(500.0, 0.0)
+	_assert(bullseye_ejecta > 1.5 and is_equal_approx(plain_ejecta, 1.0), "Crater ejecta boulder boost active on Bullseye Crater rim (%.2fx vs %.2fx open plain)" % [bullseye_ejecta, plain_ejecta])
+
+	# Verify MarsWindDustParticles hides indoors/orbit and emits outdoors at ankle height
+	streamer.call("update_for_position", Vector3(0.0, 1.5, 0.0), false) # inside H2 living room
+	_assert(not dust_gp.visible and not dust_gp.emitting, "MarsWindDustParticles suppressed indoors inside H2")
+	streamer.call("update_for_position", Vector3(-97.4, 83.0, -233.2), false) # Main Menu Cam 01 orbit
+	_assert(not dust_gp.visible and not dust_gp.emitting, "MarsWindDustParticles suppressed at 83 m Cam 01 orbit")
+	streamer.call("update_for_position", Vector3(0.0, 1.7, 24.0), false) # outdoors north of H2 airlock
+	_assert(dust_gp.visible and dust_gp.emitting, "MarsWindDustParticles emits outdoors at ankle-to-knee height")
 
 	streamer.call("update_for_position", Vector3(0.0, 0.0, 0.0), false)
 	_assert(

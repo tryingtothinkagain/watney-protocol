@@ -24,6 +24,18 @@ const NASA_HEIGHT_PATH: String = "res://assets/terrain/arcadia_hirise_height_rg8
 const NASA_ALBEDO_PATH: String = "res://assets/terrain/arcadia_hirise_albedo.jpg"
 const NASA_SFS_NORMAL_PATH: String = "res://assets/terrain/arcadia_hirise_sfs_normal.png"
 const NASA_META_PATH: String = "res://assets/terrain/arcadia_hirise_meta.json"
+const ROCK_GLB_PATH: String = "res://assets/terrain/rocks/mars_basalt_rocks.glb"
+const ROCK_SHADER_PATH: String = "res://shaders/mars_rock.gdshader"
+const PBR_DIR: String = "res://assets/terrain/pbr/"
+
+const SCULPTED_ROCK_NAMES: Array[String] = [
+	"Rock_Angular_01",
+	"Rock_Angular_02",
+	"Rock_Ventifact_03",
+	"Rock_Slab_04",
+	"Rock_Pitted_05",
+	"Rock_CobbleCluster_06",
+]
 
 const HIRISE_DEFAULT_WORLD_SIZE: float = 8192.0
 const HIRISE_DEFAULT_MIN_ELEV: float = -50.1095
@@ -90,6 +102,12 @@ static var _albedo_tex: Texture2D = null
 static var _albedo_attempted: bool = false
 static var _sfs_normal_tex: Texture2D = null
 static var _sfs_normal_attempted: bool = false
+static var _pbr_tex_cache: Dictionary = {}
+static var _sculpted_rock_cache: Array[Dictionary] = []
+static var _sculpted_rock_attempted: bool = false
+static var _rock_shader: Shader = null
+static var _crater_ejecta_zones: Array = [] # [[cx, cz, radius], ...] parsed from arcadia_hirise_meta.json
+static var _dust_puff_tex: Texture2D = null
 
 
 ## Returns true if the genuine NASA MRO HiRISE Arcadia Planitia DTM loaded cleanly.
@@ -136,6 +154,16 @@ static func _ensure_nasa_dtm_loaded() -> void:
 			_dtm_min_elev = float(_dtm_meta.get("min_elev_m", HIRISE_DEFAULT_MIN_ELEV))
 			_dtm_max_elev = float(_dtm_meta.get("max_elev_m", HIRISE_DEFAULT_MAX_ELEV))
 			_dtm_elev_scale = (_dtm_max_elev - _dtm_min_elev) / 65535.0
+			_crater_ejecta_zones.clear()
+			var landmarks: Variant = _dtm_meta.get("notable_landmarks", [])
+			if landmarks is Array:
+				for lm in landmarks:
+					if lm is Dictionary and str(lm.get("type", "")).find("crater") >= 0:
+						var lmx := float(lm.get("world_x_m", 0.0))
+						var lmz := float(lm.get("world_z_m", 0.0))
+						var is_bullseye := str(lm.get("type", "")) == "terraced_crater"
+						var lmr := 230.0 if is_bullseye else 85.0
+						_crater_ejecta_zones.append([lmx, lmz, lmr])
 
 	# 2. Load 16-bit RG8 NASA HiRISE heightmap PNG directly (zero .import dependency)
 	var img: Image = null
@@ -212,6 +240,147 @@ static func _load_nasa_sfs_normal_texture() -> Texture2D:
 			tex = loaded as Texture2D
 	_sfs_normal_tex = tex
 	return _sfs_normal_tex
+
+
+## Direct disk texture loader with mipmaps + ResourceLoader fallback (zero stale .import cache).
+static func _load_image_texture_direct(res_path: String) -> Texture2D:
+	if _pbr_tex_cache.has(res_path):
+		return _pbr_tex_cache[res_path]
+	var tex: Texture2D = null
+	var abs_p := ProjectSettings.globalize_path(res_path)
+	if FileAccess.file_exists(abs_p):
+		var img := Image.load_from_file(abs_p)
+		if img != null and not img.is_empty():
+			if img.is_compressed():
+				img.decompress()
+			if not img.has_mipmaps():
+				img.generate_mipmaps()
+			tex = ImageTexture.create_from_image(img)
+	if tex == null and ResourceLoader.exists(res_path):
+		var loaded: Resource = ResourceLoader.load(res_path)
+		if loaded is Texture2D:
+			tex = loaded as Texture2D
+	_pbr_tex_cache[res_path] = tex
+	return tex
+
+
+## Loads a photographed CC0 PBR set ({albedo, normal, rah}) from game/assets/terrain/pbr/.
+static func _load_pbr_set(prefix: String) -> Dictionary:
+	return {
+		"albedo": _load_image_texture_direct(PBR_DIR + prefix + "_albedo.jpg"),
+		"normal": _load_image_texture_direct(PBR_DIR + prefix + "_normal.png"),
+		"rah": _load_image_texture_direct(PBR_DIR + prefix + "_rough_ao_height.png"),
+	}
+
+
+## Extracts all 6 Blender 5.3.1 Cycles-baked Martian basalt rock meshes & embedded PBR maps
+## directly from mars_basalt_rocks.glb via GLTFDocument (zero .import dependency).
+static func _load_sculpted_rock_assets(albedo_tex: Texture2D, basalt_pbr: Dictionary) -> Array[Dictionary]:
+	if _sculpted_rock_attempted:
+		return _sculpted_rock_cache
+	_sculpted_rock_attempted = true
+	_sculpted_rock_cache.clear()
+
+	if _rock_shader == null and ResourceLoader.exists(ROCK_SHADER_PATH):
+		_rock_shader = ResourceLoader.load(ROCK_SHADER_PATH) as Shader
+
+	var abs_glb := ProjectSettings.globalize_path(ROCK_GLB_PATH)
+	if not FileAccess.file_exists(abs_glb):
+		push_warning("MarsLandscapeBuilder: mars_basalt_rocks.glb not found at %s; using procedural rocks." % ROCK_GLB_PATH)
+		return _sculpted_rock_cache
+
+	var doc := GLTFDocument.new()
+	var state := GLTFState.new()
+	var err := doc.append_from_file(abs_glb, state)
+	if err != OK:
+		push_warning("MarsLandscapeBuilder: Failed to parse mars_basalt_rocks.glb (err=%d)." % err)
+		return _sculpted_rock_cache
+
+	var glb_root := doc.generate_scene(state)
+	if glb_root == null:
+		return _sculpted_rock_cache
+
+	var found_by_name: Dictionary = {}
+	for ch in glb_root.get_children():
+		if ch is MeshInstance3D:
+			var mi := ch as MeshInstance3D
+			if mi.mesh != null:
+				found_by_name[mi.name] = mi.mesh
+
+	var has_micro: bool = basalt_pbr.get("albedo") != null and basalt_pbr.get("normal") != null and basalt_pbr.get("rah") != null
+
+	for rname: String in SCULPTED_ROCK_NAMES:
+		if not found_by_name.has(rname):
+			continue
+		var m: Mesh = found_by_name[rname]
+		var aabb := m.get_aabb()
+		var src_mat: Material = m.surface_get_material(0) if m.get_surface_count() > 0 else null
+		var rock_mat: Material = null
+
+		if _rock_shader != null:
+			var sm := ShaderMaterial.new()
+			sm.shader = _rock_shader
+			if src_mat is StandardMaterial3D:
+				var std := src_mat as StandardMaterial3D
+				if std.albedo_texture != null:
+					sm.set_shader_parameter("baked_albedo_tex", std.albedo_texture)
+					sm.set_shader_parameter("has_baked_albedo", true)
+				if std.normal_texture != null:
+					sm.set_shader_parameter("baked_normal_tex", std.normal_texture)
+					sm.set_shader_parameter("has_baked_normal", true)
+				var orm_tex: Texture2D = std.roughness_texture if std.roughness_texture != null else std.ao_texture
+				if orm_tex != null:
+					sm.set_shader_parameter("baked_orm_tex", orm_tex)
+					sm.set_shader_parameter("has_baked_orm", true)
+			if has_micro:
+				sm.set_shader_parameter("micro_basalt_albedo", basalt_pbr["albedo"])
+				sm.set_shader_parameter("micro_basalt_normal", basalt_pbr["normal"])
+				sm.set_shader_parameter("micro_basalt_rah", basalt_pbr["rah"])
+				sm.set_shader_parameter("has_micro_basalt", true)
+			if albedo_tex != null:
+				sm.set_shader_parameter("hirise_albedo_tex", albedo_tex)
+				sm.set_shader_parameter("has_hirise_albedo", true)
+				sm.set_shader_parameter("hirise_world_size", _dtm_world_size)
+			sm.set_shader_parameter("haze_start", 380.0)
+			sm.set_shader_parameter("haze_end", 9600.0)
+			# Cobble clusters sit low in dust -> slightly stronger skirt & top dust anchoring
+			if rname == "Rock_CobbleCluster_06":
+				sm.set_shader_parameter("skirt_dust_strength", 0.90)
+				sm.set_shader_parameter("top_dust_strength", 0.65)
+			rock_mat = sm
+		else:
+			rock_mat = src_mat if src_mat != null else _make_basalt_rock_material()
+
+		_sculpted_rock_cache.append({
+			"name": rname,
+			"mesh": m,
+			"material": rock_mat,
+			"min_y": aabb.position.y,
+			"max_y": aabb.position.y + aabb.size.y,
+			"half_h": aabb.size.y * 0.5,
+			"radius": maxf(aabb.size.x, aabb.size.z) * 0.5,
+		})
+
+	glb_root.free()
+	return _sculpted_rock_cache
+
+
+## Computes deterministic crater ejecta blanket boulder boost [1.0..2.35] from real NASA craters.
+static func compute_crater_ejecta_boost(x: float, z: float) -> float:
+	var best := 1.0
+	for c: Array in _crater_ejecta_zones:
+		var dx := x - float(c[0])
+		var dz := z - float(c[1])
+		var cr := float(c[2])
+		var max_r := cr * 2.15
+		var d2 := dx * dx + dz * dz
+		if d2 < max_r * max_r:
+			var u := sqrt(d2) / cr
+			# Peaks along crater rim & proximal ejecta blanket (0.65..1.85 r_crater)
+			var rim_ring := exp(-pow((u - 1.08) / 0.52, 2.0))
+			var boost := 1.0 + 1.35 * rim_ring * (1.0 - _smoothstep(1.65, 2.15, u))
+			best = maxf(best, boost)
+	return best
 
 
 ## Exact 16-bit bilinear sample of the cached NASA HiRISE RG8 heightmap (clamped to tile bounds).
@@ -357,21 +526,45 @@ static func sample_terrain_normal(x: float, z: float, eps: float = 0.5) -> Vecto
 static func build_landscape(parent: Node3D, regolith_mat: ShaderMaterial) -> Dictionary:
 	_ensure_nasa_dtm_loaded()
 
-	# Bind genuine co-registered 4K NASA HiRISE de-shaded albedo & SfS normal map onto regolith shader
+	var albedo_tex := _load_nasa_albedo_texture()
+	var sfs_normal_tex := _load_nasa_sfs_normal_texture()
+	var sand_pbr := _load_pbr_set("sand_ripples")
+	var gravel_pbr := _load_pbr_set("gravel_regolith")
+	var silt_pbr := _load_pbr_set("silt_crust")
+	var basalt_pbr := _load_pbr_set("basalt_rock")
+
+	var has_pbr_detail: bool = (
+		sand_pbr["albedo"] != null and sand_pbr["normal"] != null and sand_pbr["rah"] != null
+		and gravel_pbr["albedo"] != null and gravel_pbr["normal"] != null and gravel_pbr["rah"] != null
+		and silt_pbr["albedo"] != null and silt_pbr["normal"] != null and silt_pbr["rah"] != null
+	)
+
+	# Bind genuine 4K NASA HiRISE albedo + SfS normals + 3 photographed CC0 ground PBR sets
 	if regolith_mat != null:
-		var albedo_tex := _load_nasa_albedo_texture()
 		if albedo_tex != null:
 			regolith_mat.set_shader_parameter("hirise_albedo_tex", albedo_tex)
 			regolith_mat.set_shader_parameter("has_hirise_albedo", true)
 			regolith_mat.set_shader_parameter("hirise_world_size", _dtm_world_size)
 		else:
 			regolith_mat.set_shader_parameter("has_hirise_albedo", false)
-		var sfs_normal_tex := _load_nasa_sfs_normal_texture()
 		if sfs_normal_tex != null:
 			regolith_mat.set_shader_parameter("hirise_sfs_normal_tex", sfs_normal_tex)
 			regolith_mat.set_shader_parameter("has_hirise_sfs_normal", true)
 		else:
 			regolith_mat.set_shader_parameter("has_hirise_sfs_normal", false)
+		if has_pbr_detail:
+			regolith_mat.set_shader_parameter("sand_albedo_tex", sand_pbr["albedo"])
+			regolith_mat.set_shader_parameter("sand_normal_tex", sand_pbr["normal"])
+			regolith_mat.set_shader_parameter("sand_rah_tex", sand_pbr["rah"])
+			regolith_mat.set_shader_parameter("gravel_albedo_tex", gravel_pbr["albedo"])
+			regolith_mat.set_shader_parameter("gravel_normal_tex", gravel_pbr["normal"])
+			regolith_mat.set_shader_parameter("gravel_rah_tex", gravel_pbr["rah"])
+			regolith_mat.set_shader_parameter("silt_albedo_tex", silt_pbr["albedo"])
+			regolith_mat.set_shader_parameter("silt_normal_tex", silt_pbr["normal"])
+			regolith_mat.set_shader_parameter("silt_rah_tex", silt_pbr["rah"])
+			regolith_mat.set_shader_parameter("has_pbr_detail", true)
+		else:
+			regolith_mat.set_shader_parameter("has_pbr_detail", false)
 		regolith_mat.set_shader_parameter("haze_start", 380.0)
 		regolith_mat.set_shader_parameter("haze_end", 9600.0)
 
@@ -385,25 +578,53 @@ static func build_landscape(parent: Node3D, regolith_mat: ShaderMaterial) -> Dic
 	# 2. Concentric rectangle-to-circle 10 km horizon terrain mesh + static inner collision
 	var terrain_info := _build_horizon_terrain(root, regolith_mat)
 
-	# 3. Instanced angular fractured basalt rocks, boulders & cobble fields around outpost
-	var basalt_mat := _make_basalt_rock_material()
-	var rock_meshes := _make_basalt_rock_meshes()
-	var rocks_root := _build_basalt_rock_fields(root, basalt_mat, rock_meshes)
+	# 3. Sculpted Blender 5.3.1 Cycles-baked Martian basalt rocks + dusty-top mars_rock.gdshader
+	var sculpted_rocks := _load_sculpted_rock_assets(albedo_tex, basalt_pbr)
+	var rock_assets: Array[Dictionary] = sculpted_rocks
+	var using_sculpted := sculpted_rocks.size() >= 6
+	if not using_sculpted:
+		var fallback_mat := _make_basalt_rock_material()
+		var fallback_meshes := _make_basalt_rock_meshes()
+		rock_assets = []
+		for fi in range(6):
+			var fm: ArrayMesh = fallback_meshes[fi % fallback_meshes.size()]
+			var faabb := fm.get_aabb()
+			rock_assets.append({
+				"name": SCULPTED_ROCK_NAMES[fi],
+				"mesh": fm,
+				"material": fallback_mat,
+				"min_y": faabb.position.y,
+				"max_y": faabb.position.y + faabb.size.y,
+				"half_h": faabb.size.y * 0.5,
+				"radius": maxf(faabb.size.x, faabb.size.z) * 0.5,
+			})
 
-	# 4. Walk-until-O2-runs-out streaming outer collider, high-res visual patch & grid-cell rocks
+	var rocks_root := _build_basalt_rock_fields(root, rock_assets)
+
+	# 4. Subtle ankle-high wind-blown Martian dust wisps (GPUParticles3D, 1 draw call, auto-muted indoors)
+	var dust_particles := _build_wind_dust_particles(root)
+
+	# 5. Walk-until-O2-runs-out streaming outer collider, high-res visual patch,
+	#    multi-tier immutable grid-cell rocks & crater ejecta boost
 	var streamer := MarsTerrainStreamer.new()
 	streamer.name = "MarsTerrainStreamer"
 	root.add_child(streamer)
 	streamer.setup(
 		regolith_mat,
-		basalt_mat,
-		rock_meshes[1],
+		rock_assets,
+		dust_particles,
 		terrain_info["polar_grid"],
 		fill_heightmap_patch,
 		sample_terrain_height,
 		sample_terrain_normal,
-		_is_rock_excluded
+		_is_rock_excluded,
+		compute_crater_ejecta_boost
 	)
+
+	var rock_shader_mats: Array[ShaderMaterial] = []
+	for ra: Dictionary in rock_assets:
+		if ra["material"] is ShaderMaterial:
+			rock_shader_mats.append(ra["material"] as ShaderMaterial)
 
 	return {
 		"root": root,
@@ -414,12 +635,17 @@ static func build_landscape(parent: Node3D, regolith_mat: ShaderMaterial) -> Dic
 		"collision_body": terrain_info["collision_body"],
 		"rocks_root": rocks_root,
 		"streamer": streamer,
+		"dust_particles": dust_particles,
 		"height_fn": sample_terrain_height,
 		"normal_fn": sample_terrain_normal,
 		"pad_y": PAD_Y,
 		"terrain_radius": TERRAIN_RADIUS,
 		"recommended_camera_far": RECOMMENDED_CAMERA_FAR,
 		"has_nasa_dtm": _dtm_available,
+		"has_pbr_detail": has_pbr_detail,
+		"has_sculpted_rocks": using_sculpted,
+		"sculpted_rock_count": sculpted_rocks.size(),
+		"rock_shader_mats": rock_shader_mats,
 		"nasa_world_size": _dtm_world_size,
 		"nasa_meta": _dtm_meta,
 	}
@@ -490,7 +716,8 @@ static func _build_graded_pad(root: Node3D, regolith_mat: ShaderMaterial) -> Nod
 	pad_mi.name = "PadSlabBatched"
 	pad_mi.mesh = st.commit()
 	pad_mi.material_override = regolith_mat
-	pad_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
+	# Flat graded ground never casts legitimate shadows upward; shadow OFF eliminates CSM self-shadow acne!
+	pad_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	pad_root.add_child(pad_mi)
 
 	return pad_root
@@ -659,7 +886,8 @@ static func _build_horizon_terrain(root: Node3D, regolith_mat: ShaderMaterial) -
 	near_mi.name = "TerrainNear"
 	near_mi.mesh = near_data["mesh"]
 	near_mi.material_override = regolith_mat
-	near_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
+	# Flat/rolling near plains receive crisp shadows from habs/rover/Starship/rocks; shadow OFF kills CSM self-shadow acne & saves 4x CSM passes!
+	near_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	root.add_child(near_mi)
 
 	var mid_mi := MeshInstance3D.new()
@@ -1019,7 +1247,7 @@ static func _ico_midpoint(verts: Array[Vector3], cache: Dictionary, a: int, b: i
 	return idx
 
 
-static func _build_basalt_rock_fields(root: Node3D, basalt_mat: StandardMaterial3D, rock_meshes: Array[ArrayMesh]) -> Node3D:
+static func _build_basalt_rock_fields(root: Node3D, rock_assets: Array[Dictionary]) -> Node3D:
 	var rocks_root := Node3D.new()
 	rocks_root.name = "BasaltRockFields"
 	root.add_child(rocks_root)
@@ -1027,23 +1255,16 @@ static func _build_basalt_rock_fields(root: Node3D, basalt_mat: StandardMaterial
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 4207183
 
-	# Tier 1: Cobbles & pebbles (960 instances, NO shadow casting for 144Hz FPS!)
-	_scatter_rock_tier(
-		rocks_root, "BasaltCobbles", rock_meshes[0], basalt_mat, rng,
-		960, 26.0, 142.0, 0.11, 0.29, 2.0, false, 165.0
-	)
-
-	# Tier 2: Knee-to-waist-high angular boulders (490 instances, shadow split at 145 m)
-	_scatter_rock_tier(
-		rocks_root, "BasaltBoulders", rock_meshes[1], basalt_mat, rng,
-		490, 34.0, 245.0, 0.34, 0.88, 4.0, true, 340.0
-	)
-
-	# Tier 3: Large weathered outcrop rocks (130 instances, shadow split at 145 m)
-	_scatter_rock_tier(
-		rocks_root, "BasaltOutcrops", rock_meshes[2], basalt_mat, rng,
-		130, 58.0, 360.0, 1.05, 2.45, 6.5, true, 580.0
-	)
+	# 6 lean MultiMeshInstance3D draw calls across all 6 Blender sculpted archetypes:
+	# - Tier 1 (Near-Boot Perseverance Cobble Clusters): Rock_CobbleCluster_06 (index 5), shadow OFF
+	# - Tier 2 (Near Shadow-Casting Angular Boulders & Ventifacts): indices 0, 1, 2 (r <= 145 m)
+	# - Tier 3 (Mid/Outer Slabs & Pitted Volcanic Outcrops): indices 3, 4 (shadow OFF past CSM)
+	_scatter_rock_tier(rocks_root, "NearCobbleClusters", rock_assets[5], rng, 840, 26.0, 138.0, 0.44, 1.08, 1.5, false, 115.0)
+	_scatter_rock_tier(rocks_root, "NearAngularRocksA", rock_assets[0], rng, 280, 28.0, 145.0, 0.16, 0.56, 2.5, true, 185.0)
+	_scatter_rock_tier(rocks_root, "NearAngularRocksB", rock_assets[1], rng, 240, 32.0, 145.0, 0.22, 0.72, 3.0, true, 210.0)
+	_scatter_rock_tier(rocks_root, "NearVentifacts", rock_assets[2], rng, 145, 36.0, 145.0, 0.36, 1.05, 3.8, true, 280.0)
+	_scatter_rock_tier(rocks_root, "MidBasaltSlabs", rock_assets[3], rng, 190, 90.0, 325.0, 0.48, 1.48, 4.5, false, 380.0)
+	_scatter_rock_tier(rocks_root, "OuterPittedOutcrops", rock_assets[4], rng, 135, 110.0, 360.0, 0.65, 1.85, 6.0, false, 480.0)
 
 	return rocks_root
 
@@ -1051,8 +1272,7 @@ static func _build_basalt_rock_fields(root: Node3D, basalt_mat: StandardMaterial
 static func _scatter_rock_tier(
 	parent: Node3D,
 	tier_name: String,
-	mesh: ArrayMesh,
-	mat: Material,
+	rock_asset: Dictionary,
 	rng: RandomNumberGenerator,
 	target_count: int,
 	min_r: float,
@@ -1063,6 +1283,11 @@ static func _scatter_rock_tier(
 	cast_shadows: bool,
 	vis_range_end: float
 ) -> MultiMeshInstance3D:
+	var mesh: Mesh = rock_asset["mesh"]
+	var mat: Material = rock_asset["material"]
+	var mesh_half_h: float = float(rock_asset.get("half_h", 0.55))
+	var mesh_rad: float = float(rock_asset.get("radius", 0.80))
+
 	var transforms: Array[Transform3D] = []
 	var colors: Array[Color] = []
 	transforms.resize(target_count)
@@ -1092,53 +1317,35 @@ static func _scatter_rock_tier(
 
 		var sc_base := lerpf(min_scale, max_scale, pow(rng.randf(), 1.65))
 		var sc := Vector3(
-			sc_base * rng.randf_range(0.82, 1.24),
-			sc_base * rng.randf_range(0.72, 1.16),
-			sc_base * rng.randf_range(0.82, 1.24)
+			sc_base * rng.randf_range(0.84, 1.22),
+			sc_base * rng.randf_range(0.76, 1.14),
+			sc_base * rng.randf_range(0.84, 1.22)
 		)
 		var yaw := rng.randf() * TAU
-		var tilt_x := rng.randf_range(-0.22, 0.22)
-		var tilt_z := rng.randf_range(-0.22, 0.22)
-		var up_vec := n.lerp(Vector3.UP, 0.55).normalized()
+		var tilt_x := rng.randf_range(-0.14, 0.14)
+		var tilt_z := rng.randf_range(-0.14, 0.14)
+		var up_vec := n.lerp(Vector3.UP, 0.50).normalized()
 		var fwd := Vector3(sin(yaw), 0.0, cos(yaw))
 		var right := up_vec.cross(fwd).normalized()
 		fwd = right.cross(up_vec).normalized()
 		var basis := Basis(right, up_vec, fwd)
 		basis = basis.rotated(right, tilt_x).rotated(fwd, tilt_z).scaled(sc)
 
+		# True tangent-slope burial using actual GLB mesh dimensions
 		var slope_tan := sqrt(maxf(1.0 - n.y * n.y, 0.0)) / maxf(n.y, 0.25)
-		var rock_half_h := sc.y * 0.55
-		var rock_rad := maxf(sc.x, sc.z) * 0.80
-		var slope_sink := rock_half_h * 0.38 + slope_tan * rock_rad * 0.78
+		var rock_half_h := sc.y * mesh_half_h
+		var rock_rad := maxf(sc.x, sc.z) * mesh_rad
+		var slope_sink := rock_half_h * 0.18 + slope_tan * rock_rad * 0.78
 		var pos := Vector3(x, y - slope_sink, z)
 
 		var tint_t := rng.randf()
-		var c_dark := Color(0.46, 0.43, 0.42)
-		var c_rust := Color(0.88, 0.68, 0.56)
+		var c_dark := Color(0.42, 0.40, 0.39)
+		var c_rust := Color(0.92, 0.74, 0.62)
 		var inst_col := c_dark.lerp(c_rust, tint_t * 0.85) * rng.randf_range(0.86, 1.08)
 
 		transforms[placed] = Transform3D(basis, pos)
 		colors[placed] = inst_col
 		placed += 1
-
-	if cast_shadows and max_r > 155.0:
-		const ROCK_SHADOW_CUTOFF_SQ := 145.0 * 145.0
-		var near_xfs: Array[Transform3D] = []
-		var near_cols: Array[Color] = []
-		var far_xfs: Array[Transform3D] = []
-		var far_cols: Array[Color] = []
-		for i in range(placed):
-			var p := transforms[i].origin
-			if p.x * p.x + p.z * p.z <= ROCK_SHADOW_CUTOFF_SQ:
-				near_xfs.append(transforms[i])
-				near_cols.append(colors[i])
-			else:
-				far_xfs.append(transforms[i])
-				far_cols.append(colors[i])
-		var near_mmi := _make_rock_multimesh(parent, tier_name, mesh, mat, near_xfs, near_cols, true, vis_range_end)
-		if not far_xfs.is_empty():
-			_make_rock_multimesh(parent, tier_name + "Far", mesh, mat, far_xfs, far_cols, false, vis_range_end)
-		return near_mmi
 
 	return _make_rock_multimesh(parent, tier_name, mesh, mat, transforms.slice(0, placed), colors.slice(0, placed), cast_shadows, vis_range_end)
 
@@ -1146,7 +1353,7 @@ static func _scatter_rock_tier(
 static func _make_rock_multimesh(
 	parent: Node3D,
 	tier_name: String,
-	mesh: ArrayMesh,
+	mesh: Mesh,
 	mat: Material,
 	transforms: Array[Transform3D],
 	colors: Array[Color],
@@ -1176,6 +1383,74 @@ static func _make_rock_multimesh(
 	mmi.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_DISABLED
 	parent.add_child(mmi)
 	return mmi
+
+
+## Builds a super-lightweight 1-draw-call outdoor wind-blown Martian dust wisp system
+## (~90 soft radial puffs skimming ankle-to-knee height; auto-hidden indoors & high orbit).
+static func _build_wind_dust_particles(root: Node3D) -> GPUParticles3D:
+	if _dust_puff_tex == null:
+		var sz := 64
+		var img := Image.create(sz, sz, false, Image.FORMAT_RGBA8)
+		for iy in range(sz):
+			for ix in range(sz):
+				var u := (float(ix) + 0.5) / float(sz) * 2.0 - 1.0
+				var v := (float(iy) + 0.5) / float(sz) * 2.0 - 1.0
+				var r2 := u * u + v * v
+				var puff := exp(-r2 * 4.2) * (1.0 - _smoothstep(0.55, 1.0, sqrt(r2)))
+				var wisp := 0.78 + 0.22 * _vnoise(float(ix) * 0.16 + 3.1, float(iy) * 0.16 + 7.4)
+				var a := clampf(puff * wisp, 0.0, 1.0)
+				img.set_pixel(ix, iy, Color(1.0, 1.0, 1.0, a))
+		img.generate_mipmaps()
+		_dust_puff_tex = ImageTexture.create_from_image(img)
+
+	var pmat := ParticleProcessMaterial.new()
+	pmat.emission_shape = ParticleProcessMaterial.EMISSION_SHAPE_BOX
+	pmat.emission_box_extents = Vector3(18.0, 0.55, 18.0)
+	pmat.direction = Vector3(0.95, 0.03, -0.30) # prevailing WSW -> ENE Martian breeze
+	pmat.spread = 14.0
+	pmat.initial_velocity_min = 3.5
+	pmat.initial_velocity_max = 5.5
+	pmat.gravity = Vector3(0.0, -0.08, 0.0)
+	pmat.scale_min = 0.75
+	pmat.scale_max = 1.65
+	var grad := Gradient.new()
+	grad.offsets = PackedFloat32Array([0.0, 0.25, 0.75, 1.0])
+	grad.colors = PackedColorArray([
+		Color(0.84, 0.58, 0.39, 0.0),
+		Color(0.84, 0.58, 0.39, 0.14),
+		Color(0.82, 0.55, 0.37, 0.11),
+		Color(0.80, 0.52, 0.35, 0.0),
+	])
+	var gtex := GradientTexture1D.new()
+	gtex.gradient = grad
+	pmat.color_ramp = gtex
+
+	var qmat := StandardMaterial3D.new()
+	qmat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	qmat.shading_mode = BaseMaterial3D.SHADING_MODE_PER_VERTEX
+	qmat.billboard_mode = BaseMaterial3D.BILLBOARD_ENABLED
+	qmat.vertex_color_use_as_albedo = true
+	qmat.albedo_texture = _dust_puff_tex
+	qmat.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
+	qmat.roughness = 1.0
+
+	var quad := QuadMesh.new()
+	quad.size = Vector2(2.8, 0.95) # low wind-sheared Martian saltation dust wisp
+	quad.material = qmat
+
+	var gp := GPUParticles3D.new()
+	gp.name = "MarsWindDustParticles"
+	gp.amount = 90
+	gp.lifetime = 3.4
+	gp.preprocess = 1.5
+	gp.visibility_aabb = AABB(Vector3(-28.0, -4.0, -28.0), Vector3(56.0, 10.0, 56.0))
+	gp.process_material = pmat
+	gp.draw_pass_1 = quad
+	gp.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	gp.emitting = false
+	gp.visible = false
+	root.add_child(gp)
+	return gp
 
 
 # ---------------------------------------------------------------------------
@@ -1292,7 +1567,9 @@ class MarsTerrainStreamer extends Node3D:
 	var collider_shape_node: CollisionShape3D = null
 	var height_shape: HeightMapShape3D = null
 	var visual_patch_mi: MeshInstance3D = null
-	var far_rocks_mmi: MultiMeshInstance3D = null
+	var far_rocks_mmi: MultiMeshInstance3D = null # primary streaming MultiMesh (kept for API compatibility)
+	var streaming_rock_mmis: Array[MultiMeshInstance3D] = []
+	var dust_particles: GPUParticles3D = null
 
 	var patch_active: bool = false
 	var visual_patch_active: bool = false
@@ -1302,6 +1579,13 @@ class MarsTerrainStreamer extends Node3D:
 	var collider_rebuild_count: int = 0
 	var last_rock_cell: Vector2i = Vector2i(999999, 999999)
 	var rock_rebuild_count: int = 0
+
+	var _regolith_mat: ShaderMaterial = null
+	var _rock_assets: Array[Dictionary] = []
+	var _rock_shader_mats: Array[ShaderMaterial] = []
+	var _stream_asset_indices: Array[int] = [5, 0, 2, 3] # CobbleCluster_06, Angular_01, Ventifact_03, Slab_04
+	var _last_synced_day_t: float = -1.0
+	var _last_synced_twi_t: float = -1.0
 
 	var _height_buf: PackedFloat32Array = PackedFloat32Array()
 	var _vis_verts: PackedVector3Array = PackedVector3Array()
@@ -1336,25 +1620,36 @@ class MarsTerrainStreamer extends Node3D:
 	var _height_fn: Callable = Callable()
 	var _normal_fn: Callable = Callable()
 	var _excl_fn: Callable = Callable()
+	var _ejecta_fn: Callable = Callable()
 	var _tracked_player: Node3D = null
 	var _search_cooldown: int = 0
 
 
 	func setup(
 		regolith_mat: Material,
-		basalt_mat: Material,
-		rock_mesh: ArrayMesh,
+		rock_assets: Array[Dictionary],
+		wind_dust_particles: GPUParticles3D,
 		polar_grid: Dictionary,
 		fill_patch_fn: Callable,
 		height_fn: Callable,
 		normal_fn: Callable,
-		excl_fn: Callable
+		excl_fn: Callable,
+		ejecta_fn: Callable
 	) -> void:
+		_regolith_mat = regolith_mat as ShaderMaterial
+		_rock_assets = rock_assets
+		dust_particles = wind_dust_particles
 		_fill_patch_fn = fill_patch_fn
 		_height_fn = height_fn
 		_normal_fn = normal_fn
 		_excl_fn = excl_fn
+		_ejecta_fn = ejecta_fn
 		_height_buf.resize(PATCH_GRID * PATCH_GRID)
+
+		_rock_shader_mats.clear()
+		for ra: Dictionary in _rock_assets:
+			if ra["material"] is ShaderMaterial:
+				_rock_shader_mats.append(ra["material"] as ShaderMaterial)
 
 		# Cache polar grid references for exact coarse-mesh sampling & hole culling
 		_polar_ring_dists = polar_grid["ring_dists"]
@@ -1424,32 +1719,103 @@ class MarsTerrainStreamer extends Node3D:
 		visual_patch_mi.visible = false
 		add_child(visual_patch_mi)
 
-		# 3. Deterministic world-space grid-cell basalt rocks (1 draw call past r > 350 m)
-		var mm := MultiMesh.new()
-		mm.transform_format = MultiMesh.TRANSFORM_3D
-		mm.use_colors = true
-		mm.mesh = rock_mesh
-		mm.instance_count = MAX_STREAMING_ROCKS
-		mm.visible_instance_count = 0
+		# 3. 4-tier deterministic world-space grid-cell sculpted basalt rocks (4 draw calls past r > 350 m)
+		streaming_rock_mmis.clear()
+		var tier_names: Array[String] = ["StreamingCobbles", "StreamingAngular", "StreamingVentifacts", "StreamingSlabs"]
+		var tier_caps: Array[int] = [320, 260, 180, 160]
+		var tier_shadows: Array[int] = [
+			GeometryInstance3D.SHADOW_CASTING_SETTING_OFF,
+			GeometryInstance3D.SHADOW_CASTING_SETTING_ON,
+			GeometryInstance3D.SHADOW_CASTING_SETTING_ON,
+			GeometryInstance3D.SHADOW_CASTING_SETTING_OFF,
+		]
+		for ti in range(4):
+			var asset_idx := mini(_stream_asset_indices[ti], _rock_assets.size() - 1)
+			var ra: Dictionary = _rock_assets[asset_idx]
+			var mm := MultiMesh.new()
+			mm.transform_format = MultiMesh.TRANSFORM_3D
+			mm.use_colors = true
+			mm.mesh = ra["mesh"]
+			mm.instance_count = tier_caps[ti]
+			mm.visible_instance_count = 0
 
-		far_rocks_mmi = MultiMeshInstance3D.new()
-		far_rocks_mmi.name = "StreamingFarRocks"
-		far_rocks_mmi.multimesh = mm
-		far_rocks_mmi.material_override = basalt_mat
-		far_rocks_mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-		far_rocks_mmi.visibility_range_end = 155.0
-		far_rocks_mmi.visibility_range_end_margin = 18.0
-		far_rocks_mmi.visible = false
-		add_child(far_rocks_mmi)
+			var mmi := MultiMeshInstance3D.new()
+			mmi.name = tier_names[ti]
+			mmi.multimesh = mm
+			mmi.material_override = ra["material"]
+			mmi.cast_shadow = tier_shadows[ti]
+			# Do NOT set visibility_range_end (node sits at origin while instances live up to 10 km out!)
+			mmi.visible = false
+			add_child(mmi)
+			streaming_rock_mmis.append(mmi)
+
+		far_rocks_mmi = streaming_rock_mmis[1]
 
 
 	func _process(_delta: float) -> void:
+		_sync_rock_atmospheric_uniforms()
 		var pos := _resolve_tracking_position()
 		if pos != Vector3.INF:
 			update_for_position(pos, false)
 
 
+	func _sync_rock_atmospheric_uniforms() -> void:
+		if _regolith_mat == null or _rock_shader_mats.is_empty():
+			return
+		var dt_raw: Variant = _regolith_mat.get_shader_parameter("day_t")
+		var tw_raw: Variant = _regolith_mat.get_shader_parameter("twilight_t")
+		var dt_v: float = float(dt_raw) if dt_raw != null else 1.0
+		var tw_v: float = float(tw_raw) if tw_raw != null else 0.0
+		if absf(dt_v - _last_synced_day_t) < 0.01 and absf(tw_v - _last_synced_twi_t) < 0.01:
+			return
+		_last_synced_day_t = dt_v
+		_last_synced_twi_t = tw_v
+		var sdir: Variant = _regolith_mat.get_shader_parameter("sun_direction")
+		for sm: ShaderMaterial in _rock_shader_mats:
+			sm.set_shader_parameter("day_t", dt_v)
+			sm.set_shader_parameter("twilight_t", tw_v)
+			if sdir is Vector3:
+				sm.set_shader_parameter("sun_direction", sdir)
+
+
+	func _is_position_indoors_or_underground(world_pos: Vector3, ground_y: float) -> bool:
+		if world_pos.y < ground_y - 0.55:
+			return true
+		if world_pos.y <= 4.5 and world_pos.z >= -6.4 and world_pos.z <= 9.2:
+			for hcx: float in [-30.0, 0.0, 30.0]:
+				if absf(world_pos.x - hcx) <= 12.2:
+					return true
+		return false
+
+
+	func _update_wind_dust_for_position(world_pos: Vector3) -> void:
+		if dust_particles == null or not is_instance_valid(dust_particles):
+			return
+		var gy: float = float(_height_fn.call(world_pos.x, world_pos.z))
+		var indoors := _is_position_indoors_or_underground(world_pos, gy)
+		var high_alt := (world_pos.y - gy) > 12.0
+		var should_emit := not indoors and not high_alt
+		if should_emit:
+			dust_particles.global_position = Vector3(world_pos.x, gy + 0.68, world_pos.z)
+			if not dust_particles.visible:
+				dust_particles.visible = true
+			if not dust_particles.emitting:
+				dust_particles.emitting = true
+		else:
+			if dust_particles.emitting:
+				dust_particles.emitting = false
+			if dust_particles.visible:
+				dust_particles.visible = false
+
+
 	func _resolve_tracking_position() -> Vector3:
+		# Track the active viewport Camera3D first so streaming terrain, crater ejecta rocks,
+		# and wind-dust wisps always match the player's actual viewpoint (EVA, rover, or cinematic cam).
+		var vp := get_viewport()
+		if vp != null:
+			var cam := vp.get_camera_3d()
+			if cam != null and is_instance_valid(cam):
+				return cam.global_position
 		if _tracked_player == null or not is_instance_valid(_tracked_player):
 			if _search_cooldown <= 0:
 				_search_cooldown = 30
@@ -1462,11 +1828,6 @@ class MarsTerrainStreamer extends Node3D:
 				_search_cooldown -= 1
 		if _tracked_player != null and is_instance_valid(_tracked_player):
 			return _tracked_player.global_position
-		var vp := get_viewport()
-		if vp != null:
-			var cam := vp.get_camera_3d()
-			if cam != null:
-				return cam.global_position
 		return Vector3.INF
 
 
@@ -1508,18 +1869,24 @@ class MarsTerrainStreamer extends Node3D:
 				_deactivate_visual_patch()
 
 		# 2. Fixed world-space 32 m grid-cell rock streaming (active past r > 350 m, zero shuffle!)
-		if far_rocks_mmi != null:
-			var want_rocks := r > ROCK_ACTIVATE_RADIUS or (far_rocks_mmi.visible and r > ROCK_DEACTIVATE_RADIUS)
+		if not streaming_rock_mmis.is_empty():
+			var any_vis := far_rocks_mmi != null and far_rocks_mmi.visible
+			var want_rocks := r > ROCK_ACTIVATE_RADIUS or (any_vis and r > ROCK_DEACTIVATE_RADIUS)
 			if want_rocks:
-				far_rocks_mmi.visible = true
+				for mmi: MultiMeshInstance3D in streaming_rock_mmis:
+					mmi.visible = true
 				var cell := Vector2i(int(floorf(xz.x / ROCK_CELL_SIZE)), int(floorf(xz.y / ROCK_CELL_SIZE)))
 				if force or cell != last_rock_cell or _active_cells.is_empty():
 					_update_rock_grid_window(cell, force)
-			elif far_rocks_mmi.visible:
-				far_rocks_mmi.visible = false
+			elif any_vis:
+				for mmi: MultiMeshInstance3D in streaming_rock_mmis:
+					mmi.visible = false
+					mmi.multimesh.visible_instance_count = 0
 				_active_cells.clear()
 				last_rock_cell = Vector2i(999999, 999999)
-				far_rocks_mmi.multimesh.visible_instance_count = 0
+
+		# 3. Ankle-high Martian wind dust wisps (auto-hidden indoors, underground, & high orbit)
+		_update_wind_dust_for_position(world_pos)
 
 		return rebuilt
 
@@ -1844,20 +2211,36 @@ class MarsTerrainStreamer extends Node3D:
 			if not _active_cells.has(key):
 				_active_cells[key] = _generate_world_rock_cell(key)
 
-		# Pack all active cell rocks into the single MultiMeshInstance3D draw call
-		var mm := far_rocks_mmi.multimesh
-		var placed := 0
+		# Pack all active cell rocks across our 4 sculpted MultiMesh tiers (0.000 m shuffle!)
+		var counts: Array[int] = [0, 0, 0, 0]
+		var min_y: float = 1e9
+		var max_y: float = -1e9
 		for key: Vector2i in _active_cells.keys():
 			var cell_rocks: Array = _active_cells[key]
 			for rec: Dictionary in cell_rocks:
-				if placed >= MAX_STREAMING_ROCKS:
-					break
-				mm.set_instance_transform(placed, rec["transform"])
-				mm.set_instance_color(placed, rec["color"])
-				placed += 1
-			if placed >= MAX_STREAMING_ROCKS:
-				break
-		mm.visible_instance_count = placed
+				var tier_i: int = int(rec["tier"])
+				var mmi := streaming_rock_mmis[tier_i]
+				var mm := mmi.multimesh
+				if counts[tier_i] >= mm.instance_count:
+					continue
+				mm.set_instance_transform(counts[tier_i], rec["transform"])
+				mm.set_instance_color(counts[tier_i], rec["color"])
+				var ry_v: float = float(rec["y"])
+				if ry_v < min_y:
+					min_y = ry_v
+				if ry_v > max_y:
+					max_y = ry_v
+				counts[tier_i] += 1
+		if min_y > max_y:
+			min_y = -60.0
+			max_y = 30.0
+		var bounds := AABB(
+			Vector3(center_w.x - 132.0, min_y - 12.0, center_w.y - 132.0),
+			Vector3(264.0, (max_y - min_y) + 28.0, 264.0)
+		)
+		for ti in range(4):
+			streaming_rock_mmis[ti].multimesh.visible_instance_count = counts[ti]
+			streaming_rock_mmis[ti].custom_aabb = bounds
 
 
 	func _generate_world_rock_cell(cell: Vector2i) -> Array[Dictionary]:
@@ -1871,22 +2254,50 @@ class MarsTerrainStreamer extends Node3D:
 
 		var x_min := float(cell.x) * ROCK_CELL_SIZE
 		var z_min := float(cell.y) * ROCK_CELL_SIZE
-		var cell_count := rng.randi_range(9, ROCKS_PER_CELL_MAX)
+		var cell_cx := x_min + ROCK_CELL_SIZE * 0.5
+		var cell_cz := z_min + ROCK_CELL_SIZE * 0.5
+
+		# Crater ejecta blanket boost (up to 2.2x density & 1.55x boulder size around NASA craters!)
+		var ejecta_boost: float = float(_ejecta_fn.call(cell_cx, cell_cz)) if _ejecta_fn.is_valid() else 1.0
+		var base_count := rng.randi_range(9, ROCKS_PER_CELL_MAX)
+		var cell_count := mini(int(roundf(float(base_count) * lerpf(1.0, ejecta_boost, 0.85))), 28)
 
 		for idx in range(cell_count):
 			var rx := x_min + rng.randf() * ROCK_CELL_SIZE
 			var rz := z_min + rng.randf() * ROCK_CELL_SIZE
 
-			# Draw all random attributes BEFORE exclusion checks so cell RNG stream stays rock-solid
-			var sc_base := lerpf(0.16, 1.32, pow(rng.randf(), 2.2))
+			# Draw all random attributes BEFORE exclusion checks so cell RNG stream stays immutable
+			var tier_roll := rng.randf()
+			# Near craters, shift distribution toward larger ventifacts & outcrop slabs
+			var boulder_bias := clampf((ejecta_boost - 1.0) * 0.25, 0.0, 0.28)
+			var tier_i: int = 0
+			if tier_roll < 0.36 - boulder_bias * 0.5:
+				tier_i = 0 # CobbleCluster_06 (near-boot multi-stone cobble cluster)
+			elif tier_roll < 0.68 - boulder_bias * 0.25:
+				tier_i = 1 # Angular_01
+			elif tier_roll < 0.86:
+				tier_i = 2 # Ventifact_03
+			else:
+				tier_i = 3 # Slab_04
+
+			var sc_base: float
+			if tier_i == 0:
+				sc_base = lerpf(0.42, 0.98, pow(rng.randf(), 1.4))
+			elif tier_i == 1:
+				sc_base = lerpf(0.16, 0.62, pow(rng.randf(), 1.8)) * lerpf(1.0, 1.38, clampf(ejecta_boost - 1.0, 0.0, 1.0))
+			elif tier_i == 2:
+				sc_base = lerpf(0.28, 0.95, pow(rng.randf(), 1.9)) * lerpf(1.0, 1.48, clampf(ejecta_boost - 1.0, 0.0, 1.0))
+			else:
+				sc_base = lerpf(0.40, 1.38, pow(rng.randf(), 1.9)) * lerpf(1.0, 1.55, clampf(ejecta_boost - 1.0, 0.0, 1.0))
+
 			var sc := Vector3(
-				sc_base * rng.randf_range(0.80, 1.24),
-				sc_base * rng.randf_range(0.70, 1.15),
-				sc_base * rng.randf_range(0.80, 1.24)
+				sc_base * rng.randf_range(0.84, 1.22),
+				sc_base * rng.randf_range(0.76, 1.14),
+				sc_base * rng.randf_range(0.84, 1.22)
 			)
 			var yaw := rng.randf() * TAU
-			var tilt_x := rng.randf_range(-0.16, 0.16)
-			var tilt_z := rng.randf_range(-0.16, 0.16)
+			var tilt_x := rng.randf_range(-0.14, 0.14)
+			var tilt_z := rng.randf_range(-0.14, 0.14)
 			var tint_t := rng.randf()
 			var tint_mul := rng.randf_range(0.86, 1.08)
 
@@ -1899,11 +2310,17 @@ class MarsTerrainStreamer extends Node3D:
 			var ry: float = float(_height_fn.call(rx, rz))
 			var n: Vector3 = _normal_fn.call(rx, rz, 1.0)
 
-			# True tangent-slope burial so rock base & downhill edge stay buried even on 42 deg crater walls!
+			var asset_idx := mini(_stream_asset_indices[tier_i], _rock_assets.size() - 1)
+			var ra: Dictionary = _rock_assets[asset_idx]
+			var mesh_min_y: float = float(ra.get("min_y", -0.28))
+			var mesh_half_h: float = float(ra.get("half_h", 0.55))
+			var mesh_rad: float = float(ra.get("radius", 0.80))
+
+			# True tangent-slope burial using exact GLB mesh dimensions -> ZERO floating rocks even on 42 deg crater cliffs!
 			var slope_tan := sqrt(maxf(1.0 - n.y * n.y, 0.0)) / maxf(n.y, 0.25)
-			var rock_half_h := sc.y * 0.55
-			var rock_rad := maxf(sc.x, sc.z) * 0.80
-			var embed := rock_half_h * 0.38 + slope_tan * rock_rad * 0.78
+			var rock_half_h := sc.y * mesh_half_h
+			var rock_rad := maxf(sc.x, sc.z) * mesh_rad
+			var embed := rock_half_h * 0.24 + slope_tan * rock_rad * 0.84
 
 			var up_vec := n.lerp(Vector3.UP, 0.45).normalized()
 			var fwd := Vector3(sin(yaw), 0.0, cos(yaw))
@@ -1912,8 +2329,8 @@ class MarsTerrainStreamer extends Node3D:
 			var basis := Basis(right, up_vec, fwd).rotated(right, tilt_x).rotated(fwd, tilt_z).scaled(sc)
 
 			var pos := Vector3(rx, ry - embed, rz)
-			var c_dark := Color(0.45, 0.42, 0.41)
-			var c_rust := Color(0.86, 0.67, 0.55)
+			var c_dark := Color(0.42, 0.40, 0.39)
+			var c_rust := Color(0.92, 0.74, 0.62)
 			var col := c_dark.lerp(c_rust, tint_t * 0.85) * tint_mul
 
 			# Sample downhill edge ground height for exact regression verification
@@ -1922,18 +2339,19 @@ class MarsTerrainStreamer extends Node3D:
 			if dh_dir.length_squared() > 1e-6:
 				dh_dir = dh_dir.normalized() * rock_rad
 				dh_ground = float(_height_fn.call(rx + dh_dir.x, rz + dh_dir.y))
-			# Local rock mesh bottom sits ~0.28 * sc.y below origin (y_shift = 28% of mesh height)
-			var rock_bottom_y := pos.y - 0.28 * sc.y
+			var rock_bottom_y := pos.y + mesh_min_y * sc.y
 
 			out.append({
 				"cell": cell,
 				"id": idx,
+				"tier": tier_i,
 				"x": pos.x,
 				"y": pos.y,
 				"z": pos.z,
 				"ground_y": ry,
 				"downhill_ground_y": dh_ground,
 				"bottom_y": rock_bottom_y,
+				"ejecta_boost": ejecta_boost,
 				"transform": Transform3D(basis, pos),
 				"color": col,
 			})
