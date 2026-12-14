@@ -29,10 +29,10 @@ uniform sampler2D hirise_albedo_tex : source_color, filter_linear_mipmap_anisotr
 uniform bool has_hirise_albedo = false;
 uniform float hirise_world_size = 8192.0;
 
-uniform vec3 basalt_base_tint : source_color = vec3(0.40, 0.34, 0.31);
+uniform vec3 basalt_base_tint : source_color = vec3(0.38, 0.32, 0.29);
 uniform vec3 dust_fallback_color : source_color = vec3(0.56, 0.36, 0.23);
-uniform float top_dust_strength : hint_range(0.0, 1.0) = 0.76;
-uniform float skirt_dust_strength : hint_range(0.0, 1.0) = 0.86;
+uniform float top_dust_strength : hint_range(0.0, 1.0) = 0.48;
+uniform float skirt_dust_strength : hint_range(0.0, 1.0) = 0.78;
 
 // Atmospheric dust haze (synced with mars_regolith.gdshader)
 uniform float day_t : hint_range(0.0, 1.0) = 1.0;
@@ -77,25 +77,25 @@ void vertex() {
 void fragment() {
 	vec3 view_pos = (VIEW_MATRIX * vec4(v_world_pos, 1.0)).xyz;
 	float cam_dist = length(view_pos);
-	float micro_fade = 1.0 - smoothstep(14.0, 52.0, cam_dist);
+	float micro_fade = 1.0 - smoothstep(8.0, 32.0, cam_dist);
 
-	// 1. Sample Cycles-baked hi-to-lo rock maps (per-rock sculpted facets, pits & crevice AO)
+	// 1. Sample 2048^2 Cycles-baked hi-to-lo rock maps (per-rock sculpted facets, flutes, pits & cavity AO)
 	vec3 rock_col = basalt_base_tint;
 	float baked_ao = 1.0;
 	float baked_rough = 0.78;
 	if (has_baked_albedo) {
 		vec3 balb = texture(baked_albedo_tex, UV).rgb;
-		// Keep rich weathered volcanic iron-gray basalt with subtle Martian oxide patina (never crushed black!)
-		rock_col = mix(basalt_base_tint, max(balb * 1.28, basalt_base_tint * 0.65), 0.72);
+		// Preserve full 2048^2 Cycles volcanic mineral contrast & warm iron-oxide weathering without crushing shadows
+		rock_col = mix(basalt_base_tint, max(balb * 1.32, basalt_base_tint * 0.58), 0.84);
 	}
 	if (has_baked_orm) {
 		vec3 orm = texture(baked_orm_tex, UV).rgb;
-		baked_ao = clamp(0.42 + orm.r * 0.58, 0.42, 1.0);
-		baked_rough = clamp(0.68 + orm.g * 0.28, 0.68, 0.96);
+		baked_ao = clamp(0.36 + orm.r * 0.64, 0.36, 1.0);
+		baked_rough = clamp(0.66 + orm.g * 0.30, 0.66, 0.96);
 	}
 
-	// Apply subtle per-instance geological mineral variation (weathered charcoal basalt -> oxidized rusty brown)
-	rock_col *= mix(vec3(0.84, 0.80, 0.78), vec3(1.18, 1.06, 0.96), clamp(v_inst_color, vec3(0.0), vec3(1.0)));
+	// Subtle per-instance geological mineral variation (dark fractured basalt -> oxidized rusty brown)
+	rock_col *= mix(vec3(0.84, 0.80, 0.78), vec3(1.16, 1.05, 0.96), clamp(v_inst_color, vec3(0.0), vec3(1.0)));
 
 	// 2. Layer triplanar CC0 volcanic basalt micro-detail up close (crisp at 30 cm!)
 	vec3 wn = normalize(v_world_normal);
@@ -127,18 +127,18 @@ void fragment() {
 			+ vec3(nz.x, nz.y, 0.0) * tri_w.z) * 0.42 * micro_fade;
 	}
 
-	// Combine baked tangent normal map + triplanar micro-basalt perturbation (UDN blend!)
+	// Combine 2048^2 Cycles-baked tangent normal map + subtle close-up triplanar micro-basalt grain (UDN blend!)
 	vec3 world_n_final = wn;
 	if (has_baked_normal) {
 		vec3 bn = texture(baked_normal_tex, UV).rgb * 2.0 - 1.0;
-		// Project world-space micro-basalt normal into fragment tangent space for razor-sharp close-up relief!
+		// Project world-space micro-basalt grain into tangent space without drowning out 2048^2 Cycles facets
 		vec3 wt = normalize((INV_VIEW_MATRIX * vec4(TANGENT, 0.0)).xyz);
 		vec3 wb = normalize((INV_VIEW_MATRIX * vec4(BINORMAL, 0.0)).xyz);
 		vec2 micro_ts = vec2(dot(micro_n_world, wt), dot(micro_n_world, wb));
-		vec3 combined_ts = normalize(vec3(bn.xy + micro_ts * 1.15, max(bn.z, 0.25)));
+		vec3 combined_ts = normalize(vec3(bn.xy * 1.12 + micro_ts * 0.58, max(bn.z, 0.22)));
 		NORMAL_MAP = combined_ts * 0.5 + 0.5;
-		NORMAL_MAP_DEPTH = 1.0;
-		world_n_final = normalize(wn + micro_n_world + wt * bn.x * 0.45 + wb * bn.y * 0.45);
+		NORMAL_MAP_DEPTH = 1.12;
+		world_n_final = normalize(wn + micro_n_world * 0.65 + wt * bn.x * 0.55 + wb * bn.y * 0.55);
 	} else {
 		world_n_final = normalize(wn + micro_n_world);
 		NORMAL = normalize((VIEW_MATRIX * vec4(world_n_final, 0.0)).xyz);
@@ -158,18 +158,18 @@ void fragment() {
 		}
 	}
 
-	// 4. World-space upward Martian dust deposition + crevice dust trapping + base regolith skirt!
-	float dust_break = vnoise(v_world_pos.xz * 2.8 + vec2(v_world_pos.y * 3.1, 4.7));
-	float up_dust = smoothstep(0.42, 0.84, world_n_final.y) * (0.58 + 0.42 * dust_break) * top_dust_strength;
-	// Dusty iron-oxide settles inside dark vesicular pits & crevices (low baked_ao)
-	float pit_dust = (1.0 - baked_ao) * 0.38 * smoothstep(-0.15, 0.55, world_n_final.y);
-	// Base regolith-skirt dust blend smoothly anchors rock bottom into surrounding sand
-	float skirt_h = 0.14 + (dust_break - 0.5) * 0.07;
-	float skirt_dust = (1.0 - smoothstep(-0.04, skirt_h, v_local_y)) * skirt_dust_strength;
-	// Subtle ambient wind-blown iron-oxide dust film clinging even to vertical basalt faces (prevents pitch-black shadow crush)
-	float patina_dust = 0.14 + dust_break * 0.08;
+	// 4. Crisp Martian dust deposition: settles on upward ledges, inside vesicular pits/crevices, and base skirt
+	//    while preserving sharp dark volcanic basalt facets & micro-chipped edges!
+	float dust_break = vnoise(v_world_pos.xz * 3.6 + vec2(v_world_pos.y * 4.2, 4.7));
+	float up_dust = smoothstep(0.54, 0.88, world_n_final.y) * (0.48 + 0.52 * dust_break) * top_dust_strength;
+	// Dusty ferric ochre collects naturally inside deep cavities & vesicular pits (low baked_ao)
+	float pit_dust = (1.0 - baked_ao) * 0.52 * smoothstep(-0.20, 0.50, world_n_final.y);
+	// Low base regolith-skirt dust blend anchors rock into surrounding sand without coating thin <10 cm cobbles
+	float skirt_h = 0.08 + (dust_break - 0.5) * 0.04;
+	float skirt_dust = (1.0 - smoothstep(-0.025, skirt_h, v_local_y)) * skirt_dust_strength;
+	float patina_dust = 0.07 + dust_break * 0.05;
 
-	float total_dust = clamp(max(max(up_dust + pit_dust, skirt_dust), patina_dust), 0.0, 0.90);
+	float total_dust = clamp(max(max(up_dust + pit_dust, skirt_dust), patina_dust), 0.0, 0.84);
 	vec3 col = mix(rock_col, local_dust * (0.94 + dust_break * 0.12), total_dust);
 	float rough = mix(baked_rough, 0.95, total_dust);
 

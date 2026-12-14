@@ -25,17 +25,17 @@ Every material set provides three tightly packed, tileable textures (total direc
 
 ---
 
-## 2. Sculpted Martian Ventifact Basalt Rock & Cobble-Cluster Meshes (`game/assets/terrain/rocks/mars_basalt_rocks.glb`)
+## 2. Hero-Quality Martian Ventifact Basalt Rock & `< 10 cm` Cobble-Cluster Meshes (`game/assets/terrain/rocks/mars_basalt_rocks.glb`)
 
 - **Generator Script:** `tools/blender/build_mars_geology_assets.py` (Blender 5.3.1 headless, original repo code, CC0 / MIT-compatible)
-- **Baking Pipeline:** Each rock is sculpted as a **`~20,480`-triangle** hi-poly geological mesh (planar cleavage fractures, dreikanter wind-abraded keels, stepped strata, volcanic gas-vesicle pits, Voronoi fracture cracks) textured with CC0 `basalt_rock_*` (`dark_rock_02`) + subtle top-facet ferric dust, then decimated to **`~230–265` triangles**, Smart-UV unwrapped, and **Cycles hi-to-lo supersampled-baked (`1024² → 512²`)** for Tangent-Space Normal (OpenGL), Ambient Occlusion + Roughness (`ORM`), and BaseColor.
-- **Coordinate & Grounding Contract (Godot Y-up):** All 6 meshes sit at origin `(0, 0, 0)` with ground contact at `y = 0.0` and a tapered buried root extending to `y ≈ -0.30 m` (or `-0.09 m` for cobble cluster) so zero rocks ever float on sloped terrain.
+- **Hero Baking Pipeline:** Each boulder is sculpted at **`81,920` triangles** hi-poly (`56,320` tris across the 11-stone cobble cluster) with real Poly Haven `dark_rock_02` scanned micro-displacement, sharp multi-plane geological cleavage fractures, conchoidal spalls, dreikanter wind-fluting, flaky sedimentary strata, 110 compound irregular lava gas vesicles, and domain-warped Voronoi fractures; decimated to **`1,260–1,620` triangles**; Smart-UV unwrapped; and **Cycles hi-to-lo baked at `2048×2048`** (`1024×1024` for the `< 10 cm` cobble cluster) into embedded lossless OpenGL Tangent-Space Normals, Ambient Occlusion + Pointiness Cavity + Roughness (`ORM`), and sRGB dusty basalt Albedo with trapped ferric pit silt & micro-chipped ridge wear.
+- **Coordinate & Grounding Contract (Godot Y-up):** All 6 meshes sit at origin `(0, 0, 0)` with ground contact at `y = 0.0` and a tapered buried skirt extending to `y = -0.23..-0.29 m` (or `-0.02..-0.04 m` for the `< 10 cm` cobble cluster) so zero rocks ever float on steep crater rims.
 
-| Mesh Name in `mars_basalt_rocks.glb` | Target Role | Geological Archetype |
-| :--- | :--- | :--- |
-| **`Rock_Angular_01`** | Mid/large boulder | Sharp 13-plane fractured angular basalt boulder (`~1.0 m` unit radius) |
-| **`Rock_Angular_02`** | Mid/large boulder | Elongated blocky columnar-basalt block with stepped cleavage shelf |
-| **`Rock_Ventifact_03`** | Hero Mars boulder | Wind-fluted dreikanter faceted desert rock (Pathfinder / Spirit class) |
-| **`Rock_Slab_04`** | Outcrop / crater rim | Low, wide stratified sedimentary/basalt outcrop slab with bedding benches |
-| **`Rock_Pitted_05`** | Weathered volcanic boulder | Sub-angular vesicular basalt boulder with 64 carved volcanic gas pits |
-| **`Rock_CobbleCluster_06`** | Near-boot dense scatter | Single batched 7-stone cluster (`~1.3 m` patch) of angular fist-to-boot cobbles |
+| Mesh Name in `mars_basalt_rocks.glb` | Triangles | Baked Maps | Geological Archetype |
+| :--- | :---: | :---: | :--- |
+| **`Rock_Angular_01`** | `1,620` | `2048²` | Sharp 15-plane fractured angular basalt boulder w/ conchoidal spalls & chipped ridges |
+| **`Rock_Angular_02`** | `1,620` | `2048²` | Blocky layered dark basalt w/ stepped cleavage ledges & wind-scoured basal undercut |
+| **`Rock_Ventifact_03`** | `1,620` | `2048²` | Mars Pathfinder / Curiosity dreikanter wind-sculpted ventifact w/ directional flutes |
+| **`Rock_Slab_04`** | `1,450` | `2048²` | Low wide stratified sedimentary/basalt outcrop slab w/ flaky horizontal bedding benches |
+| **`Rock_Pitted_05`** | `1,620` | `2048²` | Deeply weathered vesicular volcanic basalt w/ 110 sculpted irregular lava gas cavities |
+| **`Rock_CobbleCluster_06`** | `1,260` | `1024²` | Organic irregular Perseverance lag scatter of 11 sharp angular `< 10 cm` (`3.8–9.6 cm`) pebbles over a `~1.4 m` patch |

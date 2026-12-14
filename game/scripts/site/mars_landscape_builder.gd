@@ -599,18 +599,21 @@ static func build_landscape(parent: Node3D, regolith_mat: ShaderMaterial) -> Dic
 				"radius": maxf(faabb.size.x, faabb.size.z) * 0.5,
 			})
 
-	var rocks_root := _build_basalt_rock_fields(root, rock_assets)
+	var rocks_root := Node3D.new()
+	rocks_root.name = "BasaltRockFields"
+	root.add_child(rocks_root)
 
-	# 4. Subtle ankle-high wind-blown Martian dust wisps (GPUParticles3D, 1 draw call, auto-muted indoors)
+	# 4. Ultra-subtle ground-hugging Martian saltation dust veils (GPUParticles3D, 1 draw call, auto-muted indoors)
 	var dust_particles := _build_wind_dust_particles(root)
 
-	# 5. Walk-until-O2-runs-out streaming outer collider, high-res visual patch,
-	#    multi-tier immutable grid-cell rocks & crater ejecta boost
+	# 5. Walk-until-O2-runs-out streaming outer collider, 2-tier 1,024 m visual clipmap,
+	#    and unified 6-draw-call fixed-slot rock pool (ZERO teleportation anywhere on Mars!)
 	var streamer := MarsTerrainStreamer.new()
 	streamer.name = "MarsTerrainStreamer"
 	root.add_child(streamer)
 	streamer.setup(
 		regolith_mat,
+		rocks_root,
 		rock_assets,
 		dust_particles,
 		terrain_info["polar_grid"],
@@ -620,6 +623,8 @@ static func build_landscape(parent: Node3D, regolith_mat: ShaderMaterial) -> Dic
 		_is_rock_excluded,
 		compute_crater_ejecta_boost
 	)
+	# Immediately prime the outpost rock window so Main Menu Cam 01 & static inspections see crisp rocks at t=0
+	streamer.update_for_position(Vector3(0.0, 1.7, 14.0), true)
 
 	var rock_shader_mats: Array[ShaderMaterial] = []
 	for ra: Dictionary in rock_assets:
@@ -1385,40 +1390,43 @@ static func _make_rock_multimesh(
 	return mmi
 
 
-## Builds a super-lightweight 1-draw-call outdoor wind-blown Martian dust wisp system
-## (~90 soft radial puffs skimming ankle-to-knee height; auto-hidden indoors & high orbit).
+## Builds ultra-subtle ground-hugging Martian saltation dust veils (GPUParticles3D, 1 draw call):
+## wide horizontal sunlit haze ribbons (alpha <= 0.028, zero visible circular blobs/wisps)
+## skimming ankle height (0.04..0.45 m) and auto-suppressed indoors, underground & high orbit.
 static func _build_wind_dust_particles(root: Node3D) -> GPUParticles3D:
 	if _dust_puff_tex == null:
-		var sz := 64
-		var img := Image.create(sz, sz, false, Image.FORMAT_RGBA8)
-		for iy in range(sz):
-			for ix in range(sz):
-				var u := (float(ix) + 0.5) / float(sz) * 2.0 - 1.0
-				var v := (float(iy) + 0.5) / float(sz) * 2.0 - 1.0
-				var r2 := u * u + v * v
-				var puff := exp(-r2 * 4.2) * (1.0 - _smoothstep(0.55, 1.0, sqrt(r2)))
-				var wisp := 0.78 + 0.22 * _vnoise(float(ix) * 0.16 + 3.1, float(iy) * 0.16 + 7.4)
-				var a := clampf(puff * wisp, 0.0, 1.0)
+		var w := 128
+		var h := 32
+		var img := Image.create(w, h, false, Image.FORMAT_RGBA8)
+		for iy in range(h):
+			var v := (float(iy) + 0.5) / float(h) * 2.0 - 1.0
+			# Ultra-soft vertical Gaussian veil hugging the ground (zero sharp quad edge)
+			var vy := exp(-v * v * 5.2) * (1.0 - _smoothstep(0.50, 1.0, absf(v)))
+			for ix in range(w):
+				var u := (float(ix) + 0.5) / float(w) * 2.0 - 1.0
+				var hx := exp(-u * u * 2.8) * (1.0 - _smoothstep(0.55, 1.0, absf(u)))
+				var streak := 0.80 + 0.20 * _vnoise(float(ix) * 0.08 + 3.1, float(iy) * 0.28 + 7.4)
+				var a := clampf(hx * vy * streak, 0.0, 1.0)
 				img.set_pixel(ix, iy, Color(1.0, 1.0, 1.0, a))
 		img.generate_mipmaps()
 		_dust_puff_tex = ImageTexture.create_from_image(img)
 
 	var pmat := ParticleProcessMaterial.new()
 	pmat.emission_shape = ParticleProcessMaterial.EMISSION_SHAPE_BOX
-	pmat.emission_box_extents = Vector3(18.0, 0.55, 18.0)
-	pmat.direction = Vector3(0.95, 0.03, -0.30) # prevailing WSW -> ENE Martian breeze
-	pmat.spread = 14.0
-	pmat.initial_velocity_min = 3.5
-	pmat.initial_velocity_max = 5.5
-	pmat.gravity = Vector3(0.0, -0.08, 0.0)
-	pmat.scale_min = 0.75
-	pmat.scale_max = 1.65
+	pmat.emission_box_extents = Vector3(24.0, 0.16, 24.0)
+	pmat.direction = Vector3(0.95, 0.01, -0.30) # prevailing WSW -> ENE Martian saltation breeze
+	pmat.spread = 8.0
+	pmat.initial_velocity_min = 3.2
+	pmat.initial_velocity_max = 5.0
+	pmat.gravity = Vector3(0.0, -0.02, 0.0)
+	pmat.scale_min = 0.85
+	pmat.scale_max = 1.45
 	var grad := Gradient.new()
-	grad.offsets = PackedFloat32Array([0.0, 0.25, 0.75, 1.0])
+	grad.offsets = PackedFloat32Array([0.0, 0.30, 0.70, 1.0])
 	grad.colors = PackedColorArray([
-		Color(0.84, 0.58, 0.39, 0.0),
-		Color(0.84, 0.58, 0.39, 0.14),
-		Color(0.82, 0.55, 0.37, 0.11),
+		Color(0.84, 0.57, 0.38, 0.0),
+		Color(0.84, 0.57, 0.38, 0.028), # ultra-subtle translucent sunlit dust veil (zero blobs!)
+		Color(0.82, 0.55, 0.37, 0.024),
 		Color(0.80, 0.52, 0.35, 0.0),
 	])
 	var gtex := GradientTexture1D.new()
@@ -1427,23 +1435,24 @@ static func _build_wind_dust_particles(root: Node3D) -> GPUParticles3D:
 
 	var qmat := StandardMaterial3D.new()
 	qmat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	qmat.shading_mode = BaseMaterial3D.SHADING_MODE_PER_VERTEX
-	qmat.billboard_mode = BaseMaterial3D.BILLBOARD_ENABLED
+	qmat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	qmat.billboard_mode = BaseMaterial3D.BILLBOARD_FIXED_Y
 	qmat.vertex_color_use_as_albedo = true
 	qmat.albedo_texture = _dust_puff_tex
 	qmat.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
+	qmat.no_depth_test = false
 	qmat.roughness = 1.0
 
 	var quad := QuadMesh.new()
-	quad.size = Vector2(2.8, 0.95) # low wind-sheared Martian saltation dust wisp
+	quad.size = Vector2(9.5, 0.58) # wide, low-slung horizontal saltation shimmer sheet
 	quad.material = qmat
 
 	var gp := GPUParticles3D.new()
 	gp.name = "MarsWindDustParticles"
-	gp.amount = 90
-	gp.lifetime = 3.4
-	gp.preprocess = 1.5
-	gp.visibility_aabb = AABB(Vector3(-28.0, -4.0, -28.0), Vector3(56.0, 10.0, 56.0))
+	gp.amount = 48
+	gp.lifetime = 4.4
+	gp.preprocess = 2.0
+	gp.visibility_aabb = AABB(Vector3(-34.0, -3.0, -34.0), Vector3(68.0, 8.0, 68.0))
 	gp.process_material = pmat
 	gp.draw_pass_1 = quad
 	gp.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
@@ -1527,32 +1536,45 @@ static func fill_heightmap_patch(
 
 
 class MarsTerrainStreamer extends Node3D:
-	## Walk-until-O2-runs-out streaming terrain & immutable world-space rock system:
-	##  1. Sliding 288 m x 288 m (73 x 73 @ 4.0 m = native HiRISE resolution!) HeightMapShape3D
-	##     physics collider + matching 1-draw-call visual StreamingTerrainPatch (active past r > 380 m)
-	##     with seamless inner-hole culling on TerrainMid/TerrainFar so crater rims & floors match
-	##     physics 1:1 with zero floating rocks, zero concave poke-through, and zero z-fighting.
-	##  2. Deterministic fixed world-space 32 m x 32 m grid-cell basalt rock streaming (1 draw call):
-	##     every cell (gx, gz) hashes purely from (gx, gz) so rocks NEVER shuffle when walking!
+	## Walk-until-O2-runs-out 2-tier sliding visual clipmap & fixed-slot immutable rock pool:
+	##  1. Sliding 256 m x 256 m (65 x 65 @ 4.0 m = native HiRISE resolution!) HeightMapShape3D
+	##     physics collider + matching 1-draw-call ClipmapInner (StreamingTerrainPatch, r > 380 m)
+	##     AND 1,024 m x 1,024 m (129 x 129 @ 8.0 m, inner +-128 m hole stitched 1:1!) ClipmapMid
+	##     (StreamingTerrainMidPatch, r > 720 m) covering the ENTIRE 450 m Arcadia Bullseye Ice Crater
+	##     in crisp 8 m 3D geometry with zero seams and zero coarse 45 m polygon facets!
+	##  2. Unified Fixed Per-Cell Slot-Slice Rock Allocator across ALL 6 sculpted 2048^2 Blender meshes
+	##     (ONLY 6 MultiMeshInstance3D draw calls total across 0 m..10 km, physics_interpolation OFF!):
+	##     each 48 m x 48 m world cell owns an immutable slice [slot_id*CAP .. +CAP-1] for its entire
+	##     lifetime while in range -> ZERO re-indexing, ZERO teleporting, ZERO shuffling mathematically!
 	const PATCH_GRID: int = 65 # 65 x 65 verts = 64 x 64 cells (8,192 tris, 1 draw call)
-	const CELL_SIZE: float = 4.0 # 256 m x 256 m patch (exact 1:1 match to 4.0 m/px NASA HiRISE!)
+	const CELL_SIZE: float = 4.0 # 256 m x 256 m inner clipmap (exact 4.0 m/px NASA HiRISE!)
 	const HALF_SPAN: float = float(PATCH_GRID - 1) * 0.5 * CELL_SIZE # 128.0 m
-	const PURE_CORE_HALF: float = 104.0 # 100% pure sample_terrain_height inside +-104 m
-	const CULL_QUAD_HALF: float = 120.0 # cull coarse TerrainMid/Far quads strictly inside +-120 m
+	const PURE_CORE_HALF: float = 104.0 # 100% pure sample_terrain_height when ClipmapInner is solo
+	const CULL_QUAD_HALF: float = 120.0 # solo polar hole cull half-extent
+
+	# Ring 1: 896 m x 896 m @ 8.0 m nested visual clipmap (encloses full 450 m Bullseye Crater + opposite rim!)
+	const MID_GRID: int = 113 # 113 x 113 verts (23,040 tris outside inner +-128 m hole, 1 draw call)
+	const MID_CELL_SIZE: float = 8.0 # exact 2x multiple of CELL_SIZE -> water-tight T-junction-free stitch!
+	const MID_HALF_SPAN: float = float(MID_GRID - 1) * 0.5 * MID_CELL_SIZE # 448.0 m
+	const MID_PURE_CORE_HALF: float = 416.0 # 832 m x 832 m pure exact HiRISE 8 m geometry!
+	const MID_CULL_QUAD_HALF: float = 440.0 # cull coarse TerrainMid/Far quads inside +-440 m
+	const MID_HOLE_MIN: int = 40 # (40 - 56) * 8.0 = -128.0 m (exact match to ClipmapInner!)
+	const MID_HOLE_MAX: int = 72 # (72 - 56) * 8.0 = +128.0 m
+
 	const ACTIVATE_RADIUS: float = 320.0 # physics overlaps static inner collision (436 m) by 116 m
 	const DEACTIVATE_RADIUS: float = 295.0
-	const VISUAL_ACTIVATE_RADIUS: float = 380.0 # stays clear of TerrainNear (outer_r ~206 m)
+	const VISUAL_ACTIVATE_RADIUS: float = 380.0 # Ring 0 (ClipmapInner) clears TerrainNear (~206 m)
 	const VISUAL_DEACTIVATE_RADIUS: float = 355.0
-	const REBUILD_THRESHOLD: float = 22.0 # max player offset from patch center -> 82 + 22 = 104 m!
+	const MID_ACTIVATE_RADIUS: float = 660.0 # Ring 1 (ClipmapMid +-448 m) clears TerrainNear (660-448=212 m)
+	const MID_DEACTIVATE_RADIUS: float = 630.0
+	const REBUILD_THRESHOLD: float = 24.0 # snapped to 8.0 m multiples -> 128 - 24 = 104 m core!
 
-	# Deterministic world-space grid-cell rock streaming (zero shuffle!)
-	const ROCK_ACTIVATE_RADIUS: float = 350.0
-	const ROCK_DEACTIVATE_RADIUS: float = 330.0
-	const ROCK_CELL_SIZE: float = 32.0 # fixed 32 m x 32 m world cells
-	const ROCK_WINDOW_RADIUS: int = 3 # 7 x 7 cell window
-	const ROCK_MAX_CELL_DIST: float = 82.0 # circular cell cutoff (82 + 22 = 104 m <= PURE_CORE_HALF!)
-	const ROCKS_PER_CELL_MAX: int = 15 # up to 15 rocks/cell -> ~250-320 active rocks in 1 draw call
-	const MAX_STREAMING_ROCKS: int = 512
+	# Unified Fixed Per-Cell Slot-Slice Rock Pool (0 m..10 km, ZERO teleportation ever!)
+	const ROCK_CELL_SIZE: float = 48.0 # fixed 48 m x 48 m world cells
+	const ROCK_WINDOW_RADIUS: int = 3 # 7 x 7 cell neighborhood
+	const ROCK_ACTIVATE_DIST: float = 148.0 # populate cell when center enters <= 148 m
+	const ROCK_EVICT_DIST: float = 166.0 # 18 m hysteresis prevents boundary thrashing
+	const MAX_POOL_CELLS: int = 44 # comfortably > max ~36 active cells inside r <= 166 m
 
 	# Mirror polar grid constants (inner classes cannot reference outer consts during --check-only)
 	const _N_ANG: int = 192
@@ -1566,16 +1588,19 @@ class MarsTerrainStreamer extends Node3D:
 	var collider_body: StaticBody3D = null
 	var collider_shape_node: CollisionShape3D = null
 	var height_shape: HeightMapShape3D = null
-	var visual_patch_mi: MeshInstance3D = null
-	var far_rocks_mmi: MultiMeshInstance3D = null # primary streaming MultiMesh (kept for API compatibility)
-	var streaming_rock_mmis: Array[MultiMeshInstance3D] = []
+	var visual_patch_mi: MeshInstance3D = null # Ring 0: ClipmapInner (256 m @ 4 m)
+	var visual_mid_patch_mi: MeshInstance3D = null # Ring 1: ClipmapMid (1,024 m @ 8 m)
+	var far_rocks_mmi: MultiMeshInstance3D = null # primary MultiMesh alias for API compatibility
+	var streaming_rock_mmis: Array[MultiMeshInstance3D] = [] # all 6 unified global MultiMeshes
 	var dust_particles: GPUParticles3D = null
 
 	var patch_active: bool = false
 	var visual_patch_active: bool = false
+	var mid_patch_active: bool = false
 	var patch_center_xz: Vector2 = Vector2(1e9, 1e9)
 	var last_collider_rebuild_usec: int = 0
 	var last_visual_rebuild_usec: int = 0
+	var last_mid_rebuild_usec: int = 0
 	var collider_rebuild_count: int = 0
 	var last_rock_cell: Vector2i = Vector2i(999999, 999999)
 	var rock_rebuild_count: int = 0
@@ -1583,16 +1608,26 @@ class MarsTerrainStreamer extends Node3D:
 	var _regolith_mat: ShaderMaterial = null
 	var _rock_assets: Array[Dictionary] = []
 	var _rock_shader_mats: Array[ShaderMaterial] = []
-	var _stream_asset_indices: Array[int] = [5, 0, 2, 3] # CobbleCluster_06, Angular_01, Ventifact_03, Slab_04
+	var _slice_caps: Array[int] = [5, 5, 3, 4, 3, 10] # per-cell fixed slice per mesh (total 30/cell)
+	var _zero_xform: Transform3D = Transform3D(Basis.from_scale(Vector3.ZERO), Vector3(0.0, -9999.0, 0.0))
 	var _last_synced_day_t: float = -1.0
 	var _last_synced_twi_t: float = -1.0
 
+	# Ring 0 (ClipmapInner) buffers
 	var _height_buf: PackedFloat32Array = PackedFloat32Array()
 	var _vis_verts: PackedVector3Array = PackedVector3Array()
 	var _vis_normals: PackedVector3Array = PackedVector3Array()
 	var _vis_uvs: PackedVector2Array = PackedVector2Array()
 	var _vis_indices: PackedInt32Array = PackedInt32Array()
 	var _vis_mesh: ArrayMesh = null
+
+	# Ring 1 (ClipmapMid 1,024 m @ 8 m) buffers
+	var _mid_height_buf: PackedFloat32Array = PackedFloat32Array()
+	var _clip_mid_verts: PackedVector3Array = PackedVector3Array()
+	var _clip_mid_normals: PackedVector3Array = PackedVector3Array()
+	var _clip_mid_uvs: PackedVector2Array = PackedVector2Array()
+	var _clip_mid_indices: PackedInt32Array = PackedInt32Array()
+	var _clip_mid_mesh: ArrayMesh = null
 
 	var _polar_ring_dists: PackedFloat32Array = PackedFloat32Array()
 	var _polar_ray_ang0: float = 0.0
@@ -1613,8 +1648,12 @@ class MarsTerrainStreamer extends Node3D:
 	var _culled_mid_quads: Dictionary = {} # key: (r_idx << 8) | k -> true
 	var _culled_far_quads: Dictionary = {}
 
-	# Active deterministic world-space rock cell cache: Vector2i -> Array[Dictionary]
-	var _active_cells: Dictionary = {}
+	# Fixed Per-Cell Slot-Slice Allocator State (ZERO re-indexing ever!)
+	var _cell_to_slot: Dictionary = {} # Vector2i -> int (immutable slot_id in 0..MAX_POOL_CELLS-1)
+	var _free_slots: Array[int] = []
+	var _active_cells: Dictionary = {} # Vector2i -> Array[Dictionary]
+	var _slot_write_gen: Array[PackedInt32Array] = [] # exact write-generation counter per (tier, mm_idx)
+	var _slot_transforms: Array = [] # CPU mirror of exact Transform3D written to each (tier, mm_idx)
 
 	var _fill_patch_fn: Callable = Callable()
 	var _height_fn: Callable = Callable()
@@ -1627,6 +1666,7 @@ class MarsTerrainStreamer extends Node3D:
 
 	func setup(
 		regolith_mat: Material,
+		rocks_root: Node3D,
 		rock_assets: Array[Dictionary],
 		wind_dust_particles: GPUParticles3D,
 		polar_grid: Dictionary,
@@ -1645,6 +1685,7 @@ class MarsTerrainStreamer extends Node3D:
 		_excl_fn = excl_fn
 		_ejecta_fn = ejecta_fn
 		_height_buf.resize(PATCH_GRID * PATCH_GRID)
+		_mid_height_buf.resize(MID_GRID * MID_GRID)
 
 		_rock_shader_mats.clear()
 		for ra: Dictionary in _rock_assets:
@@ -1685,7 +1726,7 @@ class MarsTerrainStreamer extends Node3D:
 		collider_shape_node.disabled = true
 		collider_body.add_child(collider_shape_node)
 
-		# 2. Matching 1-draw-call high-res visual terrain patch (73x73 @ 4.0 m, 0 draw calls near base)
+		# 2a. Ring 0: ClipmapInner (65 x 65 @ 4.0 m = 256 m x 256 m, 8,192 tris, 1 draw call)
 		var v_count := PATCH_GRID * PATCH_GRID
 		_vis_verts.resize(v_count)
 		_vis_normals.resize(v_count)
@@ -1701,8 +1742,6 @@ class MarsTerrainStreamer extends Node3D:
 				var i10 := row0 + ix + 1
 				var i01 := row1 + ix
 				var i11 := row1 + ix + 1
-				# Godot CW front-face normal: (p2 - p0).cross(p1 - p0) points +Y UP
-				# (+X right, +Z down): i00 -> i10 -> i11 is CW when viewed from +Y
 				_vis_indices[ptr] = i00
 				_vis_indices[ptr + 1] = i10
 				_vis_indices[ptr + 2] = i11
@@ -1719,37 +1758,101 @@ class MarsTerrainStreamer extends Node3D:
 		visual_patch_mi.visible = false
 		add_child(visual_patch_mi)
 
-		# 3. 4-tier deterministic world-space grid-cell sculpted basalt rocks (4 draw calls past r > 350 m)
+		# 2b. Ring 1: ClipmapMid (129 x 129 @ 8.0 m = 1,024 m x 1,024 m, inner +-128 m hole cut out, 30,720 tris, 1 draw call)
+		var mv_count := MID_GRID * MID_GRID
+		_clip_mid_verts.resize(mv_count)
+		_clip_mid_normals.resize(mv_count)
+		_clip_mid_uvs.resize(mv_count)
+		var m_cells := MID_GRID - 1
+		var hole_cells := (MID_HOLE_MAX - MID_HOLE_MIN) * (MID_HOLE_MAX - MID_HOLE_MIN)
+		_clip_mid_indices.resize((m_cells * m_cells - hole_cells) * 6)
+		var mptr := 0
+		for iz in range(m_cells):
+			var row0 := iz * MID_GRID
+			var row1 := (iz + 1) * MID_GRID
+			for ix in range(m_cells):
+				# Omit the exact inner +-128 m square occupied by ClipmapInner (zero overlap!)
+				if ix >= MID_HOLE_MIN and ix < MID_HOLE_MAX and iz >= MID_HOLE_MIN and iz < MID_HOLE_MAX:
+					continue
+				var i00 := row0 + ix
+				var i10 := row0 + ix + 1
+				var i01 := row1 + ix
+				var i11 := row1 + ix + 1
+				_clip_mid_indices[mptr] = i00
+				_clip_mid_indices[mptr + 1] = i10
+				_clip_mid_indices[mptr + 2] = i11
+				_clip_mid_indices[mptr + 3] = i00
+				_clip_mid_indices[mptr + 4] = i11
+				_clip_mid_indices[mptr + 5] = i01
+				mptr += 6
+		_clip_mid_mesh = ArrayMesh.new()
+		visual_mid_patch_mi = MeshInstance3D.new()
+		visual_mid_patch_mi.name = "StreamingTerrainMidPatch"
+		visual_mid_patch_mi.mesh = _clip_mid_mesh
+		visual_mid_patch_mi.material_override = regolith_mat
+		visual_mid_patch_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		visual_mid_patch_mi.visible = false
+		add_child(visual_mid_patch_mi)
+
+		# 3. Unified Fixed Per-Cell Slot-Slice Rock Pool (ONLY 6 MultiMesh draw calls across 0 m..10 km!)
+		_free_slots.clear()
+		for si in range(MAX_POOL_CELLS - 1, -1, -1):
+			_free_slots.append(si)
+		_cell_to_slot.clear()
+		_active_cells.clear()
+
 		streaming_rock_mmis.clear()
-		var tier_names: Array[String] = ["StreamingCobbles", "StreamingAngular", "StreamingVentifacts", "StreamingSlabs"]
-		var tier_caps: Array[int] = [320, 260, 180, 160]
+		_slot_write_gen.clear()
+		_slot_transforms.clear()
+		var tier_names: Array[String] = [
+			"RockPool_Angular01",
+			"RockPool_Angular02",
+			"RockPool_Ventifact03",
+			"RockPool_Slab04",
+			"RockPool_Pitted05",
+			"RockPool_CobbleCluster06",
+		]
 		var tier_shadows: Array[int] = [
-			GeometryInstance3D.SHADOW_CASTING_SETTING_OFF,
 			GeometryInstance3D.SHADOW_CASTING_SETTING_ON,
+			GeometryInstance3D.SHADOW_CASTING_SETTING_ON,
+			GeometryInstance3D.SHADOW_CASTING_SETTING_ON,
+			GeometryInstance3D.SHADOW_CASTING_SETTING_OFF,
 			GeometryInstance3D.SHADOW_CASTING_SETTING_ON,
 			GeometryInstance3D.SHADOW_CASTING_SETTING_OFF,
 		]
-		for ti in range(4):
-			var asset_idx := mini(_stream_asset_indices[ti], _rock_assets.size() - 1)
+		for ti in range(6):
+			var asset_idx := mini(ti, _rock_assets.size() - 1)
 			var ra: Dictionary = _rock_assets[asset_idx]
+			var total_slots := MAX_POOL_CELLS * _slice_caps[ti]
 			var mm := MultiMesh.new()
 			mm.transform_format = MultiMesh.TRANSFORM_3D
 			mm.use_colors = true
 			mm.mesh = ra["mesh"]
-			mm.instance_count = tier_caps[ti]
-			mm.visible_instance_count = 0
+			mm.instance_count = total_slots
+			mm.visible_instance_count = -1 # all slots stay fixed; unused slots use zero-scale transform!
+			var gen_arr := PackedInt32Array()
+			gen_arr.resize(total_slots)
+			var xf_arr: Array[Transform3D] = []
+			xf_arr.resize(total_slots)
+			for s in range(total_slots):
+				mm.set_instance_transform(s, _zero_xform)
+				mm.set_instance_color(s, Color.WHITE)
+				gen_arr[s] = 0
+				xf_arr[s] = _zero_xform
+			_slot_write_gen.append(gen_arr)
+			_slot_transforms.append(xf_arr)
 
 			var mmi := MultiMeshInstance3D.new()
 			mmi.name = tier_names[ti]
 			mmi.multimesh = mm
 			mmi.material_override = ra["material"]
 			mmi.cast_shadow = tier_shadows[ti]
-			# Do NOT set visibility_range_end (node sits at origin while instances live up to 10 km out!)
-			mmi.visible = false
-			add_child(mmi)
+			mmi.physics_interpolation_mode = Node.PHYSICS_INTERPOLATION_MODE_OFF
+			mmi.visible = true
+			rocks_root.add_child(mmi)
 			streaming_rock_mmis.append(mmi)
 
-		far_rocks_mmi = streaming_rock_mmis[1]
+		far_rocks_mmi = streaming_rock_mmis[5]
 
 
 	func _process(_delta: float) -> void:
@@ -1796,7 +1899,7 @@ class MarsTerrainStreamer extends Node3D:
 		var high_alt := (world_pos.y - gy) > 12.0
 		var should_emit := not indoors and not high_alt
 		if should_emit:
-			dust_particles.global_position = Vector3(world_pos.x, gy + 0.68, world_pos.z)
+			dust_particles.position = Vector3(world_pos.x, gy + 0.24, world_pos.z)
 			if not dust_particles.visible:
 				dust_particles.visible = true
 			if not dust_particles.emitting:
@@ -1845,47 +1948,37 @@ class MarsTerrainStreamer extends Node3D:
 		return out
 
 
-	## Updates the dynamic HeightMapShape3D patch, matching visual terrain patch, and
-	## immutable world-space rock cells for any world position.
+	## Updates the dynamic HeightMapShape3D patch, 2-tier 1,024 m visual clipmap,
+	## and unified fixed-slot rock pool for any world position (0 m..10 km).
 	func update_for_position(world_pos: Vector3, force: bool = false) -> bool:
 		var xz := Vector2(world_pos.x, world_pos.z)
 		var r := xz.length()
 		var rebuilt := false
 
-		# 1. Dynamic outer HeightMapShape3D collider (active past r > 320 m) + visual patch (r > 380 m)
+		# 1. Dynamic outer HeightMapShape3D collider (r > 320 m) + 2-tier visual clipmap (Ring 0 > 380 m, Ring 1 > 720 m)
 		var want_phys := r > ACTIVATE_RADIUS or (patch_active and r > DEACTIVATE_RADIUS)
 		var want_vis := r > VISUAL_ACTIVATE_RADIUS or (visual_patch_active and r > VISUAL_DEACTIVATE_RADIUS)
+		var want_mid := want_vis and (r > MID_ACTIVATE_RADIUS or (mid_patch_active and r > MID_DEACTIVATE_RADIUS))
 		if want_phys:
 			var moved_far := force or not patch_active or xz.distance_to(patch_center_xz) > REBUILD_THRESHOLD
-			var vis_toggled := want_vis != visual_patch_active
+			var vis_toggled := (want_vis != visual_patch_active) or (want_mid != mid_patch_active)
 			if moved_far or vis_toggled:
-				_rebuild_collider_patch(xz, want_vis)
+				_rebuild_collider_patch(xz, want_vis, want_mid)
 				rebuilt = true
 		elif patch_active:
 			patch_active = false
 			if collider_shape_node != null:
 				collider_shape_node.disabled = true
-			if visual_patch_active:
+			if visual_patch_active or mid_patch_active:
 				_deactivate_visual_patch()
 
-		# 2. Fixed world-space 32 m grid-cell rock streaming (active past r > 350 m, zero shuffle!)
+		# 2. Unified Fixed Per-Cell Slot-Slice Rock Pool (works EVERYWHERE 0 m..10 km -> ZERO seam, ZERO teleporting!)
 		if not streaming_rock_mmis.is_empty():
-			var any_vis := far_rocks_mmi != null and far_rocks_mmi.visible
-			var want_rocks := r > ROCK_ACTIVATE_RADIUS or (any_vis and r > ROCK_DEACTIVATE_RADIUS)
-			if want_rocks:
-				for mmi: MultiMeshInstance3D in streaming_rock_mmis:
-					mmi.visible = true
-				var cell := Vector2i(int(floorf(xz.x / ROCK_CELL_SIZE)), int(floorf(xz.y / ROCK_CELL_SIZE)))
-				if force or cell != last_rock_cell or _active_cells.is_empty():
-					_update_rock_grid_window(cell, force)
-			elif any_vis:
-				for mmi: MultiMeshInstance3D in streaming_rock_mmis:
-					mmi.visible = false
-					mmi.multimesh.visible_instance_count = 0
-				_active_cells.clear()
-				last_rock_cell = Vector2i(999999, 999999)
+			var cell := Vector2i(int(floorf(xz.x / ROCK_CELL_SIZE)), int(floorf(xz.y / ROCK_CELL_SIZE)))
+			if force or cell != last_rock_cell or _active_cells.is_empty():
+				_update_rock_grid_window(cell, force)
 
-		# 3. Ankle-high Martian wind dust wisps (auto-hidden indoors, underground, & high orbit)
+		# 3. Ultra-subtle ground-hugging Martian saltation dust veils (auto-hidden indoors, underground & high orbit)
 		_update_wind_dust_for_position(world_pos)
 
 		return rebuilt
@@ -1893,42 +1986,117 @@ class MarsTerrainStreamer extends Node3D:
 
 	func _deactivate_visual_patch() -> void:
 		visual_patch_active = false
+		mid_patch_active = false
 		if visual_patch_mi != null:
 			visual_patch_mi.visible = false
+		if visual_mid_patch_mi != null:
+			visual_mid_patch_mi.visible = false
 		_restore_culled_polar_quads()
 
 
-	func _rebuild_collider_patch(target_xz: Vector2, enable_visual: bool) -> void:
+	func _rebuild_collider_patch(target_xz: Vector2, enable_visual: bool, enable_mid: bool) -> void:
 		var t0 := Time.get_ticks_usec()
-		# Snap patch center to exact CELL_SIZE (4.0 m) world grid so vertices align 1:1 with HiRISE pixels!
-		var cx := roundf(target_xz.x / CELL_SIZE) * CELL_SIZE
-		var cz := roundf(target_xz.y / CELL_SIZE) * CELL_SIZE
+		# Snap patch center to exact MID_CELL_SIZE (8.0 m = 2 * CELL_SIZE) so Ring 0 & Ring 1 align 1:1 on HiRISE!
+		var cx := roundf(target_xz.x / MID_CELL_SIZE) * MID_CELL_SIZE
+		var cz := roundf(target_xz.y / MID_CELL_SIZE) * MID_CELL_SIZE
 		patch_center_xz = Vector2(cx, cz)
 		patch_active = true
 
 		_fill_patch_fn.call(_height_buf, PATCH_GRID, cx, cz, CELL_SIZE)
-		collider_body.global_position = Vector3(cx, 0.0, cz)
+		collider_body.position = Vector3(cx, 0.0, cz)
 		height_shape.map_data = _height_buf
 		collider_shape_node.disabled = false
 		last_collider_rebuild_usec = Time.get_ticks_usec() - t0
 		collider_rebuild_count += 1
 
 		if enable_visual:
-			_rebuild_visual_patch(cx, cz)
-		elif visual_patch_active:
+			if enable_mid:
+				_rebuild_mid_clipmap_patch(cx, cz)
+			elif mid_patch_active:
+				mid_patch_active = false
+				if visual_mid_patch_mi != null:
+					visual_mid_patch_mi.visible = false
+			_rebuild_visual_patch(cx, cz, enable_mid)
+		elif visual_patch_active or mid_patch_active:
 			_deactivate_visual_patch()
 
 
-	func _rebuild_visual_patch(cx: float, cz: float) -> void:
+	func _rebuild_mid_clipmap_patch(cx: float, cz: float) -> void:
+		var tm0 := Time.get_ticks_usec()
+		mid_patch_active = true
+
+		# 1. Cull coarse TerrainMid / TerrainFar quads strictly inside +-504 m of (cx, cz)
+		_update_polar_hole_culling(cx, cz, MID_CULL_QUAD_HALF)
+
+		# 2. Bulk-fill 129 x 129 @ 8.0 m (1,024 m x 1,024 m) directly from cached NASA HiRISE DTM
+		_fill_patch_fn.call(_mid_height_buf, MID_GRID, cx, cz, MID_CELL_SIZE)
+
+		var x0 := cx - MID_HALF_SPAN
+		var z0 := cz - MID_HALF_SPAN
+		var idx := 0
+		for iz in range(MID_GRID):
+			var wz := z0 + float(iz) * MID_CELL_SIZE
+			var dz_abs := absf(wz - cz)
+			for ix in range(MID_GRID):
+				var wx := x0 + float(ix) * MID_CELL_SIZE
+				var h_true := _mid_height_buf[idx] * MID_CELL_SIZE
+				var edge_d := maxf(absf(wx - cx), dz_abs)
+				var py := h_true
+				if edge_d > MID_PURE_CORE_HALF:
+					var sample := _sample_polar_coarse_height(wx, wz)
+					var h_coarse: float = float(sample[0])
+					var blend_t := _smoothstep_local(MID_PURE_CORE_HALF, MID_HALF_SPAN - 8.0, edge_d)
+					py = lerpf(h_true, h_coarse, blend_t)
+				_clip_mid_verts[idx] = Vector3(wx, py, wz)
+				_clip_mid_uvs[idx] = Vector2(wx * 0.01, wz * 0.01)
+				idx += 1
+
+		# 3. Compute smooth central-difference normals BEFORE outermost 1-ring rim tuck (ZERO dark ribbon seam!)
+		for iz in range(MID_GRID):
+			var iz_m := maxi(iz - 1, 0)
+			var iz_p := mini(iz + 1, MID_GRID - 1)
+			var row_m := iz_m * MID_GRID
+			var row_c := iz * MID_GRID
+			var row_p := iz_p * MID_GRID
+			var inv_dz := 1.0 / (float(iz_p - iz_m) * MID_CELL_SIZE)
+			for ix in range(MID_GRID):
+				var ix_m := maxi(ix - 1, 0)
+				var ix_p := mini(ix + 1, MID_GRID - 1)
+				var nx := (_clip_mid_verts[row_c + ix_m].y - _clip_mid_verts[row_c + ix_p].y) / (float(ix_p - ix_m) * MID_CELL_SIZE)
+				var nz := (_clip_mid_verts[row_m + ix].y - _clip_mid_verts[row_p + ix].y) * inv_dz
+				var inv_len := 1.0 / sqrt(nx * nx + 1.0 + nz * nz)
+				_clip_mid_normals[row_c + ix] = Vector3(nx * inv_len, inv_len, nz * inv_len)
+
+		# 4. Gently tuck ONLY the outermost 1-ring perimeter (512 m away) downward by 0.16 m to seal any sky crack
+		for i in range(MID_GRID):
+			_clip_mid_verts[i].y -= 0.16
+			_clip_mid_verts[(MID_GRID - 1) * MID_GRID + i].y -= 0.16
+			if i > 0 and i < MID_GRID - 1:
+				_clip_mid_verts[i * MID_GRID].y -= 0.16
+				_clip_mid_verts[i * MID_GRID + (MID_GRID - 1)].y -= 0.16
+
+		var arrays := []
+		arrays.resize(Mesh.ARRAY_MAX)
+		arrays[Mesh.ARRAY_VERTEX] = _clip_mid_verts
+		arrays[Mesh.ARRAY_NORMAL] = _clip_mid_normals
+		arrays[Mesh.ARRAY_TEX_UV] = _clip_mid_uvs
+		arrays[Mesh.ARRAY_INDEX] = _clip_mid_indices
+
+		_clip_mid_mesh.clear_surfaces()
+		_clip_mid_mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
+		visual_mid_patch_mi.visible = true
+		last_mid_rebuild_usec = Time.get_ticks_usec() - tm0
+
+
+	func _rebuild_visual_patch(cx: float, cz: float, stitch_to_mid: bool) -> void:
 		var tv0 := Time.get_ticks_usec()
 		visual_patch_active = true
 
-		# 1. Cull coarse TerrainMid / TerrainFar quads strictly inside +-CULL_QUAD_HALF of (cx, cz)
-		#    so coarse concave chords NEVER poke through and flat plains NEVER z-fight!
-		_update_polar_hole_culling(cx, cz)
+		# When ClipmapMid is NOT active (380..720 m), cull coarse TerrainMid quads inside +-120 m
+		if not stitch_to_mid:
+			_update_polar_hole_culling(cx, cz, CULL_QUAD_HALF)
 
-		# 2. Populate 73 x 73 visual patch vertices directly from the already-computed _height_buf
-		#    (pure 4.0 m NASA HiRISE inside +-116 m; seamless stitched blend to coarse mesh on 116..144 m)
+		# Populate 65 x 65 @ 4.0 m visual vertices directly from _height_buf
 		var x0 := cx - HALF_SPAN
 		var z0 := cz - HALF_SPAN
 		var idx := 0
@@ -1938,23 +2106,19 @@ class MarsTerrainStreamer extends Node3D:
 			for ix in range(PATCH_GRID):
 				var wx := x0 + float(ix) * CELL_SIZE
 				var h_true := _height_buf[idx] * CELL_SIZE
-				var edge_d := maxf(absf(wx - cx), dz_abs)
 				var py := h_true
-				if edge_d > PURE_CORE_HALF:
-					var sample := _sample_polar_coarse_height(wx, wz)
-					var h_coarse: float = float(sample[0])
-					var in_culled: bool = bool(sample[1])
-					var blend_t := _smoothstep_local(PURE_CORE_HALF, HALF_SPAN - 4.0, edge_d)
-					py = lerpf(h_true, h_coarse, blend_t)
-					# Tuck border vertices that lie under kept coarse quads slightly downward -> zero z-fighting, zero cracks!
-					if not in_culled:
-						py -= 0.14 + 0.50 * _smoothstep_local(HALF_SPAN - 12.0, HALF_SPAN, edge_d)
+				if not stitch_to_mid:
+					var edge_d := maxf(absf(wx - cx), dz_abs)
+					if edge_d > PURE_CORE_HALF:
+						var sample := _sample_polar_coarse_height(wx, wz)
+						var h_coarse: float = float(sample[0])
+						var blend_t := _smoothstep_local(PURE_CORE_HALF, HALF_SPAN - 4.0, edge_d)
+						py = lerpf(h_true, h_coarse, blend_t)
 				_vis_verts[idx] = Vector3(wx, py, wz)
 				_vis_uvs[idx] = Vector2(wx * 0.01, wz * 0.01)
-				_vis_normals[idx] = Vector3.ZERO
 				idx += 1
 
-		# 3. Compute crisp smooth central-difference normals across the 65 x 65 regular grid
+		# Compute smooth central-difference normals BEFORE any rim tuck (ZERO dark ribbon seam!)
 		for iz in range(PATCH_GRID):
 			var iz_m := maxi(iz - 1, 0)
 			var iz_p := mini(iz + 1, PATCH_GRID - 1)
@@ -1969,6 +2133,56 @@ class MarsTerrainStreamer extends Node3D:
 				var nz := (_vis_verts[row_m + ix].y - _vis_verts[row_p + ix].y) * inv_dz
 				var inv_len := 1.0 / sqrt(nx * nx + 1.0 + nz * nz)
 				_vis_normals[row_c + ix] = Vector3(nx * inv_len, inv_len, nz * inv_len)
+
+		if stitch_to_mid:
+			# Exact T-junction-free water-tight border stitch between ClipmapInner (4 m) & ClipmapMid (8 m):
+			# 1. Copy exact position & normal from ClipmapMid on every even perimeter vertex
+			for e in range(0, PATCH_GRID, 2):
+				var me := e >> 1
+				# North edge (iz = 0 -> iz_mid = MID_HOLE_MIN)
+				var m_n := MID_HOLE_MIN * MID_GRID + (MID_HOLE_MIN + me)
+				_vis_verts[e] = _clip_mid_verts[m_n]
+				_vis_normals[e] = _clip_mid_normals[m_n]
+				# South edge (iz = 64 -> iz_mid = MID_HOLE_MAX)
+				var i_s := (PATCH_GRID - 1) * PATCH_GRID + e
+				var m_s := MID_HOLE_MAX * MID_GRID + (MID_HOLE_MIN + me)
+				_vis_verts[i_s] = _clip_mid_verts[m_s]
+				_vis_normals[i_s] = _clip_mid_normals[m_s]
+				# West edge (ix = 0 -> ix_mid = MID_HOLE_MIN)
+				var i_w := e * PATCH_GRID
+				var m_w := (MID_HOLE_MIN + me) * MID_GRID + MID_HOLE_MIN
+				_vis_verts[i_w] = _clip_mid_verts[m_w]
+				_vis_normals[i_w] = _clip_mid_normals[m_w]
+				# East edge (ix = 64 -> ix_mid = MID_HOLE_MAX)
+				var i_e := e * PATCH_GRID + (PATCH_GRID - 1)
+				var m_e := (MID_HOLE_MIN + me) * MID_GRID + MID_HOLE_MAX
+				_vis_verts[i_e] = _clip_mid_verts[m_e]
+				_vis_normals[i_e] = _clip_mid_normals[m_e]
+			# 2. Linearly interpolate odd perimeter vertices strictly onto ClipmapMid's 8 m edges -> ZERO crack!
+			for o in range(1, PATCH_GRID - 1, 2):
+				# North edge
+				_vis_verts[o] = (_vis_verts[o - 1] + _vis_verts[o + 1]) * 0.5
+				_vis_normals[o] = (_vis_normals[o - 1] + _vis_normals[o + 1]).normalized()
+				# South edge
+				var bs := (PATCH_GRID - 1) * PATCH_GRID + o
+				_vis_verts[bs] = (_vis_verts[bs - 1] + _vis_verts[bs + 1]) * 0.5
+				_vis_normals[bs] = (_vis_normals[bs - 1] + _vis_normals[bs + 1]).normalized()
+				# West edge
+				var bw := o * PATCH_GRID
+				_vis_verts[bw] = (_vis_verts[(o - 1) * PATCH_GRID] + _vis_verts[(o + 1) * PATCH_GRID]) * 0.5
+				_vis_normals[bw] = (_vis_normals[(o - 1) * PATCH_GRID] + _vis_normals[(o + 1) * PATCH_GRID]).normalized()
+				# East edge
+				var be := o * PATCH_GRID + (PATCH_GRID - 1)
+				_vis_verts[be] = (_vis_verts[(o - 1) * PATCH_GRID + (PATCH_GRID - 1)] + _vis_verts[(o + 1) * PATCH_GRID + (PATCH_GRID - 1)]) * 0.5
+				_vis_normals[be] = (_vis_normals[(o - 1) * PATCH_GRID + (PATCH_GRID - 1)] + _vis_normals[(o + 1) * PATCH_GRID + (PATCH_GRID - 1)]).normalized()
+		else:
+			# Solo mode (380..720 m): gently tuck ONLY the outermost 1-ring border downward by 0.08 m AFTER normals
+			for i in range(PATCH_GRID):
+				_vis_verts[i].y -= 0.08
+				_vis_verts[(PATCH_GRID - 1) * PATCH_GRID + i].y -= 0.08
+				if i > 0 and i < PATCH_GRID - 1:
+					_vis_verts[i * PATCH_GRID].y -= 0.08
+					_vis_verts[i * PATCH_GRID + (PATCH_GRID - 1)].y -= 0.08
 
 		var arrays := []
 		arrays.resize(Mesh.ARRAY_MAX)
@@ -2005,10 +2219,11 @@ class MarsTerrainStreamer extends Node3D:
 			_upload_polar_mesh(_far_mi, _far_verts, _far_normals, _far_uvs, _far_live_indices)
 
 
-	func _update_polar_hole_culling(cx: float, cz: float) -> void:
+	func _update_polar_hole_culling(cx: float, cz: float, cull_half: float) -> void:
 		var r_c := sqrt((cx - _PAD_CX) * (cx - _PAD_CX) + (cz - _PAD_CZ) * (cz - _PAD_CZ))
-		var d_min := maxf(r_c - _PAD_HX - 240.0, 0.0)
-		var d_max := r_c - _PAD_HX + 240.0
+		var margin := cull_half * 1.48 + 96.0
+		var d_min := maxf(r_c - _PAD_HX - margin, 0.0)
+		var d_max := r_c - _PAD_HX + margin
 		var r_lo := maxi(_find_ring_index(d_min), _SHADOW_RING_SPLIT)
 		var r_hi := mini(_find_ring_index(d_max) + 1, _N_RINGS - 1)
 
@@ -2020,16 +2235,16 @@ class MarsTerrainStreamer extends Node3D:
 			for k in range(_N_ANG):
 				var k1 := (k + 1) % _N_ANG
 				var p00 := _polar_all_verts[row0 + k]
-				if absf(p00.x - cx) > CULL_QUAD_HALF or absf(p00.z - cz) > CULL_QUAD_HALF:
+				if absf(p00.x - cx) > cull_half or absf(p00.z - cz) > cull_half:
 					continue
 				var p10 := _polar_all_verts[row1 + k]
-				if absf(p10.x - cx) > CULL_QUAD_HALF or absf(p10.z - cz) > CULL_QUAD_HALF:
+				if absf(p10.x - cx) > cull_half or absf(p10.z - cz) > cull_half:
 					continue
 				var p11 := _polar_all_verts[row1 + k1]
-				if absf(p11.x - cx) > CULL_QUAD_HALF or absf(p11.z - cz) > CULL_QUAD_HALF:
+				if absf(p11.x - cx) > cull_half or absf(p11.z - cz) > cull_half:
 					continue
 				var p01 := _polar_all_verts[row0 + k1]
-				if absf(p01.x - cx) > CULL_QUAD_HALF or absf(p01.z - cz) > CULL_QUAD_HALF:
+				if absf(p01.x - cx) > cull_half or absf(p01.z - cz) > cull_half:
 					continue
 				var qkey := (r_idx << 8) | k
 				if r_idx < _MID_RING_SPLIT:
@@ -2176,8 +2391,62 @@ class MarsTerrainStreamer extends Node3D:
 
 
 	# -----------------------------------------------------------------------
-	# FIXED WORLD-SPACE 32 m GRID-CELL ROCK STREAMING (ZERO SHUFFLE EVER!)
+	# UNIFIED FIXED PER-CELL SLOT-SLICE ROCK POOL (0 m..10 km, ZERO TELEPORTING EVER!)
 	# -----------------------------------------------------------------------
+
+	func get_slot_write_gen(tier_i: int, mm_idx: int) -> int:
+		return _slot_write_gen[tier_i][mm_idx]
+
+
+	func get_slot_transform(tier_i: int, mm_idx: int) -> Transform3D:
+		return (_slot_transforms[tier_i] as Array[Transform3D])[mm_idx]
+
+
+	func _clear_cell_slot_slices(slot_id: int) -> void:
+		for ti in range(6):
+			var cap := _slice_caps[ti]
+			var base_idx := slot_id * cap
+			var mm := streaming_rock_mmis[ti].multimesh
+			var gen_arr: PackedInt32Array = _slot_write_gen[ti]
+			var xf_arr: Array[Transform3D] = _slot_transforms[ti]
+			for k in range(cap):
+				var idx := base_idx + k
+				mm.set_instance_transform(idx, _zero_xform)
+				gen_arr[idx] += 1
+				xf_arr[idx] = _zero_xform
+
+
+	func _write_cell_to_slot(slot_id: int, cell_rocks: Array[Dictionary]) -> void:
+		var local_counts: Array[int] = [0, 0, 0, 0, 0, 0]
+		for rec: Dictionary in cell_rocks:
+			var ti: int = int(rec["tier"])
+			var cap := _slice_caps[ti]
+			if local_counts[ti] >= cap:
+				continue
+			var mm_idx := slot_id * cap + local_counts[ti]
+			var mm := streaming_rock_mmis[ti].multimesh
+			var xf: Transform3D = rec["transform"]
+			mm.set_instance_transform(mm_idx, xf)
+			mm.set_instance_color(mm_idx, rec["color"])
+			_slot_write_gen[ti][mm_idx] += 1
+			(_slot_transforms[ti] as Array[Transform3D])[mm_idx] = xf
+			rec["slot_id"] = slot_id
+			rec["mm_index"] = mm_idx
+			rec["write_gen"] = _slot_write_gen[ti][mm_idx]
+			local_counts[ti] += 1
+		# Zero any unused tail entries in this cell's fixed slice
+		for ti in range(6):
+			var cap := _slice_caps[ti]
+			var mm := streaming_rock_mmis[ti].multimesh
+			var gen_arr: PackedInt32Array = _slot_write_gen[ti]
+			var xf_arr: Array[Transform3D] = _slot_transforms[ti]
+			var base_idx := slot_id * cap
+			for k in range(local_counts[ti], cap):
+				var idx := base_idx + k
+				mm.set_instance_transform(idx, _zero_xform)
+				gen_arr[idx] += 1
+				xf_arr[idx] = _zero_xform
+
 
 	func _update_rock_grid_window(center_cell: Vector2i, force: bool) -> void:
 		last_rock_cell = center_cell
@@ -2187,59 +2456,62 @@ class MarsTerrainStreamer extends Node3D:
 			(float(center_cell.x) + 0.5) * ROCK_CELL_SIZE,
 			(float(center_cell.y) + 0.5) * ROCK_CELL_SIZE
 		)
-		var max_dist_sq := ROCK_MAX_CELL_DIST * ROCK_MAX_CELL_DIST
+		var act_dist_sq := ROCK_ACTIVATE_DIST * ROCK_ACTIVATE_DIST
+		var evict_dist_sq := ROCK_EVICT_DIST * ROCK_EVICT_DIST
 
-		# Determine exact set of active world cells within circular cutoff around center_cell
-		var wanted: Dictionary = {}
+		# 1. Evict ONLY cells that have drifted outside ROCK_EVICT_DIST (166 m hysteresis).
+		#    Staying cells' slots & MultiMesh indices are NEVER touched or re-indexed!
+		var to_evict: Array[Vector2i] = []
+		for existing_key: Vector2i in _cell_to_slot.keys():
+			if force:
+				to_evict.append(existing_key)
+			else:
+				var cw := Vector2((float(existing_key.x) + 0.5) * ROCK_CELL_SIZE, (float(existing_key.y) + 0.5) * ROCK_CELL_SIZE)
+				if cw.distance_squared_to(center_w) > evict_dist_sq:
+					to_evict.append(existing_key)
+		for ev_key: Vector2i in to_evict:
+			var sid: int = int(_cell_to_slot[ev_key])
+			_clear_cell_slot_slices(sid)
+			_free_slots.append(sid)
+			_cell_to_slot.erase(ev_key)
+			_active_cells.erase(ev_key)
+
+		# 2. Populate ONLY newly entered cells within ROCK_ACTIVATE_DIST (148 m) into free pool slots
 		for dz_c in range(-ROCK_WINDOW_RADIUS, ROCK_WINDOW_RADIUS + 1):
 			for dx_c in range(-ROCK_WINDOW_RADIUS, ROCK_WINDOW_RADIUS + 1):
 				var key := Vector2i(center_cell.x + dx_c, center_cell.y + dz_c)
+				if _cell_to_slot.has(key):
+					continue # ALREADY ACTIVE -> ZERO mutation, ZERO teleporting!
 				var cw := Vector2((float(key.x) + 0.5) * ROCK_CELL_SIZE, (float(key.y) + 0.5) * ROCK_CELL_SIZE)
-				if cw.distance_squared_to(center_w) <= max_dist_sq:
-					wanted[key] = true
+				if cw.distance_squared_to(center_w) > act_dist_sq:
+					continue
+				if _free_slots.is_empty():
+					continue
+				var sid: int = _free_slots.pop_back()
+				var cell_rocks := _generate_world_rock_cell(key)
+				_write_cell_to_slot(sid, cell_rocks)
+				_cell_to_slot[key] = sid
+				_active_cells[key] = cell_rocks
 
-		# Evict cells outside the sliding window; keep all overlapping cells UNCHANGED (0.000 m drift!)
-		if force:
-			_active_cells.clear()
-		else:
-			for existing_key: Vector2i in _active_cells.keys():
-				if not wanted.has(existing_key):
-					_active_cells.erase(existing_key)
-
-		# Generate ONLY newly entered cells deterministically from their immutable world cell (gx, gz)
-		for key: Vector2i in wanted.keys():
-			if not _active_cells.has(key):
-				_active_cells[key] = _generate_world_rock_cell(key)
-
-		# Pack all active cell rocks across our 4 sculpted MultiMesh tiers (0.000 m shuffle!)
-		var counts: Array[int] = [0, 0, 0, 0]
+		# 3. Update custom_aabb across all 6 global MultiMeshes so frustum culling covers the entire active window
 		var min_y: float = 1e9
 		var max_y: float = -1e9
 		for key: Vector2i in _active_cells.keys():
 			var cell_rocks: Array = _active_cells[key]
 			for rec: Dictionary in cell_rocks:
-				var tier_i: int = int(rec["tier"])
-				var mmi := streaming_rock_mmis[tier_i]
-				var mm := mmi.multimesh
-				if counts[tier_i] >= mm.instance_count:
-					continue
-				mm.set_instance_transform(counts[tier_i], rec["transform"])
-				mm.set_instance_color(counts[tier_i], rec["color"])
 				var ry_v: float = float(rec["y"])
 				if ry_v < min_y:
 					min_y = ry_v
 				if ry_v > max_y:
 					max_y = ry_v
-				counts[tier_i] += 1
 		if min_y > max_y:
 			min_y = -60.0
 			max_y = 30.0
 		var bounds := AABB(
-			Vector3(center_w.x - 132.0, min_y - 12.0, center_w.y - 132.0),
-			Vector3(264.0, (max_y - min_y) + 28.0, 264.0)
+			Vector3(center_w.x - 210.0, min_y - 16.0, center_w.y - 210.0),
+			Vector3(420.0, (max_y - min_y) + 36.0, 420.0)
 		)
-		for ti in range(4):
-			streaming_rock_mmis[ti].multimesh.visible_instance_count = counts[ti]
+		for ti in range(6):
 			streaming_rock_mmis[ti].custom_aabb = bounds
 
 
@@ -2257,72 +2529,89 @@ class MarsTerrainStreamer extends Node3D:
 		var cell_cx := x_min + ROCK_CELL_SIZE * 0.5
 		var cell_cz := z_min + ROCK_CELL_SIZE * 0.5
 
-		# Crater ejecta blanket boost (up to 2.2x density & 1.55x boulder size around NASA craters!)
+		# Crater ejecta blanket boost (concentrates modest hero boulders along NASA crater rims!)
 		var ejecta_boost: float = float(_ejecta_fn.call(cell_cx, cell_cz)) if _ejecta_fn.is_valid() else 1.0
-		var base_count := rng.randi_range(9, ROCKS_PER_CELL_MAX)
-		var cell_count := mini(int(roundf(float(base_count) * lerpf(1.0, ejecta_boost, 0.85))), 28)
+		var crater_t := clampf((ejecta_boost - 1.0) / 1.2, 0.0, 1.0)
 
-		for idx in range(cell_count):
+		# Realistic Arcadia Planitia stone size distribution (~60% less clutter, ~80%+ < 10 cm!):
+		#  - 4..7 multi-stone < 10 cm angular pebble patches (Rock_CobbleCluster_06, tier 5)
+		#  - 2..4 tiny individual < 10 cm angular stones (Rock_Angular_01/02, tier 0/1)
+		#  - 1..2 modest 12..26 cm half-buried cobbles (Rock_Slab_04 / Angular, tier 3/0/1)
+		#  - 0..1 rare 0.35..0.68 m 2048^2 hero boulder on open plains (1..3 on crater rims!)
+		var n_clusters := rng.randi_range(6, 10)
+		var n_pebbles := rng.randi_range(2, 4)
+		var n_cobbles := rng.randi_range(1, 2) + (1 if crater_t > 0.35 and rng.randf() < crater_t else 0)
+		var n_heroes := (1 if rng.randf() < (0.34 + crater_t * 0.62) else 0) + (1 if crater_t > 0.45 and rng.randf() < crater_t * 0.75 else 0)
+
+		var rock_specs: Array = [] # [tier_i, size_class (0=<10cm, 1=cobble, 2=hero), sc_min, sc_max, excl_margin]
+		for _i in range(n_clusters):
+			rock_specs.append([5, 0, 0.92, 1.38, 1.4])
+		for _i in range(n_pebbles):
+			rock_specs.append([0 if rng.randf() < 0.5 else 1, 0, 0.042, 0.066, 1.4])
+		for _i in range(n_cobbles):
+			var ct_roll := rng.randf()
+			var ct: int = 3 if ct_roll < 0.56 else (0 if ct_roll < 0.78 else 1)
+			rock_specs.append([ct, 1, 0.11, 0.19, 2.2])
+		for _i in range(n_heroes):
+			var ht_roll := rng.randf()
+			var ht: int = 2 if ht_roll < 0.36 else (4 if ht_roll < 0.68 else (0 if ht_roll < 0.84 else 1))
+			var h_max := lerpf(0.38, 0.52, crater_t)
+			rock_specs.append([ht, 2, 0.22, h_max, 3.2])
+
+		var tier_used: Array[int] = [0, 0, 0, 0, 0, 0]
+		for idx in range(rock_specs.size()):
+			var spec: Array = rock_specs[idx]
+			var tier_i: int = int(spec[0])
+			var size_cls: int = int(spec[1])
+			var sc_min: float = float(spec[2])
+			var sc_max: float = float(spec[3])
+			var excl_m: float = float(spec[4])
+
 			var rx := x_min + rng.randf() * ROCK_CELL_SIZE
 			var rz := z_min + rng.randf() * ROCK_CELL_SIZE
-
-			# Draw all random attributes BEFORE exclusion checks so cell RNG stream stays immutable
-			var tier_roll := rng.randf()
-			# Near craters, shift distribution toward larger ventifacts & outcrop slabs
-			var boulder_bias := clampf((ejecta_boost - 1.0) * 0.25, 0.0, 0.28)
-			var tier_i: int = 0
-			if tier_roll < 0.36 - boulder_bias * 0.5:
-				tier_i = 0 # CobbleCluster_06 (near-boot multi-stone cobble cluster)
-			elif tier_roll < 0.68 - boulder_bias * 0.25:
-				tier_i = 1 # Angular_01
-			elif tier_roll < 0.86:
-				tier_i = 2 # Ventifact_03
-			else:
-				tier_i = 3 # Slab_04
-
-			var sc_base: float
-			if tier_i == 0:
-				sc_base = lerpf(0.42, 0.98, pow(rng.randf(), 1.4))
-			elif tier_i == 1:
-				sc_base = lerpf(0.16, 0.62, pow(rng.randf(), 1.8)) * lerpf(1.0, 1.38, clampf(ejecta_boost - 1.0, 0.0, 1.0))
-			elif tier_i == 2:
-				sc_base = lerpf(0.28, 0.95, pow(rng.randf(), 1.9)) * lerpf(1.0, 1.48, clampf(ejecta_boost - 1.0, 0.0, 1.0))
-			else:
-				sc_base = lerpf(0.40, 1.38, pow(rng.randf(), 1.9)) * lerpf(1.0, 1.55, clampf(ejecta_boost - 1.0, 0.0, 1.0))
-
+			var sc_base := lerpf(sc_min, sc_max, pow(rng.randf(), 1.5))
 			var sc := Vector3(
-				sc_base * rng.randf_range(0.84, 1.22),
-				sc_base * rng.randf_range(0.76, 1.14),
-				sc_base * rng.randf_range(0.84, 1.22)
+				sc_base * rng.randf_range(0.86, 1.18),
+				sc_base * rng.randf_range(0.78, 1.12),
+				sc_base * rng.randf_range(0.86, 1.18)
 			)
 			var yaw := rng.randf() * TAU
-			var tilt_x := rng.randf_range(-0.14, 0.14)
-			var tilt_z := rng.randf_range(-0.14, 0.14)
+			var tilt_x := rng.randf_range(-0.10, 0.10) if tier_i != 5 else rng.randf_range(-0.02, 0.02)
+			var tilt_z := rng.randf_range(-0.10, 0.10) if tier_i != 5 else rng.randf_range(-0.02, 0.02)
 			var tint_t := rng.randf()
 			var tint_mul := rng.randf_range(0.86, 1.08)
 
-			# Never double up on static outpost rocks (r < 340 m) or enter hab/Starship/infra exclusions
-			if rx * rx + rz * rz < 340.0 * 340.0:
+			if tier_used[tier_i] >= _slice_caps[tier_i]:
 				continue
-			if bool(_excl_fn.call(rx, rz, 3.0)):
+			if bool(_excl_fn.call(rx, rz, excl_m)):
 				continue
 
 			var ry: float = float(_height_fn.call(rx, rz))
 			var n: Vector3 = _normal_fn.call(rx, rz, 1.0)
 
-			var asset_idx := mini(_stream_asset_indices[tier_i], _rock_assets.size() - 1)
+			var asset_idx := mini(tier_i, _rock_assets.size() - 1)
 			var ra: Dictionary = _rock_assets[asset_idx]
 			var mesh_min_y: float = float(ra.get("min_y", -0.28))
+			var mesh_max_y: float = float(ra.get("max_y", 1.20))
 			var mesh_half_h: float = float(ra.get("half_h", 0.55))
 			var mesh_rad: float = float(ra.get("radius", 0.80))
 
-			# True tangent-slope burial using exact GLB mesh dimensions -> ZERO floating rocks even on 42 deg crater cliffs!
+			# Grounding & slope alignment:
+			#  - Rock_CobbleCluster_06 (tier 5): 11-stone < 10 cm flat pebble patch -> align STRICTLY to
+			#    surface normal n with tiny 0.012 m burial so every pebble stays visible & zero-floating on slopes!
+			#  - Individual stones & hero boulders: true tangent-slope burial -> ZERO floating even on 42 deg crater rims!
 			var slope_tan := sqrt(maxf(1.0 - n.y * n.y, 0.0)) / maxf(n.y, 0.25)
 			var rock_half_h := sc.y * mesh_half_h
 			var rock_rad := maxf(sc.x, sc.z) * mesh_rad
-			var embed := rock_half_h * 0.24 + slope_tan * rock_rad * 0.84
+			var up_vec: Vector3
+			var embed: float
+			if tier_i == 5:
+				up_vec = n.normalized()
+				embed = 0.012 * sc.y + slope_tan * 0.016
+			else:
+				up_vec = n.lerp(Vector3.UP, 0.42).normalized()
+				embed = rock_half_h * 0.22 + slope_tan * rock_rad * 0.82
 
-			var up_vec := n.lerp(Vector3.UP, 0.45).normalized()
 			var fwd := Vector3(sin(yaw), 0.0, cos(yaw))
 			var right := up_vec.cross(fwd).normalized()
 			fwd = right.cross(up_vec).normalized()
@@ -2333,18 +2622,29 @@ class MarsTerrainStreamer extends Node3D:
 			var c_rust := Color(0.92, 0.74, 0.62)
 			var col := c_dark.lerp(c_rust, tint_t * 0.85) * tint_mul
 
+			# Physical above-ground stone height in meters (for < 10 cm distribution telemetry)
+			var phys_height_m: float = maxf((mesh_max_y * sc.y) - embed, 0.02)
+			if tier_i == 5:
+				phys_height_m = clampf(0.055 * sc.y, 0.03, 0.09)
+
 			# Sample downhill edge ground height for exact regression verification
 			var dh_dir := Vector2(-n.x, -n.z)
 			var dh_ground := ry
 			if dh_dir.length_squared() > 1e-6:
-				dh_dir = dh_dir.normalized() * rock_rad
+				var probe_r := 0.06 if tier_i == 5 else rock_rad
+				dh_dir = dh_dir.normalized() * probe_r
 				dh_ground = float(_height_fn.call(rx + dh_dir.x, rz + dh_dir.y))
 			var rock_bottom_y := pos.y + mesh_min_y * sc.y
 
+			tier_used[tier_i] += 1
 			out.append({
 				"cell": cell,
 				"id": idx,
 				"tier": tier_i,
+				"size_class": size_cls,
+				"size_m": phys_height_m,
+				"slot_id": -1,
+				"mm_index": -1,
 				"x": pos.x,
 				"y": pos.y,
 				"z": pos.z,

@@ -43,7 +43,7 @@ uniform sampler2D hirise_sfs_normal_tex : hint_normal, filter_linear_mipmap_anis
 uniform bool has_hirise_sfs_normal = false;
 uniform float hirise_world_size = 8192.0;
 uniform float hirise_blend_strength : hint_range(0.0, 1.0) = 0.96;
-uniform float sfs_normal_strength : hint_range(0.0, 3.0) = 1.65;
+uniform float sfs_normal_strength : hint_range(0.0, 3.0) = 1.92;
 
 // 3 Photographed CC0 Ground PBR Sets (R=Roughness, G=AO, B=Height in *_rah)
 uniform sampler2D sand_albedo_tex : source_color, filter_linear_mipmap_anisotropic, repeat_enable;
@@ -293,15 +293,17 @@ void fragment() {
 	vec3 cam_world_pos = INV_VIEW_MATRIX[3].xyz;
 	vec3 view_dir_w = normalize(v_world_pos - cam_world_pos);
 
-	// Clean distance LOD fades (zero shimmer or aliasing at 300 m Cam 01 orbit!)
+	// Extended distance LOD fades: crisp boots -> 460 m scanned PBR + 45..1,750 m macro rocky scree/strata!
 	float parallax_fade = 1.0 - smoothstep(8.0, 16.0, cam_dist);
-	float detail_fade = 1.0 - smoothstep(46.0, 165.0, cam_dist);
-	float far_detail = 1.0 - smoothstep(320.0, 1600.0, cam_dist);
+	float detail_fade = 1.0 - smoothstep(115.0, 460.0, cam_dist);
+	float macro_pbr_fade = smoothstep(22.0, 95.0, cam_dist) * (1.0 - smoothstep(420.0, 1750.0, cam_dist));
+	float far_detail = 1.0 - smoothstep(650.0, 2400.0, cam_dist);
 
 	vec3 wn = normalize(v_world_normal);
 	float slope = clamp(1.0 - wn.y, 0.0, 1.0);
-	float steep_mask = smoothstep(0.12, 0.36, slope);
-	float cliff_mask = smoothstep(0.24, 0.52, slope);
+	float crater_slope = smoothstep(0.055, 0.24, slope);
+	float steep_mask = smoothstep(0.11, 0.34, slope);
+	float cliff_mask = smoothstep(0.22, 0.48, slope);
 
 	const mat2 rot_a = mat2(vec2(0.80, -0.60), vec2(0.60, 0.80));
 	const mat2 rot_b = mat2(vec2(0.36, -0.93), vec2(0.93, 0.36));
@@ -435,12 +437,14 @@ void fragment() {
 			sample_hex_pbr(silt_albedo_tex, silt_normal_tex, silt_rah_tex, xz_p * sc_c, dx_w * sc_c, dy_w * sc_c, hc, alb_c, nxy_c, rah_c);
 		}
 
-		// Height-based physical material blending (crushed dark pebbles poke sharply through ochre dust,
-		// sand drifts naturally into cracked silt troughs!)
+		// Distance-adaptive height-blend transition:
+		//  - Razor-sharp (0.14) at 0..30 m so dark basalt pebbles poke crisply through sand around your boots!
+		//  - Silky seamless (0.58) at 120..460 m so 300 m Cam 01 orbit NEVER shows sharp camo-patch edges!
+		float h_blend_w = mix(0.14, 0.58, smoothstep(26.0, 130.0, cam_dist));
 		float e_s = (w_sand > 0.02) ? (rah_s.b * 0.52 + w_sand * 0.96) : -1.0;
 		float e_g = (w_gravel > 0.02) ? (rah_g.b * 0.74 + w_gravel * 1.06) : -1.0;
 		float e_c = (w_silt > 0.02) ? (rah_c.b * 0.56 + w_silt * 0.98) : -1.0;
-		float max_e = max(e_s, max(e_g, e_c)) - 0.14;
+		float max_e = max(e_s, max(e_g, e_c)) - h_blend_w;
 		float bs = max(e_s - max_e, 0.0);
 		float bg = max(e_g - max_e, 0.0);
 		float bc = max(e_c - max_e, 0.0);
@@ -451,31 +455,81 @@ void fragment() {
 
 		// Color-grade each photographed CC0 albedo onto real NASA Perseverance / Arcadia Planitia palette:
 		//  - Sand: warm dusty butterscotch ferric oxide
-		//  - Gravel: authentic charcoal-slate volcanic pebbles dusted with ochre matrix
+		//  - Gravel: bold charcoal-slate volcanic pebbles up close (< 50 m), harmonizing cleanly into
+		//    cohesive Arcadia Planitia chromaticity at orbital distances (150..460 m -> ZERO camo blotches!)
 		//  - Silt: slightly paler desiccated ferric playa crust with dark mud cracks
+		float far_harmonize = smoothstep(42.0, 145.0, cam_dist);
 		float lum_s = dot(alb_s, vec3(0.299, 0.587, 0.114));
-		vec3 mars_sand = macro_mars_col * clamp(0.80 + lum_s * 0.68, 0.72, 1.22) * vec3(1.03, 1.01, 0.96);
+		vec3 mars_sand = macro_mars_col * clamp(0.82 + lum_s * 0.62, 0.74, 1.20) * vec3(1.02, 1.01, 0.97);
 
 		float lum_g = dot(alb_g, vec3(0.299, 0.587, 0.114));
 		float pebble_hi = smoothstep(0.24, 0.56, lum_g);
 		vec3 basalt_stone = mix(vec3(0.16, 0.14, 0.13), vec3(0.46, 0.35, 0.27), pebble_hi);
 		vec3 dust_matrix = macro_mars_col * clamp(0.62 + lum_g * 0.95, 0.54, 1.15);
-		// Let dark volcanic pebbles stand out clearly like real Perseverance Mastcam-Z photos!
-		vec3 mars_gravel = mix(basalt_stone, dust_matrix, 0.44 + (1.0 - rah_g.b) * 0.30);
+		vec3 mars_gravel_near = mix(basalt_stone, dust_matrix, 0.44 + (1.0 - rah_g.b) * 0.30);
+		vec3 mars_gravel_far = macro_mars_col * clamp(0.76 + lum_g * 0.68, 0.72, 1.18) * vec3(0.97, 0.96, 0.95);
+		vec3 mars_gravel = mix(mars_gravel_near, mars_gravel_far, far_harmonize);
 
 		float lum_c = dot(alb_c, vec3(0.299, 0.587, 0.114));
-		vec3 mars_silt = macro_mars_col * clamp(0.56 + lum_c * 1.18, 0.44, 1.24) * vec3(1.03, 1.04, 1.02);
+		vec3 mars_silt = macro_mars_col * clamp(0.62 + lum_c * 1.06, 0.52, 1.20) * vec3(1.02, 1.03, 1.01);
 
 		vec3 blended_alb = mars_sand * bs + mars_gravel * bg + mars_silt * bc;
 		vec3 blended_rah = rah_s * bs + rah_g * bg + rah_c * bc;
-		vec2 blended_nxy = nxy_s * (bs * 0.85) + nxy_g * (bg * 1.25) + nxy_c * (bc * 0.95);
+		vec2 blended_nxy = nxy_s * (bs * 0.85) + nxy_g * (bg * 1.28) + nxy_c * (bc * 0.95);
 
 		col = mix(col, blended_alb, detail_fade * 0.94);
 		pbr_nxy = blended_nxy * detail_fade * micro_normal_strength;
-		// Bone-dry dusty Martian regolith is strictly ultra-matte (0.87..0.97 — ZERO plastic specular glare!)
+		// Bone-dry dusty Martian regolith is strictly ultra-matte (0.86..0.97 — ZERO plastic specular glare!)
 		float dry_rough = clamp(0.86 + blended_rah.r * 0.11 - bg * 0.03, 0.85, 0.97);
 		pbr_rough = mix(0.94, dry_rough, detail_fade);
 		pbr_ao = mix(1.0, clamp(0.54 + blended_rah.g * 0.46, 0.54, 1.0), detail_fade);
+	}
+
+	// --- 2b. MID-TO-FAR 2-SCALE ROCKY SCREE & FRACTURED TERRAIN DETAIL (35 m -> 1,750 m!) ---
+	// Dual-scale crisp mipmapped scree (7 m & 28 m wavelengths) with gentle anisotropic sharpness keeps
+	// crater walls & distant ridges visibly gritty and rocky — NEVER airbrushed clay, ZERO camo blotches!
+	vec2 macro_nxy = vec2(0.0);
+	if (has_pbr_detail && macro_pbr_fade > 0.002) {
+		vec2 dx_m = dFdx(xz) * 0.68; // gentle sharpening keeps 100..600 m crater walls razor-crisp!
+		vec2 dy_m = dFdy(xz) * 0.68;
+		vec2 m_warp = vec2(
+			fbm2(xz * 0.011 + vec2(4.2, 11.7)) - 0.5,
+			fbm2(xz * 0.011 + vec2(19.1, 3.3)) - 0.5
+		) * 5.5;
+
+		// Scale 1 (~7.1 m rocky boulder/scree grit, crisp across 40..450 m)
+		const float sc_m1 = 0.14;
+		float m1_fade = smoothstep(22.0, 75.0, cam_dist) * (1.0 - smoothstep(280.0, 820.0, cam_dist));
+		vec3 alb_m1 = vec3(0.5);
+		vec2 nxy_m1 = vec2(0.0);
+		vec3 rah_m1 = vec3(0.9, 1.0, 0.5);
+		if (m1_fade > 0.002) {
+			vec2 p_m1 = (xz + m_warp * 0.35) * sc_m1;
+			HexTileInfo hm1 = compute_hex_tile(p_m1 * 0.48);
+			sample_hex_pbr(gravel_albedo_tex, gravel_normal_tex, gravel_rah_tex, p_m1, dx_m * sc_m1, dy_m * sc_m1, hm1, alb_m1, nxy_m1, rah_m1);
+		}
+
+		// Scale 2 (~28.5 m broad geological fracture & scree grain, crisp across 140..1,750 m)
+		const float sc_m2 = 0.035;
+		float m2_fade = smoothstep(90.0, 260.0, cam_dist) * (1.0 - smoothstep(550.0, 1750.0, cam_dist));
+		vec3 alb_m2 = vec3(0.5);
+		vec2 nxy_m2 = vec2(0.0);
+		vec3 rah_m2 = vec3(0.9, 1.0, 0.5);
+		if (m2_fade > 0.002) {
+			vec2 p_m2 = (xz + m_warp) * sc_m2;
+			HexTileInfo hm2 = compute_hex_tile(p_m2 * 0.42);
+			sample_hex_pbr(silt_albedo_tex, silt_normal_tex, silt_rah_tex, p_m2, dx_m * sc_m2, dy_m * sc_m2, hm2, alb_m2, nxy_m2, rah_m2);
+		}
+
+		float lum_m1 = dot(alb_m1, vec3(0.299, 0.587, 0.114));
+		float lum_m2 = dot(alb_m2, vec3(0.299, 0.587, 0.114));
+		float pad_atten = 1.0 - any_pad_mask * 0.88;
+		float rocky_w1 = (0.42 + crater_slope * 0.58) * m1_fade * pad_atten;
+		float rocky_w2 = (0.34 + crater_slope * 0.56) * m2_fade * pad_atten;
+		col *= mix(1.0, clamp(0.68 + lum_m1 * 0.96, 0.64, 1.28), rocky_w1 * 0.72);
+		col *= mix(1.0, clamp(0.74 + lum_m2 * 0.80, 0.70, 1.24), rocky_w2 * 0.62);
+		macro_nxy = (nxy_m1 * (0.68 + crater_slope * 0.62) * m1_fade + nxy_m2 * (0.52 + crater_slope * 0.65) * m2_fade) * pad_atten;
+		pbr_ao *= mix(1.0, clamp(0.66 + rah_m1.g * 0.34, 0.66, 1.0), rocky_w1 * 0.58);
 	}
 
 	// --- 3. GRADED / COMPACTED OUTPOST PAD & SOFT ROVER TRACKS ---
@@ -486,27 +540,44 @@ void fragment() {
 	float tracks = rover_track_mask(xz, pad_mask, detail_fade);
 	col = mix(col, basalt_dark * 1.08, tracks * 0.26);
 
-	// --- 4. SLOPE-AWARE STRATIFIED CRATER ESCARPMENTS & SCREE TALUS ---
-	float strata_warp = fbm2(rot_a * xz * 0.0075 + vec2(2.1, 6.8)) * 4.5 + fbm2(rot_b * xz * 0.032) * 1.1;
+	// --- 4. AUTHENTIC MARTIAN CRATER GEOLOGY, DARK BASALT WALLS, SCREE CHUTES & STRATA ---
+	// Strictly elevation-and-slope driven so flat y~0 Outpost / Main Menu Cam 01 stays 100% blotch-free
+	// while real NASA impact craters (especially the -50 m Arcadia Bullseye Ice Crater!) exhibit
+	// rich dark volcanic ejecta, wind-scoured floors, downslope scree chutes & concentric mineral strata!
+	float crater_excav = smoothstep(-1.8, -13.0, v_world_pos.y) * (1.0 - any_pad_mask);
+	float crater_deep = smoothstep(-16.0, -44.0, v_world_pos.y);
+	float rim_crest = smoothstep(1.6, 7.5, v_world_pos.y) * smoothstep(0.03, 0.15, slope) * (1.0 - any_pad_mask);
+
+	float strata_warp = fbm2(rot_a * xz * 0.0075 + vec2(2.1, 6.8)) * 3.8 + fbm2(rot_b * xz * 0.028) * 0.9;
 	float strata_y = v_world_pos.y + strata_warp;
 	float band_a = sin(strata_y * 0.85) * 0.5 + 0.5;
-	float band_b = sin(strata_y * 2.35 + 1.4) * 0.5 + 0.5;
+	float band_b = sin(strata_y * 2.25 + 1.4) * 0.5 + 0.5;
 	float band_c = vnoise(vec2(strata_y * 0.65, (xz.x + xz.y) * 0.015));
 	float strata_mix = clamp(band_a * 0.45 + band_b * 0.30 + band_c * 0.25, 0.0, 1.0);
 
-	float talus_streak = fbm2(vec2((xz.x + xz.y) * 0.055, v_world_pos.y * 0.085));
-	vec3 talus_col = mix(basalt_dark * 0.98, regolith_mid * 0.88, talus_streak * 0.65);
+	// Downslope volcanic scree & dark talus streaks running down crater walls
+	vec2 slope_dir = normalize(vec2(wn.x, wn.z) + vec2(1e-5, 0.0));
+	float chute_coord = dot(xz, vec2(-slope_dir.y, slope_dir.x)) * 0.065;
+	float talus_streak = fbm2(vec2(chute_coord, v_world_pos.y * 0.075));
+	vec3 dark_scree_col = mix(vec3(0.19, 0.13, 0.11), vec3(0.36, 0.23, 0.17), talus_streak * 0.75);
 
-	vec3 cliff_col = mix(bedrock_dark, basalt_dark * 1.15, smoothstep(0.22, 0.58, strata_mix));
-	cliff_col = mix(cliff_col, hardpan_pale * 0.88, smoothstep(0.74, 0.93, strata_mix) * 0.48);
-	cliff_col = mix(cliff_col, regolith_mid * 0.90, smoothstep(0.42, 0.68, band_a) * 0.26);
+	vec3 cliff_col = mix(bedrock_dark * 0.92, basalt_dark * 1.08, smoothstep(0.22, 0.58, strata_mix));
+	cliff_col = mix(cliff_col, hardpan_pale * 0.90, smoothstep(0.72, 0.92, strata_mix) * 0.55);
+	cliff_col = mix(cliff_col, regolith_mid * 0.88, smoothstep(0.42, 0.68, band_a) * 0.25);
 
-	col = mix(col, talus_col, steep_mask * 0.48);
-	col = mix(col, cliff_col, cliff_mask * 0.78);
+	// 4a. Dark volcanic basalt scree, ejecta wall dark rings & exposed bedrock on crater walls & escarpments
+	float wall_dark_w = clamp(crater_slope * (0.48 + 0.52 * crater_excav) + steep_mask * 0.36, 0.0, 0.92);
+	col = mix(col, dark_scree_col * 0.86, wall_dark_w * 0.74);
+	col = mix(col, cliff_col, clamp(cliff_mask * 0.86 + crater_slope * crater_excav * 0.52, 0.0, 0.90));
+
+	// 4b. Dark wind-scoured volcanic basalt sand pooling across crater basins + pale dusty sunlit rim crests
+	vec3 crater_floor_basalt = mix(vec3(0.20, 0.13, 0.11), regolith_mid * 0.72, fbm2(rot_a * xz * 0.022 + vec2(3.1, 7.2)));
+	col = mix(col, crater_floor_basalt, crater_excav * (1.0 - crater_slope * 0.40) * 0.56);
+	col = mix(col, dust_light * vec3(1.06, 1.03, 0.98), rim_crest * 0.28);
 
 	// --- 5. REAL NASA HiRISE SfS 4K NORMALS + SCANNED CC0 PBR NORMALS ---
 	vec3 perturbed_wn = wn;
-	float up_mask = smoothstep(0.42, 0.86, wn.y);
+	float up_mask = smoothstep(0.32, 0.82, wn.y);
 
 	// 5a. Real NASA HiRISE Frankot-Chellappa SfS 4K normal map:
 	// OpenGL tangent convention: +R = East (+X), +G = North (-Z), +B = Up (+Y), neutral [128,128,255] outside swath.
@@ -514,36 +585,38 @@ void fragment() {
 	if (has_hirise_sfs_normal && hirise_domain > 0.001) {
 		vec3 sfs_tn = texture(hirise_sfs_normal_tex, hirise_uv).rgb * 2.0 - 1.0;
 		vec3 sfs_delta = vec3(sfs_tn.x, 0.0, -sfs_tn.y) / max(sfs_tn.z, 0.30);
-		float sfs_dist_fade = 1.0 - smoothstep(1400.0, 3800.0, cam_dist);
+		float sfs_dist_fade = 1.0 - smoothstep(1800.0, 4400.0, cam_dist);
 		float sfs_w = hirise_domain * (1.0 - any_pad_mask) * sfs_normal_strength * sfs_dist_fade;
 		perturbed_wn = normalize(perturbed_wn + sfs_delta * sfs_w);
 		sfs_slope_mag = length(sfs_tn.xy) * hirise_domain * (1.0 - any_pad_mask);
+		// Subtle slope-reactive albedo darkening on steep SfS gully/ripple faces -> razor-sharp mid-ground relief!
+		col *= mix(1.0, 0.88, clamp(sfs_slope_mag * 1.4, 0.0, 0.65) * sfs_dist_fade);
 	}
 
-	// 5b. Photographed CC0 PBR micro-relief normals (zero procedural lattice!)
-	if (detail_fade > 0.002 && up_mask > 0.01) {
-		perturbed_wn = normalize(perturbed_wn + vec3(pbr_nxy.x, 0.0, pbr_nxy.y) * up_mask);
+	// 5b. Photographed CC0 PBR micro-relief + mid-to-far macro scree normals (zero procedural lattice!)
+	if ((detail_fade > 0.002 || macro_pbr_fade > 0.002) && up_mask > 0.01) {
+		perturbed_wn = normalize(perturbed_wn + vec3(pbr_nxy.x + macro_nxy.x, 0.0, pbr_nxy.y + macro_nxy.y) * up_mask);
 	}
 
-	// 5c. Sedimentary cliff ledge normal perturbation on steep crater/scarp escarpments
-	if (steep_mask > 0.01) {
-		float ledge_deriv = cos(strata_y * 0.85) * 0.26 + cos(strata_y * 2.35 + 1.4) * 0.20;
-		vec3 ledge_n = vec3(0.0, ledge_deriv * steep_mask * (0.45 + 0.55 * far_detail), 0.0);
+	// 5c. Sedimentary & impact-ejecta cliff ledge normal perturbation on crater/scarp escarpments
+	if (crater_slope > 0.01) {
+		float ledge_deriv = cos(strata_y * 0.85) * 0.30 + cos(strata_y * 2.25 + 1.4) * 0.22;
+		vec3 ledge_n = vec3(0.0, ledge_deriv * crater_slope * (0.45 + 0.55 * far_detail), 0.0);
 		perturbed_wn = normalize(perturbed_wn + ledge_n);
 	}
 
-	// --- 6. REAL ARCADIA PLANITIA SUBSURFACE WATER-ICE FROST INSIDE BULLSEYE CRATER ---
-	// Deep inside the -50 m terraced Bullseye Ice Crater (y < -26 m), expose subtle pale dusty
-	// glacier-ice frost & icy permafrost regolith on cooler shaded terraced benches!
+	// --- 6. REAL ARCADIA PLANITIA TERRACED WATER-ICE / SULFATE FROST INSIDE BULLSEYE CRATER ---
+	// Strictly inside the deep -50 m terraced Bullseye Ice Crater bowl (y < -23 m), expose pale dusty
+	// glacier-ice / sulfate-cemented concentric terrace bands & shaded frost benches!
 	float ice_frost = 0.0;
-	if (v_world_pos.y < -23.0) {
-		float depth_t = smoothstep(-24.0, -40.0, v_world_pos.y);
-		float bench_t = smoothstep(0.05, 0.30, slope);
-		float shade_t = smoothstep(0.45, -0.25, dot(perturbed_wn, normalize(sun_direction)));
-		float ice_vein = smoothstep(0.32, 0.78, fbm2(rot_a * xz * 0.045 + vec2(3.4, 9.2)));
-		ice_frost = clamp(depth_t * (0.35 + 0.65 * bench_t) * (0.42 + 0.58 * shade_t) * ice_vein * 0.78, 0.0, 0.75);
-		vec3 dusty_ice_col = vec3(0.75, 0.71, 0.67); // pale dusty Martian water-ice frost (never neon white!)
-		col = mix(col, dusty_ice_col, ice_frost * 0.68);
+	if (v_world_pos.y < -22.5) {
+		float depth_t = smoothstep(-23.0, -40.0, v_world_pos.y);
+		float terrace_shelf = smoothstep(0.06, 0.26, slope) * (0.55 + 0.45 * sin(strata_y * 0.78));
+		float shade_t = smoothstep(0.48, -0.22, dot(perturbed_wn, normalize(sun_direction)));
+		float ice_vein = smoothstep(0.26, 0.76, fbm2(rot_a * xz * 0.042 + vec2(3.4, 9.2)));
+		ice_frost = clamp(depth_t * (0.35 + 0.65 * terrace_shelf) * (0.45 + 0.55 * shade_t) * ice_vein * 0.82, 0.0, 0.76);
+		vec3 dusty_ice_col = mix(vec3(0.68, 0.63, 0.58), vec3(0.79, 0.76, 0.72), crater_deep);
+		col = mix(col, dusty_ice_col, ice_frost * 0.72);
 	}
 
 	NORMAL = normalize((VIEW_MATRIX * vec4(perturbed_wn, 0.0)).xyz);

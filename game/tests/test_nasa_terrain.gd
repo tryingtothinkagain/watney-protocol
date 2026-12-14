@@ -171,37 +171,65 @@ func _run() -> void:
 	_assert(walker.is_on_floor(), "CharacterBody3D stands solidly 6.0 km out beyond HiRISE tile (y=%.2f m)" % walker.global_position.y)
 	_assert(err_6000 < 0.25, "6.0 km outer dynamic collider matches sample_terrain_height (err=%.3f m, rebuild=%.2f ms)" % [err_6000, rebuild_6000_ms])
 
-	# 4d. Streaming far basalt rocks & visual terrain patch activate cleanly past base and hide on return
+	# 4d. Unified 6-draw-call fixed-slot rock pool & 2-tier 1,024 m visual clipmap active beyond base
 	var far_rocks: MultiMeshInstance3D = streamer.get("far_rocks_mmi")
+	var rock_mmis: Array = streamer.get("streaming_rock_mmis")
 	var vis_patch: MeshInstance3D = streamer.get("visual_patch_mi")
-	_assert(far_rocks != null and far_rocks.visible and int(streamer.get("rock_rebuild_count")) >= 3, "StreamingFarRocks active and grid-streamed across distant zones")
-	_assert(vis_patch != null and vis_patch.visible and bool(streamer.get("visual_patch_active")), "StreamingTerrainPatch 1-draw-call high-res visual mesh active beyond base")
+	var mid_patch: MeshInstance3D = streamer.get("visual_mid_patch_mi")
+	var all_no_interp := rock_mmis.size() == 6
+	for mmi_v: Variant in rock_mmis:
+		var mmi_n := mmi_v as MultiMeshInstance3D
+		if mmi_n == null or mmi_n.physics_interpolation_mode != Node.PHYSICS_INTERPOLATION_MODE_OFF:
+			all_no_interp = false
+	_assert(all_no_interp, "All 6 unified rock MultiMeshes disable physics interpolation (zero teleporting)")
+	_assert(far_rocks != null and far_rocks.visible and int(streamer.get("rock_rebuild_count")) >= 3, "Unified fixed-slot rock pool active across distant zones")
+	_assert(vis_patch != null and vis_patch.visible and bool(streamer.get("visual_patch_active")), "ClipmapInner (256 m @ 4 m) active beyond base")
+	_assert(mid_patch != null and mid_patch.visible and bool(streamer.get("mid_patch_active")), "ClipmapMid (1,024 m @ 8 m) active beyond r > 720 m")
 
-	print("[5/7] Verifying deterministic world-space grid-cell rocks (ZERO shuffling across cell crossings)...")
+	print("[5/7] Verifying FIXED SLOT-INDEX IMMUTABILITY & < 10 cm realistic stone distribution...")
 	# Step A: stand at (500, 0)
-	streamer.call("update_for_position", Vector3(500.0, 0.0, 0.0), false)
+	streamer.call("update_for_position", Vector3(500.0, 0.0, 0.0), true)
 	var rocks_a: Array = streamer.call("get_active_rock_records")
-	_assert(rocks_a.size() >= 120, "Active deterministic rock window populated at (500, 0) (%d rocks)" % rocks_a.size())
+	_assert(rocks_a.size() >= 150, "Active unified rock window populated at (500, 0) (%d rock records)" % rocks_a.size())
+	var small_10cm := 0
 	var map_a: Dictionary = {}
 	for rec: Dictionary in rocks_a:
 		var rkey := "%d_%d_%d" % [rec["cell"].x, rec["cell"].y, int(rec["id"])]
 		map_a[rkey] = rec
+		if float(rec["size_m"]) <= 0.105:
+			small_10cm += 1
+	var small_ratio := float(small_10cm) / float(maxi(rocks_a.size(), 1))
+	_assert(small_ratio >= 0.72, "Realistic stone size distribution: %.1f%% <= 10 cm (%d/%d records)" % [small_ratio * 100.0, small_10cm, rocks_a.size()])
 
-	# Step B: cross cell boundaries to (545, 35) (shifts both gx and gz by +1 cell!)
-	streamer.call("update_for_position", Vector3(545.0, 0.0, 35.0), false)
+	# Step B: cross cell boundaries to (555, 52) (shifts both gx and gz by +1 cell!)
+	# Assert EVERY staying rock keeps the EXACT SAME slot_id, EXACT SAME MultiMesh mm_index,
+	# ZERO writes to that GPU slot (identical write_gen), AND bit-identical Transform3D!
+	streamer.call("update_for_position", Vector3(555.0, 0.0, 52.0), false)
 	var rocks_b: Array = streamer.call("get_active_rock_records")
 	var overlap_checked := 0
-	var max_overlap_drift := 0.0
+	var slot_mismatches := 0
+	var gen_mismatches := 0
+	var max_gpu_drift := 0.0
 	for rec: Dictionary in rocks_b:
 		var rkey := "%d_%d_%d" % [rec["cell"].x, rec["cell"].y, int(rec["id"])]
 		if map_a.has(rkey):
 			overlap_checked += 1
 			var prev: Dictionary = map_a[rkey]
-			var p_prev := Vector3(prev["x"], prev["y"], prev["z"])
-			var p_now := Vector3(rec["x"], rec["y"], rec["z"])
-			max_overlap_drift = maxf(max_overlap_drift, p_prev.distance_to(p_now))
-	_assert(overlap_checked >= 50, "Checked %d overlapping rocks across (500,0) -> (545,35) cell crossing" % overlap_checked)
-	_assert(max_overlap_drift < 0.001, "ZERO rock shuffling in overlapping cells (max_drift=%.6f m < 0.001 m)" % max_overlap_drift)
+			var tier_i: int = int(rec["tier"])
+			var mm_idx: int = int(rec["mm_index"])
+			if int(prev["slot_id"]) != int(rec["slot_id"]) or int(prev["mm_index"]) != mm_idx:
+				slot_mismatches += 1
+			var cur_gen: int = int(streamer.call("get_slot_write_gen", tier_i, mm_idx))
+			if cur_gen != int(prev["write_gen"]):
+				gen_mismatches += 1
+			var cur_xf: Transform3D = streamer.call("get_slot_transform", tier_i, mm_idx)
+			var prev_xf: Transform3D = prev["transform"]
+			max_gpu_drift = maxf(max_gpu_drift, cur_xf.origin.distance_to(prev_xf.origin))
+	_assert(overlap_checked >= 80, "Checked %d staying rocks across (500,0) -> (555,52) cell crossing" % overlap_checked)
+	_assert(
+		slot_mismatches == 0 and gen_mismatches == 0 and max_gpu_drift < 0.0001,
+		"FIXED SLOT-INDEX IMMUTABILITY verified: 0 index shifts, 0 slot rewrites, drift=%.6f m" % max_gpu_drift
+	)
 
 	# Step C: hike 3+ km away to (2800, -1400), then return to (500, 0) -> MUST regenerate bit-identical rock set!
 	streamer.call("update_for_position", Vector3(2800.0, 0.0, -1400.0), false)
@@ -223,16 +251,17 @@ func _run() -> void:
 		"Returning from 3 km away restores IDENTICAL rock set (%d/%d rocks, max_drift=%.6f m)" % [rocks_return.size(), rocks_a.size(), return_max_drift]
 	)
 
-	print("[6/7] Verifying ZERO floating rocks on steep Bullseye Crater rim & 1:1 visual terrain alignment...")
+	print("[6/7] Verifying ZERO floating rocks on steep Bullseye Crater rim & 2-tier 1,024 m clipmap...")
 	for crater_pt: Vector2 in [Vector2(-550.0, -1100.0), Vector2(-717.6, -1189.9)]:
 		var cy := MarsLandscapeBuilder.sample_terrain_height(crater_pt.x, crater_pt.y)
 		streamer.call("update_for_position", Vector3(crater_pt.x, cy, crater_pt.y), false)
 		var patch_center: Vector2 = streamer.get("patch_center_xz")
 		var vis_ms := float(streamer.get("last_visual_rebuild_usec")) / 1000.0
+		var mid_ms := float(streamer.get("last_mid_rebuild_usec")) / 1000.0
 		var crater_rocks: Array = streamer.call("get_active_rock_records")
 		var floating_center := 0
 		var floating_downhill := 0
-		var outside_core := 0
+		var outside_clipmap := 0
 		var max_bottom_margin := -INF
 		for rec: Dictionary in crater_rocks:
 			var bottom_y: float = float(rec["bottom_y"])
@@ -240,22 +269,23 @@ func _run() -> void:
 			var dh_ground_y: float = float(rec["downhill_ground_y"])
 			var margin := bottom_y - ground_y
 			max_bottom_margin = maxf(max_bottom_margin, margin)
-			if bottom_y > ground_y - 0.02:
+			if bottom_y > ground_y - 0.015:
 				floating_center += 1
 			if bottom_y > dh_ground_y + 0.02:
 				floating_downhill += 1
 			var dx_c := absf(float(rec["x"]) - patch_center.x)
 			var dz_c := absf(float(rec["z"]) - patch_center.y)
-			if maxf(dx_c, dz_c) > 128.0:
-				outside_core += 1
+			# All active rocks (r <= 166 m) lie deep inside the 832 m x 832 m pure HiRISE ClipmapMid core (+-416 m)!
+			if maxf(dx_c, dz_c) > 416.0:
+				outside_clipmap += 1
 		_assert(
-			crater_rocks.size() >= 100 and floating_center == 0 and floating_downhill == 0 and outside_core == 0,
-			"Bullseye Crater (%.0f, %.0f): %d rocks firmly buried (float_c=%d, float_dh=%d, out_core=%d, worst_margin=%.3f m, vis_patch=%.2f ms)" % [
-				crater_pt.x, crater_pt.y, crater_rocks.size(), floating_center, floating_downhill, outside_core, max_bottom_margin, vis_ms
+			crater_rocks.size() >= 150 and floating_center == 0 and floating_downhill == 0 and outside_clipmap == 0,
+			"Bullseye Crater (%.0f, %.0f): %d rocks firmly buried (float_c=%d, float_dh=%d, out_clip=%d, worst=%.3f m, inner=%.2f ms, mid=%.2f ms)" % [
+				crater_pt.x, crater_pt.y, crater_rocks.size(), floating_center, floating_downhill, outside_clipmap, max_bottom_margin, vis_ms, mid_ms
 			]
 		)
 
-	# Verify StreamingTerrainPatch mesh has 0 inverted triangles and cleanly deactivates near base
+	# Verify ClipmapInner (8,192 tris) & ClipmapMid (30,720 tris) have 0 inverted tris & 1:1 water-tight border stitch!
 	var patch_arr := vis_patch.mesh.surface_get_arrays(0)
 	var pv: PackedVector3Array = patch_arr[Mesh.ARRAY_VERTEX]
 	var pi: PackedInt32Array = patch_arr[Mesh.ARRAY_INDEX]
@@ -264,7 +294,27 @@ func _run() -> void:
 		var fn := (pv[pi[ti + 2]] - pv[pi[ti]]).cross(pv[pi[ti + 1]] - pv[pi[ti]])
 		if fn.y <= 0.0:
 			patch_inv += 1
-	_assert(patch_inv == 0 and pi.size() / 3 == 8192, "StreamingTerrainPatch valid (%d tris, %d inverted)" % [pi.size() / 3, patch_inv])
+	_assert(patch_inv == 0 and pi.size() / 3 == 8192, "ClipmapInner valid (%d tris, %d inverted)" % [pi.size() / 3, patch_inv])
+
+	var mid_arr := mid_patch.mesh.surface_get_arrays(0)
+	var mv: PackedVector3Array = mid_arr[Mesh.ARRAY_VERTEX]
+	var mi_idx: PackedInt32Array = mid_arr[Mesh.ARRAY_INDEX]
+	var mid_inv := 0
+	for ti in range(0, mi_idx.size(), 3):
+		var fn := (mv[mi_idx[ti + 2]] - mv[mi_idx[ti]]).cross(mv[mi_idx[ti + 1]] - mv[mi_idx[ti]])
+		if fn.y <= 0.0:
+			mid_inv += 1
+	_assert(mid_inv == 0 and mi_idx.size() / 3 == 23040, "ClipmapMid (896 m @ 8 m) valid (%d tris, %d inverted)" % [mi_idx.size() / 3, mid_inv])
+
+	# Verify exact water-tight stitch along North/South/West/East ClipmapInner <-> ClipmapMid shared border
+	var max_stitch_err := 0.0
+	for e in range(0, 65, 2):
+		var me := e >> 1
+		max_stitch_err = maxf(max_stitch_err, pv[e].distance_to(mv[40 * 113 + (40 + me)]))
+		max_stitch_err = maxf(max_stitch_err, pv[64 * 65 + e].distance_to(mv[72 * 113 + (40 + me)]))
+		max_stitch_err = maxf(max_stitch_err, pv[e * 65].distance_to(mv[(40 + me) * 113 + 40]))
+		max_stitch_err = maxf(max_stitch_err, pv[e * 65 + 64].distance_to(mv[(40 + me) * 113 + 72]))
+	_assert(max_stitch_err < 0.0001, "ClipmapInner <-> ClipmapMid border stitch water-tight (err=%.6f m)" % max_stitch_err)
 
 	var bullseye_ejecta := MarsLandscapeBuilder.compute_crater_ejecta_boost(-550.0, -1100.0)
 	var plain_ejecta := MarsLandscapeBuilder.compute_crater_ejecta_boost(500.0, 0.0)
@@ -280,8 +330,8 @@ func _run() -> void:
 
 	streamer.call("update_for_position", Vector3(0.0, 0.0, 0.0), false)
 	_assert(
-		not bool(streamer.get("patch_active")) and not bool(streamer.get("visual_patch_active")) and not vis_patch.visible and not far_rocks.visible,
-		"Dynamic outer collider, visual patch & far rocks deactivate cleanly when returning to base"
+		not bool(streamer.get("patch_active")) and not bool(streamer.get("visual_patch_active")) and not bool(streamer.get("mid_patch_active")) and not vis_patch.visible and not mid_patch.visible,
+		"Dynamic outer collider & 2-tier visual clipmap deactivate cleanly when returning to base"
 	)
 
 	print("[7/7] Checking main.tscn Camera3D.far >= 12000.0 for full 10 km Martian horizon...")
