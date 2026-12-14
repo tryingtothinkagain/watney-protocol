@@ -19,9 +19,11 @@ All 3D character meshes, morph targets, skeleton definitions, skinning weights, 
      - **`Fabric036`** (`https://ambientcg.com/view?id=Fabric036`) — Fine matte plain cotton weave used for Harlan's rolled-sleeve washed sage-khaki utility shirt, heathered dark-charcoal crew-neck undershirt tee, olive NATO watch strap, and small subtle embroidered TIST chest emblem.
      - **`Fabric066`** (`https://ambientcg.com/view?id=Fabric066`) — Fine tight utility twill/ripstop weave used for Harlan's dark slate-brown work chinos.
      - **`Leather026`** (`https://ambientcg.com/view?id=Leather026`) — Worn full-grain leather used for Harlan's scuffed chestnut waterproof lace-up work boots and dark-brown leather belt.
+   - **Poly Haven CC0 2K Look-Dev HDRIs** (`https://polyhaven.com/license`, cached in `%TEMP%\wp_pbr_cache\hdri\`, excluded from git): `studio_small_08_2k.hdr` & `kloofendal_48d_partly_cloudy_2k.hdr` for repeatable studio/daylight material validation.
 4. **Original Project-Authored Pipeline & Assets (`tools/blender/build_harlan_stage3.py`, `tools/blender/build_human_blender.py`, `game/scripts/npc/human_npc_rig.gd`)**
-   - Headless **Blender 5.3.1 + MPFB2** procedural/tailored garment sculpting & **Cycles** ray-traced AO (`48 spp`) + High-to-Low sculpted tangent-space normal bakes (`Outfit_ShirtAndTee`, `Outfit_Chinos`, `Outfit_Boots`).
-   - Slim matte-gunmetal rectangular half-rim reading glasses (`Spectacles` + clear AR `SpectaclesLenses`).
+   - Headless **Blender 5.3.1 + MPFB2** procedural/tailored garment sculpting & **Cycles** ray-traced AO (`48 spp`, `2048²` on `Body`) + High-to-Low sculpted tangent-space normal bakes (`2048²` 59yo forehead/glabellar/crow's-feet/nasolabial age sculpt + `1024²` `Outfit_ShirtAndTee`, `Outfit_Chinos`, `Outfit_Boots`).
+   - Multi-layered 244-card 3D side-parted espresso/silver hair groom (`Hair`, `2048²` procedural multi-strand atlas) and fuller layered 3D salt-and-pepper eyebrows (`Eyebrows`).
+   - Slim `2.16 mm` matte gunmetal-titanium rectangular half-rim reading glasses (`Spectacles` + clear AR `SpectaclesLenses`).
    - Combined 1-draw-call `FieldAccessories` mesh: subtle ~3.5 cm embroidered burnt-orange/maroon TIST chest pocket emblem, left-wrist brushed-steel analog field watch on olive NATO strap, and plain worn gold wedding band (`ring_01_l`).
    - Single-draw-call chipped cream-and-burnt-orange ceramic TIST coffee mug filled with glossy opaque strong black coffee (`BoneAttachment3D` on `hand_l` in `human_npc_rig.gd`).
 5. **Adobe Mixamo Motion Capture Animations** (`https://www.mixamo.com/`)

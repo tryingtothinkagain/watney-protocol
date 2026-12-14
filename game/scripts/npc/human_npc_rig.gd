@@ -478,14 +478,14 @@ func _configure_rendering_hygiene() -> void:
 			var smat := mat as StandardMaterial3D
 			match mi.name:
 				"Body":
-					smat.roughness = 1.0  # Driven by Cycles-baked clean-shaven skin ORM (0.42..0.58 skin)
+					smat.roughness = 1.0  # Driven by Cycles-baked matte weathered skin ORM (0.52..0.64 skin)
 					smat.metallic = 0.0
-					smat.metallic_specular = 0.34
-					smat.normal_scale = 0.44
+					smat.metallic_specular = 0.28
+					smat.normal_scale = 0.78  # Crisp 2K sculpted 59yo wrinkles, crow's-feet, nasolabial folds & pores
 					smat.subsurf_scatter_enabled = true
 					smat.subsurf_scatter_skin_mode = true
-					smat.subsurf_scatter_strength = 0.24
-					smat.ao_light_affect = 0.32
+					smat.subsurf_scatter_strength = 0.22
+					smat.ao_light_affect = 0.42
 				"Eyes":
 					smat.roughness = 0.03
 					smat.metallic = 0.0
@@ -494,12 +494,12 @@ func _configure_rendering_hygiene() -> void:
 					smat.clearcoat = 0.92
 					smat.clearcoat_roughness = 0.025
 				"Hair", "HairCards":
-					smat.roughness = 1.0  # Driven by multi-strand salt-and-pepper hair ORM
+					smat.roughness = 1.0  # Driven by 2K multi-strand espresso/silver hair ORM
 					smat.metallic = 0.0
-					smat.metallic_specular = 0.34
-					smat.normal_scale = 0.72
+					smat.metallic_specular = 0.30
+					smat.normal_scale = 0.85
 					smat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA_HASH
-					smat.alpha_hash_scale = 0.85
+					smat.alpha_hash_scale = 0.90
 					smat.cull_mode = BaseMaterial3D.CULL_DISABLED
 				"Eyebrows", "Eyelashes":
 					smat.roughness = 0.72 if mi.name == "Eyebrows" else 0.64
@@ -527,10 +527,10 @@ func _configure_rendering_hygiene() -> void:
 					smat.ao_light_affect = 0.30
 				"Spectacles":
 					smat.roughness = 0.26
-					smat.metallic = 0.65
-					smat.metallic_specular = 0.68
+					smat.metallic = 0.78
+					smat.metallic_specular = 0.72
 				"SpectaclesLenses":
-					smat.albedo_color = Color(0.06, 0.12, 0.12, 0.04)
+					smat.albedo_color = Color(0.06, 0.12, 0.12, 0.035)
 					smat.roughness = 0.02
 					smat.metallic = 0.04
 					smat.metallic_specular = 0.95
