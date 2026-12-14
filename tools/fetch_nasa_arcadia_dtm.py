@@ -35,6 +35,20 @@ from pathlib import Path
 import numpy as np
 from PIL import Image, ImageDraw
 
+from compute_hirise_sfs import (
+    COMPASS_SUN_AZIMUTH_DEG,
+    EMISSION_ANGLE_DEG,
+    LOCAL_TIME_HOURS,
+    PDS_NORTH_AZIMUTH_DEG,
+    PDS_SUB_SOLAR_AZIMUTH_DEG,
+    PHASE_ANGLE_DEG,
+    SOLAR_ELEVATION_DEG,
+    SOLAR_INCIDENCE_DEG,
+    SOLAR_LONGITUDE_DEG,
+    SfSResult,
+    run_hirise_photoclinometry,
+)
+
 Image.MAX_IMAGE_PIXELS = None
 
 # ---------------------------------------------------------------------------
@@ -492,11 +506,88 @@ def compute_hillshade(elev_m: np.ndarray, px_m: float, az_deg: float = 315.0, al
     return np.clip((-gx * lx - gy * ly + lz) * inv_n, 0.0, 1.0).astype(np.float32)
 
 
+def render_sfs_inspection_panel(
+    preview_dir: Path,
+    filename: str,
+    title_prefix: str,
+    cx_w: float,
+    cz_w: float,
+    span_m: float,
+    albedo_rgb: np.ndarray,
+    normal_rgb: np.ndarray,
+    dh_sfs_4k: np.ndarray,
+    mark_pads: bool = False,
+) -> None:
+    """Save a 3-panel 1536x512 verification image: Intrinsic Albedo | SfS Normal | Re-Lit SfS Relief."""
+    an = albedo_rgb.shape[0]
+    a_px_m = WORLD_SIZE_M / an
+    a_r = int(round((span_m * 0.5) / a_px_m))
+    ac_x = int(round((cx_w / WORLD_SIZE_M + 0.5) * an))
+    ac_y = int(round((cz_w / WORLD_SIZE_M + 0.5) * an))
+
+    sub_alb = albedo_rgb[ac_y - a_r : ac_y + a_r, ac_x - a_r : ac_x + a_r]
+    sub_nrm = normal_rgb[ac_y - a_r : ac_y + a_r, ac_x - a_r : ac_x + a_r]
+    sub_dh = dh_sfs_4k[ac_y - a_r : ac_y + a_r, ac_x - a_r : ac_x + a_r]
+
+    # Re-light SfS normal map from an ORTHOGONAL morning East-Northeast sun (alt=24 deg)
+    # to visually prove recovered ripples/TARs/micro-craters are genuine 3D geometry!
+    tn = sub_nrm.astype(np.float32) / 255.0 * 2.0 - 1.0
+    # Unpack OpenGL tangent (+X East, +Y North=-Z, +Z Up=+Y) -> world (X, Y, Z)
+    wx_n, wy_n, wz_n = tn[..., 0], tn[..., 2], -tn[..., 1]
+    az = math.radians(65.0)   # ENE morning sun (nearly opposite MRO's 259 deg WSW!)
+    alt = math.radians(24.0)
+    lx = math.sin(az) * math.cos(alt)
+    ly = math.sin(alt)
+    lz = -math.cos(az) * math.cos(alt)
+    ndotl = np.clip(wx_n * lx + wy_n * ly + wz_n * lz, 0.0, 1.0)
+    # Combine morning dynamic sun lighting with the new clean intrinsic albedo
+    relit = np.clip((sub_alb.astype(np.float32) / 255.0) * (0.28 + 1.45 * ndotl[..., None]), 0.0, 1.0)
+    relit_u8 = np.rint(relit * 255.0).astype(np.uint8)
+
+    p0 = Image.fromarray(sub_alb).resize((512, 512), Image.Resampling.LANCZOS)
+    p1 = Image.fromarray(sub_nrm).resize((512, 512), Image.Resampling.LANCZOS)
+    p2 = Image.fromarray(relit_u8).resize((512, 512), Image.Resampling.LANCZOS)
+
+    combo = Image.new("RGB", (1536, 512))
+    combo.paste(p0, (0, 0))
+    combo.paste(p1, (512, 0))
+    combo.paste(p2, (1024, 0))
+    cd = ImageDraw.Draw(combo)
+
+    def sub_pt(wx: float, wz: float, x_off: int) -> tuple[float, float]:
+        u = (wx - (cx_w - span_m * 0.5)) / span_m
+        v = (wz - (cz_w - span_m * 0.5)) / span_m
+        return (x_off + u * 512.0, v * 512.0)
+
+    if mark_pads:
+        for x_off in (0, 512, 1024):
+            q0 = sub_pt(-54.0, -26.0, x_off)
+            q1 = sub_pt(+54.0, +26.0, x_off)
+            cd.rectangle((q0[0], q0[1], q1[0], q1[1]), outline=(0, 255, 120), width=2)
+            sc = sub_pt(*STARSHIP_WORLD_XZ, x_off)
+            sr = 36.0 / span_m * 512.0
+            cd.ellipse((sc[0] - sr, sc[1] - sr, sc[0] + sr, sc[1] + sr), outline=(255, 230, 0), width=2)
+
+    dh_rms_sub = float(np.sqrt(np.mean(sub_dh * sub_dh)))
+    labels = [
+        (8, f"{title_prefix}: De-Shaded Intrinsic Albedo"),
+        (520, f"{title_prefix}: 4K SfS Normal Map (dh_rms={dh_rms_sub:.2f}m)"),
+        (1032, f"{title_prefix}: Re-Lit by Opposite ENE Morning Sun"),
+    ]
+    for x0, txt in labels:
+        cd.rectangle((x0, 8, x0 + 494, 28), fill=(12, 12, 16))
+        cd.text((x0 + 6, 12), txt, fill=(255, 255, 255))
+
+    combo.save(preview_dir / filename)
+
+
 def render_diagnostics(
     preview_dir: Path,
     elev_m: np.ndarray,
     valid_mask_f: np.ndarray,
     albedo_rgb: np.ndarray,
+    normal_rgb: np.ndarray,
+    dh_sfs_4k: np.ndarray,
     landmarks: list[dict],
 ) -> None:
     preview_dir.mkdir(parents=True, exist_ok=True)
@@ -597,7 +688,33 @@ def render_diagnostics(
     cd.rectangle((520, 8, 1010, 28), fill=(12, 12, 16))
     cd.text((526, 12), "1.4km x 1.4km Closeup: Real NASA HiRISE Albedo", fill=(255, 255, 255))
     combo.save(preview_dir / "nasa_closeup_1km.png")
-    print(f"  [diagnostics] Saved 3 previews to {preview_dir}")
+
+    # 4. SfS Photoclinometry Inspection: Cam 01 Outpost (1.2 km) & Bullseye Ice Crater (1.4 km)
+    render_sfs_inspection_panel(
+        preview_dir,
+        "nasa_sfs_cam01_preview.png",
+        "Cam01 Outpost 1.2km",
+        60.0,
+        100.0,
+        1200.0,
+        albedo_rgb,
+        normal_rgb,
+        dh_sfs_4k,
+        mark_pads=True,
+    )
+    render_sfs_inspection_panel(
+        preview_dir,
+        "nasa_sfs_bullseye_preview.png",
+        "Bullseye Crater 1.4km",
+        -717.6,
+        -1189.9,
+        1400.0,
+        albedo_rgb,
+        normal_rgb,
+        dh_sfs_4k,
+        mark_pads=False,
+    )
+    print(f"  [diagnostics] Saved 5 previews (incl. SfS Cam01 & Bullseye) to {preview_dir}")
 
 
 # ---------------------------------------------------------------------------
@@ -786,31 +903,12 @@ def main() -> int:
     far_settle = smoothstep(50.0, 280.0, dist_h) * 0.30
     h_base = h_inpaint * (1.0 - far_settle)
     apron_blend_h = smoothstep(0.0, 24.0, dist_h)
-    h_final = np.where(valid_core_h, h_rel, h_base + apron_blend_h * apron_h_detail).astype(np.float32)
+    h_dtm_2k = np.where(valid_core_h, h_rel, h_base + apron_blend_h * apron_h_detail).astype(np.float32)
 
     # Smooth provenance mask: 255 inside 100% genuine NASA HiRISE core, feathering to 0 over 96 m
     valid_mask_f = (1.0 - smoothstep(0.0, 24.0, dist_h)).astype(np.float32)
 
-    min_elev = float(h_final.min())
-    max_elev = float(h_final.max())
-    # Quantize to 13-bit precision inside standard 16-bit RG8 encoding (exact ~8.2 mm vertical steps!):
-    # Eliminates incompressible sub-cm stereo jitter while keeping exact (R*256+G)/65535 decoding!
-    h_norm = np.clip((h_final - min_elev) / max(max_elev - min_elev, 1e-6), 0.0, 1.0)
-    h13 = np.rint(h_norm * 8191.0).astype(np.uint16)
-    h16 = (h13 << 3) | (h13 >> 10)  # exact full-range [0..65535] mapping!
-    vert_step_mm = (max_elev - min_elev) / 8191.0 * 1000.0
-    print(f"  Final height range: [{min_elev:+.2f} m, {max_elev:+.2f} m] (span {max_elev - min_elev:.2f} m, RG8 step = {vert_step_mm:.2f} mm)")
-
-    rg8_rgb = np.stack([
-        (h16 >> 8).astype(np.uint8),
-        (h16 & 0xFF).astype(np.uint8),
-        np.rint(valid_mask_f * 255.0).astype(np.uint8),
-    ], axis=-1)
-    height_out = args.out_dir / "arcadia_hirise_height_rg8.png"
-    Image.fromarray(rg8_rgb, mode="RGB").save(height_out, format="PNG", optimize=True, compress_level=9)
-    print(f"  [saved] {height_out} ({height_out.stat().st_size / 1e6:.2f} MB)")
-
-    print("=== [4/5] Co-Registered Real NASA HiRISE Orthoimage -> Calibrated 4096x4096 Albedo ===")
+    print("=== [4/5] Planetary Photoclinometry (Shape-from-Shading) & Intrinsic Albedo ===")
     jp2_im = Image.open(jp2_path)
     ortho_arr = np.asarray(jp2_im, dtype=np.uint8)
     valid_ortho = ortho_arr > 0
@@ -820,8 +918,8 @@ def main() -> int:
     )
     del ortho_arr
 
-    h_4k = np.asarray(
-        Image.fromarray(h_final, mode="F").resize((ALBEDO_PX, ALBEDO_PX), Image.Resampling.BICUBIC),
+    h_dtm_4k = np.asarray(
+        Image.fromarray(h_dtm_2k, mode="F").resize((ALBEDO_PX, ALBEDO_PX), Image.Resampling.BICUBIC),
         dtype=np.float32,
     )
     valid_core_4k = erode_mask_bool(o_vfrac > 0.99, radius=6) & (
@@ -832,29 +930,73 @@ def main() -> int:
         ) > 128
     )
 
-    # 1. Remove subtle MRO HiRISE 1D CCD radiometric seam lines along the orbital track
-    o_clean = destripe_hirise_ccds(np.where(valid_core_4k, o_raw, 128.0), valid_core_4k, ORBIT_TRACK_DX_PER_DY)
-    # 2. Remove baked ~3 PM orbital shadows using co-registered DTM surface normals
-    o_deshaded, sun_xy = photometric_deshade_ortho(o_clean, h_4k, valid_core_4k, WORLD_SIZE_M / ALBEDO_PX)
-    print(f"  Estimated MRO solar azimuth vector: ({sun_xy[0]:+.3f}, {sun_xy[1]:+.3f})")
-
-    # 3. Seamless outer-apron albedo continuation: C1 pull-push macro tone + real HiRISE high-freq detail!
-    o_inpaint = pull_push_inpaint(o_deshaded, valid_core_4k, smooth_iters=14)
-    o_for_det = np.where(valid_core_4k, o_deshaded, o_inpaint)
-    o_lowpass = gaussian_blur_f32(o_for_det, radius_px=36.0)
-    o_detail = o_for_det - o_lowpass
-    apron_o_detail = sample_real_swath_detail_for_apron(o_detail, valid_core_4k, y_shift_px=1147)
-
     dist_a = approx_euclidean_distance_outside(valid_core_4k)
-    apron_blend_a = smoothstep(0.0, 24.0, dist_a)
-    o_final = np.where(valid_core_4k, o_deshaded, o_inpaint + apron_blend_a * apron_o_detail).astype(np.float32)
+    # Distance strictly INSIDE valid HiRISE swath to the swath edge (so SfS normals fade to exact flat
+    # (128, 128, 255) before hitting the diagonal swath border — zero edge seams!)
+    dist_inside_4k = approx_euclidean_distance_outside(~valid_core_4k)
+    sfs_inward_mask_4k = smoothstep(4.0, 48.0, dist_inside_4k).astype(np.float32)
 
-    albedo_rgb = map_hirise_to_ferric_albedo(o_final, h_4k, valid_core_4k, WORLD_SIZE_M / ALBEDO_PX)
+    sfs: SfSResult = run_hirise_photoclinometry(
+        ortho_raw_4k=o_raw,
+        h_dtm_4k=h_dtm_4k,
+        valid_core_4k=valid_core_4k,
+        valid_mask_f_4k=sfs_inward_mask_4k,
+        world_size_m=WORLD_SIZE_M,
+        heightmap_px=HEIGHTMAP_PX,
+        starship_xz=STARSHIP_WORLD_XZ,
+        pull_push_fn=pull_push_inpaint,
+        apron_detail_fn=sample_real_swath_detail_for_apron,
+        dist_outside_4k=dist_a,
+    )
+    print(
+        f"  NASA PDS3 Solar Geometry (ESP_035690_2240_RED.LBL): "
+        f"incidence={SOLAR_INCIDENCE_DEG:.2f} deg, compass_az={COMPASS_SUN_AZIMUTH_DEG:.2f} deg (WSW), "
+        f"sun_horiz_xz=({sfs.sun_horiz_xz[0]:+.4f}, {sfs.sun_horiz_xz[1]:+.4f})"
+    )
+    print(
+        f"  Calibrated Martian C_emp={sfs.c_emp:.4f} (DTM slope corr r={sfs.c_emp_corr:.3f}) | "
+        f"SfS micro-relief RMS={sfs.dh_rms_m:.3f} m, max_abs={sfs.dh_max_abs_m:.3f} m"
+    )
+    print(
+        f"  Intrinsic Albedo Lum: full mean={sfs.albedo_lum_mean:.4f}, std={sfs.albedo_lum_std:.4f} | "
+        f"Cam01 1km std={sfs.albedo_cam01_std:.4f}, contrast={sfs.albedo_cam01_contrast:.3f}"
+    )
+
+    # Fold medium-scale photoclinometry micro-relief into the 2048x2048 heightmap
+    # (strictly 0.0 inside Outpost, East Solar Terrace, Starship Pad, and outside valid HiRISE swath!)
+    h_final = (h_dtm_2k + sfs.dh_sfs_2k).astype(np.float32)
+
+    min_elev = float(h_final.min())
+    max_elev = float(h_final.max())
+    # Quantize to 13-bit precision inside standard 16-bit RG8 encoding (exact ~8.2 mm vertical steps!):
+    # Eliminates incompressible sub-cm stereo jitter while keeping exact (R*256+G)/65535 decoding!
+    h_norm = np.clip((h_final - min_elev) / max(max_elev - min_elev, 1e-6), 0.0, 1.0)
+    h13 = np.rint(h_norm * 8191.0).astype(np.uint16)
+    h16 = (h13 << 3) | (h13 >> 10)  # exact full-range [0..65535] mapping!
+    vert_step_mm = (max_elev - min_elev) / 8191.0 * 1000.0
+    print(f"  Final DTM+SfS height range: [{min_elev:+.2f} m, {max_elev:+.2f} m] (span {max_elev - min_elev:.2f} m, RG8 step = {vert_step_mm:.2f} mm)")
+
+    rg8_rgb = np.stack([
+        (h16 >> 8).astype(np.uint8),
+        (h16 & 0xFF).astype(np.uint8),
+        np.rint(valid_mask_f * 255.0).astype(np.uint8),
+    ], axis=-1)
+    height_out = args.out_dir / "arcadia_hirise_height_rg8.png"
+    Image.fromarray(rg8_rgb, mode="RGB").save(height_out, format="PNG", optimize=True, compress_level=9)
+    print(f"  [saved] {height_out} ({height_out.stat().st_size / 1e6:.2f} MB)")
+
+    albedo_rgb = sfs.albedo_rgb_4k
     albedo_out = args.out_dir / "arcadia_hirise_albedo.jpg"
     Image.fromarray(albedo_rgb, mode="RGB").save(
-        albedo_out, format="JPEG", quality=80, optimize=True, subsampling=2
+        albedo_out, format="JPEG", quality=82, optimize=True, subsampling=2
     )
     print(f"  [saved] {albedo_out} ({albedo_out.stat().st_size / 1e6:.2f} MB)")
+
+    normal_out = args.out_dir / "arcadia_hirise_sfs_normal.png"
+    Image.fromarray(sfs.normal_rgb_4k, mode="RGB").save(
+        normal_out, format="PNG", optimize=True, compress_level=9
+    )
+    print(f"  [saved] {normal_out} ({normal_out.stat().st_size / 1e6:.2f} MB)")
 
     print("=== [5/5] Writing Metadata JSON & NASA Attribution ===")
     landmarks = build_landmarks(h_final, ORIGIN_SRC_X, ORIGIN_SRC_Y, map_scale)
@@ -872,6 +1014,7 @@ def main() -> int:
         "world_size_m": WORLD_SIZE_M,
         "heightmap_px": HEIGHTMAP_PX,
         "albedo_px": ALBEDO_PX,
+        "sfs_normal_px": ALBEDO_PX,
         "min_elev_m": round(min_elev, 4),
         "max_elev_m": round(max_elev, 4),
         "hirise_native_scale_m_per_px": round(map_scale, 7),
@@ -880,6 +1023,37 @@ def main() -> int:
         "outpost_origin_world_xz": [0.0, 0.0],
         "starship_pad_world_xz": list(STARSHIP_WORLD_XZ),
         "source_dtm_origin_px": [ORIGIN_SRC_X, ORIGIN_SRC_Y],
+        "solar_geometry": {
+            "source_label": "ESP_035690_2240_RED.LBL",
+            "incidence_angle_deg": SOLAR_INCIDENCE_DEG,
+            "solar_elevation_deg": round(SOLAR_ELEVATION_DEG, 6),
+            "emission_angle_deg": EMISSION_ANGLE_DEG,
+            "phase_angle_deg": PHASE_ANGLE_DEG,
+            "local_solar_time_hours": LOCAL_TIME_HOURS,
+            "solar_longitude_ls_deg": SOLAR_LONGITUDE_DEG,
+            "pds_north_azimuth_deg": PDS_NORTH_AZIMUTH_DEG,
+            "pds_sub_solar_azimuth_deg": PDS_SUB_SOLAR_AZIMUTH_DEG,
+            "compass_sun_azimuth_deg": round(COMPASS_SUN_AZIMUTH_DEG, 6),
+            "sun_horiz_world_xz": [round(sfs.sun_horiz_xz[0], 6), round(sfs.sun_horiz_xz[1], 6)],
+            "sun_dir_world_xyz": [
+                round(sfs.sun_vec_3d_xyz[0], 6),
+                round(sfs.sun_vec_3d_xyz[1], 6),
+                round(sfs.sun_vec_3d_xyz[2], 6),
+            ],
+        },
+        "photoclinometry_sfs": {
+            "normal_map_file": "arcadia_hirise_sfs_normal.png",
+            "normal_convention": "opengl_tangent_rg_east_north_b_up",
+            "world_unpack_glsl": "vec3 tn = texture(tex, uv).rgb * 2.0 - 1.0; vec3 wn = normalize(vec3(tn.x, tn.z, -tn.y));",
+            "empirical_c_photo": round(sfs.c_emp, 4),
+            "dtm_slope_correlation_r": round(sfs.c_emp_corr, 4),
+            "dh_rms_m": round(sfs.dh_rms_m, 4),
+            "dh_max_abs_m": round(sfs.dh_max_abs_m, 4),
+            "albedo_lum_mean": round(sfs.albedo_lum_mean, 4),
+            "albedo_lum_std": round(sfs.albedo_lum_std, 4),
+            "albedo_cam01_std": round(sfs.albedo_cam01_std, 4),
+            "albedo_cam01_contrast": round(sfs.albedo_cam01_contrast, 4),
+        },
         "notable_landmarks": landmarks,
     }
     meta_out = args.out_dir / "arcadia_hirise_meta.json"
@@ -891,9 +1065,11 @@ def main() -> int:
     print(f"  [saved] {attr_out}")
 
     if args.preview_dir is not None:
-        render_diagnostics(args.preview_dir, h_final, valid_mask_f, albedo_rgb, landmarks)
+        render_diagnostics(
+            args.preview_dir, h_final, valid_mask_f, albedo_rgb, sfs.normal_rgb_4k, sfs.dh_sfs_4k, landmarks
+        )
 
-    total_mb = (height_out.stat().st_size + albedo_out.stat().st_size) / 1e6
+    total_mb = (height_out.stat().st_size + albedo_out.stat().st_size + normal_out.stat().st_size) / 1e6
     print(f"\nSUCCESS in {time.time() - t_start:.1f}s | Total terrain asset size: {total_mb:.2f} MB")
     return 0
 

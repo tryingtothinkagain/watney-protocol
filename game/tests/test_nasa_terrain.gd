@@ -77,6 +77,9 @@ func _run() -> void:
 	_assert(bool(res.get("has_nasa_dtm", false)), "build_landscape() reports has_nasa_dtm == true")
 	_assert(bool(mat.get_shader_parameter("has_hirise_albedo")), "Co-registered 4K NASA HiRISE albedo bound to mars_regolith.gdshader")
 	_assert(mat.get_shader_parameter("hirise_albedo_tex") is Texture2D, "hirise_albedo_tex is a valid Texture2D")
+	_assert(bool(mat.get_shader_parameter("has_hirise_sfs_normal")), "Co-registered 4K NASA HiRISE SfS normal map bound to mars_regolith.gdshader")
+	var sfs_tex: Variant = mat.get_shader_parameter("hirise_sfs_normal_tex")
+	_assert(sfs_tex is Texture2D and (sfs_tex as Texture2D).get_width() == 4096, "hirise_sfs_normal_tex is a valid 4096x4096 Texture2D")
 	_assert(is_equal_approx(float(mat.get_shader_parameter("hirise_world_size")), 8192.0), "Shader hirise_world_size == 8192.0")
 
 	var near_mi: MeshInstance3D = res["terrain_mesh"]

@@ -6,7 +6,7 @@ Primary Elevation Dataset (Stereo DTM):
   Instrument : MRO / HiRISE (Mars Reconnaissance Orbiter, High Resolution Imaging Science Experiment)
   Target     : Arcadia Planitia, Mars ("Possible terraced bullseye-like crater in Arcadia Planitia")
   Coordinates: 43.8218° N, 206.1808° E (planetocentric; Outpost origin (0, 0))
-  MOLA Datum : -3927.36 m (local relief in game tile: -50.28 m to +17.28 m)
+  MOLA Datum : -3927.36 m (local relief in game tile: -50.11 m to +17.39 m)
   Native Res : 1.000778 m/pixel (equirectangular projection, IEEE 32-bit float meters)
   Direct URL : https://hirise-pds.lpl.arizona.edu/PDS/DTM/ESP/ORB_035600_035699/ESP_035690_2240_ESP_035189_2240/DTEEC_035690_2240_035189_2240_A01.IMG
   Info Page  : https://www.uahirise.org/dtm/dtm.php?ID=ESP_035690_2240

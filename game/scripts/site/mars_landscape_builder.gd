@@ -22,11 +22,12 @@ extends RefCounted
 
 const NASA_HEIGHT_PATH: String = "res://assets/terrain/arcadia_hirise_height_rg8.png"
 const NASA_ALBEDO_PATH: String = "res://assets/terrain/arcadia_hirise_albedo.jpg"
+const NASA_SFS_NORMAL_PATH: String = "res://assets/terrain/arcadia_hirise_sfs_normal.png"
 const NASA_META_PATH: String = "res://assets/terrain/arcadia_hirise_meta.json"
 
 const HIRISE_DEFAULT_WORLD_SIZE: float = 8192.0
-const HIRISE_DEFAULT_MIN_ELEV: float = -50.2773
-const HIRISE_DEFAULT_MAX_ELEV: float = 17.2805
+const HIRISE_DEFAULT_MIN_ELEV: float = -50.1095
+const HIRISE_DEFAULT_MAX_ELEV: float = 17.3869
 
 const PAD_Y: float = -0.02
 const PAD_SLAB_THICKNESS: float = 0.12 # top = -0.02, bottom = -0.14 (clears tunnel crown at -0.16)
@@ -87,6 +88,8 @@ static var _dtm_meta: Dictionary = {}
 static var _solar_terrace_base_y: float = 0.0
 static var _albedo_tex: Texture2D = null
 static var _albedo_attempted: bool = false
+static var _sfs_normal_tex: Texture2D = null
+static var _sfs_normal_attempted: bool = false
 
 
 ## Returns true if the genuine NASA MRO HiRISE Arcadia Planitia DTM loaded cleanly.
@@ -162,28 +165,53 @@ static func _ensure_nasa_dtm_loaded() -> void:
 		_solar_terrace_base_y = _sample_nasa_bilinear_clamped(95.0, 3.0)
 
 
-## Loads co-registered 4096x4096 NASA HiRISE ferric albedo texture for GPU PBR upscaling.
+## Loads co-registered 4096x4096 NASA HiRISE de-shaded ferric albedo texture for GPU PBR upscaling.
+## Prefers direct Image.load_from_file() so freshly-generated GIS assets never hit stale .import cache,
+## with ResourceLoader fallback for exported PCK builds.
 static func _load_nasa_albedo_texture() -> Texture2D:
 	if _albedo_attempted:
 		return _albedo_tex
 	_albedo_attempted = true
 
 	var tex: Texture2D = null
-	# Prefer pre-imported VRAM texture when running in interactive renderer; fallback to raw JPG load
-	if DisplayServer.get_name() != "headless" and ResourceLoader.exists(NASA_ALBEDO_PATH):
+	var abs_a := ProjectSettings.globalize_path(NASA_ALBEDO_PATH)
+	if FileAccess.file_exists(abs_a):
+		var img := Image.load_from_file(abs_a)
+		if img != null and not img.is_empty():
+			if not img.has_mipmaps():
+				img.generate_mipmaps()
+			tex = ImageTexture.create_from_image(img)
+	if tex == null and ResourceLoader.exists(NASA_ALBEDO_PATH):
 		var loaded: Resource = ResourceLoader.load(NASA_ALBEDO_PATH)
 		if loaded is Texture2D:
 			tex = loaded as Texture2D
-	if tex == null:
-		var abs_a := ProjectSettings.globalize_path(NASA_ALBEDO_PATH)
-		if FileAccess.file_exists(abs_a):
-			var img := Image.load_from_file(abs_a)
-			if img != null and not img.is_empty():
-				if not img.has_mipmaps():
-					img.generate_mipmaps()
-				tex = ImageTexture.create_from_image(img)
 	_albedo_tex = tex
 	return _albedo_tex
+
+
+## Loads co-registered 4096x4096 NASA HiRISE Frankot-Chellappa photoclinometry (SfS) normal map.
+## OpenGL tangent convention: +R = East (+X), +G = North (-Z), +B = Up (+Y), neutral [128,128,255].
+static func _load_nasa_sfs_normal_texture() -> Texture2D:
+	if _sfs_normal_attempted:
+		return _sfs_normal_tex
+	_sfs_normal_attempted = true
+
+	var tex: Texture2D = null
+	var abs_n := ProjectSettings.globalize_path(NASA_SFS_NORMAL_PATH)
+	if FileAccess.file_exists(abs_n):
+		var img := Image.load_from_file(abs_n)
+		if img != null and not img.is_empty():
+			if img.is_compressed():
+				img.decompress()
+			if not img.has_mipmaps():
+				img.generate_mipmaps()
+			tex = ImageTexture.create_from_image(img)
+	if tex == null and ResourceLoader.exists(NASA_SFS_NORMAL_PATH):
+		var loaded: Resource = ResourceLoader.load(NASA_SFS_NORMAL_PATH)
+		if loaded is Texture2D:
+			tex = loaded as Texture2D
+	_sfs_normal_tex = tex
+	return _sfs_normal_tex
 
 
 ## Exact 16-bit bilinear sample of the cached NASA HiRISE RG8 heightmap (clamped to tile bounds).
@@ -329,7 +357,7 @@ static func sample_terrain_normal(x: float, z: float, eps: float = 0.5) -> Vecto
 static func build_landscape(parent: Node3D, regolith_mat: ShaderMaterial) -> Dictionary:
 	_ensure_nasa_dtm_loaded()
 
-	# Bind genuine co-registered 4K NASA HiRISE orbital albedo onto the PBR regolith shader
+	# Bind genuine co-registered 4K NASA HiRISE de-shaded albedo & SfS normal map onto regolith shader
 	if regolith_mat != null:
 		var albedo_tex := _load_nasa_albedo_texture()
 		if albedo_tex != null:
@@ -338,6 +366,12 @@ static func build_landscape(parent: Node3D, regolith_mat: ShaderMaterial) -> Dic
 			regolith_mat.set_shader_parameter("hirise_world_size", _dtm_world_size)
 		else:
 			regolith_mat.set_shader_parameter("has_hirise_albedo", false)
+		var sfs_normal_tex := _load_nasa_sfs_normal_texture()
+		if sfs_normal_tex != null:
+			regolith_mat.set_shader_parameter("hirise_sfs_normal_tex", sfs_normal_tex)
+			regolith_mat.set_shader_parameter("has_hirise_sfs_normal", true)
+		else:
+			regolith_mat.set_shader_parameter("has_hirise_sfs_normal", false)
 		regolith_mat.set_shader_parameter("haze_start", 380.0)
 		regolith_mat.set_shader_parameter("haze_end", 9600.0)
 
