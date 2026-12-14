@@ -1,0 +1,81 @@
+{
+  "skeleton": "rig.game_engine",
+  "bone_count": 53,
+  "reference_height_m": 1.81,
+  "reference_eye_height_m": 1.695,
+  "clip_count": 6,
+  "clips": {
+    "idle_standing": {
+      "duration": 11.6667,
+      "frames": 350,
+      "fps": 30,
+      "loop": true,
+      "source": "harlan_idle_breathing.fbx",
+      "kind": "mixamo_harlan",
+      "sole_contact_mm": [
+        -0.0,
+        0.0
+      ]
+    },
+    "explain_gesture": {
+      "duration": 3.8,
+      "frames": 114,
+      "fps": 30,
+      "loop": true,
+      "source": "harlan_talk_explain.fbx",
+      "kind": "mixamo_harlan",
+      "sole_contact_mm": [
+        -0.0,
+        0.0
+      ]
+    },
+    "nod_approve": {
+      "duration": 2.9,
+      "frames": 87,
+      "fps": 30,
+      "loop": false,
+      "source": "harlan_nod_approve.fbx",
+      "kind": "mixamo_harlan",
+      "sole_contact_mm": [
+        -0.0,
+        0.0
+      ]
+    },
+    "walk": {
+      "duration": 1.8,
+      "frames": 54,
+      "fps": 30,
+      "loop": true,
+      "source": "harlan_walk_amble.fbx",
+      "kind": "mixamo_harlan",
+      "sole_contact_mm": [
+        -0.0,
+        0.0
+      ]
+    },
+    "walk_start": {
+      "duration": 4.5333,
+      "frames": 136,
+      "fps": 30,
+      "loop": false,
+      "source": "harlan_walk_amble_start.fbx",
+      "kind": "mixamo_harlan",
+      "sole_contact_mm": [
+        -0.0,
+        0.0
+      ]
+    },
+    "crew_walk_normal_start": {
+      "duration": 3.1667,
+      "frames": 95,
+      "fps": 30,
+      "loop": false,
+      "source": "crew_walk_normal_start.fbx",
+      "kind": "mixamo_crew",
+      "sole_contact_mm": [
+        -0.0,
+        0.0
+      ]
+    }
+  }
+}

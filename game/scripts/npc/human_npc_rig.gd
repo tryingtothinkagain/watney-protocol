@@ -16,6 +16,9 @@ extends Node3D
 ##   - Forward+ PBR rendering hygiene (skin SSS, cornea clearcoat, matte cotton/twill, alpha-scissor hair)
 ##   - Optional signature hand-held prop attachment (e.g. Harlan's chipped ceramic TIST mug)
 
+const SHARED_ANIM_GLB_PATH := "res://assets/npc/animations/crew_shared_anims.glb"
+const SHARED_ANIM_MANIFEST_PATH := "res://assets/npc/animations/crew_shared_anims.manifest.json"
+
 const SUPPORTED_STATES := [
 	"idle_standing",
 	"explain_gesture",
@@ -41,6 +44,7 @@ const LOOPING_STATES := {
 @export var character_height_m: float = 1.81
 @export var eye_height_m: float = 1.695
 @export var initial_state: String = "idle_standing"
+@export var load_shared_animation_library: bool = true
 
 @export_group("Living Behavior")
 @export var enable_look_at: bool = true
@@ -58,6 +62,10 @@ var _body_mesh: MeshInstance3D = null
 var _lashes_mesh: MeshInstance3D = null
 var _mug_root: Node3D = null
 var _look_modifier: SkeletonModifier3D = null
+var _shared_loop_map: Dictionary = {}
+var _shared_clip_count: int = 0
+var _playback_speed: float = 1.0
+var _is_paused: bool = false
 
 var _current_state: String = "idle_standing"
 var _return_state_after_oneshot: String = "idle_standing"
@@ -156,6 +164,8 @@ class _HeadLookAtModifier extends SkeletonModifier3D:
 func _ready() -> void:
 	_rng.seed = hash(character_id + "_" + name) ^ 0x4861726C
 	_bind_rig_nodes()
+	if load_shared_animation_library:
+		_mount_shared_animation_library()
 	_configure_animations()
 	_configure_rendering_hygiene()
 	_install_look_at_modifier()
@@ -177,31 +187,76 @@ func _process(delta: float) -> void:
 # ---------------------------------------------------------------------------
 func play_state(state_name: String, blend_time: float = 0.28) -> void:
 	var canonical: String = STATE_ALIASES.get(state_name, state_name)
-	if canonical not in SUPPORTED_STATES:
-		push_warning("HumanNpcRig(%s): unsupported state '%s', falling back to 'idle_standing'" % [character_id, state_name])
-		canonical = "idle_standing"
+	var anim_key := _resolve_animation_name(canonical)
+	if anim_key.is_empty():
+		if canonical not in SUPPORTED_STATES:
+			push_warning("HumanNpcRig(%s): unsupported state '%s', falling back to 'idle_standing'" % [character_id, state_name])
+			canonical = "idle_standing"
+			anim_key = _resolve_animation_name(canonical)
 
-	var is_looping: bool = LOOPING_STATES.get(canonical, true)
+	var is_looping := _is_clip_looping(canonical)
 	if is_looping:
 		_return_state_after_oneshot = canonical
 	_current_state = canonical
 
 	if _mug_root != null:
-		_mug_root.visible = show_tist_coffee_mug and (canonical not in ["walk", "walk_start"])
+		var hide_mug := canonical.find("walk") >= 0 or canonical.find("run") >= 0 or canonical.find("sleep") >= 0
+		_mug_root.visible = show_tist_coffee_mug and not hide_mug
 
 	if _anim_player == null:
 		return
-	var anim_key := _resolve_animation_name(canonical)
 	if anim_key.is_empty():
 		push_warning("HumanNpcRig(%s): animation '%s' missing in AnimationPlayer" % [character_id, canonical])
 		return
 
 	var eff_blend := maxf(0.0, blend_time)
-	if is_looping and _anim_player.current_animation == anim_key and _anim_player.is_playing():
+	if is_looping and _anim_player.current_animation == anim_key and _anim_player.is_playing() and not _is_paused:
 		return
+	_anim_player.speed_scale = 0.0 if _is_paused else _playback_speed
 	_anim_player.play(anim_key, eff_blend)
 	if not is_looping:
 		_anim_player.seek(0.0, true)
+
+
+func get_available_states() -> PackedStringArray:
+	var seen: Dictionary = {}
+	var out := PackedStringArray()
+	if _anim_player != null:
+		for raw_name in _anim_player.get_animation_list():
+			var short_name := String(raw_name).get_slice("/", 1) if String(raw_name).find("/") >= 0 else String(raw_name)
+			if not seen.has(short_name):
+				seen[short_name] = true
+				out.append(short_name)
+	out.sort()
+	return out
+
+
+func get_shared_clip_count() -> int:
+	return _shared_clip_count
+
+
+func set_playback_speed(speed: float) -> void:
+	_playback_speed = clampf(speed, 0.05, 3.0)
+	if _anim_player != null and not _is_paused:
+		_anim_player.speed_scale = _playback_speed
+
+
+func set_paused(paused: bool) -> void:
+	_is_paused = paused
+	if _anim_player != null:
+		_anim_player.speed_scale = 0.0 if _is_paused else _playback_speed
+
+
+func seek_normalized(frac: float) -> void:
+	if _anim_player == null:
+		return
+	var anim_name := _anim_player.current_animation
+	if anim_name.is_empty():
+		return
+	var anim := _anim_player.get_animation(anim_name)
+	if anim == null or anim.length <= 0.0:
+		return
+	_anim_player.seek(clampf(frac, 0.0, 1.0) * anim.length, true)
 
 
 func set_speaking(speaking: bool) -> void:
@@ -304,27 +359,94 @@ func _bind_rig_nodes() -> void:
 					_bs_eyes_lashes = 0
 
 
+func _mount_shared_animation_library() -> void:
+	## Loads res://assets/npc/animations/crew_shared_anims.glb and merges its 53-bone clips
+	## onto this character's AnimationPlayer (rewriting Skeleton3D track paths cleanly).
+	if _anim_player == null or _skeleton == null:
+		return
+	if not ResourceLoader.exists(SHARED_ANIM_GLB_PATH):
+		return
+	# Optional manifest provides authoritative loop/one-shot metadata for auto-discovered clips
+	if FileAccess.file_exists(SHARED_ANIM_MANIFEST_PATH):
+		var raw := FileAccess.get_file_as_string(SHARED_ANIM_MANIFEST_PATH)
+		var parsed: Variant = JSON.parse_string(raw)
+		if parsed is Dictionary:
+			var clips_dict: Variant = (parsed as Dictionary).get("clips", {})
+			if clips_dict is Dictionary:
+				for k in (clips_dict as Dictionary).keys():
+					var info: Variant = (clips_dict as Dictionary)[k]
+					if info is Dictionary:
+						_shared_loop_map[String(k)] = bool((info as Dictionary).get("loop", true))
+
+	var packed := ResourceLoader.load(SHARED_ANIM_GLB_PATH) as PackedScene
+	if packed == null:
+		return
+	var tmp_root := packed.instantiate()
+	if tmp_root == null:
+		return
+	var src_ap := _find_first_of_type(tmp_root, "AnimationPlayer") as AnimationPlayer
+	var anim_root := _anim_player.get_node_or_null(_anim_player.root_node)
+	if src_ap == null or anim_root == null:
+		tmp_root.free()
+		return
+
+	var target_skel_path := String(anim_root.get_path_to(_skeleton))
+	var lib := AnimationLibrary.new()
+	var added := 0
+	for raw_name in src_ap.get_animation_list():
+		var src_anim := src_ap.get_animation(raw_name)
+		if src_anim == null:
+			continue
+		var clip_name := String(raw_name).get_slice("/", 1) if String(raw_name).find("/") >= 0 else String(raw_name)
+		var dup := src_anim.duplicate(true) as Animation
+		for ti in range(dup.get_track_count()):
+			var tp := dup.track_get_path(ti)
+			var sub := tp.get_concatenated_subnames()
+			if not sub.is_empty():
+				dup.track_set_path(ti, NodePath(target_skel_path + ":" + String(sub)))
+		dup.loop_mode = Animation.LOOP_LINEAR if _is_clip_looping(clip_name) else Animation.LOOP_NONE
+		if lib.add_animation(StringName(clip_name), dup) == OK:
+			added += 1
+
+	tmp_root.free()
+	if added > 0:
+		if _anim_player.has_animation_library("shared"):
+			_anim_player.remove_animation_library("shared")
+		_anim_player.add_animation_library("shared", lib)
+		_shared_clip_count = added
+
+
+func _is_clip_looping(clip_name: String) -> bool:
+	if _shared_loop_map.has(clip_name):
+		return bool(_shared_loop_map[clip_name])
+	if LOOPING_STATES.has(clip_name):
+		return bool(LOOPING_STATES[clip_name])
+	var low := clip_name.to_lower()
+	for k in ["start", "stop", "nod", "to_sit", "to_stand", "open", "close", "reach", "valve", "wave"]:
+		if low.find(k) >= 0:
+			return false
+	return true
+
+
 func _configure_animations() -> void:
 	if _anim_player == null:
 		return
-	for st in SUPPORTED_STATES:
-		var anim_key := _resolve_animation_name(st)
-		if anim_key.is_empty():
-			continue
-		var anim := _anim_player.get_animation(anim_key)
+	for raw_name in _anim_player.get_animation_list():
+		var short_name := String(raw_name).get_slice("/", 1) if String(raw_name).find("/") >= 0 else String(raw_name)
+		var anim := _anim_player.get_animation(raw_name)
 		if anim != null:
-			var should_loop: bool = LOOPING_STATES.get(st, true)
-			anim.loop_mode = Animation.LOOP_LINEAR if should_loop else Animation.LOOP_NONE
+			anim.loop_mode = Animation.LOOP_LINEAR if _is_clip_looping(short_name) else Animation.LOOP_NONE
 	if not _anim_player.animation_finished.is_connected(_on_animation_finished):
 		_anim_player.animation_finished.connect(_on_animation_finished)
 
 
 func _on_animation_finished(anim_name: StringName) -> void:
 	var nm := String(anim_name)
-	if nm == "nod_approve" or nm.ends_with("/nod_approve"):
+	var short_name := nm.get_slice("/", 1) if nm.find("/") >= 0 else nm
+	if short_name == "nod_approve":
 		var target := "explain_gesture" if _is_speaking else _return_state_after_oneshot
 		play_state(target, 0.30)
-	elif nm == "walk_start" or nm.ends_with("/walk_start"):
+	elif short_name == "walk_start":
 		play_state("walk", 0.18)
 
 
@@ -607,6 +729,9 @@ func _update_smile_overlay(delta: float) -> void:
 func _resolve_animation_name(state_name: String) -> String:
 	if _anim_player == null:
 		return ""
+	var shared_key := "shared/" + state_name
+	if _anim_player.has_animation(shared_key):
+		return shared_key
 	if _anim_player.has_animation(state_name):
 		return state_name
 	for anim_name in _anim_player.get_animation_list():
