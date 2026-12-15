@@ -55,6 +55,10 @@ When unsure whether something is "direction" or "engineering," **ask**.
     1. **Motion Capture / Source:** Accepts either Mixamo `.fbx` clips (`C:\Users\Samuel\Documents\Mars\Blender Toys\`) OR Director-recorded 720p webcam `.mp4` reference clips (`C:\Users\Samuel\Documents\Mars\Blender Toys\mocap_video\`) converted via `tools/mocap/video_to_anim.py` (frame contact sheet + optional local 3D pose tracking → Astra 6.3 via `codex exec -i` → Blender 5.3.1 53-bone `rig.game_engine` bake).
     2. **Shared 53-Bone Animation Library:** Export animations into `game/assets/npc/animations/` so any approved clip immediately plays across Harlan and all 12 Mars crew at runtime without re-baking character `.glb` art.
     3. **Unskinned Skeleton Review Gate:** Preview & sign off all new animations and multi-room hab/lab behaviors on `skeleton_review_rig.tscn` inside the real game environment (`.\tools\launch.ps1 -Target skeleton-review`) BEFORE rolling out to skinned characters.
+15. **Arcadia 4-Quadrant Masterplan Zoning Law (`D-028`, [`docs/design/ARCADIA_10YR_20YR_MASTERPLAN.md`](design/ARCADIA_10YR_20YR_MASTERPLAN.md)):** Every surface facility, hab expansion, or utility change MUST obey the locked 4-quadrant zoning law:
+    - **Never** place immobile heavy utilities (reactors, cryo tanks, permanent kilns, buried industrial vaults) in the **East/North pressurized expansion corridor (`x > +42 m, z ≥ -6 m`)** — only lightweight modular/relocatable gear may temporarily occupy it before Year 4–5 `H7/H8` expansion.
+    - **Never** place tall habs, domes, or obstructions into the **South Solar, Radiator & Deep-Space Comms Belt (`z < -12 m`)** (preserve unobstructed `40°` South solar sky & zenith IR view).
+    - **Never** route nuclear, blast-hazard propellant, heavy quarry, or subsurface glacier-melt wellfields into the **Urban Mega-Dome Core** — keep nuclear/industry **West (`x < -150 m`)**, ice-aquifer wellfields **NW (`≥ 1.75 km` from dome anchors)**, and heavy Starport/propellant pads **Far-NE (`≥ 2.0 km` clear of Agro-Belt glass)**.
 
 ## Ticket workflow
 
