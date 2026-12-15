@@ -1,0 +1,151 @@
+{
+  "asset": "CON-ROOF-01",
+  "total_tris": 28816,
+  "material_count": 9,
+  "materials": [
+    "Mat_Al7075_Hardware_2K",
+    "Mat_Beacon_Amber",
+    "Mat_CFRP_Lattice_2K",
+    "Mat_ISRU_Basalt_Bags_2K",
+    "Mat_SafetyOchre_4K",
+    "Mat_Sled_Gunmetal_4K",
+    "Mat_Ti_Mesh_Cables_2K",
+    "Mat_Ti_SpringWheel_2K",
+    "Mat_White_Z93_Thermal_2K"
+  ],
+  "deployed_bounds_godot": {
+    "min": [
+      -2.3456,
+      0.0,
+      -3.076
+    ],
+    "max": [
+      2.3456,
+      8.4011,
+      9.142
+    ],
+    "size": [
+      4.6913,
+      8.4011,
+      12.218
+    ]
+  },
+  "key_world_positions_deployed": {
+    "HoistSheave_Tip": [
+      0.0,
+      8.0811,
+      8.88
+    ],
+    "HookSpreader": [
+      0.0,
+      4.2911,
+      9.0
+    ],
+    "PayloadAttach_Socket": [
+      0.0,
+      4.0711,
+      9.0
+    ]
+  },
+  "outrigger_deployed": {
+    "Outrigger_FL": {
+      "yaw_deg": -63.07,
+      "pitch_deg": 15.43,
+      "len": 1.466
+    },
+    "Outrigger_FR": {
+      "yaw_deg": 63.07,
+      "pitch_deg": 15.43,
+      "len": 1.466
+    },
+    "Outrigger_RL": {
+      "yaw_deg": -116.93,
+      "pitch_deg": 15.43,
+      "len": 1.466
+    },
+    "Outrigger_RR": {
+      "yaw_deg": 116.93,
+      "pitch_deg": 15.43,
+      "len": 1.466
+    }
+  },
+  "stowed_pose_spec": {
+    "description": "Mode A Stowed Transit (<= 4.60 x 2.70 x 1.44 m, zero clipping)",
+    "ISRU_BallastTray_Low": {
+      "pos": [
+        0.0,
+        -0.07,
+        -1.78
+      ],
+      "ballast_fill_visible": false
+    },
+    "Kingpost_Strut_Pitch": {
+      "rot_x_deg": -180.0,
+      "Kingpost_Sheave_Head_pos_z": 0.0
+    },
+    "LSMS_Shoulder_Pitch": {
+      "rot_x_deg": 0.0,
+      "LSMS_Shoulder_MidStage_pos_z": -0.06,
+      "LSMS_Shoulder_InnerStage_pos_z": -0.1
+    },
+    "LSMS_Elbow_Pitch": {
+      "pos": [
+        0.0,
+        0.08,
+        1.88
+      ],
+      "rot_x_deg": -180.0,
+      "Elbow_Spreader_Horn_rot_x_deg": 92.0,
+      "LSMS_Forearm_InnerStage_pos_z": 0.02
+    },
+    "HoistSheave_Tip": {
+      "pos": [
+        0.0,
+        -0.05,
+        3.9
+      ],
+      "rot_x_deg": 180.0
+    },
+    "HookSpreader": {
+      "pos": [
+        0.32,
+        0.03,
+        1.72
+      ],
+      "rot_y_deg": 90.0,
+      "BridleSlings_Mesh_visible": false,
+      "HookBlock_pos": [
+        -1.25,
+        0.14,
+        0.08
+      ],
+      "HookBlock_rot_deg": [
+        0.0,
+        0.0,
+        90.0
+      ]
+    },
+    "Outriggers": {
+      "Outrigger_FL": {
+        "yaw_deg": -174.0,
+        "pitch_deg": -16.0,
+        "inner_pos_z": 0.76
+      },
+      "Outrigger_FR": {
+        "yaw_deg": 174.0,
+        "pitch_deg": -16.0,
+        "inner_pos_z": 0.76
+      },
+      "Outrigger_RL": {
+        "yaw_deg": -6.0,
+        "pitch_deg": -16.0,
+        "inner_pos_z": 0.76
+      },
+      "Outrigger_RR": {
+        "yaw_deg": 6.0,
+        "pitch_deg": -16.0,
+        "inner_pos_z": 0.76
+      }
+    }
+  }
+}

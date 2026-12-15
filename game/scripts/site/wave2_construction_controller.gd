@@ -35,11 +35,19 @@ const HAB_CENTERS_XZ: Array[Vector2] = [
 const CASTING_APRON_XZ: Vector2 = Vector2(-52.0, 30.0)
 const BORROW_PILE_XZ: Vector2 = Vector2(-48.0, 22.5)
 
+const HAULER_BARREL_LEN: float = 0.460
+const HAULER_BELLOWS_REST_LEN: float = 0.120295
+const HAULER_WHEEL_RADIUS: float = 0.420
+const CRANE_STOWED_XZ: Vector2 = Vector2(-45.5, 31.5)
+
 @export var debug_sol_override: float = -1.0
 
 var _height_fn: Callable = Callable()
 var _infra_root: Node3D = null
 var _mars_clock: Node = null
+var _site_builder: Node = null
+var _b2_tjunction_built: bool = false
+var _b2_tjunction_open: bool = false
 var _mats: Dictionary = {}
 
 var _telemetry_accum: float = 0.0
@@ -53,18 +61,39 @@ var _hab_nodes: Array[Dictionary] = []
 var _tunnel_trenches: Array[Node3D] = []
 var _borrow_mound: Node3D = null
 var _survey_root: Node3D = null
+
+# Batch 1 Stage 3 GLB Rigs & Articulated Pivot Caches
 var _excavator_rig: Node3D = null
-var _excavator_boom: Node3D = null
+var _excavator_col: CollisionShape3D = null
+var _exc_arm_f: Node3D = null
+var _exc_arm_r: Node3D = null
+var _exc_drum_f: Node3D = null
+var _exc_drum_r: Node3D = null
+var _exc_wheels: Array[Node3D] = []
+
 var _sinterer_rig: Node3D = null
 var _gantry_rig: Node3D = null
 var _gantry_bridge: Node3D = null
 var _gantry_nozzle: Node3D = null
+
 var _hauler_rig: Node3D = null
+var _hauler_col: CollisionShape3D = null
+var _haul_bed: Node3D = null
+var _haul_load: Node3D = null
+var _haul_wheels: Array[Node3D] = []
+var _haul_act_nodes: Dictionary = {}
+
 var _casting_jig_root: Node3D = null
 var _casting_panels: Array[Node3D] = []
+
 var _crane_rig: Node3D = null
+var _crane_glb: Node3D = null
 var _crane_slewing: Node3D = null
+var _crane_spreader: Node3D = null
 var _crane_payload: Node3D = null
+var _crane_deployed_defaults: Dictionary = {}
+var _crane_mode_deployed: int = -1 # -1 unset, 0 stowed Mode A, 1 deployed Mode B
+
 var _conduits_root: Node3D = null
 
 
@@ -362,21 +391,49 @@ func _apply_visuals(sol: float) -> void:
 func _sync_static_fleet_visibility(phase: int) -> void:
 	if _infra_root == null or not is_instance_valid(_infra_root):
 		return
-	var static_exc: Node3D = _infra_root.get_node_or_null("Autonomous_Regolith_Excavator") as Node3D
-	if static_exc != null:
-		static_exc.visible = (phase >= 2)
+	# D-027 Redundant Pair: Unit 1 (Autonomous_Regolith_Excavator / CON-EXC-01A w/ LANCE blade)
+	# stays ALWAYS visible at H1 West Yard while Unit 2 (CON-EXC-01B) works Block 2!
 	var static_gantry: Node3D = _infra_root.get_node_or_null("Stowed_Lavacrete_3D_Gantry") as Node3D
 	if static_gantry != null:
 		static_gantry.visible = (phase != 2)
+	_sync_block2_east_tjunction(phase >= 4)
+
+
+func _resolve_site_builder() -> Node:
+	if _site_builder != null and is_instance_valid(_site_builder):
+		return _site_builder
+	var p: Node = get_parent()
+	while p != null:
+		if p.has_method("build_block2_east_tjunction"):
+			_site_builder = p
+			return _site_builder
+		p = p.get_parent()
+	return null
+
+
+func _sync_block2_east_tjunction(phase4_complete: bool) -> void:
+	var sb: Node = _resolve_site_builder()
+	if sb == null:
+		return
+	if phase4_complete and not _b2_tjunction_built:
+		_b2_tjunction_built = true
+		sb.call("build_block2_east_tjunction", null, true)
+		_b2_tjunction_open = true
+	if _b2_tjunction_built and sb.has_method("set_block2_tjunction_open"):
+		if _b2_tjunction_open != phase4_complete:
+			_b2_tjunction_open = phase4_complete
+			sb.call("set_block2_tjunction_open", phase4_complete)
 
 
 func _update_machinery(sol: float, phase: int, active_idx: int, wall_heights: Array, roof_panels: Array) -> void:
 	var active_xz: Vector2 = HAB_CENTERS_XZ[active_idx]
 	var active_gy: float = _sample_ground(active_xz.x, active_xz.y)
 
-	# 1. Teleop Excavator (CON-EXC-01) — active in Phase 0 & Phase 1
+	# 1. Redundant Pair Unit 2 — Active Block 2 Excavator (CON-EXC-01B, NASA IPEx GLB, LANCE blade hidden!)
 	if _excavator_rig != null:
 		_excavator_rig.visible = (phase <= 1)
+		if _excavator_col != null:
+			_excavator_col.disabled = not _excavator_rig.visible
 		if _excavator_rig.visible:
 			var cyc: float = fposmod(sol * 3.5, 1.0)
 			var ex_xz: Vector2
@@ -384,12 +441,23 @@ func _update_machinery(sol: float, phase: int, active_idx: int, wall_heights: Ar
 				ex_xz = BORROW_PILE_XZ + Vector2(cos(cyc * TAU) * 4.2, sin(cyc * TAU) * 2.8)
 				_excavator_rig.rotation.y = -cyc * TAU
 			else:
-				var pit_edge: Vector2 = active_xz + Vector2(-BLOCK2_HALF_W - 2.6, sin(cyc * TAU) * 4.0)
+				var pit_edge: Vector2 = active_xz + Vector2(-BLOCK2_HALF_W - 2.8, sin(cyc * TAU) * 4.0)
 				ex_xz = pit_edge
-				_excavator_rig.rotation.y = PI * 0.5 + sin(cyc * TAU) * 0.25
+				_excavator_rig.rotation.y = PI * 0.5 + sin(cyc * TAU) * 0.22
 			_excavator_rig.position = Vector3(ex_xz.x, _sample_ground(ex_xz.x, ex_xz.y), ex_xz.y)
-			if _excavator_boom != null:
-				_excavator_boom.rotation.x = -0.20 + sin(sol * 18.0) * 0.24
+			# Symmetrical opposing dig stroke on Front & Rear arms + counter-rotating hollow spiral drums!
+			var dig_pitch_deg: float = 20.0 + sin(sol * 18.0) * 9.0
+			if _exc_arm_f != null:
+				_exc_arm_f.rotation_degrees = Vector3(dig_pitch_deg, 0.0, 0.0)
+			if _exc_arm_r != null:
+				_exc_arm_r.rotation_degrees = Vector3(-dig_pitch_deg, 0.0, 0.0)
+			var drum_spin: float = sol * 55.0
+			if _exc_drum_f != null:
+				_exc_drum_f.rotation.x = drum_spin
+			if _exc_drum_r != null:
+				_exc_drum_r.rotation.x = -drum_spin
+			for w_node in _exc_wheels:
+				w_node.rotation.x = sol * 26.0
 
 	# 2. Microwave Sinterer (CON-SINT-01) — active in Phase 1 traversing active foundation slab
 	if _sinterer_rig != null:
@@ -406,9 +474,8 @@ func _update_machinery(sol: float, phase: int, active_idx: int, wall_heights: Ar
 		_gantry_rig.visible = (phase == 2)
 		if _gantry_rig.visible:
 			_gantry_rig.position = Vector3(active_xz.x, active_gy, active_xz.y)
-			# Printhead sweeps continuously around the rectangular wall perimeter at current wall_top_y
 			var wall_h: float = float(wall_heights[active_idx])
-			var perim_t: float = fposmod(sol * 6.0, 1.0) # 6 perimeter passes per sol -> lively at 1x & 60x
+			var perim_t: float = fposmod(sol * 6.0, 1.0)
 			var px: float = 0.0
 			var pz: float = 0.0
 			var hw: float = BLOCK2_HALF_W - WALL_THICK * 0.5
@@ -434,39 +501,96 @@ func _update_machinery(sol: float, phase: int, active_idx: int, wall_heights: Ar
 			if _gantry_nozzle != null:
 				_gantry_nozzle.position = Vector3(0.0, SLAB_THICK + wall_h + 0.25, pz)
 
-	# 4. Autonomous Regolith Refill Hauler (CON-HAUL-01) — loops Borrow Pile <-> Active Gantry Silo
+	# 4. Autonomous Modular EV Skateboard Hauler (CON-HAUL-01 GLB) — North Street shuttle + 52° dump cycle!
 	if _hauler_rig != null:
 		_hauler_rig.visible = (phase == 1 or phase == 2)
+		if _hauler_col != null:
+			_hauler_col.disabled = not _hauler_rig.visible
 		if _hauler_rig.visible:
-			var silo_xz: Vector2 = active_xz + Vector2(-BLOCK2_HALF_W - 2.4, -BLOCK2_HALF_D - 2.6)
-			var wp0: Vector2 = BORROW_PILE_XZ + Vector2(3.0, -1.5)
-			var wp1: Vector2 = Vector2((wp0.x + silo_xz.x) * 0.5, 20.6)
-			var wp2: Vector2 = silo_xz
-			var wp3: Vector2 = Vector2((wp0.x + silo_xz.x) * 0.5, 22.8)
-			var loop_pts: Array[Vector2] = [wp0, wp1, wp2, wp3]
-			var seg_f: float = fposmod(sol * 5.0, 1.0) * 4.0
-			var seg_i: int = int(floor(seg_f)) % 4
-			var seg_u: float = seg_f - floor(seg_f)
-			var p_a: Vector2 = loop_pts[seg_i]
-			var p_b: Vector2 = loop_pts[(seg_i + 1) % 4]
-			var cur_xz: Vector2 = p_a.lerp(p_b, seg_u)
-			var dir_xz: Vector2 = (p_b - p_a).normalized()
-			_hauler_rig.position = Vector3(cur_xz.x, _sample_ground(cur_xz.x, cur_xz.y), cur_xz.y)
-			_hauler_rig.rotation.y = atan2(dir_xz.x, dir_xz.y)
+			var borrow_dock: Vector2 = Vector2(BORROW_PILE_XZ.x + 3.4, 21.0)
+			var silo_dock: Vector2 = Vector2(active_xz.x - BLOCK2_HALF_W - 2.4, 21.0)
+			var haul_dist: float = maxf(4.0, borrow_dock.distance_to(silo_dock))
+			var cyc_u: float = fposmod(sol * 5.0, 1.0)
+			var cur_xz: Vector2 = borrow_dock
+			var yaw_rad: float = PI * 0.5 # facing East (+X) along North Street
+			var travel_m: float = 0.0
+			var dump_deg: float = 0.0
+			var loaded: bool = true
 
-	# 5. Compact 0.38 g Truss Jib Crane (CON-ROOF-01) — Phase 3 roof panel hoisting
+			if cyc_u < 0.36:
+				# Loaded haul East along z = +21.0 m toward Gantry Silo
+				var f: float = cyc_u / 0.36
+				cur_xz = borrow_dock.lerp(silo_dock, f)
+				yaw_rad = PI * 0.5
+				travel_m = f * haul_dist
+				loaded = true
+			elif cyc_u < 0.44:
+				# Docked at Gantry Silo (rear -Z facing silo!): raise 6,000 kg skip 0 -> 52 deg!
+				var f: float = (cyc_u - 0.36) / 0.08
+				cur_xz = silo_dock
+				yaw_rad = 0.0 # rear -Z faces silo at z = +24.0? Wait: silo is at z=+24.0 (+Z), so yaw=PI puts rear -Z toward +Z!
+				yaw_rad = PI
+				travel_m = haul_dist
+				dump_deg = lerpf(0.0, 52.0, f)
+				loaded = (dump_deg < 36.0)
+			elif cyc_u < 0.50:
+				# Lower empty skip 52 -> 0 deg
+				var f: float = (cyc_u - 0.44) / 0.06
+				cur_xz = silo_dock
+				yaw_rad = PI
+				travel_m = haul_dist
+				dump_deg = lerpf(52.0, 0.0, f)
+				loaded = false
+			elif cyc_u < 0.88:
+				# Empty return West along z = +21.4 m back to Borrow Pile
+				var f: float = (cyc_u - 0.50) / 0.38
+				cur_xz = (silo_dock + Vector2(0.0, 0.4)).lerp(borrow_dock + Vector2(0.0, 0.4), f)
+				yaw_rad = -PI * 0.5
+				travel_m = haul_dist + f * haul_dist
+				loaded = false
+			else:
+				# Reloading at Borrow Pile
+				cur_xz = borrow_dock
+				yaw_rad = PI * 0.5
+				travel_m = haul_dist * 2.0
+				loaded = (cyc_u >= 0.94)
+
+			_hauler_rig.position = Vector3(cur_xz.x, _sample_ground(cur_xz.x, cur_xz.y), cur_xz.y)
+			_hauler_rig.rotation.y = yaw_rad
+			if _haul_load != null:
+				_haul_load.visible = loaded
+			var wheel_rot: float = travel_m / HAULER_WHEEL_RADIUS
+			for hw in _haul_wheels:
+				hw.rotation.x = wheel_rot
+			_set_hauler_dump_angle(dump_deg)
+
+	# 5. NASA LaRC LSMS Folding Articulated Truss Crane (CON-ROOF-01 GLB)
+	# Mode A (1.42 m flat stowed transit beside West Casting Apron) in Phases 0, 1, 2, 4;
+	# Mode B (9.0 m-reach Deployed Hoist w/ 1,600 kg ISRU basalt ballast) in Phase 3!
 	if _crane_rig != null:
-		_crane_rig.visible = (phase == 3)
-		if _crane_rig.visible:
+		_crane_rig.visible = true
+		if phase == 3:
+			_set_crane_mode(true)
 			var installed_on_active: int = int(roof_panels[active_idx])
-			var crane_xz: Vector2 = active_xz + Vector2(0.0, -BLOCK2_HALF_D - 3.6)
+			var crane_xz: Vector2 = active_xz + Vector2(0.0, -BLOCK2_HALF_D - 3.6) # z = +21.0 m
 			_crane_rig.position = Vector3(crane_xz.x, _sample_ground(crane_xz.x, crane_xz.y), crane_xz.y)
+			_crane_rig.rotation.y = 0.0
 			var hoist_cyc: float = fposmod(sol * 2.5, 1.0)
 			if _crane_slewing != null:
-				_crane_slewing.rotation.y = lerpf(-0.95, 0.55, 0.5 + 0.5 * sin(hoist_cyc * TAU))
+				_crane_slewing.rotation.y = lerpf(-0.75, 0.55, 0.5 + 0.5 * sin(hoist_cyc * TAU))
+			if _crane_spreader != null and _crane_deployed_defaults.has("HookSpreader"):
+				var base_sp_pos: Vector3 = (_crane_deployed_defaults["HookSpreader"] as Dictionary)["pos"] as Vector3
+				_crane_spreader.position = base_sp_pos + Vector3(0.0, lerpf(0.0, 1.35, 0.5 + 0.5 * cos(hoist_cyc * TAU)), 0.0)
 			if _crane_payload != null:
 				_crane_payload.visible = (installed_on_active < ROOF_PANELS_PER_HAB)
-				_crane_payload.position.y = lerpf(4.4, 6.2, 0.5 + 0.5 * cos(hoist_cyc * TAU))
+		else:
+			_set_crane_mode(false)
+			_crane_rig.position = Vector3(CRANE_STOWED_XZ.x, _sample_ground(CRANE_STOWED_XZ.x, CRANE_STOWED_XZ.y), CRANE_STOWED_XZ.y)
+			_crane_rig.rotation.y = 0.0
+			if _crane_slewing != null:
+				_crane_slewing.rotation.y = 0.0
+			if _crane_payload != null:
+				_crane_payload.visible = false
 
 
 # ---------------------------------------------------------------------------
@@ -792,32 +916,61 @@ func _build_phase4_conduits() -> void:
 	_add_box(_conduits_root, Vector3(72.0, 0.06, 0.06), Vector3(-6.0, y_bus + 0.20, 24.15), _mats["fiber_yellow"], false)
 
 
+func _load_glb_scene(res_path: String) -> Node3D:
+	var abs_path: String = ProjectSettings.globalize_path(res_path)
+	if not FileAccess.file_exists(abs_path):
+		push_warning("Wave2ConstructionController: GLB missing at %s" % res_path)
+		return null
+	var doc := GLTFDocument.new()
+	var state := GLTFState.new()
+	var err := doc.append_from_file(abs_path, state)
+	if err != OK:
+		push_warning("Wave2ConstructionController: failed to parse %s (err=%d)" % [res_path, err])
+		return null
+	return doc.generate_scene(state) as Node3D
+
+
+func _add_solid_collider(parent: Node3D, sz: Vector3, pos: Vector3) -> CollisionShape3D:
+	var body := StaticBody3D.new()
+	body.collision_layer = 1
+	body.collision_mask = 0
+	parent.add_child(body)
+	var col := CollisionShape3D.new()
+	var shape := BoxShape3D.new()
+	shape.size = sz
+	col.shape = shape
+	col.position = pos
+	body.add_child(col)
+	return col
+
+
 func _build_excavator_rig() -> void:
+	# Redundant Pair Unit 2 (CON-EXC-01B, D-027): NASA KSC IPEx Dual-End Spiral-Volute Excavator GLB
+	# LANCE_LevelingBlade hidden for pure rotary digging!
 	_excavator_rig = Node3D.new()
 	_excavator_rig.name = "CON_EXC_01_ActiveExcavator"
 	add_child(_excavator_rig)
-	# Twin tracks + chassis + rotating regolith bucket drum
-	_add_box(_excavator_rig, Vector3(0.55, 0.65, 3.6), Vector3(-1.05, 0.33, 0.0), _mats["epdm_black"], false)
-	_add_box(_excavator_rig, Vector3(0.55, 0.65, 3.6), Vector3(1.05, 0.33, 0.0), _mats["epdm_black"], false)
-	_add_box(_excavator_rig, Vector3(1.9, 0.85, 2.8), Vector3(0.0, 0.95, -0.2), _mats["amber_paint"], true)
-	_add_box(_excavator_rig, Vector3(1.4, 0.65, 1.3), Vector3(0.0, 1.55, -0.8), _mats["steel_slate"], false)
-	_add_box(_excavator_rig, Vector3(0.18, 0.22, 0.18), Vector3(0.0, 2.02, -0.8), _mats["beacon_amber"], false)
+	_exc_wheels.clear()
 
-	_excavator_boom = Node3D.new()
-	_excavator_boom.position = Vector3(0.0, 1.05, 1.0)
-	_excavator_rig.add_child(_excavator_boom)
-	_add_box(_excavator_boom, Vector3(0.16, 0.20, 1.8), Vector3(-0.78, 0.0, 0.85), _mats["steel_slate"], false)
-	_add_box(_excavator_boom, Vector3(0.16, 0.20, 1.8), Vector3(0.78, 0.0, 0.85), _mats["steel_slate"], false)
-	var drum := CylinderMesh.new()
-	drum.top_radius = 0.44
-	drum.bottom_radius = 0.44
-	drum.height = 1.95
-	var drum_mi := MeshInstance3D.new()
-	drum_mi.mesh = drum
-	drum_mi.rotation.z = PI * 0.5
-	drum_mi.position = Vector3(0.0, -0.15, 1.75)
-	drum_mi.material_override = _mats["titanium"]
-	_excavator_boom.add_child(drum_mi)
+	var glb: Node3D = _load_glb_scene("res://assets/vehicles/con_exc_01.glb")
+	if glb != null:
+		glb.name = "CON_EXC_01B_Model"
+		_excavator_rig.add_child(glb)
+		_exc_arm_f = glb.find_child("DrumArm_Front", true, false) as Node3D
+		_exc_arm_r = glb.find_child("DrumArm_Rear", true, false) as Node3D
+		_exc_drum_f = glb.find_child("BucketDrum_Front", true, false) as Node3D
+		_exc_drum_r = glb.find_child("BucketDrum_Rear", true, false) as Node3D
+		var lance: Node3D = glb.find_child("LANCE_LevelingBlade", true, false) as Node3D
+		if lance != null:
+			lance.visible = false
+		for wn in ["SpringWheel_FL", "SpringWheel_FR", "SpringWheel_RL", "SpringWheel_RR"]:
+			var w: Node3D = glb.find_child(wn, true, false) as Node3D
+			if w != null:
+				_exc_wheels.append(w)
+	else:
+		_add_box(_excavator_rig, Vector3(2.50, 0.85, 4.40), Vector3(0.0, 0.65, 0.0), _mats["amber_paint"], true)
+
+	_excavator_col = _add_solid_collider(_excavator_rig, Vector3(2.56, 1.85, 4.85), Vector3(0.0, 0.925, 0.0))
 
 
 func _build_sinterer_rig() -> void:
@@ -882,42 +1035,221 @@ func _build_gantry_rig() -> void:
 
 
 func _build_hauler_rig() -> void:
+	# Stage 3 Blender 5.3.1 GLB: Autonomous Modular EV Skateboard Carrier w/ 6,000 kg Mars Skip
 	_hauler_rig = Node3D.new()
 	_hauler_rig.name = "CON_HAUL_01_RegolithHauler"
 	add_child(_hauler_rig)
-	_add_box(_hauler_rig, Vector3(1.85, 0.55, 3.2), Vector3(0.0, 0.68, 0.0), _mats["steel_slate"], true)
-	# Regolith dump hopper filled with basalt grit
-	_add_box(_hauler_rig, Vector3(1.75, 0.78, 2.1), Vector3(0.0, 1.28, -0.35), _mats["amber_paint"], true)
-	_add_box(_hauler_rig, Vector3(1.55, 0.30, 1.85), Vector3(0.0, 1.66, -0.35), _mats["regolith"], false)
-	_add_box(_hauler_rig, Vector3(1.1, 0.52, 0.65), Vector3(0.0, 1.22, 1.15), _mats["white_z93"], false)
-	_add_box(_hauler_rig, Vector3(0.16, 0.18, 0.16), Vector3(0.0, 1.60, 1.15), _mats["beacon_amber"], false)
-	for sx in [-1.0, 1.0]:
-		for sz in [-1.05, 0.0, 1.05]:
-			_add_box(_hauler_rig, Vector3(0.32, 0.68, 0.68), Vector3(sx, 0.34, sz), _mats["epdm_black"], false)
+	_haul_wheels.clear()
+	_haul_act_nodes.clear()
+
+	var glb: Node3D = _load_glb_scene("res://assets/vehicles/con_haul_01.glb")
+	if glb != null:
+		glb.name = "CON_HAUL_01_Model"
+		_hauler_rig.add_child(glb)
+		_haul_bed = glb.find_child("DumpBed_Pivot", true, false) as Node3D
+		_haul_load = glb.find_child("BasaltLoad_Mesh", true, false) as Node3D
+		for wn in ["SpringWheel_FL", "SpringWheel_FR", "SpringWheel_RL", "SpringWheel_RR"]:
+			var w: Node3D = glb.find_child(wn, true, false) as Node3D
+			if w != null:
+				_haul_wheels.append(w)
+		for side_n in ["Port", "Stbd"]:
+			_haul_act_nodes[side_n] = {
+				"act": glb.find_child("LiftActuator_" + side_n, true, false) as Node3D,
+				"bel": glb.find_child("ActuatorBellows_" + side_n, true, false) as Node3D,
+				"rod": glb.find_child("ActuatorRod_" + side_n, true, false) as Node3D,
+				"pin": glb.find_child("UpperPin_" + side_n, true, false) as Node3D,
+			}
+	else:
+		_add_box(_hauler_rig, Vector3(2.34, 1.34, 3.40), Vector3(0.0, 0.72, 0.0), _mats["amber_paint"], true)
+
+	_hauler_col = _add_solid_collider(_hauler_rig, Vector3(2.36, 1.50, 3.45), Vector3(0.0, 0.75, 0.0))
+
+
+func _set_hauler_dump_angle(dump_deg: float) -> void:
+	if _haul_bed == null:
+		return
+	_haul_bed.rotation_degrees = Vector3(-dump_deg, 0.0, 0.0)
+	if not _hauler_rig.is_inside_tree():
+		return
+	_haul_bed.force_update_transform()
+	for side_n in ["Port", "Stbd"]:
+		if not _haul_act_nodes.has(side_n):
+			continue
+		var d: Dictionary = _haul_act_nodes[side_n] as Dictionary
+		var act: Node3D = d["act"] as Node3D
+		var bel: Node3D = d["bel"] as Node3D
+		var rod: Node3D = d["rod"] as Node3D
+		var up_pin: Node3D = d["pin"] as Node3D
+		if act == null or rod == null or up_pin == null:
+			continue
+		up_pin.force_update_transform()
+		var p0: Vector3 = act.global_position
+		var p1: Vector3 = up_pin.global_position
+		var diff: Vector3 = p1 - p0
+		var dist: float = diff.length()
+		if dist > 0.05:
+			act.look_at(p0 - diff, Vector3.UP)
+			rod.position = Vector3(0.0, 0.0, dist)
+			if bel != null:
+				var bel_len: float = maxf(0.04, dist - HAULER_BARREL_LEN - 0.055)
+				bel.scale = Vector3(1.0, 1.0, bel_len / HAULER_BELLOWS_REST_LEN)
 
 
 func _build_crane_rig() -> void:
+	# Stage 3 Blender 5.3.1 GLB: NASA LaRC LSMS Folding Articulated Truss Crane (Mode A Stowed <-> Mode B Deployed!)
 	_crane_rig = Node3D.new()
 	_crane_rig.name = "CON_ROOF_01_TrussJibCrane"
 	add_child(_crane_rig)
-	# Outrigger base & counterweight
-	_add_box(_crane_rig, Vector3(3.4, 0.45, 3.4), Vector3(0.0, 0.225, 0.0), _mats["steel_slate"], true)
-	_add_box(_crane_rig, Vector3(0.75, 7.6, 0.75), Vector3(0.0, 4.0, 0.0), _mats["amber_paint"], true)
+	_crane_deployed_defaults.clear()
+	_crane_mode_deployed = -1
 
-	_crane_slewing = Node3D.new()
-	_crane_slewing.position = Vector3(0.0, 7.8, 0.0)
-	_crane_rig.add_child(_crane_slewing)
-	# Slewing lattice jib reaching out over hab roof
-	_add_box(_crane_slewing, Vector3(0.55, 0.62, 13.5), Vector3(0.0, 0.2, 4.2), _mats["amber_paint"], true)
-	_add_box(_crane_slewing, Vector3(1.2, 0.9, 1.8), Vector3(0.0, 0.1, -2.8), _mats["steel_slate"], false)
+	_crane_glb = _load_glb_scene("res://assets/vehicles/con_roof_01.glb")
+	if _crane_glb != null:
+		_crane_glb.name = "CON_ROOF_01_Model"
+		_crane_rig.add_child(_crane_glb)
+		_crane_slewing = _crane_glb.find_child("LSMS_Waist_Yaw", true, false) as Node3D
+		_crane_spreader = _crane_glb.find_child("HookSpreader", true, false) as Node3D
+		var payload_sock: Node3D = _crane_glb.find_child("PayloadAttach_Socket", true, false) as Node3D
 
-	_crane_payload = Node3D.new()
-	_crane_payload.position = Vector3(0.0, 5.2, 8.2)
-	_crane_slewing.add_child(_crane_payload)
-	# Twin steel hoist cables & suspended precast vaulted roof panel
-	_add_box(_crane_payload, Vector3(0.05, 2.6, 0.05), Vector3(0.0, 1.3, -2.2), _mats["titanium"], false)
-	_add_box(_crane_payload, Vector3(0.05, 2.6, 0.05), Vector3(0.0, 1.3, 2.2), _mats["titanium"], false)
-	_add_box(_crane_payload, Vector3(1.80, 0.34, 10.6), Vector3(0.0, -0.2, 0.0), _mats["lavacrete_precast"], false)
+		# Snapshot exact Mode B Deployed Hoist default transforms before any stowed fold!
+		var track_names: Array[String] = [
+			"ISRU_BallastTray_Low", "ISRU_Ballast_Fill",
+			"Outrigger_FL", "Outrigger_FL_Inner", "Outrigger_FL_Pad",
+			"Outrigger_FR", "Outrigger_FR_Inner", "Outrigger_FR_Pad",
+			"Outrigger_RL", "Outrigger_RL_Inner", "Outrigger_RL_Pad",
+			"Outrigger_RR", "Outrigger_RR_Inner", "Outrigger_RR_Pad",
+			"Kingpost_Strut_Pitch", "Kingpost_Sheave_Head",
+			"LSMS_Shoulder_Pitch", "LSMS_Shoulder_MidStage", "LSMS_Shoulder_InnerStage",
+			"LSMS_Elbow_Pitch", "LSMS_Forearm_InnerStage", "Elbow_Spreader_Horn",
+			"HoistSheave_Tip", "HoistCable_Mesh", "BridleSlings_Mesh", "HookSpreader", "HookBlock",
+			"Tendon_Winch_To_Kingpost", "Tendon_Kingpost_To_Elbow", "Tendon_Elbow_To_Tip",
+		]
+		for nm in track_names:
+			var nd: Node3D = _crane_glb.find_child(nm, true, false) as Node3D
+			if nd != null:
+				_crane_deployed_defaults[nm] = {
+					"node": nd,
+					"pos": nd.position,
+					"rot_deg": nd.rotation_degrees,
+					"vis": nd.visible,
+				}
+
+		# Attach precast vaulted roof panel directly to PayloadAttach_Socket (shown during Phase 3 lifts!)
+		_crane_payload = Node3D.new()
+		_crane_payload.name = "SuspendedRoofPanel"
+		if payload_sock != null:
+			payload_sock.add_child(_crane_payload)
+		else:
+			_crane_rig.add_child(_crane_payload)
+		_add_box(_crane_payload, Vector3(10.6, 0.34, 1.80), Vector3(0.0, -0.22, 0.0), _mats["lavacrete_precast"], false)
+		_add_box(_crane_payload, Vector3(6.8, 0.28, 1.55), Vector3(0.0, -0.02, 0.0), _mats["lavacrete_precast"], false)
+		_crane_payload.visible = false
+	else:
+		_add_box(_crane_rig, Vector3(2.70, 1.40, 4.60), Vector3(0.0, 0.70, 0.0), _mats["amber_paint"], true)
+
+	_add_solid_collider(_crane_rig, Vector3(2.75, 1.45, 4.65), Vector3(0.0, 0.725, 0.0))
+
+
+func _crane_node(nm: String) -> Node3D:
+	if _crane_deployed_defaults.has(nm):
+		return (_crane_deployed_defaults[nm] as Dictionary)["node"] as Node3D
+	if _crane_glb != null:
+		return _crane_glb.find_child(nm, true, false) as Node3D
+	return null
+
+
+func _set_crane_mode(deployed: bool) -> void:
+	var target_mode: int = 1 if deployed else 0
+	if _crane_mode_deployed == target_mode or _crane_glb == null:
+		return
+	_crane_mode_deployed = target_mode
+
+	if deployed:
+		# Restore exact Mode B (9.0 m-reach Deployed Hoist + 1,600 kg ISRU basalt ballast!)
+		for nm in _crane_deployed_defaults.keys():
+			var rec: Dictionary = _crane_deployed_defaults[nm] as Dictionary
+			var nd: Node3D = rec["node"] as Node3D
+			nd.position = rec["pos"] as Vector3
+			nd.rotation_degrees = rec["rot_deg"] as Vector3
+			nd.visible = bool(rec["vis"])
+	else:
+		# Apply exact verified Mode A (1.42 m Flat Stowed Transit Mode from pivot_manifest.json!)
+		var tray: Node3D = _crane_node("ISRU_BallastTray_Low")
+		if tray != null:
+			tray.position = Vector3(0.0, -0.07, -1.78)
+		var fill: Node3D = _crane_node("ISRU_Ballast_Fill")
+		if fill != null:
+			fill.visible = false
+
+		var out_cfg: Dictionary = {
+			"Outrigger_FL": [-174.0, -16.0, 0.76],
+			"Outrigger_FR": [174.0, -16.0, 0.76],
+			"Outrigger_RL": [-6.0, -16.0, 0.76],
+			"Outrigger_RR": [6.0, -16.0, 0.76],
+		}
+		for oname in out_cfg.keys():
+			var o: Node3D = _crane_node(str(oname))
+			var cfg: Array = out_cfg[oname] as Array
+			if o != null:
+				o.rotation_degrees = Vector3(float(cfg[1]), float(cfg[0]), 0.0)
+			var inner: Node3D = _crane_node(str(oname) + "_Inner")
+			if inner != null:
+				inner.position = Vector3(0.0, 0.0, float(cfg[2]))
+			var pad: Node3D = _crane_node(str(oname) + "_Pad")
+			if pad != null:
+				pad.rotation_degrees = Vector3(-float(cfg[1]), 0.0, 0.0)
+
+		var kp: Node3D = _crane_node("Kingpost_Strut_Pitch")
+		if kp != null:
+			kp.rotation_degrees = Vector3(-180.0, 0.0, 0.0)
+		var kph: Node3D = _crane_node("Kingpost_Sheave_Head")
+		if kph != null:
+			kph.position = Vector3.ZERO
+
+		var sh: Node3D = _crane_node("LSMS_Shoulder_Pitch")
+		if sh != null:
+			sh.rotation_degrees = Vector3.ZERO
+		var sh_mid: Node3D = _crane_node("LSMS_Shoulder_MidStage")
+		if sh_mid != null:
+			sh_mid.position = Vector3(0.0, 0.0, -0.06)
+		var sh_in: Node3D = _crane_node("LSMS_Shoulder_InnerStage")
+		if sh_in != null:
+			sh_in.position = Vector3(0.0, 0.0, -0.10)
+
+		var el: Node3D = _crane_node("LSMS_Elbow_Pitch")
+		if el != null:
+			el.position = Vector3(0.0, 0.08, 1.88)
+			el.rotation_degrees = Vector3(-180.0, 0.0, 0.0)
+		var fa_in: Node3D = _crane_node("LSMS_Forearm_InnerStage")
+		if fa_in != null:
+			fa_in.position = Vector3(0.0, 0.0, 0.02)
+		var horn: Node3D = _crane_node("Elbow_Spreader_Horn")
+		if horn != null:
+			horn.rotation_degrees = Vector3(92.0, 0.0, 0.0)
+
+		var tip: Node3D = _crane_node("HoistSheave_Tip")
+		if tip != null:
+			tip.position = Vector3(0.0, -0.05, 3.90)
+			tip.rotation_degrees = Vector3(180.0, 0.0, 0.0)
+		var cable: Node3D = _crane_node("HoistCable_Mesh")
+		if cable != null:
+			cable.visible = false
+		var bridle: Node3D = _crane_node("BridleSlings_Mesh")
+		if bridle != null:
+			bridle.visible = false
+		var sp: Node3D = _crane_node("HookSpreader")
+		if sp != null:
+			sp.position = Vector3(0.32, 0.03, 1.72)
+			sp.rotation_degrees = Vector3(0.0, 90.0, 0.0)
+		var hb: Node3D = _crane_node("HookBlock")
+		if hb != null:
+			hb.position = Vector3(-1.25, 0.14, 0.08)
+			hb.rotation_degrees = Vector3(0.0, 0.0, 90.0)
+
+		for tn in ["Tendon_Winch_To_Kingpost", "Tendon_Kingpost_To_Elbow", "Tendon_Elbow_To_Tip"]:
+			var t: Node3D = _crane_node(tn)
+			if t != null:
+				t.visible = false
 
 
 # ---------------------------------------------------------------------------

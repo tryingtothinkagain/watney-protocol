@@ -158,10 +158,11 @@ static func build_surface_infrastructure(parent: Node3D, height_fn: Callable) ->
 				child.name == "OlympusPad"
 				or child.name == "Starship_Ship4"
 				or child.name == "MarsTrailheadSignpost"
+				or child.name == "Autonomous_Regolith_Excavator"
 				or child.name == "Wave2ConstructionSite"
 				or child.name == "Hab1CrewRoutines"
 			):
-				# Already pre-batched or dynamic animated controllers!
+				# Already pre-batched, GLB-backed, or dynamic animated controllers!
 				batched_meshes += _count_direct_meshes(child as Node3D)
 			elif child.name == "FSP_PowerFarm":
 				for sub in child.get_children():
@@ -840,18 +841,17 @@ static func _build_sabatier_isru_plant(
 	# h. ~80 m Vacuum-Jacketed Stainless/MLI Cryo Transfer Manifold to Olympus Pad West Rim (+146.5, +300.0)
 	_build_sabatier_pad_cryo_manifold(parent, height_fn, mats, center_xz, pad_xz)
 
-	# i. Buried/Armored 500 V DC HVDC Depot Feeder Line connecting (+100, +310) back to Outpost Grid (z = -10)
-	var hvdc_root := Node3D.new()
-	hvdc_root.name = "Sabatier_HVDC_Feeder"
-	parent.add_child(hvdc_root)
-	_add_terrain_conduit(hvdc_root, height_fn, mats, [
+	# i. Buried 500 V DC HVDC Depot Feeder Trench connecting (+100, +310) back to Outpost Grid (z = -10)
+	# Subterranean cable buried beneath a terrain-following compacted regolith backfill ribbon with
+	# grounded amber HVDC route marker posts every ~28 m (ZERO floating cable bridges across HiRISE dips!)
+	_build_buried_hvdc_trench(parent, height_fn, mats, "Sabatier_HVDC_Feeder", [
 		Vector2(center_xz.x - 4.0, center_xz.y - 6.0),
 		Vector2(82.0, 255.0),
 		Vector2(66.0, 175.0),
 		Vector2(56.0, 95.0),
 		Vector2(52.0, 32.0),
 		Vector2(52.0, -10.0),
-	], 0.11, mats["steel_dark"], mats["copper_bus"], true)
+	])
 
 	return root
 
@@ -923,48 +923,238 @@ static func _build_sabatier_pad_cryo_manifold(
 	depot_xz: Vector2,
 	pad_xz: Vector2
 ) -> Node3D:
-	# ~80 m Vacuum-Jacketed Stainless/MLI Cryo Transfer Manifold (LOX + LCH4 twin lines)
-	# Curves neatly around the South end of the 3 m East blast berm straight to Olympus Pad West rim!
+	# ~80 m Vacuum-Jacketed Stainless/MLI Cryo Transfer Manifold (LOX gold + LCH4 silver twin lines)
+	# Nested concentric parallel U-expansion loops (0.56 m separation on ALL legs -> ZERO crossing/z-fighting!)
+	# supported on shared dual-pipe stanchions embedded -0.65 m into HiRISE terrain.
 	var root := Node3D.new()
 	root.name = "Sabatier_Pad_Cryo_Manifold"
 	parent.add_child(root)
 
 	var pad_rim_xz := Vector2(pad_xz.x - 33.5, pad_xz.y) # (+146.5, +300.0) outside Olympus 31.5 m berm!
-	# Twin parallel lines (LOX north +0.26 m, LCH4 south -0.26 m) with 2 thermal U-expansion loops!
-	var center_pts: Array[Vector2] = [
-		Vector2(depot_xz.x + 1.4, depot_xz.y - 4.8),
-		Vector2(depot_xz.x + 4.8, depot_xz.y - 10.6), # clears South end of 3 m East blast berm
-		Vector2(114.0, 300.0),
-		# Expansion Loop #1 (horizontal U-loop for 90K cryogenic contraction)
-		Vector2(121.0, 300.0),
-		Vector2(121.0, 303.2),
-		Vector2(124.2, 303.2),
-		Vector2(124.2, 300.0),
-		# Expansion Loop #2
-		Vector2(135.0, 300.0),
-		Vector2(135.0, 296.8),
-		Vector2(138.2, 296.8),
-		Vector2(138.2, 300.0),
-		pad_rim_xz,
+	var pipe_sep := 0.56
+	var half_sep := pipe_sep * 0.5 # 0.28 m -> LOX @ z=300.28 (North), LCH4 @ z=299.72 (South)
+
+	# Strictly nested concentric polylines:
+	# - Depot approach curves cleanly South around the 3 m East blast berm without ever crossing
+	# - Loop #1 (x ~ 122.6, swings NORTH +Z): LOX is OUTER (x=120.72..124.48, z=303.68), LCH4 is INNER (x=121.28..123.92, z=303.12)
+	# - Loop #2 (x ~ 136.6, swings SOUTH -Z): LCH4 is OUTER (x=134.72..138.48, z=296.32), LOX is INNER (x=135.28..137.92, z=296.88)
+	var lox_pts: Array[Vector2] = [
+		Vector2(depot_xz.x + 1.65, depot_xz.y - 4.65),
+		Vector2(depot_xz.x + 5.05, depot_xz.y - 10.35),
+		Vector2(114.00, 300.0 + half_sep),
+		# Loop #1 (North swing — LOX outer)
+		Vector2(120.72, 300.0 + half_sep),
+		Vector2(120.72, 303.68),
+		Vector2(124.48, 303.68),
+		Vector2(124.48, 300.0 + half_sep),
+		# Loop #2 (South swing — LOX inner)
+		Vector2(135.28, 300.0 + half_sep),
+		Vector2(135.28, 296.88),
+		Vector2(137.92, 296.88),
+		Vector2(137.92, 300.0 + half_sep),
+		Vector2(pad_rim_xz.x - 0.72, pad_rim_xz.y + half_sep),
 	]
-	var lox_pts: Array = []
-	var ch4_pts: Array = []
-	for pt in center_pts:
-		lox_pts.append(pt + Vector2(0.0, 0.26))
-		ch4_pts.append(pt + Vector2(0.0, -0.26))
-	_add_elevated_insulated_pipe(root, height_fn, mats, lox_pts, 0.78, 0.082, mats["mli_gold"], mats["steel_dark"])
-	_add_elevated_insulated_pipe(root, height_fn, mats, ch4_pts, 0.78, 0.082, mats["mli_silver"], mats["steel_dark"])
+	var ch4_pts: Array[Vector2] = [
+		Vector2(depot_xz.x + 1.15, depot_xz.y - 4.95),
+		Vector2(depot_xz.x + 4.55, depot_xz.y - 10.85),
+		Vector2(114.00, 300.0 - half_sep),
+		# Loop #1 (North swing — LCH4 inner)
+		Vector2(121.28, 300.0 - half_sep),
+		Vector2(121.28, 303.12),
+		Vector2(123.92, 303.12),
+		Vector2(123.92, 300.0 - half_sep),
+		# Loop #2 (South swing — LCH4 outer)
+		Vector2(134.72, 300.0 - half_sep),
+		Vector2(134.72, 296.32),
+		Vector2(138.48, 296.32),
+		Vector2(138.48, 300.0 - half_sep),
+		Vector2(pad_rim_xz.x - 0.72, pad_rim_xz.y - half_sep),
+	]
+
+	var elev_h := 0.78
+	var pipe_r := 0.082
+	_add_nested_dual_cryo_run(root, height_fn, mats, lox_pts, ch4_pts, elev_h, pipe_r, mats["mli_gold"], mats["mli_silver"], mats["steel_dark"], mats["stainless"])
 
 	# Pad-Rim Cryo Isolation Valve & Quick-Disconnect Manifold Skid at (+146.5, +300.0)
 	var v_gy := float(height_fn.call(pad_rim_xz.x, pad_rim_xz.y))
 	var vp := Vector3(pad_rim_xz.x, v_gy, pad_rim_xz.y)
-	_add_box(root, Vector3(2.2, 0.40, 2.6), mats["steel_dark"], vp + Vector3(0.0, 0.04, 0.0), Vector3.ZERO, true, true)
-	_add_box(root, Vector3(1.5, 1.35, 1.8), mats["alu_truss"], vp + Vector3(0.0, 0.88, 0.0), Vector3.ZERO, true, true)
-	_add_cyl(root, 0.16, 0.16, 0.45, mats["safety_amber"], vp + Vector3(0.85, 0.92, 0.36), Vector3(0.0, 0.0, PI * 0.5), false, 12)
-	_add_cyl(root, 0.16, 0.16, 0.45, mats["safety_amber"], vp + Vector3(0.85, 0.92, -0.36), Vector3(0.0, 0.0, PI * 0.5), false, 12)
-	_add_cyl(root, 0.06, 0.06, 0.12, mats["emissive_amber"], vp + Vector3(0.0, 1.68, 0.0), Vector3.ZERO, false, 8)
-	_add_col_box(root, Vector3(2.3, 1.75, 2.7), vp + Vector3(0.0, 0.85, 0.0))
+	# Heavy grounded steel skid plinth embedded -0.25 m into pad apron + perimeter crash frame
+	_add_box(root, Vector3(2.35, 0.54, 2.75), mats["steel_dark"], vp + Vector3(0.15, 0.02, 0.0), Vector3.ZERO, true, true)
+	# Main insulated cryo manifold cabinet (recessed West half of skid so QD valves sit on East service deck!)
+	_add_box(root, Vector3(1.38, 1.44, 1.92), mats["alu_truss"], vp + Vector3(-0.22, 1.00, 0.0), Vector3.ZERO, true, true)
+	_add_box(root, Vector3(1.48, 0.12, 2.02), mats["steel_dark"], vp + Vector3(-0.22, 1.76, 0.0), Vector3.ZERO, false, true)
+	# Side recessed inspection panels & stainless latches
+	for sz: float in [-0.97, 0.97]:
+		_add_box(root, Vector3(1.02, 1.06, 0.05), mats["steel_dark"], vp + Vector3(-0.22, 1.00, sz), Vector3.ZERO, false, false)
+		_add_cyl(root, 0.016, 0.016, 0.24, mats["stainless"], vp + Vector3(0.15, 1.00, sz + (0.04 if sz > 0.0 else -0.04)), Vector3.ZERO, false, 8)
+	# SCADA pressure/cryo-temp indicator panel + subtle top amber beacon on short steel mast
+	_add_box(root, Vector3(0.05, 0.28, 0.44), mats["carbon_dark"], vp + Vector3(0.49, 1.38, 0.0), Vector3.ZERO, false, false)
+	_add_box(root, Vector3(0.03, 0.05, 0.05), mats["emissive_green"], vp + Vector3(0.51, 1.44, -0.10), Vector3.ZERO, false, false)
+	_add_box(root, Vector3(0.03, 0.05, 0.05), mats["emissive_green"], vp + Vector3(0.51, 1.44, 0.02), Vector3.ZERO, false, false)
+	_add_box(root, Vector3(0.03, 0.05, 0.05), mats["emissive_amber"], vp + Vector3(0.51, 1.44, 0.14), Vector3.ZERO, false, false)
+	_add_cyl(root, 0.032, 0.036, 0.42, mats["steel_dark"], vp + Vector3(-0.62, 2.02, 0.68), Vector3.ZERO, false, 8)
+	_add_cyl(root, 0.058, 0.058, 0.11, mats["emissive_amber"], vp + Vector3(-0.62, 2.26, 0.68), Vector3.ZERO, false, 10)
+	# Protective open tubular bumper guard around East quick-disconnect deck
+	for gz: float in [-1.18, 1.18]:
+		_add_cyl(root, 0.034, 0.034, 1.12, mats["steel_dark"], vp + Vector3(1.18, 0.82, gz), Vector3.ZERO, false, 8)
+		_add_strut(root, vp + Vector3(0.45, 1.36, gz), vp + Vector3(1.18, 1.36, gz), 0.030, mats["steel_dark"], false)
+	_add_strut(root, vp + Vector3(1.18, 0.42, -1.18), vp + Vector3(1.18, 0.42, 1.18), 0.032, mats["safety_amber"], false)
 
+	# Flanged Stainless Cryogenic Quick-Disconnect Couplings + Extended-Stem Cryo Isolation Valves
+	# (LOX at z = +0.28, LCH4 at z = -0.28 — real 90K bolted flanges, thermal bonnets & spoked handwheels!)
+	for qi in range(2):
+		var qz: float = half_sep if qi == 0 else -half_sep
+		var line_y: float = elev_h
+		var wheel_mat: Material = mats["glycol_return"] if qi == 0 else mats["safety_amber"]
+		# Bolted square stainless bulkhead wall flange
+		_add_box(root, Vector3(0.07, 0.34, 0.34), mats["stainless"], vp + Vector3(0.50, line_y, qz), Vector3.ZERO, false, false)
+		# Vacuum-jacketed stainless manifold spool pipe emerging East (+X)
+		_add_cyl(root, 0.084, 0.084, 0.64, mats["stainless"], vp + Vector3(0.82, line_y, qz), Vector3(0.0, 0.0, PI * 0.5), true, 14)
+		# Twin bolted ANSI-style flange rings along valve body & QD mating face
+		_add_cyl(root, 0.132, 0.132, 0.045, mats["steel_dark"], vp + Vector3(0.64, line_y, qz), Vector3(0.0, 0.0, PI * 0.5), false, 14)
+		_add_cyl(root, 0.132, 0.132, 0.045, mats["steel_dark"], vp + Vector3(1.06, line_y, qz), Vector3(0.0, 0.0, PI * 0.5), false, 14)
+		# Cryo valve saddle support foot down to skid deck
+		_add_box(root, Vector3(0.14, 0.52, 0.22), mats["steel_dark"], vp + Vector3(0.84, 0.48, qz), Vector3.ZERO, false, false)
+		# Extended-stem vertical cryogenic globe-valve bonnet (keeps packing warm above 90K line!)
+		_add_cyl(root, 0.042, 0.056, 0.38, mats["stainless"], vp + Vector3(0.84, line_y + 0.24, qz), Vector3.ZERO, false, 10)
+		_add_cyl(root, 0.068, 0.068, 0.05, mats["steel_dark"], vp + Vector3(0.84, line_y + 0.12, qz), Vector3.ZERO, false, 10)
+		# Spoked cryo isolation handwheel atop bonnet
+		_add_cyl(root, 0.13, 0.13, 0.028, wheel_mat, vp + Vector3(0.84, line_y + 0.45, qz), Vector3.ZERO, false, 14)
+		_add_cyl(root, 0.095, 0.095, 0.034, mats["steel_dark"], vp + Vector3(0.84, line_y + 0.45, qz), Vector3.ZERO, false, 12)
+		_add_box(root, Vector3(0.24, 0.024, 0.024), wheel_mat, vp + Vector3(0.84, line_y + 0.45, qz), Vector3.ZERO, false, false)
+		_add_box(root, Vector3(0.024, 0.024, 0.24), wheel_mat, vp + Vector3(0.84, line_y + 0.45, qz), Vector3.ZERO, false, false)
+		# Quick-disconnect stainless coupler nose + slim anodized amber protective dust cap (NOT a chunky log!)
+		_add_cyl(root, 0.096, 0.088, 0.12, mats["alu_truss"], vp + Vector3(1.15, line_y, qz), Vector3(0.0, 0.0, PI * 0.5), false, 14)
+		_add_cyl(root, 0.092, 0.092, 0.052, mats["safety_amber"], vp + Vector3(1.23, line_y, qz), Vector3(0.0, 0.0, PI * 0.5), false, 14)
+		_add_cyl(root, 0.024, 0.024, 0.06, mats["stainless"], vp + Vector3(1.27, line_y, qz), Vector3(0.0, 0.0, PI * 0.5), false, 8)
+		# Vertical boil-off pressure relief vent pipe behind valve
+		_add_cyl(root, 0.022, 0.022, 1.25, mats["stainless"], vp + Vector3(0.60, line_y + 0.62, qz + (0.24 if qi == 0 else -0.24)), Vector3.ZERO, false, 8)
+
+	_add_col_box(root, Vector3(2.6, 2.0, 2.8), vp + Vector3(0.15, 1.0, 0.0))
+	return root
+
+
+static func _add_nested_dual_cryo_run(
+	parent: Node3D,
+	height_fn: Callable,
+	_mats: Dictionary,
+	pts_a: Array[Vector2],
+	pts_b: Array[Vector2],
+	elev_h: float,
+	pipe_r: float,
+	mat_a: Material,
+	mat_b: Material,
+	stanchion_mat: Material,
+	flange_mat: Material
+) -> void:
+	## Renders two strictly parallel nested vacuum-jacketed cryo pipelines (pts_a and pts_b with identical
+	## vertex count) with mitered stainless elbow fittings and shared dual-pipe H/A-frame stanchions
+	## embedded -0.65 m deep into HiRISE terrain so zero pipes ever cross, z-fight, or float!
+	var step_len := 4.2
+	var n := mini(pts_a.size(), pts_b.size())
+	for wi in range(n - 1):
+		var a0: Vector2 = pts_a[wi]
+		var a1: Vector2 = pts_a[wi + 1]
+		var b0: Vector2 = pts_b[wi]
+		var b1: Vector2 = pts_b[wi + 1]
+		var seg_dist := maxf(a0.distance_to(a1), b0.distance_to(b1))
+		var steps := maxi(1, int(ceil(seg_dist / step_len)))
+		for si in range(steps):
+			var t0 := float(si) / float(steps)
+			var t1 := float(si + 1) / float(steps)
+			var pa0_xz := a0.lerp(a1, t0)
+			var pa1_xz := a0.lerp(a1, t1)
+			var pb0_xz := b0.lerp(b1, t0)
+			var pb1_xz := b0.lerp(b1, t1)
+			# Sample shared centerline terrain elevation at each station so paired pipes stay dead-level on cross-beams!
+			var mid0_xz := (pa0_xz + pb0_xz) * 0.5
+			var mid1_xz := (pa1_xz + pb1_xz) * 0.5
+			var g0 := maxf(float(height_fn.call(pa0_xz.x, pa0_xz.y)), float(height_fn.call(pb0_xz.x, pb0_xz.y)))
+			var g1 := maxf(float(height_fn.call(pa1_xz.x, pa1_xz.y)), float(height_fn.call(pb1_xz.x, pb1_xz.y)))
+			var g0_lo := minf(float(height_fn.call(pa0_xz.x, pa0_xz.y)), float(height_fn.call(pb0_xz.x, pb0_xz.y)))
+			var pa0 := Vector3(pa0_xz.x, g0 + elev_h, pa0_xz.y)
+			var pa1 := Vector3(pa1_xz.x, g1 + elev_h, pa1_xz.y)
+			var pb0 := Vector3(pb0_xz.x, g0 + elev_h, pb0_xz.y)
+			var pb1 := Vector3(pb1_xz.x, g1 + elev_h, pb1_xz.y)
+			_add_strut(parent, pa0, pa1, pipe_r, mat_a, true)
+			_add_strut(parent, pb0, pb1, pipe_r, mat_b, true)
+
+			# Shared dual-pipe steel H-frame stanchion with wide splayed legs sunk -0.65 m into terrain
+			var cross_v := Vector3(pa0.x - pb0.x, 0.0, pa0.z - pb0.z)
+			var cross_len := cross_v.length()
+			if cross_len > 0.15:
+				var cross_dir := cross_v / cross_len
+				var beam_y := g0 + elev_h - pipe_r - 0.03
+				var left_top := Vector3(mid0_xz.x, beam_y, mid0_xz.y) + cross_dir * (cross_len * 0.5 + 0.18)
+				var right_top := Vector3(mid0_xz.x, beam_y, mid0_xz.y) - cross_dir * (cross_len * 0.5 + 0.18)
+				var left_bot := Vector3(left_top.x, g0_lo - 0.65, left_top.z) + cross_dir * 0.12
+				var right_bot := Vector3(right_top.x, g0_lo - 0.65, right_top.z) - cross_dir * 0.12
+				_add_strut(parent, left_top, right_top, 0.036, stanchion_mat, false)
+				_add_strut(parent, left_top, left_bot, 0.032, stanchion_mat, false)
+				_add_strut(parent, right_top, right_bot, 0.032, stanchion_mat, false)
+				# Insulated saddle clamp rings around both pipes
+				_add_sphere(parent, pipe_r * 1.18, flange_mat, pa0, Vector3.ONE, false, 8, 6)
+				_add_sphere(parent, pipe_r * 1.18, flange_mat, pb0, Vector3.ONE, false, 8, 6)
+
+		# Crisp mitered stainless elbow fitting at every bend vertex
+		if wi < n - 2:
+			var ge := maxf(float(height_fn.call(a1.x, a1.y)), float(height_fn.call(b1.x, b1.y)))
+			_add_sphere(parent, pipe_r * 1.24, flange_mat, Vector3(a1.x, ge + elev_h, a1.y), Vector3.ONE, false, 10, 8)
+			_add_sphere(parent, pipe_r * 1.24, flange_mat, Vector3(b1.x, ge + elev_h, b1.y), Vector3.ONE, false, 10, 8)
+
+
+static func _build_buried_hvdc_trench(
+	parent: Node3D,
+	height_fn: Callable,
+	mats: Dictionary,
+	node_name: String,
+	waypoints: Array
+) -> Node3D:
+	## Subterranean 500 V DC HVDC feeder buried beneath a continuous terrain-following compacted
+	## Martian soil backfill berm (sampled every 5 m, skirt -0.90 m deep -> ZERO floating segments!)
+	## marked by grounded amber HVDC route posts every ~28 m and 2 steel splice junction vaults.
+	var root := Node3D.new()
+	root.name = node_name
+	parent.add_child(root)
+
+	var dense_pts: Array[Vector2] = []
+	var marker_dist := 14.0
+	var total_dist := 0.0
+	var vault_targets: Array[float] = [110.0, 225.0]
+	var vault_idx := 0
+
+	for wi in range(waypoints.size() - 1):
+		var a: Vector2 = waypoints[wi]
+		var b: Vector2 = waypoints[wi + 1]
+		var seg_d := a.distance_to(b)
+		var steps := maxi(1, int(ceil(seg_d / 5.0)))
+		var dir_xz := (b - a).normalized()
+		for si in range(steps):
+			var t := float(si) / float(steps)
+			var pt := a.lerp(b, t)
+			dense_pts.append(pt)
+			var step_d := seg_d / float(steps)
+			marker_dist += step_d
+			total_dist += step_d
+			if marker_dist >= 28.0:
+				marker_dist = 0.0
+				var mp := pt + Vector2(-dir_xz.y, dir_xz.x) * 0.65
+				var mgy := float(height_fn.call(mp.x, mp.y))
+				# Grounded amber HVDC marker bollard (sunk -0.45 m into HiRISE ground)
+				_add_cyl(root, 0.042, 0.048, 1.40, mats["safety_amber"], Vector3(mp.x, mgy + 0.25, mp.y), Vector3.ZERO, false, 8)
+				_add_cyl(root, 0.052, 0.052, 0.16, mats["safety_stripe"], Vector3(mp.x, mgy + 0.78, mp.y), Vector3.ZERO, false, 8)
+				_add_box(root, Vector3(0.24, 0.12, 0.24), mats["steel_dark"], Vector3(mp.x, mgy + 0.02, mp.y), Vector3.ZERO, false, false)
+			if vault_idx < vault_targets.size() and total_dist >= vault_targets[vault_idx]:
+				vault_idx += 1
+				var vgy := float(height_fn.call(pt.x, pt.y))
+				var yaw := atan2(dir_xz.x, dir_xz.y)
+				_add_box(root, Vector3(0.95, 0.75, 1.15), mats["steel_dark"], Vector3(pt.x, vgy - 0.05, pt.y), Vector3(0.0, yaw, 0.0), true, true)
+				_add_box(root, Vector3(0.86, 0.08, 1.06), mats["safety_amber"], Vector3(pt.x, vgy + 0.35, pt.y), Vector3(0.0, yaw, 0.0), false, false)
+	dense_pts.append(waypoints[waypoints.size() - 1] as Vector2)
+
+	# Continuous terrain-hugging compacted regolith trench backfill mound (skirt -0.90 m deep!)
+	var trench_mesh := _make_linear_regolith_berm_mesh(dense_pts, 0.13, 0.55, 1.65, 0.90, 713, height_fn, Vector2.ZERO, 0.0)
+	_add_custom_mesh(root, trench_mesh, mats["regolith_berm"], Vector3.ZERO, Vector3.ZERO, false)
 	return root
 
 
@@ -1103,6 +1293,22 @@ static func _build_perchlorate_brine_skid(
 # 6A. AUTONOMOUS REGOLITH EXCAVATOR / EARTHMOVER (HAB 1'S BUILDER!)
 # ---------------------------------------------------------------------------
 
+static func load_vehicle_glb(res_path: String) -> Node3D:
+	## Loads a Stage 3 Blender 5.3.1 vehicle GLB directly via GLTFDocument (zero .import PNG extraction bloat)
+	## while preserving all embedded 2K/4K PBR maps, node hierarchy, and articulated pivots.
+	var abs_path := ProjectSettings.globalize_path(res_path)
+	if not FileAccess.file_exists(abs_path):
+		push_warning("MarsSurfaceInfraBuilder: vehicle GLB not found at %s" % res_path)
+		return null
+	var doc := GLTFDocument.new()
+	var state := GLTFState.new()
+	var err := doc.append_from_file(abs_path, state)
+	if err != OK:
+		push_warning("MarsSurfaceInfraBuilder: failed to parse %s (err=%d)" % [res_path, err])
+		return null
+	return doc.generate_scene(state) as Node3D
+
+
 static func _build_regolith_excavator(
 	parent: Node3D,
 	height_fn: Callable,
@@ -1110,6 +1316,8 @@ static func _build_regolith_excavator(
 	pos_xz: Vector2,
 	yaw_rad: float
 ) -> Node3D:
+	## Redundant Pair Unit 1 (CON-EXC-01A, D-027): NASA KSC IPEx/RASSOR Dual-End Spiral-Volute Excavator
+	## parked at H1 West Yard in Grading/Standby Mode with clip-on LANCE_LevelingBlade attached!
 	var root := Node3D.new()
 	root.name = "Autonomous_Regolith_Excavator"
 	var gy := float(height_fn.call(pos_xz.x, pos_xz.y))
@@ -1117,62 +1325,25 @@ static func _build_regolith_excavator(
 	root.rotation.y = yaw_rad
 	parent.add_child(root)
 
-	# Local +Z = forward (bucket drum), -Z = rear (basalt hopper), X = width (2.5 m)
-	# Twin articulated heavy caterpillar tracks (length 3.3 m, width 0.56 m, height 0.78 m)
-	for sx: float in [-0.94, 0.94]:
-		# Track pod armor beam & upper/lower rubber-steel grouser belt
-		_add_box(root, Vector3(0.56, 0.54, 2.55), mats["tire_mesh"], Vector3(sx, 0.39, -0.15), Vector3.ZERO, true, true)
-		_add_box(root, Vector3(0.46, 0.40, 2.30), mats["steel_dark"], Vector3(sx, 0.40, -0.15), Vector3.ZERO, false, true)
-		# Front & rear heavy drive sprockets (cylinders flush with ground y = 0)
-		_add_cyl(root, 0.38, 0.38, 0.58, mats["tire_mesh"], Vector3(sx, 0.38, 1.12), Vector3(0.0, 0.0, PI * 0.5), true, 14)
-		_add_cyl(root, 0.38, 0.38, 0.58, mats["tire_mesh"], Vector3(sx, 0.38, -1.42), Vector3(0.0, 0.0, PI * 0.5), true, 14)
-		_add_cyl(root, 0.16, 0.16, 0.62, mats["safety_amber"], Vector3(sx, 0.38, 1.12), Vector3(0.0, 0.0, PI * 0.5), false, 10)
-		_add_cyl(root, 0.16, 0.16, 0.62, mats["safety_amber"], Vector3(sx, 0.38, -1.42), Vector3(0.0, 0.0, PI * 0.5), false, 10)
-		# 4 lower bogie road wheels
-		for bi in range(4):
-			var bz := -0.95 + float(bi) * 0.58
-			_add_cyl(root, 0.16, 0.16, 0.60, mats["steel_dark"], Vector3(sx, 0.19, bz), Vector3(0.0, 0.0, PI * 0.5), false, 10)
+	var glb := load_vehicle_glb("res://assets/vehicles/con_exc_01.glb")
+	if glb != null:
+		glb.name = "CON_EXC_01A_Model"
+		root.add_child(glb)
+		var arm_f := glb.find_child("DrumArm_Front", true, false) as Node3D
+		var arm_r := glb.find_child("DrumArm_Rear", true, false) as Node3D
+		var lance := glb.find_child("LANCE_LevelingBlade", true, false) as Node3D
+		if arm_f != null:
+			arm_f.rotation_degrees = Vector3(9.2, 0.0, 0.0)
+		if arm_r != null:
+			arm_r.rotation_degrees = Vector3(-9.2, 0.0, 0.0)
+		if lance != null:
+			lance.visible = true
+	else:
+		# Graceful fallback if GLB is missing
+		_add_box(root, Vector3(2.50, 0.85, 4.40), mats["safety_amber"], Vector3(0.0, 0.65, 0.0), Vector3.ZERO, true, true)
 
-	# Lower heavy structural bridge chassis + safety-amber weathered power-pack hull
-	_add_box(root, Vector3(1.65, 0.34, 2.85), mats["steel_dark"], Vector3(0.0, 0.66, -0.10), Vector3.ZERO, true, true)
-	_add_box(root, Vector3(1.78, 0.88, 1.75), mats["safety_amber"], Vector3(0.0, 1.24, 0.38), Vector3.ZERO, true, true)
-	# Sloped top thermal radiator louvers on power pack
-	_add_box(root, Vector3(1.48, 0.12, 1.25), mats["z93_white"], Vector3(0.0, 1.72, 0.35), Vector3.ZERO, false, true)
-	for li in range(5):
-		_add_box(root, Vector3(1.82, 0.06, 0.14), mats["steel_dark"], Vector3(0.0, 1.10 + float(li) * 0.12, 0.38), Vector3.ZERO, false, false)
-
-	# Rear sloped regolith dust dump hopper (partially filled with dusty dark regolith)
-	_add_box(root, Vector3(1.92, 0.92, 1.38), mats["steel_dark"], Vector3(0.0, 1.26, -1.16), Vector3(-0.10, 0.0, 0.0), true, true)
-	_add_box(root, Vector3(1.74, 0.42, 1.18), mats["regolith_berm"], Vector3(0.0, 1.52, -1.16), Vector3(-0.10, 0.0, 0.0), false, false)
-	# Rear safety hazard bumper
-	_add_box(root, Vector3(2.18, 0.24, 0.14), mats["safety_stripe"], Vector3(0.0, 0.68, -1.86), Vector3.ZERO, false, false)
-
-	# Articulated hydraulic lift arms + piston rams + counter-rotating RASSOR regolith bucket drum
-	for sx: float in [-0.98, 0.98]:
-		_add_strut(root, Vector3(sx, 1.28, 0.85), Vector3(sx, 0.62, 2.18), 0.085, mats["safety_amber"], true)
-		_add_strut(root, Vector3(sx * 0.86, 0.78, 1.05), Vector3(sx * 0.94, 0.88, 1.82), 0.048, mats["stainless"], false)
-	# Wide counter-rotating cylindrical bucket drum (2.35 m wide, r = 0.44 m)
-	_add_cyl(root, 0.44, 0.44, 2.32, mats["steel_dark"], Vector3(0.0, 0.56, 2.24), Vector3(0.0, 0.0, PI * 0.5), true, 16)
-	_add_cyl(root, 0.48, 0.48, 0.12, mats["safety_amber"], Vector3(-1.12, 0.56, 2.24), Vector3(0.0, 0.0, PI * 0.5), false, 14)
-	_add_cyl(root, 0.48, 0.48, 0.12, mats["safety_amber"], Vector3(1.12, 0.56, 2.24), Vector3(0.0, 0.0, PI * 0.5), false, 14)
-	# Angled hardened scoop blades around the digging drum
-	for bi in range(6):
-		var bang := float(bi) * TAU / 6.0
-		_add_box(
-			root, Vector3(2.15, 0.06, 0.16), mats["alu_truss"],
-			Vector3(0.0, 0.56 + sin(bang) * 0.46, 2.24 + cos(bang) * 0.46),
-			Vector3(bang, 0.0, 0.0), false, false
-		)
-
-	# Stereo autonomy mast, LiDAR puck, UHF antenna & amber work beacons
-	_add_cyl(root, 0.045, 0.055, 0.85, mats["alu_truss"], Vector3(0.55, 2.02, 0.88), Vector3.ZERO, true, 10)
-	_add_box(root, Vector3(0.52, 0.14, 0.16), mats["rover_white"], Vector3(0.55, 2.48, 0.88), Vector3.ZERO, false, true)
-	_add_cyl(root, 0.05, 0.05, 0.08, mats["optic_lens"], Vector3(0.36, 2.48, 0.96), Vector3(PI * 0.5, 0.0, 0.0), false, 10)
-	_add_cyl(root, 0.05, 0.05, 0.08, mats["optic_lens"], Vector3(0.74, 2.48, 0.96), Vector3(PI * 0.5, 0.0, 0.0), false, 10)
-	_add_cyl(root, 0.075, 0.075, 0.12, mats["emissive_amber"], Vector3(-0.68, 1.82, 0.88), Vector3.ZERO, false, 10)
-	_add_cyl(root, 0.075, 0.075, 0.12, mats["emissive_amber"], Vector3(0.68, 1.82, -1.45), Vector3.ZERO, false, 10)
-
-	_add_col_box(root, Vector3(2.55, 2.15, 4.45), Vector3(0.0, 1.08, 0.25))
+	# Solid layer-1 collision envelope matching CON-EXC-01 + LANCE blade (2.52 x 1.85 x 5.08 m)
+	_add_col_box(root, Vector3(2.56, 1.85, 5.10), Vector3(0.0, 0.925, 0.12))
 	return root
 
 

@@ -1,0 +1,110 @@
+{
+  "asset": "CON-EXC-01",
+  "drum_architecture": "NASA KSC IPEx 6-Slice 30-deg Phase-Staggered Dual-Spiral Volute Hollow Drums (2.24 m W x 0.86 m OD)",
+  "total_tris": 33044,
+  "tris_budget": 35000,
+  "material_count": 8,
+  "materials": [
+    "Mat_Al7075_Machined_2K",
+    "Mat_Amber_Strobe",
+    "Mat_Arm_SafetyOchre_2K",
+    "Mat_Chassis_Gunmetal_4K",
+    "Mat_IPEx_Drum_4K",
+    "Mat_Kapton_MLI_2K",
+    "Mat_Ti_SpringWheel_2K",
+    "Mat_Z93_Radiator_2K"
+  ],
+  "per_object_tris": {
+    "BucketDrum_Front": 4384,
+    "BucketDrum_Rear": 4384,
+    "DrumArm_Front": 2916,
+    "DrumArm_Rear": 2772,
+    "LANCE_LevelingBlade": 1106,
+    "LiDAR_Puck": 188,
+    "NavCam_Head_Yaw": 432,
+    "SensorStalk_Pivot": 320,
+    "SpringWheel_FL": 3124,
+    "SpringWheel_FR": 3124,
+    "SpringWheel_RL": 3124,
+    "SpringWheel_RR": 3124,
+    "StructuralBattery_Chassis": 3694,
+    "WheelSteer_FL": 88,
+    "WheelSteer_FR": 88,
+    "WheelSteer_RL": 88,
+    "WheelSteer_RR": 88
+  },
+  "bounds_excavator_only_godot": {
+    "min": [
+      -1.26,
+      0.0003,
+      -2.4163
+    ],
+    "max": [
+      1.26,
+      1.85,
+      2.4163
+    ],
+    "size": [
+      2.52,
+      1.8497,
+      4.8327
+    ]
+  },
+  "bounds_with_lance_blade_godot": {
+    "min": [
+      -1.26,
+      0.0003,
+      -2.4163
+    ],
+    "max": [
+      1.26,
+      1.85,
+      2.6688
+    ],
+    "size": [
+      2.52,
+      1.8497,
+      5.0851
+    ]
+  },
+  "neutral_drum_centers_godot": {
+    "BucketDrum_Front": [
+      0.0,
+      0.4361,
+      1.9952
+    ],
+    "BucketDrum_Rear": [
+      0.0,
+      0.4361,
+      -1.9952
+    ]
+  },
+  "godot_pose_specs": {
+    "neutral_dig_ready": {
+      "DrumArm_Front_rot_x_deg": 9.2,
+      "DrumArm_Rear_rot_x_deg": -9.2,
+      "LANCE_LevelingBlade_visible": false
+    },
+    "grading_mode_lance": {
+      "DrumArm_Front_rot_x_deg": 9.2,
+      "DrumArm_Rear_rot_x_deg": -9.2,
+      "LANCE_LevelingBlade_visible": true
+    },
+    "deep_trench_dig_minus32deg": {
+      "DrumArm_Front_rot_x_deg": 32.0,
+      "DrumArm_Rear_rot_x_deg": -32.0,
+      "expected_drum_bottom_y": -0.419
+    },
+    "high_pour_plus68deg": {
+      "DrumArm_Front_rot_x_deg": -68.0,
+      "DrumArm_Rear_rot_x_deg": -9.2,
+      "expected_front_drum_center_y": 1.686,
+      "expected_pour_slot_y": 1.39,
+      "clears_con_haul_01_rim_1_34m": true
+    },
+    "counter_rotation_dig_spin": {
+      "BucketDrum_Front_rot_x_sign": "+1 (bottom moves -Z rearward)",
+      "BucketDrum_Rear_rot_x_sign": "-1 (bottom moves +Z forward)"
+    }
+  }
+}

@@ -100,6 +100,8 @@ var _h1_gym_treadmill_target_deg: float = 86.0
 var _h1_gym_bike_target_deg: float = 82.0
 var _h1_gym_treadmill_in_use: bool = false
 var _h1_gym_bike_in_use: bool = false
+var _block2_tiein_bulkhead: Node3D = null
+var _block2_tjunction_root: Node3D = null
 
 func _ready() -> void:
 	print("SiteBuilder: building blockout…")
@@ -108,10 +110,11 @@ func _ready() -> void:
 	MarsSurfaceInfraBuilder.build_surface_infrastructure(self, MarsLandscapeBuilder.sample_terrain_height)
 	_build_hab_instance("H1", -HAB_SPACING_X, false, true)
 	_build_hab_instance("H2 PLAYER", 0.0, true, true)
-	_build_hab_instance("H3", HAB_SPACING_X, true, false)
+	_build_hab_instance("H3", HAB_SPACING_X, true, true)
 	var ox := H2_X1 + WALL_T # outer E/W shell offset from hab center (11.30 m)
 	_build_tunnel(-HAB_SPACING_X + ox, -ox, "Tunnel_H1_H2", "← H1  ·  TUNNEL  ·  H2 →", "H1", "H2_PLAYER")
 	_build_tunnel(ox, HAB_SPACING_X - ox, "Tunnel_H2_H3", "← H2  ·  TUNNEL  ·  H3 →", "H2_PLAYER", "H3")
+	_build_east_tjunction_stub(HAB_SPACING_X + ox, HAB_SPACING_X * 2.0 - ox, 0.0, "Tunnel_H3_EastStub", "H3", true, false, self)
 	_apply_night_dimming()
 	_update_hab_light_culling(true)
 	var hydro_mgr: Node3D = HydroLabManagerScript.new()
@@ -5033,6 +5036,677 @@ func _build_tunnel(x0: float, x1: float, tunnel_name: String, label_text: String
 	_apply_night_dimming()
 	_batch_static_boxes(root)
 
+func _st_oriented_quad(
+	st: SurfaceTool,
+	p0: Vector3, n0: Vector3,
+	p1: Vector3, n1: Vector3,
+	p2: Vector3, n2: Vector3,
+	p3: Vector3, n3: Vector3
+) -> void:
+	## Emit a smooth quad guaranteed to face along the averaged target normal n_avg (CW front-face winding).
+	var n_avg := (n0 + n1 + n2 + n3).normalized()
+	if (p1 - p0).cross(p2 - p0).dot(n_avg) > 0.0:
+		_st_smooth_quad(st, p0, n0, p3, n3, p2, n2, p1, n1)
+	else:
+		_st_smooth_quad(st, p0, n0, p1, n1, p2, n2, p3, n3)
+
+func _append_mitered_barrel_ew(
+	st: SurfaceTool,
+	x0: float,
+	x1: float,
+	z_c: float,
+	x_mid: float,
+	open_north: bool,
+	open_south: bool,
+	yc: float,
+	r_in: float,
+	r_out: float,
+	a_start: float,
+	a_end: float,
+	x_segs_side: int = 8,
+	a_segs: int = 32
+) -> void:
+	## Circular brick E-W barrel along z = z_c with exact 45-deg analytical groin-vault miters
+	## at x = x_mid wherever open_north (+Z) and/or open_south (-Z) perpendicular barrels branch off.
+	for ia in range(a_segs):
+		var aa := lerpf(a_start, a_end, float(ia) / float(a_segs))
+		var ab := lerpf(a_start, a_end, float(ia + 1) / float(a_segs))
+		var ca := cos(aa)
+		var sa := sin(aa)
+		var cb := cos(ab)
+		var sb := sin(ab)
+		var mid_cos := (ca + cb) * 0.5
+		var is_branch_side := (open_north and mid_cos > 0.0) or (open_south and mid_cos < 0.0)
+		var na_in := Vector3(0.0, -sa, -ca)
+		var nb_in := Vector3(0.0, -sb, -cb)
+
+		for shell_pass in range(2):
+			var r := r_in if shell_pass == 0 else r_out
+			var na := na_in if shell_pass == 0 else -na_in
+			var nb := nb_in if shell_pass == 0 else -nb_in
+			var ya := yc + r * sa
+			var yb := yc + r * sb
+			var za := z_c + r * ca
+			var zb := z_c + r * cb
+			if not is_branch_side:
+				var segs := x_segs_side * 2
+				for ix in range(segs):
+					var xa := lerpf(x0, x1, float(ix) / float(segs))
+					var xb := lerpf(x0, x1, float(ix + 1) / float(segs))
+					_st_oriented_quad(
+						st,
+						Vector3(xa, ya, za), na,
+						Vector3(xb, ya, za), na,
+						Vector3(xb, yb, zb), nb,
+						Vector3(xa, yb, zb), nb
+					)
+			else:
+				var cut_a := absf(r * ca)
+				var cut_b := absf(r * cb)
+				# West wing: x0 -> x_mid - |dz|
+				for ix in range(x_segs_side):
+					var t0 := float(ix) / float(x_segs_side)
+					var t1 := float(ix + 1) / float(x_segs_side)
+					var xa0 := lerpf(x0, x_mid - cut_a, t0)
+					var xa1 := lerpf(x0, x_mid - cut_a, t1)
+					var xb0 := lerpf(x0, x_mid - cut_b, t0)
+					var xb1 := lerpf(x0, x_mid - cut_b, t1)
+					_st_oriented_quad(
+						st,
+						Vector3(xa0, ya, za), na,
+						Vector3(xa1, ya, za), na,
+						Vector3(xb1, yb, zb), nb,
+						Vector3(xb0, yb, zb), nb
+					)
+				# East wing: x_mid + |dz| -> x1
+				for ix in range(x_segs_side):
+					var t0 := float(ix) / float(x_segs_side)
+					var t1 := float(ix + 1) / float(x_segs_side)
+					var xa0 := lerpf(x_mid + cut_a, x1, t0)
+					var xa1 := lerpf(x_mid + cut_a, x1, t1)
+					var xb0 := lerpf(x_mid + cut_b, x1, t0)
+					var xb1 := lerpf(x_mid + cut_b, x1, t1)
+					_st_oriented_quad(
+						st,
+						Vector3(xa0, ya, za), na,
+						Vector3(xa1, ya, za), na,
+						Vector3(xb1, yb, zb), nb,
+						Vector3(xb0, yb, zb), nb
+					)
+
+func _append_mitered_barrel_ns(
+	st: SurfaceTool,
+	x_c: float,
+	z0: float,
+	z1: float,
+	miter_south: bool,
+	miter_north: bool,
+	yc: float,
+	r_in: float,
+	r_out: float,
+	a_start: float,
+	a_end: float,
+	z_segs: int = 10,
+	a_segs: int = 32
+) -> void:
+	## Circular brick N-S barrel along x = x_c from z0 -> z1 with exact 45-deg groin-vault miters
+	## at z0 (when miter_south) and/or z1 (when miter_north).
+	for ia in range(a_segs):
+		var aa := lerpf(a_start, a_end, float(ia) / float(a_segs))
+		var ab := lerpf(a_start, a_end, float(ia + 1) / float(a_segs))
+		var ca := cos(aa)
+		var sa := sin(aa)
+		var cb := cos(ab)
+		var sb := sin(ab)
+		var na_in := Vector3(-ca, -sa, 0.0)
+		var nb_in := Vector3(-cb, -sb, 0.0)
+
+		for shell_pass in range(2):
+			var r := r_in if shell_pass == 0 else r_out
+			var na := na_in if shell_pass == 0 else -na_in
+			var nb := nb_in if shell_pass == 0 else -nb_in
+			var xa := x_c + r * ca
+			var xb := x_c + r * cb
+			var ya := yc + r * sa
+			var yb := yc + r * sb
+			var cut_a := absf(r * ca)
+			var cut_b := absf(r * cb)
+			var za_min := (z0 + cut_a) if miter_south else z0
+			var zb_min := (z0 + cut_b) if miter_south else z0
+			var za_max := (z1 - cut_a) if miter_north else z1
+			var zb_max := (z1 - cut_b) if miter_north else z1
+
+			for iz in range(z_segs):
+				var t0 := float(iz) / float(z_segs)
+				var t1 := float(iz + 1) / float(z_segs)
+				var za0 := lerpf(za_min, za_max, t0)
+				var za1 := lerpf(za_min, za_max, t1)
+				var zb0 := lerpf(zb_min, zb_max, t0)
+				var zb1 := lerpf(zb_min, zb_max, t1)
+				_st_oriented_quad(
+					st,
+					Vector3(xa, ya, za0), na,
+					Vector3(xa, ya, za1), na,
+					Vector3(xb, yb, zb1), nb,
+					Vector3(xb, yb, zb0), nb
+				)
+
+func _build_expansion_bulkhead(
+	parent: Node3D,
+	pos: Vector3,
+	yaw: float,
+	code_text: String,
+	title_text: String,
+	node_name: String,
+	with_valves: bool = true
+) -> Node3D:
+	## Bolted slate-titanium pressure expansion bulkhead sealing a circular Martian-brick tunnel end.
+	## Local +Z faces inward toward the tunnel interior; solid Layer-1 collider blocks walk-through.
+	var bk := Node3D.new()
+	bk.name = node_name
+	bk.position = pos
+	bk.rotation.y = yaw
+	parent.add_child(bk)
+
+	var plate_m := _pbr_mat("powdercoat", Color(0.24, 0.27, 0.31))
+	var door_m := _pbr_mat("brushed_steel", Color(0.38, 0.42, 0.46))
+	var frame_m := _pbr_mat("powdercoat", Color(0.16, 0.18, 0.21))
+	var bolt_m := _pbr_mat("brushed_steel", Color(0.72, 0.75, 0.79))
+	var hazard_m := _pbr_mat("powdercoat", Color(0.84, 0.58, 0.14))
+	var brass_m := _pbr_mat("brushed_brass", Color(0.76, 0.58, 0.24))
+	var valve_red_m := _pbr_mat("powdercoat", Color(0.78, 0.18, 0.16))
+
+	# Full solid pressure bulkhead plate (seals entire r_in=1.32 m circular bore with Layer-1 collider)
+	_prop_pbr_box(Vector3(2.86, 2.48, 0.22), plate_m, Vector3(0.0, 1.24, -0.08), bk, true, true)
+	# Recessed welded hatch door leaf + perimeter flange collar + horizontal stiffener ribs
+	_prop_pbr_box(Vector3(1.56, 2.16, 0.08), frame_m, Vector3(0.0, 1.08, 0.05), bk, false, true)
+	_prop_pbr_box(Vector3(1.32, 1.98, 0.09), door_m, Vector3(0.0, 1.06, 0.07), bk, false, true)
+	for ry: float in [0.46, 1.06, 1.66]:
+		_prop_pbr_box(Vector3(1.24, 0.055, 0.03), frame_m, Vector3(0.0, ry, 0.125), bk, false, false)
+	# Safety-yellow hazard threshold kick-strip
+	_prop_pbr_box(Vector3(1.66, 0.09, 0.04), hazard_m, Vector3(0.0, 0.045, 0.11), bk, false, false)
+	# Perimeter stainless hex-bolt ring (14 heavy structural bolts locking bulkhead to brick arch)
+	for bx: float in [-0.72, -0.36, 0.0, 0.36, 0.72]:
+		_prop_cyl(0.022, 0.022, 0.036, bolt_m, Vector3(bx, 2.08, 0.10), bk, Vector3(PI * 0.5, 0.0, 0.0), false, 6)
+	for by: float in [0.24, 0.68, 1.12, 1.56, 1.96]:
+		for sx: float in [-0.72, 0.72]:
+			_prop_cyl(0.022, 0.022, 0.036, bolt_m, Vector3(sx, by, 0.10), bk, Vector3(PI * 0.5, 0.0, 0.0), false, 6)
+	# Central heavy dogging handwheel on the pressure bulkhead leaf
+	var dog_wheel := TorusMesh.new()
+	dog_wheel.inner_radius = 0.085
+	dog_wheel.outer_radius = 0.115
+	dog_wheel.rings = 16
+	dog_wheel.ring_segments = 10
+	_prop_cyl(0.026, 0.026, 0.10, brass_m, Vector3(0.32, 1.06, 0.15), bk, Vector3(PI * 0.5, 0.0, 0.0), false, 10)
+	_prop_mesh(dog_wheel, valve_red_m, Vector3(0.32, 1.06, 0.195), bk, Vector3(PI * 0.5, 0.0, 0.0), false)
+
+	# Flanking red/brass isolation handwheel valves + fire-stop glands
+	if with_valves:
+		var small_wheel := TorusMesh.new()
+		small_wheel.inner_radius = 0.036
+		small_wheel.outer_radius = 0.054
+		small_wheel.rings = 14
+		small_wheel.ring_segments = 10
+		for sx: float in [-0.94, 0.94]:
+			_prop_pbr_box(Vector3(0.18, 0.54, 0.08), frame_m, Vector3(sx, 0.56, 0.06), bk, false, false)
+			for vy: float in [0.42, 0.68]:
+				_prop_cyl(0.020, 0.020, 0.10, brass_m, Vector3(sx, vy, 0.12), bk, Vector3(PI * 0.5, 0.0, 0.0), false, 10)
+				_prop_mesh(small_wheel, valve_red_m if vy > 0.55 else brass_m, Vector3(sx, vy, 0.17), bk, Vector3(PI * 0.5, 0.0, 0.0), false)
+
+	# Crisp anodized industrial placard mounted centered at eye height (y = 1.44 m)
+	_prop_pbr_box(Vector3(1.16, 0.34, 0.026), frame_m, Vector3(0.0, 1.44, 0.13), bk, false, false)
+	_prop_pbr_box(Vector3(1.12, 0.036, 0.030), hazard_m, Vector3(0.0, 1.59, 0.132), bk, false, false)
+	var lbl := Label3D.new()
+	lbl.name = "BulkheadPlacard"
+	lbl.text = "%s\n%s" % [code_text, title_text]
+	lbl.font_size = 30
+	lbl.pixel_size = 0.0017
+	lbl.modulate = Color(0.95, 0.96, 0.97)
+	lbl.outline_size = 3
+	lbl.outline_modulate = Color(0.05, 0.06, 0.08)
+	lbl.position = Vector3(0.0, 1.43, 0.148)
+	bk.add_child(lbl)
+	return bk
+
+func _make_tunnel_nonshadow_fixture(parent: Node3D, pos: Vector3, size_xz: Vector2, col: Color) -> Dictionary:
+	## Non-shadow-casting motion-activated tunnel ceiling LED fixture (0 shadow atlas cost, strictly <= 24 budget).
+	var fx := _ceiling_panel_fixture(parent, pos, size_xz, 0.95, 4.6, col)
+	var tl: Light3D = fx["light"] as Light3D
+	if tl != null:
+		tl.shadow_enabled = false
+		tl.distance_fade_enabled = true
+		tl.distance_fade_begin = 14.0
+		tl.distance_fade_length = 3.0
+		tl.distance_fade_shadow = 19.0
+	return fx
+
+func _register_tunnel_motion_fixtures(fx_list: Array) -> Array[Dictionary]:
+	var entries: Array[Dictionary] = []
+	for tfx in fx_list:
+		if not (tfx is Dictionary):
+			continue
+		var tl: Light3D = tfx["light"] as Light3D
+		var tdiffs: Array[Dictionary] = []
+		for d in tfx["diffusers"]:
+			if d is MeshInstance3D:
+				(d as MeshInstance3D).set_meta("no_batch", true)
+				if (d as MeshInstance3D).material_override is StandardMaterial3D:
+					var dm := (d as MeshInstance3D).material_override as StandardMaterial3D
+					tdiffs.append({"mat": dm, "base_emission": dm.emission_energy_multiplier})
+		entries.append({
+			"light": tl,
+			"base_energy": tl.light_energy if tl != null else 0.0,
+			"diffusers": tdiffs,
+		})
+	return entries
+
+func _build_east_tjunction_stub(
+	x0: float,
+	x1: float,
+	z_c: float,
+	tunnel_name: String,
+	west_hab: String,
+	has_north_stub: bool,
+	open_south_branch: bool,
+	parent_node: Node3D
+) -> Node3D:
+	## Standard 7.40 m sintered Martian-brick East tunnel stub + vaulted 90-deg T-junction chamber
+	## centered at x_mid = (x0 + x1) * 0.5 (+45.0 m). Used on Sol 1 for H3 East (z_c = 0.0) and
+	## mirrored at z_c = +30.0 for Block 2 H6 East (with open_south_branch = true for Tunnel_NS_45).
+	var root := Node3D.new()
+	root.name = tunnel_name
+	root.add_to_group("review_basement")
+	parent_node.add_child(root)
+
+	var yc := TUNNEL_Y_C
+	var r_in := TUNNEL_R_IN
+	var r_out := TUNNEL_R_OUT
+	var y_floor := BASEMENT_Y + FLOOR_T * 0.5 # -2.68 m
+	var dy_floor := y_floor - yc
+	var half_chord := sqrt(maxf(0.01, r_in * r_in - dy_floor * dy_floor))
+	var a_start := atan2(dy_floor, half_chord)
+	var a_end := PI - a_start
+	var x_mid := (x0 + x1) * 0.5 # +45.00 m
+	var z_north_end := z_c + 2.60
+
+	# 1. Exact Roman groin-vaulted circular Martian-brick E-W barrel + perpendicular North stub
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	_append_mitered_barrel_ew(st, x0 - 0.02, x1 + 0.02, z_c, x_mid, has_north_stub, open_south_branch, yc, r_in, r_out, a_start, a_end, 8, 32)
+	if has_north_stub:
+		_append_mitered_barrel_ns(st, x_mid, z_c, z_north_end + 0.02, true, false, yc, r_in, r_out, a_start, a_end, 6, 32)
+
+	var mi_barrel := MeshInstance3D.new()
+	mi_barrel.name = "TunnelBrickBarrel"
+	mi_barrel.mesh = st.commit()
+	mi_barrel.material_override = _ensure_tunnel_brick_mat()
+	mi_barrel.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_DOUBLE_SIDED
+	root.add_child(mi_barrel)
+	mi_barrel.create_trimesh_collision()
+
+	# 2. Poured concrete floor extending seamlessly across E-W bore and 90-deg North T-junction stub
+	_floor(root, x0 - WALL_T * 0.5, x1 + WALL_T * 0.5, z_c - half_chord - 0.14, z_c + half_chord + 0.14, BASEMENT_Y, SPINE_FLOOR_COL, 2)
+	if has_north_stub:
+		_floor(root, x_mid - half_chord - 0.14, x_mid + half_chord + 0.14, z_c, z_north_end + 0.12, BASEMENT_Y, SPINE_FLOOR_COL, 2)
+
+	# 3. Floor curbs (strictly broken open at T-junction mouths so walking 90 deg North/South never snags!)
+	var curb_col := Color(0.32, 0.31, 0.30)
+	var gap_half := half_chord + 0.02
+	var w_seg_len := (x_mid - gap_half) - x0
+	var e_seg_len := x1 - (x_mid + gap_half)
+	# South curb along E-W bore
+	if open_south_branch:
+		_box(Vector3(w_seg_len, 0.12, 0.10), curb_col, Vector3(x0 + w_seg_len * 0.5, y_floor + 0.06, z_c - (half_chord - 0.03)), root, 1.0, true)
+		_box(Vector3(e_seg_len, 0.12, 0.10), curb_col, Vector3(x1 - e_seg_len * 0.5, y_floor + 0.06, z_c - (half_chord - 0.03)), root, 1.0, true)
+	else:
+		_box(Vector3(x1 - x0, 0.12, 0.10), curb_col, Vector3(x_mid, y_floor + 0.06, z_c - (half_chord - 0.03)), root, 1.0, true)
+	# North curb along E-W bore (always open at x_mid when has_north_stub)
+	if has_north_stub:
+		_box(Vector3(w_seg_len, 0.12, 0.10), curb_col, Vector3(x0 + w_seg_len * 0.5, y_floor + 0.06, z_c + (half_chord - 0.03)), root, 1.0, true)
+		_box(Vector3(e_seg_len, 0.12, 0.10), curb_col, Vector3(x1 - e_seg_len * 0.5, y_floor + 0.06, z_c + (half_chord - 0.03)), root, 1.0, true)
+		var ns_curb_len := z_north_end - (z_c + gap_half)
+		if ns_curb_len > 0.1:
+			var ns_cz := (z_c + gap_half) + ns_curb_len * 0.5
+			for sx: float in [-1.0, 1.0]:
+				_box(Vector3(0.10, 0.12, ns_curb_len), curb_col, Vector3(x_mid + sx * (half_chord - 0.03), y_floor + 0.06, ns_cz), root, 1.0, true)
+	else:
+		_box(Vector3(x1 - x0, 0.12, 0.10), curb_col, Vector3(x_mid, y_floor + 0.06, z_c + (half_chord - 0.03)), root, 1.0, true)
+
+	# 4. Multi-line industrial utility chases matching Tunnel_H1_H2 & Tunnel_H2_H3 (kept strictly outside walkable mouths!)
+	var bus_charcoal_m := _pbr_mat("powdercoat", Color(0.18, 0.20, 0.23))
+	var bus_warn_m := _pbr_mat("powdercoat", Color(0.84, 0.58, 0.14))
+	var fiber_yel_m := _pbr_mat("powdercoat", Color(0.90, 0.76, 0.12))
+	var gly_sup_m := _pbr_mat("powdercoat", Color(0.18, 0.46, 0.76))
+	var gly_ret_m := _pbr_mat("powdercoat", Color(0.74, 0.34, 0.20))
+	var pot_steel_m := _pbr_mat("brushed_steel", Color(0.74, 0.78, 0.82))
+	var gw_slate_m := _pbr_mat("powdercoat", Color(0.28, 0.40, 0.52))
+	var clamp_m := _pbr_mat("brushed_steel", Color(0.34, 0.37, 0.41))
+	var brass_v_m := _pbr_mat("brushed_brass", Color(0.76, 0.58, 0.24))
+	var valve_red_m := _pbr_mat("powdercoat", Color(0.78, 0.18, 0.16))
+
+	var north_pipes: Array = [
+		[0.64, 1.14, 0.032, gly_sup_m],
+		[0.50, 1.10, 0.032, gly_ret_m],
+		[0.36, 1.03, 0.022, pot_steel_m],
+		[0.23, 0.95, 0.026, gw_slate_m],
+	]
+
+	# South haunch (z < z_c): Armored power busway + yellow fiber conduit
+	if not open_south_branch:
+		_prop_pbr_box(Vector3(x1 - x0, 0.085, 0.11), bus_charcoal_m, Vector3(x_mid, y_floor + 0.24, z_c - 0.96), root, false, true)
+		_prop_cyl(0.022, 0.022, x1 - x0, fiber_yel_m, Vector3(x_mid, y_floor + 0.43, z_c - 1.06), root, Vector3(0.0, 0.0, PI * 0.5), false, 12)
+		for bx: float in [x0 + 1.25, x0 + 2.50, x_mid, x1 - 2.50, x1 - 1.25]:
+			_prop_pbr_box(Vector3(0.045, 0.34, 0.16), clamp_m, Vector3(bx, y_floor + 0.32, z_c - 1.03), root, false, false)
+			_prop_pbr_box(Vector3(0.06, 0.092, 0.118), bus_warn_m, Vector3(bx, y_floor + 0.24, z_c - 0.96), root, false, false)
+	else:
+		# Broken cleanly at South cross-vault mouth for Tunnel_NS_45
+		for seg: Array in [[x0, x_mid - 1.12], [x_mid + 1.12, x1]]:
+			var sx0: float = float(seg[0])
+			var sx1: float = float(seg[1])
+			var slen := sx1 - sx0
+			var scx := (sx0 + sx1) * 0.5
+			_prop_pbr_box(Vector3(slen, 0.085, 0.11), bus_charcoal_m, Vector3(scx, y_floor + 0.24, z_c - 0.96), root, false, true)
+			_prop_cyl(0.022, 0.022, slen, fiber_yel_m, Vector3(scx, y_floor + 0.43, z_c - 1.06), root, Vector3(0.0, 0.0, PI * 0.5), false, 12)
+
+	# North haunch (z > z_c): West & East pipe wings turning cleanly 90 deg North into the T-junction stub!
+	for seg: Array in [[x0, x_mid - 1.12], [x_mid + 1.12, x1]]:
+		var sx0: float = float(seg[0])
+		var sx1: float = float(seg[1])
+		var slen := sx1 - sx0
+		var scx := (sx0 + sx1) * 0.5
+		for np: Array in north_pipes:
+			_prop_cyl(float(np[2]), float(np[2]), slen, np[3], Vector3(scx, y_floor + float(np[0]), z_c + float(np[1])), root, Vector3(0.0, 0.0, PI * 0.5), false, 14)
+		_prop_pbr_box(Vector3(0.045, 0.54, 0.22), clamp_m, Vector3(scx, y_floor + 0.44, z_c + 1.08), root, false, false)
+
+	# North stub haunch chases (x = x_mid +- 1.05, z = z_c + 1.12 .. z_north_end)
+	if has_north_stub:
+		var stub_p_z0 := z_c + 1.12
+		var stub_p_len := z_north_end - stub_p_z0
+		var stub_p_cz := (stub_p_z0 + z_north_end) * 0.5
+		if stub_p_len > 0.15:
+			# East wall of North stub: 4-pipe thermal & water chase
+			for np: Array in north_pipes:
+				_prop_cyl(float(np[2]), float(np[2]), stub_p_len, np[3], Vector3(x_mid + float(np[1]), y_floor + float(np[0]), stub_p_cz), root, Vector3(PI * 0.5, 0.0, 0.0), false, 12)
+			# West wall of North stub: power busway + yellow fiber trunk
+			_prop_pbr_box(Vector3(0.11, 0.085, stub_p_len), bus_charcoal_m, Vector3(x_mid - 0.96, y_floor + 0.24, stub_p_cz), root, false, false)
+			_prop_cyl(0.022, 0.022, stub_p_len, fiber_yel_m, Vector3(x_mid - 1.06, y_floor + 0.43, stub_p_cz), root, Vector3(PI * 0.5, 0.0, 0.0), false, 10)
+
+	# West-end bulkhead fire-stop glands & isolation handwheels beside H3 East hatch (when west_hab != "")
+	if not west_hab.is_empty():
+		var wheel_torus := TorusMesh.new()
+		wheel_torus.inner_radius = 0.038
+		wheel_torus.outer_radius = 0.056
+		wheel_torus.rings = 14
+		wheel_torus.ring_segments = 10
+		_prop_pbr_box(Vector3(0.08, 0.38, 0.24), clamp_m, Vector3(x0 + 0.06, y_floor + 0.33, z_c - 1.02), root, false, false)
+		_prop_pbr_box(Vector3(0.08, 0.58, 0.30), clamp_m, Vector3(x0 + 0.06, y_floor + 0.44, z_c + 1.06), root, false, false)
+		for vi in range(north_pipes.size()):
+			var np: Array = north_pipes[vi]
+			var vy: float = y_floor + float(np[0])
+			var vz: float = z_c + float(np[1])
+			var vr: float = float(np[2])
+			_prop_cyl(vr + 0.014, vr + 0.014, 0.08, brass_v_m, Vector3(x0 + 0.34, vy, vz), root, Vector3(0.0, 0.0, PI * 0.5), false, 12)
+			_prop_cyl(0.011, 0.011, 0.08, brass_v_m, Vector3(x0 + 0.34, vy, vz - 0.045), root, Vector3(PI * 0.5, 0.0, 0.0), false, 8)
+			_prop_mesh(wheel_torus, valve_red_m if vi < 2 else gly_sup_m, Vector3(x0 + 0.34, vy, vz - 0.085), root, Vector3(PI * 0.5, 0.0, 0.0), false)
+
+	# 5. Bolted Slate-Titanium Expansion Bulkheads
+	if is_equal_approx(z_c, 0.0):
+		# Block 1 H3 East stub: East bulkhead for future H7 (+60, 0) + removable North Block-2 tie-in bulkhead
+		_build_expansion_bulkhead(
+			root,
+			Vector3(x1, y_floor, z_c),
+			-PI * 0.5,
+			"EXPANSION BULKHEAD · E-01",
+			"EAST EXPANSION BULKHEAD — FUTURE H7 (+60, 0)",
+			"EastExpansionBulkhead_H7",
+			true
+		)
+		var b2_bk := _build_expansion_bulkhead(
+			root,
+			Vector3(x_mid, y_floor, z_north_end),
+			PI,
+			"BLOCK 2 TIE-IN · N-01",
+			"NORTH T-JUNCTION — BLOCK 2 (H6) TIE-IN",
+			"Block2TieInBulkhead",
+			true
+		)
+		_mark_subtree_no_batch(b2_bk)
+		_block2_tiein_bulkhead = b2_bk
+	else:
+		# Block 2 H6 mirror stub (z_c = +30.0): West H6 bulkhead, East H8 bulkhead, North Row-3 bulkhead
+		_build_expansion_bulkhead(
+			root,
+			Vector3(x0, y_floor, z_c),
+			PI * 0.5,
+			"BLOCK 2 HAB H6 · W-01",
+			"H6 (+30, +30) EAST BASEMENT BULKHEAD",
+			"WestBulkhead_H6",
+			true
+		)
+		_build_expansion_bulkhead(
+			root,
+			Vector3(x1, y_floor, z_c),
+			-PI * 0.5,
+			"EXPANSION BULKHEAD · E-02",
+			"EAST EXPANSION BULKHEAD — FUTURE H8 (+60, +30)",
+			"EastExpansionBulkhead_H8",
+			true
+		)
+		_build_expansion_bulkhead(
+			root,
+			Vector3(x_mid, y_floor, z_north_end),
+			PI,
+			"ROW 3 TIE-IN · N-02",
+			"NORTH EXPANSION BULKHEAD — FUTURE ROW 3 (Z=+60)",
+			"NorthExpansionBulkhead_Row3",
+			true
+		)
+
+	# 6. Non-Shadow Motion-Activated Crown LED Strips + Bounded Ambient Probe (0 new shadow omnis!)
+	var crown_y := yc + r_in - 0.045
+	var tunnel_warm := Color(1.0, 0.92, 0.80)
+	var fx_w := _make_tunnel_nonshadow_fixture(root, Vector3(lerpf(x0, x1, 0.26), crown_y, z_c), Vector2(1.05, 0.24), tunnel_warm)
+	var fx_e := _make_tunnel_nonshadow_fixture(root, Vector3(lerpf(x0, x1, 0.74), crown_y, z_c), Vector2(1.05, 0.24), tunnel_warm)
+	var fx_n := _make_tunnel_nonshadow_fixture(root, Vector3(x_mid, crown_y, z_c + 1.55), Vector2(0.24, 1.05), tunnel_warm)
+	var fx_all := [fx_w, fx_e, fx_n]
+	var tun_dim_entries := _register_tunnel_motion_fixtures(fx_all)
+
+	var amb_ew := _add_ambient_probe(
+		root,
+		"Amb_" + tunnel_name + "_EW",
+		x0 - 0.10,
+		x1 + 0.10,
+		y_floor - 0.10,
+		yc + r_in + 0.10,
+		z_c - (r_in + 0.14),
+		z_c + (r_in + 0.14),
+		tunnel_warm
+	)
+	var amb_n := _add_ambient_probe(
+		root,
+		"Amb_" + tunnel_name + "_N",
+		x_mid - (r_in + 0.14),
+		x_mid + (r_in + 0.14),
+		y_floor - 0.10,
+		yc + r_in + 0.10,
+		z_c + 0.10,
+		z_north_end + 0.10,
+		tunnel_warm
+	)
+	var z_stub := _register_ambient_zone(
+		[amb_ew, amb_n],
+		[
+			[fx_w["light"], 1.0, (fx_w["light"] as Light3D).light_energy],
+			[fx_e["light"], 1.0, (fx_e["light"] as Light3D).light_energy],
+			[fx_n["light"], 1.0, (fx_n["light"] as Light3D).light_energy],
+		],
+		0.24,
+		1.0,
+		true,
+		tunnel_name,
+		"tunnel"
+	)
+	if not west_hab.is_empty():
+		var z_west := get_ambient_zone(west_hab, "basement_spine")
+		var d_west: Node = (_hab_doors.get(west_hab, {}) as Dictionary).get("tunnel_e", null)
+		if not z_west.is_empty() and d_west != null:
+			_add_spill_link(z_stub, z_west, d_west, "slide", 0.50)
+			if d_west.has_signal("openness_changed"):
+				var cb := Callable(self, "_on_door_openness_changed")
+				if not d_west.is_connected("openness_changed", cb):
+					d_west.connect("openness_changed", cb)
+
+	var motion: Node3D = TunnelMotionLightScript.new()
+	motion.name = "TunnelMotionLight"
+	motion.position = Vector3(0.0, 0.0, z_c + 0.65)
+	root.add_child(motion)
+	var trig_x0 := (x0 + TUNNEL_TRIGGER_INSET) if not west_hab.is_empty() else x0
+	motion.call("setup", trig_x0, x1, y_floor, crown_y, 1.95, fx_all, null, 0.24)
+	_tunnel_motions.append({"motion": motion, "fixtures": tun_dim_entries})
+	motion.connect("state_changed", Callable(self, "_on_tunnel_motion_changed"))
+	_apply_night_dimming()
+	_batch_static_boxes(root)
+	return root
+
+func set_block2_tjunction_open(is_open: bool) -> void:
+	## Unseals or re-seals the Block 2 tie-in pressure bulkhead at (x = +45.0, z = +2.60)
+	## once Wave 2 Phase 4 completes the North-South underground brick leg Tunnel_NS_45.
+	if _block2_tiein_bulkhead == null or not is_instance_valid(_block2_tiein_bulkhead):
+		return
+	_block2_tiein_bulkhead.visible = not is_open
+	_set_subtree_collision_enabled(_block2_tiein_bulkhead, not is_open)
+
+func _set_subtree_collision_enabled(node: Node, enabled: bool) -> void:
+	if node is CollisionShape3D:
+		(node as CollisionShape3D).disabled = not enabled
+	elif node is CollisionObject3D:
+		(node as CollisionObject3D).collision_layer = 1 if enabled else 0
+	for ch: Node in node.get_children():
+		_set_subtree_collision_enabled(ch, enabled)
+
+func build_block2_east_tjunction(parent: Node3D = null, unseal_south_bulkhead: bool = false) -> Node3D:
+	## Reusable Block 2 Underground Brick Connector Builder (called by Wave2ConstructionController):
+	##   1) Tunnel_NS_45: underground circular Martian-brick N-S bore at x = +45.0, z = +2.60 -> +30.0 m
+	##      passing cleanly beneath the 18.8 m North Street (outer crown -0.16 m < -0.02 m Mars grade).
+	##   2) Tunnel_H6_EastStub: Mirror cross-vault T-junction at (x = +45.0, z = +30.0), spanning
+	##      x = +41.30 -> +48.70 m (capped East for future H8 (+60, +30) & North z = +32.60 for Row 3).
+	## Zero new shadow-casting OmniLight3D nodes. Idempotent if already built.
+	var target_parent := parent if parent != null else self
+	if _block2_tjunction_root != null and is_instance_valid(_block2_tjunction_root):
+		if unseal_south_bulkhead:
+			set_block2_tjunction_open(true)
+		return _block2_tjunction_root
+
+	var b2_root := Node3D.new()
+	b2_root.name = "Block2_EastTJunction"
+	b2_root.add_to_group("review_basement")
+	target_parent.add_child(b2_root)
+	_block2_tjunction_root = b2_root
+
+	var ox := H2_X1 + WALL_T # 11.30 m
+	var x0 := HAB_SPACING_X + ox # +41.30 m
+	var x1 := HAB_SPACING_X * 2.0 - ox # +48.70 m
+	var x_mid := (x0 + x1) * 0.5 # +45.00 m
+	var z_ns_start := 2.60
+	var z_b2 := 30.0
+
+	# --- 1. Tunnel_NS_45 (x = +45.0 m, z = +2.60 -> +30.0 m underground beneath North Street) ---
+	var ns_root := Node3D.new()
+	ns_root.name = "Tunnel_NS_45"
+	ns_root.add_to_group("review_basement")
+	b2_root.add_child(ns_root)
+
+	var yc := TUNNEL_Y_C
+	var r_in := TUNNEL_R_IN
+	var r_out := TUNNEL_R_OUT
+	var y_floor := BASEMENT_Y + FLOOR_T * 0.5
+	var dy_floor := y_floor - yc
+	var half_chord := sqrt(maxf(0.01, r_in * r_in - dy_floor * dy_floor))
+	var a_start := atan2(dy_floor, half_chord)
+	var a_end := PI - a_start
+
+	var st_ns := SurfaceTool.new()
+	st_ns.begin(Mesh.PRIMITIVE_TRIANGLES)
+	_append_mitered_barrel_ns(st_ns, x_mid, z_ns_start - 0.02, z_b2, false, true, yc, r_in, r_out, a_start, a_end, 28, 32)
+	var mi_ns := MeshInstance3D.new()
+	mi_ns.name = "TunnelNSBrickBarrel"
+	mi_ns.mesh = st_ns.commit()
+	mi_ns.material_override = _ensure_tunnel_brick_mat()
+	mi_ns.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_DOUBLE_SIDED
+	ns_root.add_child(mi_ns)
+	mi_ns.create_trimesh_collision()
+
+	# Flat concrete floor & side curbs along Tunnel_NS_45
+	_floor(ns_root, x_mid - half_chord - 0.14, x_mid + half_chord + 0.14, z_ns_start - 0.06, z_b2, BASEMENT_Y, SPINE_FLOOR_COL, 2)
+	var ns_curb_z1 := z_b2 - (half_chord + 0.02)
+	var ns_curb_len := ns_curb_z1 - z_ns_start
+	var ns_curb_cz := (z_ns_start + ns_curb_z1) * 0.5
+	var curb_col := Color(0.32, 0.31, 0.30)
+	for sx: float in [-1.0, 1.0]:
+		_box(Vector3(0.10, 0.12, ns_curb_len), curb_col, Vector3(x_mid + sx * (half_chord - 0.03), y_floor + 0.06, ns_curb_cz), ns_root, 1.0, true)
+
+	# Full multi-line utility chases along West (Power/Fiber) & East (Glycol/Water) haunches of Tunnel_NS_45
+	var bus_charcoal_m := _pbr_mat("powdercoat", Color(0.18, 0.20, 0.23))
+	var bus_warn_m := _pbr_mat("powdercoat", Color(0.84, 0.58, 0.14))
+	var fiber_yel_m := _pbr_mat("powdercoat", Color(0.90, 0.76, 0.12))
+	var gly_sup_m := _pbr_mat("powdercoat", Color(0.18, 0.46, 0.76))
+	var gly_ret_m := _pbr_mat("powdercoat", Color(0.74, 0.34, 0.20))
+	var pot_steel_m := _pbr_mat("brushed_steel", Color(0.74, 0.78, 0.82))
+	var gw_slate_m := _pbr_mat("powdercoat", Color(0.28, 0.40, 0.52))
+	var clamp_m := _pbr_mat("brushed_steel", Color(0.34, 0.37, 0.41))
+	var pipe_z1 := z_b2 - 1.12
+	var pipe_len := pipe_z1 - z_ns_start
+	var pipe_cz := (z_ns_start + pipe_z1) * 0.5
+	_prop_pbr_box(Vector3(0.11, 0.085, pipe_len), bus_charcoal_m, Vector3(x_mid - 0.96, y_floor + 0.24, pipe_cz), ns_root, false, false)
+	_prop_cyl(0.022, 0.022, pipe_len, fiber_yel_m, Vector3(x_mid - 1.06, y_floor + 0.43, pipe_cz), ns_root, Vector3(PI * 0.5, 0.0, 0.0), false, 10)
+	for np: Array in [[0.64, 1.14, 0.032, gly_sup_m], [0.50, 1.10, 0.032, gly_ret_m], [0.36, 1.03, 0.022, pot_steel_m], [0.23, 0.95, 0.026, gw_slate_m]]:
+		_prop_cyl(float(np[2]), float(np[2]), pipe_len, np[3], Vector3(x_mid + float(np[1]), y_floor + float(np[0]), pipe_cz), ns_root, Vector3(PI * 0.5, 0.0, 0.0), false, 12)
+	for bi in range(1, 14):
+		var bz := lerpf(z_ns_start, pipe_z1, float(bi) / 14.0)
+		_prop_pbr_box(Vector3(0.16, 0.34, 0.045), clamp_m, Vector3(x_mid - 1.03, y_floor + 0.32, bz), ns_root, false, false)
+		_prop_pbr_box(Vector3(0.118, 0.092, 0.06), bus_warn_m, Vector3(x_mid - 0.96, y_floor + 0.24, bz), ns_root, false, false)
+		_prop_pbr_box(Vector3(0.22, 0.54, 0.045), clamp_m, Vector3(x_mid + 1.08, y_floor + 0.44, bz), ns_root, false, false)
+
+	# Non-shadow motion-lit ceiling strips + bounded ambient probe along Tunnel_NS_45
+	var crown_y := yc + r_in - 0.045
+	var tunnel_warm := Color(1.0, 0.92, 0.80)
+	var ns_fxs: Array = []
+	for lz: float in [6.8, 12.8, 18.8, 24.8]:
+		ns_fxs.append(_make_tunnel_nonshadow_fixture(ns_root, Vector3(x_mid, crown_y, lz), Vector2(0.24, 1.05), tunnel_warm))
+	var ns_dim_entries := _register_tunnel_motion_fixtures(ns_fxs)
+	var amb_ns := _add_ambient_probe(
+		ns_root,
+		"Amb_Tunnel_NS_45",
+		x_mid - (r_in + 0.14),
+		x_mid + (r_in + 0.14),
+		y_floor - 0.10,
+		yc + r_in + 0.10,
+		z_ns_start - 0.10,
+		z_b2 + 0.10,
+		tunnel_warm
+	)
+	var ns_w_lights: Array = []
+	for fx in ns_fxs:
+		var l: Light3D = fx["light"] as Light3D
+		ns_w_lights.append([l, 1.0, l.light_energy])
+	_register_ambient_zone([amb_ns], ns_w_lights, 0.24, 1.0, true, "Tunnel_NS_45", "tunnel")
+
+	var ns_motion: Node3D = TunnelMotionLightScript.new()
+	ns_motion.name = "TunnelMotionLight"
+	ns_motion.position = Vector3(0.0, 0.0, (z_ns_start + z_b2) * 0.5)
+	ns_root.add_child(ns_motion)
+	ns_motion.call("setup", x_mid - 1.35, x_mid + 1.35, y_floor, crown_y, (z_b2 - z_ns_start) * 0.5, ns_fxs, null, 0.24)
+	_tunnel_motions.append({"motion": ns_motion, "fixtures": ns_dim_entries})
+	ns_motion.connect("state_changed", Callable(self, "_on_tunnel_motion_changed"))
+	_batch_static_boxes(ns_root)
+
+	# --- 2. Tunnel_H6_EastStub (Mirror Cross-Vault T-Junction at x = +45.0, z = +30.0) ---
+	_build_east_tjunction_stub(x0, x1, z_b2, "Tunnel_H6_EastStub", "", true, true, b2_root)
+	if unseal_south_bulkhead:
+		set_block2_tjunction_open(true)
+	_apply_night_dimming()
+	return b2_root
+
 func _batch_static_boxes(container: Node3D) -> void:
 	## Merge static PrimitiveMesh & single-surface ArrayMesh props under container by
 	## (material, cast_shadow, gi_mode) into batched ArrayMeshes while preserving UVs, normals & colliders.
@@ -5645,12 +6319,19 @@ func _update_hab_light_culling(force: bool = false) -> void:
 				var roof_ceil := _roof_inner_y(clampf(dx, H2_X0 - WALL_T, H2_X1 + WALL_T), clampf(cam_pos.z, H2_Z0 - WALL_T, H2_Z1 + WALL_T))
 				if cam_pos.y >= -3.10 and cam_pos.y < roof_ceil + 0.05:
 					inside_sealed_hab = true
-		# Strictly 3D-bounded to inter-hab underground tunnels (Tunnel_H1_H2: [-19.05..-10.95], Tunnel_H2_H3: [10.95..19.05])
-		# so walking downhill into low Martian craters (e.g. y = -7..-50 m) NEVER disables MarsSun / sky fills!
+		# Strictly 3D-bounded to inter-hab underground tunnels (Tunnel_H1_H2, Tunnel_H2_H3, Tunnel_H3_EastStub,
+		# and Block 2 Tunnel_NS_45 / Tunnel_H6_EastStub) so low Martian craters (y = -7..-50 m) NEVER lose MarsSun!
 		var in_underground_tunnel := (
 			cam_pos.y >= -3.10 and cam_pos.y <= -0.15
-			and absf(cam_pos.z) <= 1.65
-			and ((cam_pos.x >= -19.05 and cam_pos.x <= -10.95) or (cam_pos.x >= 10.95 and cam_pos.x <= 19.05))
+			and (
+				(absf(cam_pos.z) <= 1.65 and (
+					(cam_pos.x >= -19.05 and cam_pos.x <= -10.95)
+					or (cam_pos.x >= 10.95 and cam_pos.x <= 19.05)
+					or (cam_pos.x >= 40.95 and cam_pos.x <= 49.05)
+				))
+				or (cam_pos.x >= 43.35 and cam_pos.x <= 46.65 and cam_pos.z >= -1.65 and cam_pos.z <= 33.00)
+				or (cam_pos.x >= 40.95 and cam_pos.x <= 49.05 and cam_pos.z >= 28.35 and cam_pos.z <= 31.65)
+			)
 		)
 		var show_ext_dir := any_cutaway or (not inside_sealed_hab and not in_underground_tunnel)
 		if _ext_dir_lights.visible != show_ext_dir:
