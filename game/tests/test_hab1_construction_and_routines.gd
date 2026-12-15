@@ -72,10 +72,20 @@ func _run() -> void:
 
 	var rover: Node3D = infra_root.get_node_or_null("Pressurized_Rover_SEV1") as Node3D
 	var cart: Node3D = infra_root.get_node_or_null("Utility_Cart_Sample_Trailer") as Node3D
+	var stowed_gantry: Node3D = infra_root.get_node_or_null("Stowed_Lavacrete_3D_Gantry") as Node3D
 	_assert(rover != null and absf(rover.position.x - (-17.5)) < 0.05 and absf(rover.position.z - 16.0) < 0.05,
 		"SEV-1 parked at (-17.5, +16.0)")
+	_assert(rover != null and rover.get_node_or_null("MOB_SEV_01_Model") != null,
+		"SEV-1 loaded Stage 3 GLB (MOB_SEV_01_Model)")
 	_assert(cart != null and absf(cart.position.x - 15.5) < 0.05 and absf(cart.position.z - 16.0) < 0.05,
 		"Utility Cart parked at (+15.5, +16.0)")
+	_assert(cart != null and cart.get_node_or_null("MOB_CRT_01_Model") != null,
+		"Utility Cart loaded Stage 3 GLB (MOB_CRT_01_Model)")
+	_assert(stowed_gantry != null and stowed_gantry.get_node_or_null("CON_PRT_01_StowedModel") != null,
+		"Stowed rail-less Crawler Gantry loaded Stage 3 GLB at (%.1f, %.1f)" % [
+			stowed_gantry.position.x if stowed_gantry != null else 0.0,
+			stowed_gantry.position.z if stowed_gantry != null else 0.0
+		])
 
 	# ------------------------------------------------------------------
 	# 2. WAVE 2 CONSTRUCTION PHASES 0 -> 1 -> 2 -> 3 -> 4
@@ -95,11 +105,17 @@ func _run() -> void:
 	_assert((h4_node.get_node("LavacreteWalls") as Node3D).visible == false, "Sol 1: H4 walls not yet started")
 	_assert((wave2.get_node("CON_EXC_01_ActiveExcavator") as Node3D).visible == true, "Sol 1: Excavator active on site")
 
-	# Sol 80 -> Phase 1
+	# Sol 80 -> Phase 1 (Rail-less Crawler Gantry active w/ MicrowaveSinter_Head!)
 	wave2.set_sol_override(80.0)
 	_assert(int(wave2.last_state["phase"]) == 1, "Sol 80 -> Phase 1 (%s)" % str(wave2.last_state["phase_name"]))
 	_assert((h4_node.get_node("SinteredSlab") as Node3D).visible == true, "Sol 80: H4 sintered foundation slab visible")
 	_assert((wave2.get_node("CON_SINT_01_MicrowaveSinterer") as Node3D).visible == true, "Sol 80: Microwave sinterer active")
+	var active_gantry: Node3D = wave2.get_node("CON_PRT_01_LavacreteGantry") as Node3D
+	var p1_sinter_head: Node3D = active_gantry.find_child("MicrowaveSinter_Head", true, false) as Node3D
+	var p1_print_head: Node3D = active_gantry.find_child("PrintNozzle_Head", true, false) as Node3D
+	_assert(active_gantry.visible == true and p1_sinter_head != null and p1_sinter_head.visible == true and p1_print_head != null and p1_print_head.visible == false,
+		"Sol 80: Rail-less Crawler Gantry active with MicrowaveSinter_Head ON & PrintNozzle_Head OFF")
+	_assert(stowed_gantry == null or stowed_gantry.visible == false, "Sol 80: Stowed yard gantry hidden while deployed in Phase 1")
 
 	# Sol 200 -> Phase 2 (H4 printing ~79% tall, embedded titanium airlock + bucks visible BEFORE full height)
 	wave2.set_sol_override(200.0)
@@ -109,7 +125,9 @@ func _run() -> void:
 	_assert(bool(h4_airlocks[0]) == true, "Sol 200: H4 titanium airlock & door bucks embedded during Phase 2")
 	_assert((h4_node.get_node("PrePlacedAirlockAndBucks") as Node3D).visible == true, "Sol 200: H4 embedded airlock visual visible")
 	_assert(float(h4_walls_h[0]) > 2.0 and float(h4_walls_h[0]) < 3.40, "Sol 200: H4 wall height growing continuously (%.2f m)" % float(h4_walls_h[0]))
-	_assert((wave2.get_node("CON_PRT_01_LavacreteGantry") as Node3D).visible == true, "Sol 200: 3D Lavacrete Gantry printing on rails")
+	_assert(active_gantry.visible == true and p1_print_head != null and p1_print_head.visible == true and p1_sinter_head != null and p1_sinter_head.visible == false,
+		"Sol 200: Rail-less Crawler Gantry printing with PrintNozzle_Head ON & MicrowaveSinter_Head OFF")
+	_assert(stowed_gantry == null or stowed_gantry.visible == false, "Sol 200: Stowed yard gantry hidden while deployed in Phase 2")
 	_assert((wave2.get_node("CON_HAUL_01_RegolithHauler") as Node3D).visible == true, "Sol 200: Autonomous Regolith Hauler active")
 	_assert(mock_noc.text.contains("PHASE 2") and mock_cd.text.contains("SHIP 5"), "Live NOC & Countdown telemetry boards updated")
 

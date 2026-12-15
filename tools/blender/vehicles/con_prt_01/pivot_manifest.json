@@ -1,0 +1,257 @@
+{
+  "asset": "CON-PRT-01 + CON-SINT-01",
+  "total_tris": 39078,
+  "tri_budget": 39500,
+  "material_count": 9,
+  "material_budget": 9,
+  "materials": [
+    "Mat_Al7075_Truss_2K",
+    "Mat_Beacon_Amber",
+    "Mat_CFRP_Struts_2K",
+    "Mat_Copper_Waveguide_1K",
+    "Mat_Gunmetal_Chassis_4K",
+    "Mat_Kapton_MLI_2K",
+    "Mat_SafetyOchre_2K",
+    "Mat_Ti_Tracks_PTFE_2K",
+    "Mat_White_Z93_2K"
+  ],
+  "world_bounds_godot": {
+    "min": [
+      -2.6875,
+      0.0,
+      -11.215
+    ],
+    "max": [
+      2.6875,
+      6.32,
+      10.0304
+    ],
+    "size": [
+      5.375,
+      6.32,
+      21.2454
+    ]
+  },
+  "articulation": {
+    "GantryBridge_X": "Translates X along graded Arcadia regolith (H4 -> H5 -> H6, ZERO rails!)",
+    "Hopper_SupportWheel_Roll": {
+      "world_pivot": [
+        0.0,
+        0.34,
+        -10.62
+      ],
+      "outer_radius_m": 0.34,
+      "width_m": 0.52,
+      "roll_axis": "Z",
+      "roll_formula": "rotation.z = -gantry_x / 0.340 (passive roll synced to GantryBridge_X travel!)"
+    },
+    "TrolleyCarriage_Z": "Translates Z in [-5.10, +5.10 m] along PortalTruss_Main",
+    "TelescopingMast_Y": "Translates Y vertically (active wall_h + nozzle offset)",
+    "ToolCoupler_ISO": "ISO 3-point quick-disconnect flange at world y = 2.65 m in default pose",
+    "PrintNozzle_Head": {
+      "default_visible": true,
+      "mode": "Phase 2 Lavacrete 30 mm Wall Extrusion"
+    },
+    "MicrowaveSinter_Head": {
+      "default_visible": false,
+      "mode": "CON-SINT-01 2.45 GHz 35 kW Basalt Sintering"
+    }
+  },
+  "components": {
+    "CrawlerLeg_North": {
+      "tris": 3102,
+      "min": [
+        -2.085,
+        0.92,
+        8.35
+      ],
+      "max": [
+        2.085,
+        6.32,
+        9.25
+      ]
+    },
+    "CrawlerLeg_South": {
+      "tris": 3102,
+      "min": [
+        -2.085,
+        0.92,
+        -8.15
+      ],
+      "max": [
+        2.085,
+        6.32,
+        -7.25
+      ]
+    },
+    "CrawlerPod_NE": {
+      "tris": 2964,
+      "min": [
+        0.8125,
+        0.0,
+        8.311
+      ],
+      "max": [
+        2.6875,
+        0.9425,
+        9.3732
+      ]
+    },
+    "CrawlerPod_NW": {
+      "tris": 2964,
+      "min": [
+        -2.6875,
+        0.0,
+        8.311
+      ],
+      "max": [
+        -0.8125,
+        0.9425,
+        9.3732
+      ]
+    },
+    "CrawlerPod_SE": {
+      "tris": 2964,
+      "min": [
+        0.8125,
+        0.0,
+        -8.2732
+      ],
+      "max": [
+        2.6875,
+        0.9425,
+        -7.211
+      ]
+    },
+    "CrawlerPod_SW": {
+      "tris": 2964,
+      "min": [
+        -2.6875,
+        0.0,
+        -8.2732
+      ],
+      "max": [
+        -0.8125,
+        0.9425,
+        -7.211
+      ]
+    },
+    "Hopper_SupportWheel_Roll": {
+      "tris": 2144,
+      "min": [
+        -0.34,
+        0.0,
+        -10.975
+      ],
+      "max": [
+        0.34,
+        0.68,
+        -10.265
+      ]
+    },
+    "MicrowaveSinter_Head": {
+      "tris": 1206,
+      "min": [
+        -0.7645,
+        1.535,
+        -0.6945
+      ],
+      "max": [
+        0.7645,
+        2.622,
+        0.6945
+      ]
+    },
+    "MixerSilo_Attached": {
+      "tris": 5962,
+      "min": [
+        -1.5589,
+        0.202,
+        -11.215
+      ],
+      "max": [
+        1.5589,
+        6.2134,
+        -7.28
+      ]
+    },
+    "PortalTruss_Main": {
+      "tris": 6060,
+      "min": [
+        -0.57,
+        5.405,
+        -8.316
+      ],
+      "max": [
+        0.57,
+        6.26,
+        9.416
+      ]
+    },
+    "PowerRadiator_North": {
+      "tris": 814,
+      "min": [
+        -1.04,
+        0.96,
+        8.695
+      ],
+      "max": [
+        1.0,
+        5.482,
+        10.0304
+      ]
+    },
+    "PrintNozzle_Head": {
+      "tris": 1636,
+      "min": [
+        -0.26,
+        1.59,
+        -0.27
+      ],
+      "max": [
+        0.3806,
+        2.622,
+        0.27
+      ]
+    },
+    "TelescopingMast_Y": {
+      "tris": 1168,
+      "min": [
+        -0.264,
+        2.6527,
+        -0.168
+      ],
+      "max": [
+        0.322,
+        5.3026,
+        0.168
+      ]
+    },
+    "ToolCoupler_ISO": {
+      "tris": 616,
+      "min": [
+        -0.28,
+        2.594,
+        -0.28
+      ],
+      "max": [
+        0.2887,
+        2.738,
+        0.28
+      ]
+    },
+    "TrolleyCarriage_Z": {
+      "tris": 1412,
+      "min": [
+        -0.6475,
+        3.46,
+        -0.57
+      ],
+      "max": [
+        0.6475,
+        5.925,
+        0.57
+      ]
+    }
+  }
+}

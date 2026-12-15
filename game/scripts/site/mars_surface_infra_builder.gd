@@ -97,8 +97,10 @@ static func build_surface_infrastructure(parent: Node3D, height_fn: Callable) ->
 	_build_regolith_excavator(root, height_fn, mats, exc_pos, 0.28)
 	facilities["Regolith_Excavator"] = Vector3(exc_pos.x, float(height_fn.call(exc_pos.x, exc_pos.y)), exc_pos.y)
 
-	var gantry_pos := Vector2(-49.0, 16.5)
-	_build_stowed_printer_gantry(root, height_fn, mats, gantry_pos, 0.06)
+	# Rail-less 4-pod crawler gantry stowed flat on rock-free NW Construction Yard pad
+	# (yaw = +90 deg -> X in [-63.72, -42.47], Z in [+38.41, +43.79]: clear of H4, Casting Apron & North Street!)
+	var gantry_pos := Vector2(-52.5, 41.1)
+	_build_stowed_printer_gantry(root, height_fn, mats, gantry_pos, PI * 0.5)
 	facilities["Lavacrete_3D_Gantry"] = Vector3(gantry_pos.x, float(height_fn.call(gantry_pos.x, gantry_pos.y)), gantry_pos.y)
 
 	# 7. Pressurized Mars Surface Rover (SEV-1) + Charging Bollard + Utility Cart
@@ -159,6 +161,9 @@ static func build_surface_infrastructure(parent: Node3D, height_fn: Callable) ->
 				or child.name == "Starship_Ship4"
 				or child.name == "MarsTrailheadSignpost"
 				or child.name == "Autonomous_Regolith_Excavator"
+				or child.name == "Stowed_Lavacrete_3D_Gantry"
+				or child.name == "Pressurized_Rover_SEV1"
+				or child.name == "Utility_Cart_Sample_Trailer"
 				or child.name == "Wave2ConstructionSite"
 				or child.name == "Hab1CrewRoutines"
 			):
@@ -1358,6 +1363,8 @@ static func _build_stowed_printer_gantry(
 	pos_xz: Vector2,
 	yaw_rad: float
 ) -> Node3D:
+	## Stage 3 Blender 5.3.1 GLB: Rail-Less 4-Pod Titanium Crawler Gantry (CON-PRT-01 + CON-SINT-01)
+	## Stowed cleanly on the rock-free NW Construction Yard pad (PrintNozzle_Head visible, ZERO ground rails!).
 	var root := Node3D.new()
 	root.name = "Stowed_Lavacrete_3D_Gantry"
 	var gy := float(height_fn.call(pos_xz.x, pos_xz.y))
@@ -1365,63 +1372,28 @@ static func _build_stowed_printer_gantry(
 	root.rotation.y = yaw_rad
 	parent.add_child(root)
 
-	# Heavy 10.8 m flatbed transport sled aligned along local Z
-	_add_box(root, Vector3(2.45, 0.26, 10.80), mats["steel_dark"], Vector3(0.0, 0.26, 0.0), Vector3.ZERO, true, true)
-	# Twin steel ski runners resting flush on Martian pad
-	for sx: float in [-0.95, 0.95]:
-		_add_box(root, Vector3(0.28, 0.16, 11.10), mats["steel_dark"], Vector3(sx, 0.08, 0.0), Vector3.ZERO, false, true)
+	var glb := load_vehicle_glb("res://assets/vehicles/con_prt_01.glb")
+	if glb != null:
+		glb.name = "CON_PRT_01_StowedModel"
+		root.add_child(glb)
+		var print_head := glb.find_child("PrintNozzle_Head", true, false) as Node3D
+		var sinter_head := glb.find_child("MicrowaveSinter_Head", true, false) as Node3D
+		if print_head != null:
+			print_head.visible = true
+		if sinter_head != null:
+			sinter_head.visible = false
+	else:
+		# Graceful fallback if GLB is missing
+		_add_box(root, Vector3(5.38, 1.00, 1.15), mats["safety_amber"], Vector3(0.0, 0.50, -7.74), Vector3.ZERO, true, true)
+		_add_box(root, Vector3(5.38, 1.00, 1.15), mats["safety_amber"], Vector3(0.0, 0.50, 8.84), Vector3.ZERO, true, true)
+		_add_box(root, Vector3(1.14, 0.86, 17.7), mats["alu_truss"], Vector3(0.0, 5.83, 0.55), Vector3.ZERO, true, true)
 
-	# Two stacked 10.2 m disassembled triangular anodized-aluminum 3D-printer bridge truss sections!
-	for stack_i in range(2):
-		var tx := -0.52 + float(stack_i) * 1.04
-		var base_y := 0.42
-		var tri_h := 0.82
-		var tri_w := 0.40
-		var len_z := 10.0
-		var z0 := -len_z * 0.5
-		var z1 := len_z * 0.5
-		# 3 longitudinal main truss chords
-		_add_strut(root, Vector3(tx - tri_w, base_y, z0), Vector3(tx - tri_w, base_y, z1), 0.042, mats["alu_truss"], true)
-		_add_strut(root, Vector3(tx + tri_w, base_y, z0), Vector3(tx + tri_w, base_y, z1), 0.042, mats["alu_truss"], true)
-		_add_strut(root, Vector3(tx, base_y + tri_h, z0), Vector3(tx, base_y + tri_h, z1), 0.048, mats["alu_truss"], true)
-		# Diagonal lattice lacing along the 10 m gantry beam
-		var bays := 10
-		for bi in range(bays):
-			var za := lerpf(z0, z1, float(bi) / float(bays))
-			var zb := lerpf(z0, z1, float(bi + 1) / float(bays))
-			_add_strut(root, Vector3(tx - tri_w, base_y, za), Vector3(tx, base_y + tri_h, zb), 0.022, mats["alu_truss"], false)
-			_add_strut(root, Vector3(tx + tri_w, base_y, za), Vector3(tx, base_y + tri_h, zb), 0.022, mats["alu_truss"], false)
-			_add_strut(root, Vector3(tx - tri_w, base_y, za), Vector3(tx + tri_w, base_y, za), 0.022, mats["steel_dark"], false)
-		# End-carriage rail bogie blocks in safety amber
-		_add_box(root, Vector3(0.92, 0.52, 0.58), mats["safety_amber"], Vector3(tx, base_y + 0.30, z0 - 0.15), Vector3.ZERO, false, true)
-		_add_box(root, Vector3(0.92, 0.52, 0.58), mats["safety_amber"], Vector3(tx, base_y + 0.30, z1 + 0.15), Vector3.ZERO, false, true)
-
-	# Cylindrical Basalt-Regolith Lavacrete Mixer Hopper Silo (beside north half of sled, local x = +2.35, z = -1.6)
-	var mx := 2.35
-	var mz := -1.60
-	# 4 structural support legs + steel base ring
-	for li in range(4):
-		var ang := float(li) * PI * 0.5 + PI * 0.25
-		_add_cyl(root, 0.065, 0.065, 1.55, mats["steel_dark"], Vector3(mx + cos(ang) * 0.82, 0.78, mz + sin(ang) * 0.82), Vector3.ZERO, true, 8)
-	# Conical discharge hopper + vertical mixer silo drum (1.75 m dia, 3.4 m tall)
-	_add_cyl(root, 0.88, 0.26, 0.95, mats["steel_dark"], Vector3(mx, 1.18, mz), Vector3.ZERO, true, 18)
-	_add_cyl(root, 0.88, 0.88, 1.55, mats["alu_truss"], Vector3(mx, 2.42, mz), Vector3.ZERO, true, 18)
-	_add_cyl(root, 0.92, 0.92, 0.14, mats["safety_amber"], Vector3(mx, 3.22, mz), Vector3.ZERO, false, 18)
-	# Dust-coated concrete feed auger & electric drive motor
-	_add_strut(root, Vector3(mx, 0.72, mz + 0.25), Vector3(mx - 0.35, 1.32, mz + 2.65), 0.11, mats["stainless"], true)
-	_add_cyl(root, 0.22, 0.22, 0.55, mats["safety_amber"], Vector3(mx, 0.55, mz - 0.20), Vector3(PI * 0.5, 0.0, 0.0), false, 10)
-
-	# Articulated Lavacrete Extrusion Print-Nozzle Sled parked on maintenance cradle (local x = +2.1, z = +2.4)
-	var nx := 2.15
-	var nz := 2.45
-	_add_box(root, Vector3(1.45, 0.24, 1.95), mats["steel_dark"], Vector3(nx, 0.16, nz), Vector3.ZERO, true, true)
-	_add_box(root, Vector3(1.10, 0.72, 1.35), mats["safety_amber"], Vector3(nx, 0.64, nz), Vector3.ZERO, true, true)
-	_add_cyl(root, 0.26, 0.10, 0.92, mats["stainless"], Vector3(nx, 1.42, nz + 0.15), Vector3(0.22, 0.0, 0.0), true, 14)
-	_add_box(root, Vector3(0.32, 0.10, 0.22), mats["regolith_berm"], Vector3(nx, 1.90, nz + 0.26), Vector3.ZERO, false, false)
-
-	_add_col_box(root, Vector3(2.6, 1.45, 11.2), Vector3(0.0, 0.72, 0.0))
-	_add_col_box(root, Vector3(2.1, 3.3, 2.1), Vector3(mx, 1.65, mz))
-	_add_col_box(root, Vector3(1.6, 1.9, 2.0), Vector3(nx, 0.95, nz))
+	# Clean layer-1 collision envelopes matching the 4 crawler pods, twin portal legs & cantilevered mixer silo
+	_add_col_box(root, Vector3(5.38, 1.00, 1.15), Vector3(0.0, 0.50, -7.74))
+	_add_col_box(root, Vector3(1.40, 5.40, 0.95), Vector3(0.0, 3.60, -7.70))
+	_add_col_box(root, Vector3(5.38, 1.00, 1.15), Vector3(0.0, 0.50, 8.84))
+	_add_col_box(root, Vector3(1.40, 5.40, 0.95), Vector3(0.0, 3.60, 8.80))
+	_add_col_box(root, Vector3(3.15, 5.80, 3.95), Vector3(0.0, 2.90, -9.25))
 	return root
 
 
@@ -1437,6 +1409,8 @@ static func _build_pressurized_rover(
 	yaw_rad: float,
 	charger_xz: Vector2
 ) -> Node3D:
+	## Stage 3 Blender 5.3.1 GLB: NASA MMSEV-class Pressurized Mars Surface Rover (MOB-SEV-01)
+	## 6x unified titanium spring-mesh wheels, downward-canting gold-glass cockpit, twin rear suitports.
 	var root := Node3D.new()
 	root.name = "Pressurized_Rover_SEV1"
 	var gy := float(height_fn.call(pos_xz.x, pos_xz.y))
@@ -1444,81 +1418,18 @@ static func _build_pressurized_rover(
 	root.rotation.y = yaw_rad
 	parent.add_child(root)
 
-	# Local +Z = forward (panoramic cockpit bubble), -Z = aft (twin EVA suitports)
-	# Dimensions: 5.2 m L x 3.0 m W x 3.1 m H (NASA MMSEV / DRA 5.0 class)
+	var glb := load_vehicle_glb("res://assets/vehicles/mob_sev_01.glb")
+	if glb != null:
+		glb.name = "MOB_SEV_01_Model"
+		root.add_child(glb)
+	else:
+		# Graceful fallback if GLB is missing
+		_add_box(root, Vector3(2.98, 2.80, 5.15), mats["rover_white"], Vector3(0.0, 1.40, 0.0), Vector3.ZERO, true, true)
 
-	# a. 6-Wheel Active-Suspension Chassis + Wide Ribbed Titanium Wire-Mesh Mars Wheels
-	_add_box(root, Vector3(2.05, 0.34, 4.45), mats["steel_dark"], Vector3(0.0, 0.78, 0.0), Vector3.ZERO, true, true)
-	# Gold MLI thermal belly pan underneath chassis
-	_add_box(root, Vector3(1.85, 0.08, 3.85), mats["mli_gold"], Vector3(0.0, 0.58, -0.05), Vector3.ZERO, false, false)
+	# Solid layer-1 collision envelope matching MOB-SEV-01 (2.98 W x 3.05 H x 5.15 L)
+	_add_col_box(root, Vector3(3.00, 3.05, 5.15), Vector3(0.0, 1.52, 0.02))
 
-	var wheel_zs: Array[float] = [-1.62, 0.05, 1.68]
-	for wz: float in wheel_zs:
-		for sx: float in [-1.28, 1.28]:
-			# Wide ribbed wire-mesh Mars wheel (r = 0.50 m, width = 0.42 m -> sits flush at y = 0.0!)
-			_add_cyl(root, 0.50, 0.50, 0.42, mats["tire_mesh"], Vector3(sx, 0.50, wz), Vector3(0.0, 0.0, PI * 0.5), true, 18)
-			# Anodized wheel hub motor & lug flange
-			_add_cyl(root, 0.24, 0.24, 0.46, mats["alu_truss"], Vector3(sx, 0.50, wz), Vector3(0.0, 0.0, PI * 0.5), false, 12)
-			_add_cyl(root, 0.11, 0.11, 0.50, mats["safety_amber"], Vector3(sx, 0.50, wz), Vector3(0.0, 0.0, PI * 0.5), false, 10)
-			# Articulated rocker-arm suspension strut + top fender mudguard
-			_add_strut(root, Vector3(sx * 0.72, 0.84, wz), Vector3(sx * 0.86, 0.50, wz), 0.055, mats["alu_truss"], true)
-			_add_box(root, Vector3(0.48, 0.06, 0.86), mats["steel_dark"], Vector3(sx, 1.06, wz), Vector3.ZERO, false, true)
-
-	# b. Pressurized White Thermal-Blanket Cabin Hull (y = 0.96 .. 2.74 m)
-	_add_box(root, Vector3(2.42, 1.72, 3.25), mats["rover_white"], Vector3(0.0, 1.84, -0.35), Vector3.ZERO, true, true)
-	# Chamfered upper roof shoulder & side anodized beltline trim
-	_add_box(root, Vector3(2.12, 0.24, 3.45), mats["rover_white"], Vector3(0.0, 2.76, -0.25), Vector3.ZERO, false, true)
-	_add_box(root, Vector3(2.48, 0.14, 3.28), mats["steel_dark"], Vector3(0.0, 1.12, -0.35), Vector3.ZERO, false, false)
-	_add_box(root, Vector3(2.46, 0.08, 3.26), mats["safety_amber"], Vector3(0.0, 1.24, -0.35), Vector3.ZERO, false, false)
-	# Side circular pressurized viewports
-	for sx: float in [-1.22, 1.22]:
-		for vz: float in [-0.75, 0.45]:
-			_add_cyl(root, 0.26, 0.26, 0.06, mats["steel_dark"], Vector3(sx, 1.98, vz), Vector3(0.0, 0.0, PI * 0.5), false, 14)
-			_add_cyl(root, 0.21, 0.21, 0.08, mats["gold_visor"], Vector3(sx, 1.98, vz), Vector3(0.0, 0.0, PI * 0.5), false, 14)
-
-	# c. Angled Forward Panoramic Cockpit Canopy with Dark Gold-Tinted UV Visor
-	# Lower sloped nose fairing + dramatic angled panoramic bubble glazing
-	_add_box(root, Vector3(2.24, 0.68, 1.18), mats["rover_white"], Vector3(0.0, 1.32, 1.76), Vector3(0.28, 0.0, 0.0), true, true)
-	# Panoramic UV gold-tinted cockpit windshield & side wraparound windows
-	_add_box(root, Vector3(2.04, 1.18, 0.92), mats["gold_visor"], Vector3(0.0, 2.04, 1.72), Vector3(-0.34, 0.0, 0.0), false, true)
-	# Crisp dark structural window mullions & brow visor
-	for mx: float in [-1.02, -0.42, 0.42, 1.02]:
-		_add_box(root, Vector3(0.07, 1.22, 0.08), mats["steel_dark"], Vector3(mx, 2.04, 2.12), Vector3(-0.34, 0.0, 0.0), false, false)
-	_add_box(root, Vector3(2.14, 0.10, 0.34), mats["steel_dark"], Vector3(0.0, 2.66, 1.56), Vector3(0.0, 0.0, 0.0), false, true)
-	# Front bumper bar + twin forward LED headlamps (subtle warm-white markers)
-	_add_box(root, Vector3(2.38, 0.16, 0.22), mats["steel_dark"], Vector3(0.0, 0.88, 2.48), Vector3.ZERO, false, true)
-	for lx: float in [-0.82, 0.82]:
-		_add_box(root, Vector3(0.26, 0.11, 0.08), mats["emissive_amber"], Vector3(lx, 1.12, 2.38), Vector3.ZERO, false, false)
-
-	# d. Twin Rear EVA Suitport Docking Hatches (iconic rear-entry dust-mitigation plates!)
-	for sx: float in [-0.58, 0.58]:
-		# Sloped aft suitport shroud & docking plate ring
-		_add_box(root, Vector3(0.76, 1.28, 0.28), mats["alu_truss"], Vector3(sx, 1.82, -2.08), Vector3(0.14, 0.0, 0.0), true, true)
-		_add_box(root, Vector3(0.60, 1.08, 0.10), mats["steel_dark"], Vector3(sx, 1.82, -2.22), Vector3(0.14, 0.0, 0.0), false, false)
-		_add_box(root, Vector3(0.50, 0.96, 0.08), mats["rover_white"], Vector3(sx, 1.82, -2.26), Vector3(0.14, 0.0, 0.0), false, false)
-		# Suitport locking bar & rear grab rails
-		_add_cyl(root, 0.018, 0.018, 0.62, mats["safety_amber"], Vector3(sx, 1.82, -2.33), Vector3(0.0, 0.0, PI * 0.5), false, 8)
-	# Fold-down aft step deck
-	_add_box(root, Vector3(1.88, 0.08, 0.45), mats["steel_dark"], Vector3(0.0, 0.84, -2.38), Vector3.ZERO, false, true)
-
-	# e. Roof Equipment Rack, Thermal Radiator Strip, Stereo Mastcam & Antennas
-	for sx: float in [-0.96, 0.96]:
-		_add_cyl(root, 0.032, 0.032, 3.10, mats["alu_truss"], Vector3(sx, 2.98, -0.30), Vector3(PI * 0.5, 0.0, 0.0), false, 8)
-	_add_box(root, Vector3(1.65, 0.06, 1.75), mats["z93_white"], Vector3(0.0, 2.94, -0.82), Vector3.ZERO, false, true)
-	_add_box(root, Vector3(0.75, 0.34, 0.62), mats["safety_amber"], Vector3(-0.42, 3.06, 0.48), Vector3.ZERO, false, true)
-	_add_box(root, Vector3(0.72, 0.30, 0.62), mats["alu_truss"], Vector3(0.42, 3.04, 0.48), Vector3.ZERO, false, true)
-	# Stereo Nav Mastcam rising +0.80 m above front roof
-	_add_cyl(root, 0.042, 0.052, 0.82, mats["alu_truss"], Vector3(0.62, 3.22, 1.05), Vector3.ZERO, true, 10)
-	_add_box(root, Vector3(0.46, 0.14, 0.16), mats["rover_white"], Vector3(0.62, 3.66, 1.05), Vector3.ZERO, false, true)
-	_add_cyl(root, 0.045, 0.045, 0.08, mats["optic_lens"], Vector3(0.46, 3.66, 1.13), Vector3(PI * 0.5, 0.0, 0.0), false, 10)
-	_add_cyl(root, 0.045, 0.045, 0.08, mats["optic_lens"], Vector3(0.78, 3.66, 1.13), Vector3(PI * 0.5, 0.0, 0.0), false, 10)
-	# Low-profile Ka-band roof patch & UHF whip
-	_add_cyl(root, 0.32, 0.32, 0.08, mats["z93_white"], Vector3(-0.48, 2.98, -1.25), Vector3.ZERO, false, 14)
-	_add_cyl(root, 0.012, 0.018, 1.25, mats["stainless"], Vector3(-0.88, 3.45, -1.55), Vector3.ZERO, false, 6)
-
-	_add_col_box(root, Vector3(3.02, 3.05, 5.15), Vector3(0.0, 1.52, 0.05))
-
-	# f. Low Rover Charging & Umbilical Bollard beside SEV-1
+	# Low Rover Charging & Umbilical Bollard beside SEV-1
 	var c_gy := float(height_fn.call(charger_xz.x, charger_xz.y))
 	var charger := Node3D.new()
 	charger.name = "Rover_Charging_Bollard"
@@ -1528,11 +1439,13 @@ static func _build_pressurized_rover(
 	_add_box(charger, Vector3(0.42, 1.28, 0.38), mats["alu_truss"], Vector3(0.0, 0.78, 0.0), Vector3.ZERO, true, true)
 	_add_box(charger, Vector3(0.46, 0.14, 0.42), mats["safety_amber"], Vector3(0.0, 1.44, 0.0), Vector3.ZERO, false, true)
 	_add_box(charger, Vector3(0.04, 0.06, 0.06), mats["emissive_green"], Vector3(0.22, 1.18, 0.0), Vector3.ZERO, false, false)
-	# Ground-routed charging umbilical whip from bollard toward SEV-1
-	var to_rover := Vector3(pos_xz.x - charger_xz.x, gy - c_gy, pos_xz.y - charger_xz.y)
-	var mid_whip := to_rover * 0.42
-	_add_strut(charger, Vector3(0.18, 0.65, 0.10), Vector3(mid_whip.x, 0.08, mid_whip.z), 0.032, mats["copper_bus"], false)
-	_add_strut(charger, Vector3(mid_whip.x, 0.08, mid_whip.z), Vector3(to_rover.x * 0.72, 0.85, to_rover.z * 0.72), 0.032, mats["copper_bus"], false)
+	# Ground-routed charging umbilical whip aligned cleanly to SEV-1 port-side skateboard charge bay
+	# (between mid z=+0.05 and rear z=-1.62 wheels -> zero wheel clipping!)
+	var port_plug_world := Vector3(pos_xz.x, gy, pos_xz.y) + Vector3(-1.05, 0.76, -0.80).rotated(Vector3.UP, yaw_rad)
+	var plug_local := port_plug_world - charger.position
+	var mid_whip := Vector3(plug_local.x * 0.52, 0.08, plug_local.z * 0.52)
+	_add_strut(charger, Vector3(0.18, 0.65, 0.10), mid_whip, 0.030, mats["copper_bus"], false)
+	_add_strut(charger, mid_whip, plug_local, 0.030, mats["copper_bus"], false)
 
 	return root
 
@@ -1548,6 +1461,8 @@ static func _build_utility_cart(
 	pos_xz: Vector2,
 	yaw_rad: float
 ) -> Node3D:
+	## Stage 3 Blender 5.3.1 GLB: Compact Modular EV Utility Tractor & Core-Drill/COPV Trailer (MOB-CRT-01)
+	## Coupled driving pose (Trailer_DropLeg_Pivot folded under A-frame at 84 deg, autonomous V-funnel coupler engaged).
 	var root := Node3D.new()
 	root.name = "Utility_Cart_Sample_Trailer"
 	var gy := float(height_fn.call(pos_xz.x, pos_xz.y))
@@ -1555,33 +1470,16 @@ static func _build_utility_cart(
 	root.rotation.y = yaw_rad
 	parent.add_child(root)
 
-	# 4 Ribbed Mars wire-mesh wheels (r = 0.34 m, width = 0.26 m -> flush on pad y = 0)
-	for wz: float in [-0.88, 0.88]:
-		for sx: float in [-0.78, 0.78]:
-			_add_cyl(root, 0.34, 0.34, 0.26, mats["tire_mesh"], Vector3(sx, 0.34, wz), Vector3(0.0, 0.0, PI * 0.5), true, 14)
-			_add_cyl(root, 0.15, 0.15, 0.29, mats["alu_truss"], Vector3(sx, 0.34, wz), Vector3(0.0, 0.0, PI * 0.5), false, 10)
-		_add_cyl(root, 0.045, 0.045, 1.56, mats["steel_dark"], Vector3(0.0, 0.34, wz), Vector3(0.0, 0.0, PI * 0.5), false, 8)
+	var glb := load_vehicle_glb("res://assets/vehicles/mob_crt_01.glb")
+	if glb != null:
+		glb.name = "MOB_CRT_01_Model"
+		root.add_child(glb)
+	else:
+		# Graceful fallback if GLB is missing
+		_add_box(root, Vector3(1.56, 1.40, 5.35), mats["alu_truss"], Vector3(0.0, 0.70, -1.60), Vector3.ZERO, true, true)
 
-	# Tubular aluminum flatbed deck & side cargo rails
-	_add_box(root, Vector3(1.52, 0.12, 2.55), mats["steel_dark"], Vector3(0.0, 0.56, 0.0), Vector3.ZERO, true, true)
-	for sx: float in [-0.72, 0.72]:
-		_add_cyl(root, 0.024, 0.024, 2.48, mats["alu_truss"], Vector3(sx, 0.96, 0.0), Vector3(PI * 0.5, 0.0, 0.0), false, 8)
-		for pz: float in [-1.18, 0.0, 1.18]:
-			_add_cyl(root, 0.024, 0.024, 0.38, mats["alu_truss"], Vector3(sx, 0.78, pz), Vector3.ZERO, false, 8)
-	# Front A-frame tow tongue resting on jack foot
-	_add_strut(root, Vector3(-0.45, 0.54, 1.25), Vector3(0.0, 0.42, 2.05), 0.032, mats["steel_dark"], false)
-	_add_strut(root, Vector3(0.45, 0.54, 1.25), Vector3(0.0, 0.42, 2.05), 0.032, mats["steel_dark"], false)
-	_add_cyl(root, 0.024, 0.024, 0.42, mats["steel_dark"], Vector3(0.0, 0.21, 1.88), Vector3.ZERO, false, 8)
-
-	# Cargo load: geological sample crates, core-tube rack, portable battery pack
-	_add_box(root, Vector3(0.62, 0.48, 0.85), mats["safety_amber"], Vector3(-0.34, 0.86, -0.58), Vector3.ZERO, false, true)
-	_add_box(root, Vector3(0.58, 0.42, 0.78), mats["alu_truss"], Vector3(0.34, 0.83, -0.55), Vector3.ZERO, false, true)
-	_add_box(root, Vector3(0.95, 0.36, 0.65), mats["rover_white"], Vector3(0.0, 0.80, 0.52), Vector3.ZERO, false, true)
-	# 4 Stainless geological core sample tubes on rack
-	for ti in range(4):
-		_add_cyl(root, 0.045, 0.045, 0.72, mats["stainless"], Vector3(-0.27 + float(ti) * 0.18, 1.06, 0.52), Vector3(0.0, 0.0, PI * 0.5), false, 8)
-
-	_add_col_box(root, Vector3(1.85, 1.25, 2.75), Vector3(0.0, 0.65, 0.0))
+	# Solid layer-1 collision envelope matching coupled tractor + trailer (1.56 W x 1.785 H x 5.35 L, z in [-4.27, +1.08])
+	_add_col_box(root, Vector3(1.62, 1.78, 5.40), Vector3(0.0, 0.89, -1.60))
 	return root
 
 

@@ -62,7 +62,11 @@ var _tunnel_trenches: Array[Node3D] = []
 var _borrow_mound: Node3D = null
 var _survey_root: Node3D = null
 
-# Batch 1 Stage 3 GLB Rigs & Articulated Pivot Caches
+const GANTRY_SUPPORT_WHEEL_RADIUS: float = 0.340
+const GANTRY_PRINT_NOZZLE_BASE_Y: float = 1.590
+const GANTRY_SINTER_HEAD_BASE_Y: float = 1.535
+
+# Batch 1 & Batch 2 Stage 3 GLB Rigs & Articulated Pivot Caches
 var _excavator_rig: Node3D = null
 var _excavator_col: CollisionShape3D = null
 var _exc_arm_f: Node3D = null
@@ -73,8 +77,17 @@ var _exc_wheels: Array[Node3D] = []
 
 var _sinterer_rig: Node3D = null
 var _gantry_rig: Node3D = null
+var _gantry_glb: Node3D = null
 var _gantry_bridge: Node3D = null
-var _gantry_nozzle: Node3D = null
+var _gantry_trolley: Node3D = null
+var _gantry_mast: Node3D = null
+var _gantry_print_head: Node3D = null
+var _gantry_sinter_head: Node3D = null
+var _gantry_support_wheel: Node3D = null
+var _gantry_bridge_base_pos: Vector3 = Vector3.ZERO
+var _gantry_trolley_base_pos: Vector3 = Vector3.ZERO
+var _gantry_mast_base_pos: Vector3 = Vector3.ZERO
+var _gantry_cols: Array[CollisionShape3D] = []
 
 var _hauler_rig: Node3D = null
 var _hauler_col: CollisionShape3D = null
@@ -393,9 +406,10 @@ func _sync_static_fleet_visibility(phase: int) -> void:
 		return
 	# D-027 Redundant Pair: Unit 1 (Autonomous_Regolith_Excavator / CON-EXC-01A w/ LANCE blade)
 	# stays ALWAYS visible at H1 West Yard while Unit 2 (CON-EXC-01B) works Block 2!
+	# Stowed yard gantry disappears whenever CON-PRT-01 is deployed on Block 2 (Phase 1 sintering or Phase 2 printing)
 	var static_gantry: Node3D = _infra_root.get_node_or_null("Stowed_Lavacrete_3D_Gantry") as Node3D
 	if static_gantry != null:
-		static_gantry.visible = (phase != 2)
+		static_gantry.visible = (phase != 1 and phase != 2)
 	_sync_block2_east_tjunction(phase >= 4)
 
 
@@ -459,57 +473,88 @@ func _update_machinery(sol: float, phase: int, active_idx: int, wall_heights: Ar
 			for w_node in _exc_wheels:
 				w_node.rotation.x = sol * 26.0
 
-	# 2. Microwave Sinterer (CON-SINT-01) — active in Phase 1 traversing active foundation slab
-	if _sinterer_rig != null:
-		_sinterer_rig.visible = (phase == 1)
-		if _sinterer_rig.visible:
-			var lane_t: float = fposmod(sol * 4.0, 1.0)
-			var sx: float = active_xz.x + lerpf(-BLOCK2_HALF_W + 1.5, BLOCK2_HALF_W - 1.5, absf(lane_t * 2.0 - 1.0))
-			var sz: float = active_xz.y + sin(sol * 2.2) * (BLOCK2_HALF_D - 1.5)
-			_sinterer_rig.position = Vector3(sx, _sample_ground(sx, sz) + SLAB_THICK, sz)
-			_sinterer_rig.rotation.y = 0.0 if lane_t < 0.5 else PI
-
-	# 3. ICON-style 3D Lavacrete Gantry Printer (CON-PRT-01) — active in Phase 2
+	# 2 & 3. Rail-Less 4-Pod Crawler Gantry (CON-PRT-01 + CON-SINT-01 GLB)
+	# Phase 1: MicrowaveSinter_Head active sweeping foundation slab lanes (zero ground rails!)
+	# Phase 2: PrintNozzle_Head active tracing Block 2 30 mm lavacrete wall perimeter!
+	var gantry_px: float = 0.0
 	if _gantry_rig != null:
-		_gantry_rig.visible = (phase == 2)
-		if _gantry_rig.visible:
+		var gantry_active: bool = (phase == 1 or phase == 2)
+		_gantry_rig.visible = gantry_active
+		for gcol in _gantry_cols:
+			gcol.disabled = not gantry_active
+		if gantry_active:
 			_gantry_rig.position = Vector3(active_xz.x, active_gy, active_xz.y)
-			var wall_h: float = float(wall_heights[active_idx])
-			var perim_t: float = fposmod(sol * 6.0, 1.0)
-			var px: float = 0.0
 			var pz: float = 0.0
-			var hw: float = BLOCK2_HALF_W - WALL_THICK * 0.5
-			var hd: float = BLOCK2_HALF_D - WALL_THICK * 0.5
-			if perim_t < 0.34:
-				var u: float = perim_t / 0.34
-				px = lerpf(-hw, hw, u)
-				pz = -hd
-			elif perim_t < 0.50:
-				var u: float = (perim_t - 0.34) / 0.16
-				px = hw
-				pz = lerpf(-hd, hd, u)
-			elif perim_t < 0.84:
-				var u: float = (perim_t - 0.50) / 0.34
-				px = lerpf(hw, -hw, u)
-				pz = hd
+			var mast_delta_y: float = 0.0
+
+			if phase == 1:
+				# Phase 1: Microwave Sintering Head sweeps across foundation slab lanes
+				var lane_t: float = fposmod(sol * 4.0, 1.0)
+				gantry_px = lerpf(-BLOCK2_HALF_W + 1.5, BLOCK2_HALF_W - 1.5, absf(lane_t * 2.0 - 1.0))
+				pz = clampf(sin(sol * 2.2) * (BLOCK2_HALF_D - 1.5), -5.10, 5.10)
+				mast_delta_y = (SLAB_THICK + 0.06) - GANTRY_SINTER_HEAD_BASE_Y
+				if _gantry_print_head != null:
+					_gantry_print_head.visible = false
+				if _gantry_sinter_head != null:
+					_gantry_sinter_head.visible = true
 			else:
-				var u: float = (perim_t - 0.84) / 0.16
-				px = -hw
-				pz = lerpf(hd, -hd, u)
+				# Phase 2: Lavacrete Print Nozzle Head traces active wall course perimeter
+				var wall_h: float = float(wall_heights[active_idx])
+				var perim_t: float = fposmod(sol * 6.0, 1.0)
+				var hw: float = BLOCK2_HALF_W - WALL_THICK * 0.5
+				var hd: float = minf(BLOCK2_HALF_D - WALL_THICK * 0.5, 5.10)
+				if perim_t < 0.34:
+					var u: float = perim_t / 0.34
+					gantry_px = lerpf(-hw, hw, u)
+					pz = -hd
+				elif perim_t < 0.50:
+					var u: float = (perim_t - 0.34) / 0.16
+					gantry_px = hw
+					pz = lerpf(-hd, hd, u)
+				elif perim_t < 0.84:
+					var u: float = (perim_t - 0.50) / 0.34
+					gantry_px = lerpf(hw, -hw, u)
+					pz = hd
+				else:
+					var u: float = (perim_t - 0.84) / 0.16
+					gantry_px = -hw
+					pz = lerpf(hd, -hd, u)
+				mast_delta_y = clampf((SLAB_THICK + wall_h + 0.04) - GANTRY_PRINT_NOZZLE_BASE_Y, -1.42, 2.05)
+				if _gantry_print_head != null:
+					_gantry_print_head.visible = true
+				if _gantry_sinter_head != null:
+					_gantry_sinter_head.visible = false
+
 			if _gantry_bridge != null:
-				_gantry_bridge.position.x = px
-			if _gantry_nozzle != null:
-				_gantry_nozzle.position = Vector3(0.0, SLAB_THICK + wall_h + 0.25, pz)
+				_gantry_bridge.position = _gantry_bridge_base_pos + Vector3(gantry_px, 0.0, 0.0)
+			if _gantry_trolley != null:
+				_gantry_trolley.position = _gantry_trolley_base_pos + Vector3(0.0, 0.0, pz)
+			if _gantry_mast != null:
+				_gantry_mast.position = _gantry_mast_base_pos + Vector3(0.0, mast_delta_y, 0.0)
+			if _gantry_support_wheel != null:
+				_gantry_support_wheel.rotation.z = -gantry_px / GANTRY_SUPPORT_WHEEL_RADIUS
+
+			# Keep logical CON_SINT_01_MicrowaveSinterer marker synced to active MicrowaveSinter_Head in Phase 1
+			if _sinterer_rig != null:
+				_sinterer_rig.visible = (phase == 1)
+				if _sinterer_rig.visible:
+					_sinterer_rig.position = Vector3(active_xz.x + gantry_px, active_gy + SLAB_THICK, active_xz.y + pz)
+		elif _sinterer_rig != null:
+			_sinterer_rig.visible = false
 
 	# 4. Autonomous Modular EV Skateboard Hauler (CON-HAUL-01 GLB) — North Street shuttle + 52° dump cycle!
+	# Docks cleanly on the West flank of the cantilevered South gold-MLI mixer silo (z = +20.2 m)
+	# with rear (-Z) scow facing East (+X) into the intake grizzly — zero clipping with fat passive wheel!
 	if _hauler_rig != null:
 		_hauler_rig.visible = (phase == 1 or phase == 2)
 		if _hauler_col != null:
 			_hauler_col.disabled = not _hauler_rig.visible
 		if _hauler_rig.visible:
-			var borrow_dock: Vector2 = Vector2(BORROW_PILE_XZ.x + 3.4, 21.0)
-			var silo_dock: Vector2 = Vector2(active_xz.x - BLOCK2_HALF_W - 2.4, 21.0)
-			var haul_dist: float = maxf(4.0, borrow_dock.distance_to(silo_dock))
+			var lane_z: float = 20.2
+			var borrow_dock: Vector2 = Vector2(BORROW_PILE_XZ.x + 3.4, lane_z)
+			var silo_west_dock_x: float = maxf(borrow_dock.x + 2.0, active_xz.x + gantry_px - 3.60)
+			var silo_dock: Vector2 = Vector2(silo_west_dock_x, lane_z)
+			var haul_dist: float = maxf(2.0, borrow_dock.distance_to(silo_dock))
 			var cyc_u: float = fposmod(sol * 5.0, 1.0)
 			var cur_xz: Vector2 = borrow_dock
 			var yaw_rad: float = PI * 0.5 # facing East (+X) along North Street
@@ -518,18 +563,17 @@ func _update_machinery(sol: float, phase: int, active_idx: int, wall_heights: Ar
 			var loaded: bool = true
 
 			if cyc_u < 0.36:
-				# Loaded haul East along z = +21.0 m toward Gantry Silo
+				# Loaded haul East along z = +20.2 m toward cantilevered Gantry Silo
 				var f: float = cyc_u / 0.36
 				cur_xz = borrow_dock.lerp(silo_dock, f)
 				yaw_rad = PI * 0.5
 				travel_m = f * haul_dist
 				loaded = true
 			elif cyc_u < 0.44:
-				# Docked at Gantry Silo (rear -Z facing silo!): raise 6,000 kg skip 0 -> 52 deg!
+				# Docked West of Gantry Silo (yaw = -PI/2 puts rear -Z scow facing East +X into silo grizzly!)
 				var f: float = (cyc_u - 0.36) / 0.08
 				cur_xz = silo_dock
-				yaw_rad = 0.0 # rear -Z faces silo at z = +24.0? Wait: silo is at z=+24.0 (+Z), so yaw=PI puts rear -Z toward +Z!
-				yaw_rad = PI
+				yaw_rad = -PI * 0.5
 				travel_m = haul_dist
 				dump_deg = lerpf(0.0, 52.0, f)
 				loaded = (dump_deg < 36.0)
@@ -537,14 +581,14 @@ func _update_machinery(sol: float, phase: int, active_idx: int, wall_heights: Ar
 				# Lower empty skip 52 -> 0 deg
 				var f: float = (cyc_u - 0.44) / 0.06
 				cur_xz = silo_dock
-				yaw_rad = PI
+				yaw_rad = -PI * 0.5
 				travel_m = haul_dist
 				dump_deg = lerpf(52.0, 0.0, f)
 				loaded = false
 			elif cyc_u < 0.88:
-				# Empty return West along z = +21.4 m back to Borrow Pile
+				# Empty return West along z = +20.2 m back to Borrow Pile
 				var f: float = (cyc_u - 0.50) / 0.38
-				cur_xz = (silo_dock + Vector2(0.0, 0.4)).lerp(borrow_dock + Vector2(0.0, 0.4), f)
+				cur_xz = silo_dock.lerp(borrow_dock, f)
 				yaw_rad = -PI * 0.5
 				travel_m = haul_dist + f * haul_dist
 				loaded = false
@@ -974,64 +1018,53 @@ func _build_excavator_rig() -> void:
 
 
 func _build_sinterer_rig() -> void:
+	# Retired old small procedural sinterer boxes — Phase 1 microwave sintering is now performed
+	# by the rail-less CON-PRT-01 crawler gantry with its swappable MicrowaveSinter_Head (CON-SINT-01)!
+	# Keep a lightweight zero-mesh logical marker node synced to MicrowaveSinter_Head for telemetry/tests.
 	_sinterer_rig = Node3D.new()
 	_sinterer_rig.name = "CON_SINT_01_MicrowaveSinterer"
 	add_child(_sinterer_rig)
-	_add_box(_sinterer_rig, Vector3(2.2, 0.45, 2.6), Vector3(0.0, 0.55, 0.0), _mats["steel_slate"], true)
-	_add_box(_sinterer_rig, Vector3(1.9, 0.22, 2.1), Vector3(0.0, 0.18, 0.0), _mats["beacon_amber"], false)
-	_add_box(_sinterer_rig, Vector3(1.5, 0.72, 1.4), Vector3(0.0, 1.12, -0.2), _mats["white_z93"], false)
-	for sx in [-1.15, 1.15]:
-		for sz in [-0.95, 0.95]:
-			_add_box(_sinterer_rig, Vector3(0.28, 0.52, 0.52), Vector3(sx, 0.26, sz), _mats["epdm_black"], false)
 
 
 func _build_gantry_rig() -> void:
+	# Stage 3 Blender 5.3.1 GLB: Rail-Less 4-Pod Titanium Crawler Gantry (CON-PRT-01 + CON-SINT-01)
+	# ZERO ground rails! Cantilevered gold-MLI mixer silo + fat passive sand-roller wheel travel on -Z side.
 	_gantry_rig = Node3D.new()
 	_gantry_rig.name = "CON_PRT_01_LavacreteGantry"
 	add_child(_gantry_rig)
+	_gantry_cols.clear()
 
-	var rail_span_x: float = BLOCK2_HALF_W * 2.0 + 4.8
-	var rail_z_s: float = -BLOCK2_HALF_D - 2.3
-	var rail_z_n: float = BLOCK2_HALF_D + 3.4
-	# Parallel steel gantry rails (North & South of active hab)
-	_add_box(_gantry_rig, Vector3(rail_span_x, 0.24, 0.34), Vector3(0.0, 0.12, rail_z_s), _mats["steel_slate"], false)
-	_add_box(_gantry_rig, Vector3(rail_span_x, 0.24, 0.34), Vector3(0.0, 0.12, rail_z_n), _mats["steel_slate"], false)
+	_gantry_glb = _load_glb_scene("res://assets/vehicles/con_prt_01.glb")
+	if _gantry_glb != null:
+		_gantry_glb.name = "CON_PRT_01_Model"
+		_gantry_rig.add_child(_gantry_glb)
+		_gantry_bridge = _gantry_glb.find_child("GantryBridge_X", true, false) as Node3D
+		_gantry_trolley = _gantry_glb.find_child("TrolleyCarriage_Z", true, false) as Node3D
+		_gantry_mast = _gantry_glb.find_child("TelescopingMast_Y", true, false) as Node3D
+		_gantry_print_head = _gantry_glb.find_child("PrintNozzle_Head", true, false) as Node3D
+		_gantry_sinter_head = _gantry_glb.find_child("MicrowaveSinter_Head", true, false) as Node3D
+		_gantry_support_wheel = _gantry_glb.find_child("Hopper_SupportWheel_Roll", true, false) as Node3D
 
-	# West-side vertical Lavacrete Mixer Silo & Pump Skid
-	var silo_x: float = -BLOCK2_HALF_W - 2.4
-	var silo_z: float = -BLOCK2_HALF_D - 0.6
-	var silo_m := CylinderMesh.new()
-	silo_m.top_radius = 1.05
-	silo_m.bottom_radius = 1.05
-	silo_m.height = 4.6
-	var silo_mi := MeshInstance3D.new()
-	silo_mi.mesh = silo_m
-	silo_mi.position = Vector3(silo_x, 2.3, silo_z)
-	silo_mi.material_override = _mats["white_z93"]
-	_gantry_rig.add_child(silo_mi)
-	_add_box(_gantry_rig, Vector3(2.4, 0.45, 2.4), Vector3(silo_x, 0.22, silo_z), _mats["amber_paint"], false)
+		if _gantry_bridge != null:
+			_gantry_bridge_base_pos = _gantry_bridge.position
+		if _gantry_trolley != null:
+			_gantry_trolley_base_pos = _gantry_trolley.position
+		if _gantry_mast != null:
+			_gantry_mast_base_pos = _gantry_mast.position
 
-	# Moving Portal Bridge straddling the active hab along X rails
-	_gantry_bridge = Node3D.new()
-	_gantry_bridge.name = "GantryBridge"
-	_gantry_rig.add_child(_gantry_bridge)
-	var bridge_d: float = rail_z_n - rail_z_s
-	var bridge_mid_z: float = (rail_z_n + rail_z_s) * 0.5
-	var portal_h: float = 5.4
-	# Twin A-frame leg towers on South & North rails
-	_add_box(_gantry_bridge, Vector3(0.65, portal_h, 0.65), Vector3(0.0, portal_h * 0.5, rail_z_s), _mats["amber_paint"], true)
-	_add_box(_gantry_bridge, Vector3(0.65, portal_h, 0.65), Vector3(0.0, portal_h * 0.5, rail_z_n), _mats["amber_paint"], true)
-	# Overhead horizontal truss spanning N-S across the entire hab
-	_add_box(_gantry_bridge, Vector3(0.85, 0.72, bridge_d + 0.8), Vector3(0.0, portal_h, bridge_mid_z), _mats["amber_paint"], true)
-	_add_box(_gantry_bridge, Vector3(0.24, 0.24, 0.24), Vector3(0.0, portal_h + 0.52, rail_z_s), _mats["beacon_amber"], false)
-
-	# Telescoping Printhead Nozzle Sled moving along Z & dropping down to active wall course
-	_gantry_nozzle = Node3D.new()
-	_gantry_nozzle.name = "PrintheadNozzle"
-	_gantry_bridge.add_child(_gantry_nozzle)
-	_add_box(_gantry_nozzle, Vector3(0.42, 4.8, 0.42), Vector3(0.0, 2.4, 0.0), _mats["titanium"], false)
-	_add_box(_gantry_nozzle, Vector3(0.65, 0.50, 0.65), Vector3(0.0, 0.28, 0.0), _mats["steel_slate"], false)
-	_add_box(_gantry_nozzle, Vector3(0.26, 0.22, 0.26), Vector3(0.0, -0.05, 0.0), _mats["beacon_amber"], false)
+		# Attach moving solid colliders to crawler pods/legs & cantilevered mixer silo
+		var col_parent: Node3D = _gantry_bridge if _gantry_bridge != null else _gantry_rig
+		_gantry_cols.append(_add_solid_collider(col_parent, Vector3(5.38, 1.00, 1.15), Vector3(0.0, 0.50, -7.74)))
+		_gantry_cols.append(_add_solid_collider(col_parent, Vector3(1.40, 5.40, 0.95), Vector3(0.0, 3.60, -7.70)))
+		_gantry_cols.append(_add_solid_collider(col_parent, Vector3(5.38, 1.00, 1.15), Vector3(0.0, 0.50, 8.84)))
+		_gantry_cols.append(_add_solid_collider(col_parent, Vector3(1.40, 5.40, 0.95), Vector3(0.0, 3.60, 8.80)))
+		_gantry_cols.append(_add_solid_collider(col_parent, Vector3(3.15, 5.80, 3.95), Vector3(0.0, 2.90, -9.25)))
+	else:
+		# Graceful fallback if GLB is missing
+		_gantry_bridge = Node3D.new()
+		_gantry_bridge.name = "GantryBridge_X"
+		_gantry_rig.add_child(_gantry_bridge)
+		_add_box(_gantry_bridge, Vector3(0.85, 0.72, 17.5), Vector3(0.0, 5.8, 0.5), _mats["amber_paint"], true)
 
 
 func _build_hauler_rig() -> void:

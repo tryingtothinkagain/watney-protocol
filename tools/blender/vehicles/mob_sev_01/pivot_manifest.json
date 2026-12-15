@@ -1,0 +1,108 @@
+{
+  "asset": "MOB-SEV-01",
+  "display_name": "MERIDIAN // SEV-1 Pressurized Mars Surface Rover",
+  "total_tris": 37584,
+  "material_count": 7,
+  "materials": [
+    "Mat_Actuator_Bellows_CFRP_2K",
+    "Mat_Aerospace_LED",
+    "Mat_Cabin_BetaCloth_4K",
+    "Mat_Cabin_Interior_1K",
+    "Mat_Cockpit_GoldGlass",
+    "Mat_Skateboard_Gunmetal_4K",
+    "Mat_Ti_SpringWheel_2K"
+  ],
+  "overall_bounds_godot": {
+    "min": [
+      -1.49,
+      -0.0,
+      -2.5507
+    ],
+    "max": [
+      1.49,
+      3.66,
+      2.6
+    ],
+    "size": [
+      2.98,
+      3.66,
+      5.1507
+    ]
+  },
+  "cabin_bounds_godot": {
+    "min": [
+      -1.2716,
+      0.84,
+      -2.133
+    ],
+    "max": [
+      1.28,
+      3.52,
+      2.6
+    ],
+    "size": [
+      2.5516,
+      2.68,
+      4.733
+    ]
+  },
+  "wheel_bounds_godot": {
+    "min": [
+      -1.49,
+      -0.0,
+      -2.1203
+    ],
+    "max": [
+      1.49,
+      1.0,
+      2.1802
+    ],
+    "size": [
+      2.98,
+      1.0,
+      4.3005
+    ]
+  },
+  "kinematics": {
+    "arm_pivot_x_m": 0.8,
+    "arm_pivot_y_m": 0.65,
+    "wheel_center_x_m": 1.28,
+    "wheel_center_y_m": 0.5,
+    "wheel_z_stations_m": [
+      1.68,
+      0.05,
+      -1.62
+    ],
+    "arm_length_m": 0.50289,
+    "arm_rest_angle_deg": -17.354,
+    "kneel_drop_m": 0.3,
+    "kneel_arm_rot_z_port_deg": 34.708,
+    "kneel_arm_rot_z_stbd_deg": -34.708,
+    "kneel_wheel_center_x_m": 1.28,
+    "strut_base_x_m": 0.8,
+    "strut_base_y_m": 0.84,
+    "strut_barrel_len_m": 0.215,
+    "strut_bellows_rest_len_m": 0.22399,
+    "strut_rest_len_m": 0.48399,
+    "suitport_port_pivot": [
+      0.58,
+      1.82,
+      -2.18
+    ],
+    "suitport_stbd_pivot": [
+      -0.58,
+      1.82,
+      -2.18
+    ],
+    "aft_step_deck_pivot": [
+      0.0,
+      0.84,
+      -2.2
+    ],
+    "nav_mast_pivot": [
+      -0.62,
+      2.86,
+      1.05
+    ]
+  }
+}
