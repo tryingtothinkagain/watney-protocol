@@ -1,0 +1,331 @@
+{
+  "cluster_id": "ISRU-SAB-01 + ISRU-LOX-01 + ISRU-CH4-01 + ISRU-DEP-01",
+  "site_root_world_xz": [
+    100.0,
+    310.0
+  ],
+  "shared_material_count": 8,
+  "shared_material_budget": 8,
+  "shared_materials": [
+    "Mat_CFRP_ThermalBreak_2K",
+    "Mat_Gunmetal_Frame_4K",
+    "Mat_Quilted_Gold_MLI_4K",
+    "Mat_Quilted_Silver_MLI_4K",
+    "Mat_SCADA_Emissive",
+    "Mat_SafetyOchre_Hazard_4K",
+    "Mat_Stainless_Process_2K",
+    "Mat_Z93_Radiator_4K"
+  ],
+  "combined_5_instance_tris": 46022,
+  "combined_5_instance_budget": 74500,
+  "all_y_min_exact_zero": true,
+  "live_yard_offsets_from_100_310": {
+    "isru_sabatier_skid": {
+      "offset_xz": [
+        -4.2,
+        -2.5
+      ],
+      "world_xz": [
+        95.8,
+        307.5
+      ]
+    },
+    "isru_lox_sphere_01": {
+      "offset_xz": [
+        1.4,
+        -3.4
+      ],
+      "world_xz": [
+        101.4,
+        306.6
+      ]
+    },
+    "isru_lox_sphere_02": {
+      "offset_xz": [
+        1.4,
+        0.6
+      ],
+      "world_xz": [
+        101.4,
+        310.6
+      ]
+    },
+    "isru_ch4_tank": {
+      "offset_xz": [
+        -2.6,
+        3.6
+      ],
+      "world_xz": [
+        97.4,
+        313.6
+      ]
+    },
+    "isru_radiator_26m2": {
+      "offset_xz": [
+        -10.2,
+        -1.6
+      ],
+      "world_xz": [
+        89.8,
+        308.4
+      ]
+    }
+  },
+  "modules": {
+    "isru_sabatier_skid": {
+      "glb_file": "isru_sabatier_skid.glb",
+      "glb_path": "C:\\Users\\Samuel\\.gemini\\antigravity\\brain\\5cd257d6-8992-49f6-bd17-57ade1d62bb6\\scratch\\infra_stage3\\sabatier\\isru_sabatier_skid.glb",
+      "glb_size_mb": 11.75,
+      "tris": 14874,
+      "tri_budget": 28000,
+      "materials": [
+        "Mat_Gunmetal_Frame_4K",
+        "Mat_Quilted_Silver_MLI_4K",
+        "Mat_SCADA_Emissive",
+        "Mat_SafetyOchre_Hazard_4K",
+        "Mat_Stainless_Process_2K"
+      ],
+      "material_count": 5,
+      "y_min_m": 0.0,
+      "bounds_godot": {
+        "min": [
+          -2.3094,
+          0.0,
+          -1.47
+        ],
+        "max": [
+          2.3394,
+          4.2,
+          1.47
+        ],
+        "size": [
+          4.6488,
+          4.2,
+          2.94
+        ]
+      },
+      "sockets_godot": {
+        "Radiator_Supply_West": [
+          -2.3,
+          2.15,
+          0.0
+        ],
+        "Radiator_Return_West": [
+          -2.3,
+          1.25,
+          0.0
+        ],
+        "MicroRodwell_H2O_In": [
+          -2.3,
+          0.65,
+          0.75
+        ],
+        "Cryo_Transfer_East_Low": [
+          2.3,
+          0.58,
+          -0.5
+        ],
+        "Cryo_Transfer_East_High": [
+          2.3,
+          2.35,
+          -0.5
+        ],
+        "CO_Vent_Exhaust_Top": [
+          -1.86,
+          4.2,
+          0.96
+        ],
+        "IntakeLouvers_Anim_Pivot": [
+          1.98,
+          1.94,
+          -0.18
+        ]
+      },
+      "nodes": [
+        "CO2_Intake_CryoFreezer",
+        "ISRU_SAB_01_Root",
+        "IntakeLouvers_Anim",
+        "SCADA_StatusPanel",
+        "SOEC_Electrolyzer_Vessel",
+        "Sabatier_Reactor_Column",
+        "ScrollCompressor_Module",
+        "SkidFrame_Titanium"
+      ]
+    },
+    "isru_lox_sphere": {
+      "glb_file": "isru_lox_sphere.glb",
+      "glb_path": "C:\\Users\\Samuel\\.gemini\\antigravity\\brain\\5cd257d6-8992-49f6-bd17-57ade1d62bb6\\scratch\\infra_stage3\\sabatier\\isru_lox_sphere.glb",
+      "glb_size_mb": 14.55,
+      "tris": 8428,
+      "tri_budget": 14000,
+      "materials": [
+        "Mat_CFRP_ThermalBreak_2K",
+        "Mat_Gunmetal_Frame_4K",
+        "Mat_Quilted_Gold_MLI_4K",
+        "Mat_SafetyOchre_Hazard_4K",
+        "Mat_Stainless_Process_2K",
+        "Mat_Z93_Radiator_4K"
+      ],
+      "material_count": 6,
+      "y_min_m": 0.0,
+      "bounds_godot": {
+        "min": [
+          -1.6324,
+          0.0,
+          -1.332
+        ],
+        "max": [
+          1.332,
+          4.3,
+          1.332
+        ],
+        "size": [
+          2.9644,
+          4.3,
+          2.664
+        ]
+      },
+      "sockets_godot": {
+        "CryoVent_Socket": [
+          0.0,
+          4.3,
+          0.0
+        ],
+        "Lower_Transfer_Stub_West": [
+          -1.62,
+          0.36,
+          0.0
+        ],
+        "Sphere_Center": [
+          0.0,
+          2.15,
+          0.0
+        ]
+      },
+      "nodes": [
+        "CryoVent_Socket",
+        "GoldMLI_CryoSphere",
+        "ISRU_LOX_01_Root",
+        "PolarManifold_TopBot",
+        "QuadLegs_ThermalBreak"
+      ]
+    },
+    "isru_ch4_tank": {
+      "glb_file": "isru_ch4_tank.glb",
+      "glb_path": "C:\\Users\\Samuel\\.gemini\\antigravity\\brain\\5cd257d6-8992-49f6-bd17-57ade1d62bb6\\scratch\\infra_stage3\\sabatier\\isru_ch4_tank.glb",
+      "glb_size_mb": 14.35,
+      "tris": 8264,
+      "tri_budget": 12000,
+      "materials": [
+        "Mat_CFRP_ThermalBreak_2K",
+        "Mat_Gunmetal_Frame_4K",
+        "Mat_Quilted_Silver_MLI_4K",
+        "Mat_SafetyOchre_Hazard_4K",
+        "Mat_Stainless_Process_2K",
+        "Mat_Z93_Radiator_4K"
+      ],
+      "material_count": 6,
+      "y_min_m": 0.0,
+      "bounds_godot": {
+        "min": [
+          -2.2,
+          0.0,
+          -1.63
+        ],
+        "max": [
+          2.2,
+          4.0154,
+          1.63
+        ],
+        "size": [
+          4.4,
+          4.0154,
+          3.26
+        ]
+      },
+      "sockets_godot": {
+        "CryoVent_Socket": [
+          0.0,
+          4.02,
+          0.0
+        ],
+        "Overhead_Header_West": [
+          -1.2,
+          3.84,
+          0.0
+        ],
+        "Overhead_Header_East": [
+          1.2,
+          3.84,
+          0.0
+        ],
+        "Lower_Transfer_Stub_North": [
+          0.0,
+          0.34,
+          -1.6
+        ]
+      },
+      "nodes": [
+        "CryoSaddles_Dual",
+        "CryoVent_Socket",
+        "ISRU_CH4_01_Root",
+        "Overhead_ReliefTree",
+        "SilverMLI_LCH4_Vessel"
+      ]
+    },
+    "isru_radiator_26m2": {
+      "glb_file": "isru_radiator_26m2.glb",
+      "glb_path": "C:\\Users\\Samuel\\.gemini\\antigravity\\brain\\5cd257d6-8992-49f6-bd17-57ade1d62bb6\\scratch\\infra_stage3\\sabatier\\isru_radiator_26m2.glb",
+      "glb_size_mb": 9.26,
+      "tris": 6028,
+      "tri_budget": 6500,
+      "materials": [
+        "Mat_Gunmetal_Frame_4K",
+        "Mat_SafetyOchre_Hazard_4K",
+        "Mat_Stainless_Process_2K",
+        "Mat_Z93_Radiator_4K"
+      ],
+      "material_count": 4,
+      "y_min_m": 0.0,
+      "bounds_godot": {
+        "min": [
+          -0.58,
+          0.0,
+          -4.3275
+        ],
+        "max": [
+          1.5894,
+          3.9625,
+          4.3275
+        ],
+        "size": [
+          2.1694,
+          3.9625,
+          8.655
+        ]
+      },
+      "sockets_godot": {
+        "Glycol_Supply_Stub_East": [
+          1.56,
+          0.34,
+          -1.24
+        ],
+        "Glycol_Return_Stub_East": [
+          1.56,
+          0.28,
+          -0.56
+        ],
+        "Upper_Header_Stub_East": [
+          0.44,
+          3.55,
+          -0.9
+        ]
+      },
+      "nodes": [
+        "ISRU_RAD_26M2_Root",
+        "Stanchions_5x",
+        "Z93_ProcessWing_4Cassettes"
+      ]
+    }
+  }
+}

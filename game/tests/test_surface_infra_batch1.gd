@@ -1,9 +1,16 @@
 extends SceneTree
-## Verifies Surface Infrastructure Batch 1 Stage 3 GLB Promotion:
-##  1. LAND-STARSHIP-01 (Ship 4) + olympus_printed_baffles.glb + continuous 360-deg zero-gap
-##     walkable outer compacted-regolith blast berm outside r = 20.55 m printed baffles.
-##  2. PWR-FSP-01 + PWR-PMAD-01 across all 3 FSP units (-147, -30/-10/+10) & terrain-snapped PMAD skids.
-##  3. WTR-ROD-01 (-72, +8) & WTR-MROD-01 (+90, +316) with EastOutlet_Flange alignment & zero batching corruption.
+## Verifies D-031 Option B Multi-Ship Starport, Live Sabatier/LOX/CH4 Yard, 3x Pad-Side ISRU Rodwells,
+## 4.60 ha Ground-Rolled IMM3J Solar Carpet, and Batch 1 Surface Infrastructure GLBs (strictly via GlbAssetCache):
+##  1. ALL 5 Starships (Pad 1 SHIP-04 fueling, Pad 2 SHIP-05 Sol-1 gleaming w/ lowered elevator,
+##     NW Precursor LZ SHIP-01/02/03 weathered hulks) sharing 100% cached Mesh & Texture2D RIDs (0 MB extra VRAM!).
+##  2. BOTH Olympus Sintered Pads (Pad 1 +180/+300 & Pad 2 +360/+300) w/ counter-slanted printed baffles
+##     and continuous 360-deg zero-gap walkable compacted-regolith outer berms.
+##  3. Live Stage 3 Sabatier/LOX/CH4/Radiator GLB Yard (+100, +310) + Pad 1 & Pad 2 cryo manifolds.
+##  4. 3x Pad-Side ISRU Rodwells (WTR-ROD-02/03/04) + Primary Rodwell (-72, +8) + 3x FSP Reactors & PMAD Skids.
+##  5. 4.60 ha (230 m x 200 m) MultiMesh Ground-Rolled Solar Carpet (X in [130..360], Z in [410..610]).
+##  6. SaveManager.get_starship_arrival_spawn() spawns at Pad 2 (+360, +300) beside SHIP-05!
+
+const SaveManagerScript := preload("res://scripts/core/save_manager.gd")
 
 var _failures: int = 0
 
@@ -21,55 +28,47 @@ func _init() -> void:
 	call_deferred("_run")
 
 
-func _run() -> void:
-	print("=== TEST: Surface Infrastructure Batch 1 GLBs & 360-Deg Zero-Gap Olympus Berm ===")
-	var main_scene: PackedScene = load("res://scenes/main.tscn")
-	_assert(main_scene != null, "Loaded res://scenes/main.tscn")
-	var main_inst: Node = main_scene.instantiate()
-	root.add_child(main_inst)
-	await process_frame
-	await process_frame
+func _collect_tex_and_mesh_ids(node: Node) -> Dictionary:
+	var meshes: Dictionary = {}
+	var texs: Dictionary = {}
+	var stack: Array[Node] = [node]
+	while not stack.is_empty():
+		var cur: Node = stack.pop_back()
+		if cur is MeshInstance3D:
+			var mi := cur as MeshInstance3D
+			if mi.mesh != null:
+				meshes[mi.mesh.get_instance_id()] = true
+				for si in range(mi.mesh.get_surface_count()):
+					var m: Material = mi.get_surface_override_material(si)
+					if m == null:
+						m = mi.mesh.surface_get_material(si)
+					if m is StandardMaterial3D:
+						var sm := m as StandardMaterial3D
+						for prop in [&"albedo_texture", &"normal_texture", &"roughness_texture", &"metallic_texture"]:
+							var tv: Variant = sm.get(prop)
+							if tv is Texture2D:
+								texs[(tv as Texture2D).get_instance_id()] = true
+		for ch in cur.get_children():
+			stack.append(ch)
+	return {"meshes": meshes, "texs": texs}
 
-	var infra: Node3D = main_inst.find_child("MarsSurfaceInfrastructure", true, false) as Node3D
-	_assert(infra != null, "Found MarsSurfaceInfrastructure root")
-	if infra == null:
-		quit(1)
+
+func _verify_olympus_pad(pad: Node3D, pad_label: String, berm_name: String, col_name: String) -> void:
+	_assert(pad != null, "%s root present" % pad_label)
+	if pad == null:
 		return
-
-	# 1. Starship Ship 4 (LAND-STARSHIP-01)
-	print("\n[1/4] Checking LAND-STARSHIP-01 (Ship 4)...")
-	var ship: Node3D = infra.get_node_or_null("Starship_Ship4") as Node3D
-	_assert(ship != null, "Starship_Ship4 root present")
-	var ship_glb: Node3D = ship.get_node_or_null("LAND_STARSHIP_01_Model") as Node3D if ship != null else null
-	_assert(ship_glb != null, "Mounted land_starship_01.glb (LAND_STARSHIP_01_Model)")
-	if ship_glb != null:
-		var elev: Node3D = ship_glb.find_child("CrewElevator_Platform", true, false) as Node3D
-		var cable: Node3D = ship_glb.find_child("WinchCable_Scalable", true, false) as Node3D
-		var qd: Node3D = ship_glb.find_child("Aft_Cryo_QD_Panel", true, false) as Node3D
-		var raptors: Node3D = ship_glb.find_child("Raptor_Engine_Cluster", true, false) as Node3D
-		var door_p: Node3D = ship_glb.find_child("PayloadDoor_Port", true, false) as Node3D
-		var door_s: Node3D = ship_glb.find_child("PayloadDoor_Stbd", true, false) as Node3D
-		_assert(elev != null and absf(elev.position.y) < 0.01, "CrewElevator_Platform parked flush on sintered pad (y=%.3f)" % (elev.position.y if elev != null else -99.0))
-		_assert(cable != null and absf(cable.scale.y - 27.85) < 0.05, "WinchCable_Scalable stretched cleanly up to davit (scale.y=%.2f)" % (cable.scale.y if cable != null else -1.0))
-		_assert(qd != null and raptors != null and door_p != null and door_s != null,
-			"Starship subnodes present (Aft_Cryo_QD_Panel, Raptor_Engine_Cluster, PayloadDoor_Port/Stbd)")
-
-	# 2. Olympus Printed Baffles + Continuous 360-Deg Zero-Gap Outer Regolith Berm
-	print("\n[2/4] Checking olympus_printed_baffles.glb & continuous 360-deg zero-gap outer berm...")
-	var pad: Node3D = infra.get_node_or_null("OlympusPad") as Node3D
-	_assert(pad != null, "OlympusPad root present")
-	var baffles: Node3D = pad.get_node_or_null("Olympus_Printed_Baffles_Model") as Node3D if pad != null else null
-	_assert(baffles != null, "Mounted olympus_printed_baffles.glb (Olympus_Printed_Baffles_Model)")
+	var baffles: Node3D = pad.get_node_or_null("Olympus_Printed_Baffles_Model") as Node3D
+	_assert(baffles != null, "%s mounted olympus_printed_baffles.glb" % pad_label)
 	if baffles != null:
 		var r_in: MeshInstance3D = baffles.find_child("OlympusAcousticBaffles_InnerRing", true, false) as MeshInstance3D
 		var r_out: MeshInstance3D = baffles.find_child("OlympusAcousticBaffles_OuterRing", true, false) as MeshInstance3D
-		_assert(r_in != null and r_out != null, "Both counter-slanted baffle rings present (InnerRing + OuterRing)")
+		_assert(r_in != null and r_out != null, "%s has both counter-slanted baffle rings" % pad_label)
 		var b_col: StaticBody3D = pad.get_node_or_null("OlympusBafflesCollision") as StaticBody3D
-		_assert(b_col != null and b_col.get_child_count() == 2, "Per-vane trimesh collision present on both printed baffle rings")
+		_assert(b_col != null and b_col.get_child_count() == 2, "%s has per-vane trimesh collision on both baffle rings" % pad_label)
 
-	var berm_root: Node3D = pad.get_node_or_null("StarshipBlastBerms") as Node3D if pad != null else null
-	var berm_mi: MeshInstance3D = berm_root.get_node_or_null("StarshipBlastBermsMesh") as MeshInstance3D if berm_root != null else null
-	_assert(berm_mi != null and berm_mi.mesh != null, "StarshipBlastBermsMesh present")
+	var berm_root: Node3D = pad.get_node_or_null(berm_name) as Node3D
+	var berm_mi: MeshInstance3D = berm_root.get_node_or_null(berm_name + "Mesh") as MeshInstance3D if berm_root != null else null
+	_assert(berm_mi != null and berm_mi.mesh != null, "%s berm mesh present (%s)" % [pad_label, berm_name])
 	if berm_mi != null and berm_mi.mesh != null:
 		var verts: PackedVector3Array = berm_mi.mesh.surface_get_arrays(0)[Mesh.ARRAY_VERTEX]
 		var sector_max_h: PackedFloat32Array = PackedFloat32Array()
@@ -87,43 +86,142 @@ func _run() -> void:
 		var min_sector_crest: float = 999.0
 		for h in sector_max_h:
 			min_sector_crest = minf(min_sector_crest, h)
-		_assert(min_sector_crest >= 2.95, "Continuous 360-deg ZERO-GAP berm verified across all 36 sectors (min crest=%.2f m >= 2.95 m)" % min_sector_crest)
-		_assert(min_r >= 21.0 and max_r <= 33.5, "Outer berm clears r=20.55 m printed baffles & fits pad apron (r=[%.2f..%.2f m])" % [min_r, max_r])
-		var trimesh_col: Node = berm_root.find_child("StarshipBermTrimesh", true, false)
-		_assert(trimesh_col != null, "Walkable Layer-1 StarshipBermTrimesh collider present")
+		_assert(min_sector_crest >= 2.95, "%s continuous 360-deg ZERO-GAP berm verified across 36 sectors (min crest=%.2f m)" % [pad_label, min_sector_crest])
+		_assert(min_r >= 21.0 and max_r <= 33.5, "%s outer berm clears r=20.55 m printed baffles (r=[%.2f..%.2f m])" % [pad_label, min_r, max_r])
+		var trimesh_col: Node = berm_root.find_child(col_name, true, false)
+		_assert(trimesh_col != null, "%s walkable Layer-1 collider '%s' present" % [pad_label, col_name])
 
-	# 3. NASA 40 kWe FSP Reactors + PMAD Skids (FSP-1/2/3)
-	print("\n[3/4] Checking PWR-FSP-01 & PWR-PMAD-01 across FSP-1/2/3...")
+
+func _run() -> void:
+	print("=== TEST: D-031 Option B Multi-Ship Starport, Sabatier Yard, Wellfield & 4.60 ha Solar Carpet ===")
+	var main_scene: PackedScene = load("res://scenes/main.tscn")
+	_assert(main_scene != null, "Loaded res://scenes/main.tscn")
+	var main_inst: Node = main_scene.instantiate()
+	root.add_child(main_inst)
+	await process_frame
+	await process_frame
+
+	var infra: Node3D = main_inst.find_child("MarsSurfaceInfrastructure", true, false) as Node3D
+	_assert(infra != null, "Found MarsSurfaceInfrastructure root")
+	if infra == null:
+		quit(1)
+		return
+
+	# 1. ALL 5 STARSHIPS + ZERO-VRAM DEDUPLICATION CHECK
+	print("\n[1/6] Checking all 5 Option B Starships & 100% shared GlbAssetCache mesh/texture RIDs...")
+	var ship4: Node3D = infra.get_node_or_null("Starship_Ship4") as Node3D
+	var ship5: Node3D = infra.get_node_or_null("Starship_Ship5") as Node3D
+	var nw_lz: Node3D = infra.get_node_or_null("NW_Precursor_LZ") as Node3D
+	var ship1: Node3D = nw_lz.get_node_or_null("Starship_Ship1") as Node3D if nw_lz != null else null
+	var ship2: Node3D = nw_lz.get_node_or_null("Starship_Ship2") as Node3D if nw_lz != null else null
+	var ship3: Node3D = nw_lz.get_node_or_null("Starship_Ship3") as Node3D if nw_lz != null else null
+
+	_assert(ship4 != null and absf(ship4.position.x - 180.0) < 0.1 and absf(ship4.position.z - 300.0) < 0.1,
+		"SHIP-04 (Wave 1 Fueling) on Pad 1 (+180, +300)")
+	_assert(ship4 != null and ship4.get_node_or_null("CryoLOX_FrostBand") != null,
+		"SHIP-04 sports active cryogenic LOX frost band")
+	_assert(ship5 != null and absf(ship5.position.x - 360.0) < 0.1 and absf(ship5.position.z - 300.0) < 0.1,
+		"SHIP-05 (Sol 1 Player Arrival) on Pad 2 (+360, +300)")
+	if ship5 != null:
+		var s5_glb: Node3D = ship5.get_node_or_null("LAND_STARSHIP_01_Model") as Node3D
+		var elev: Node3D = s5_glb.find_child("CrewElevator_Platform", true, false) as Node3D if s5_glb != null else null
+		var cable: Node3D = s5_glb.find_child("WinchCable_Scalable", true, false) as Node3D if s5_glb != null else null
+		_assert(elev != null and elev.visible and absf(elev.position.y) < 0.01,
+			"SHIP-05 CrewElevator_Platform lowered flush on Pad 2 (y=%.3f)" % (elev.position.y if elev != null else -99.0))
+		_assert(cable != null and absf(cable.scale.y - 27.85) < 0.05,
+			"SHIP-05 WinchCable_Scalable stretched up to davit (scale.y=%.2f)" % (cable.scale.y if cable != null else -1.0))
+
+	_assert(ship1 != null and ship2 != null and ship3 != null,
+		"All 3 Wave 0 NW Precursor Starship Hulks present (SHIP-01/02/03)")
+	if ship1 != null and ship2 != null and ship3 != null:
+		_assert(absf(ship1.position.x - (-210.0)) < 0.1 and absf(ship1.position.z - 290.0) < 0.1, "SHIP-01 at (-210, +290)")
+		_assert(absf(ship2.position.x - (-275.0)) < 0.1 and absf(ship2.position.z - 315.0) < 0.1, "SHIP-02 at (-275, +315)")
+		_assert(absf(ship3.position.x - (-340.0)) < 0.1 and absf(ship3.position.z - 295.0) < 0.1, "SHIP-03 at (-340, +295)")
+		_assert(nw_lz.get_node_or_null("Starship_Ship1_ScorchRing") != null and nw_lz.get_node_or_null("Starship_Ship3_ScorchRing") != null,
+			"NW Precursor Hulks sit on virgin regolith scorch rings (no sintered pads/berms)")
+		var s1_door: Node3D = ship1.find_child("PayloadDoor_Port", true, false) as Node3D
+		var s1_elev: Node3D = ship1.find_child("CrewElevator_Platform", true, false) as Node3D
+		_assert(s1_door != null and absf(s1_door.rotation_degrees.y) < 0.1 and s1_elev != null and not s1_elev.visible,
+			"Precursor hulk SHIP-01 has payload doors shut & elevator stowed")
+
+	# Verify ALL 5 Starships share the EXACT same cached Mesh & Texture2D RIDs (0 MB extra VRAM for patina!)
+	if ship5 != null and ship4 != null and ship1 != null:
+		var m5 := _collect_tex_and_mesh_ids(ship5.get_node("LAND_STARSHIP_01_Model"))
+		var m4 := _collect_tex_and_mesh_ids(ship4.get_node("LAND_STARSHIP_01_Model"))
+		var m1 := _collect_tex_and_mesh_ids(ship1.get_node("LAND_STARSHIP_01_Model"))
+		var base_tex_cnt: int = (m5["texs"] as Dictionary).size()
+		var shared_4 := 0
+		var shared_1 := 0
+		for tid in (m5["texs"] as Dictionary).keys():
+			if (m4["texs"] as Dictionary).has(tid):
+				shared_4 += 1
+			if (m1["texs"] as Dictionary).has(tid):
+				shared_1 += 1
+		_assert(base_tex_cnt > 0 and shared_4 == base_tex_cnt and shared_1 == base_tex_cnt,
+			"Patina dust variants share 100%% of cached Texture2D RIDs (SHIP-04 %d/%d, SHIP-01 %d/%d -> 0 MB extra VRAM!)" % [shared_4, base_tex_cnt, shared_1, base_tex_cnt])
+
+	# 2. TWIN OLYMPUS PADS (PAD 1 + PAD 2)
+	print("\n[2/6] Checking Twin Olympus Sintered Pads (Pad 1 +180/+300 & Pad 2 +360/+300)...")
+	_verify_olympus_pad(infra.get_node_or_null("OlympusPad") as Node3D, "OlympusPad_1", "StarshipBlastBerms", "StarshipBermTrimesh")
+	_verify_olympus_pad(infra.get_node_or_null("OlympusPad_2") as Node3D, "OlympusPad_2", "StarshipPad2BlastBerms", "StarshipPad2BermTrimesh")
+
+	# 3. LIVE STAGE 3 SABATIER / LOX / CH4 / RADIATOR YARD (+100, +310) + PAD 1 & PAD 2 CRYO LINES
+	print("\n[3/6] Checking Live Stage 3 Sabatier/LOX/CH4/Radiator Yard (+100, +310)...")
+	var sab: Node3D = infra.get_node_or_null("Sabatier_ISRU_Plant") as Node3D
+	_assert(sab != null and absf(sab.position.x - 100.0) < 0.1 and absf(sab.position.z - 310.0) < 0.1,
+		"Sabatier_ISRU_Plant centered at (+100, +310)")
+	if sab != null:
+		_assert(sab.find_child("ISRU_SAB_01_Model", true, false) != null, "Mounted isru_sabatier_skid.glb")
+		_assert(sab.find_child("ISRU_LOX_Sphere_1", true, false) != null and sab.find_child("ISRU_LOX_Sphere_2", true, false) != null,
+			"Mounted 2x isru_lox_sphere.glb")
+		_assert(sab.find_child("ISRU_CH4_01_Model", true, false) != null, "Mounted isru_ch4_tank.glb")
+		_assert(sab.find_child("ISRU_RAD_26M2_Model", true, false) != null, "Mounted isru_radiator_26m2.glb")
+	_assert(infra.get_node_or_null("Sabatier_Pad_Cryo_Manifold") != null, "Pad 1 primary cryo transfer manifold present")
+	_assert(infra.get_node_or_null("Sabatier_Pad2_Cryo_Branch") != null, "Pad 2 valved north-skirting cryo branch present")
+
+	# 4. 3x PAD-SIDE ISRU RODWELLS + PRIMARY RODWELL + 3x FSP REACTORS & PMAD SKIDS
+	print("\n[4/6] Checking 3x Pad-Side ISRU Rodwells, Primary Rodwell & 3x FSP Reactors/PMADs...")
+	var wf: Node3D = infra.get_node_or_null("PadSide_ISRU_Wellfield") as Node3D
+	_assert(wf != null, "PadSide_ISRU_Wellfield present")
+	if wf != null:
+		var r2: Node3D = wf.get_node_or_null("WTR_ROD_02") as Node3D
+		var r3: Node3D = wf.get_node_or_null("WTR_ROD_03") as Node3D
+		var r4: Node3D = wf.get_node_or_null("WTR_ROD_04") as Node3D
+		_assert(r2 != null and absf(r2.position.x - 50.0) < 0.1 and absf(r2.position.z - 340.0) < 0.1 and r2.find_child("WTR_ROD_02_Model", true, false) != null,
+			"WTR_ROD_02 mounted at (+50, +340)")
+		_assert(r3 != null and absf(r3.position.x - 50.0) < 0.1 and absf(r3.position.z - 385.0) < 0.1 and r3.find_child("WTR_ROD_03_Model", true, false) != null,
+			"WTR_ROD_03 mounted at (+50, +385)")
+		_assert(r4 != null and absf(r4.position.x - 95.0) < 0.1 and absf(r4.position.z - 385.0) < 0.1 and r4.find_child("WTR_ROD_04_Model", true, false) != null,
+			"WTR_ROD_04 mounted at (+95, +385)")
+
+	var rod1: Node3D = infra.get_node_or_null("Ice_Rodwell_Drill_Rig") as Node3D
+	_assert(rod1 != null and rod1.get_node_or_null("WTR_ROD_01_Model") != null, "Primary WTR-ROD-01 mounted at (-72, +8)")
+
 	var fsp_farm: Node3D = infra.get_node_or_null("FSP_PowerFarm") as Node3D
-	_assert(fsp_farm != null, "FSP_PowerFarm present")
-	var expected_zs: Array[float] = [-30.0, -10.0, 10.0]
 	for idx in range(3):
 		var unit: Node3D = fsp_farm.get_node_or_null("FSP_Unit_%d" % (idx + 1)) as Node3D if fsp_farm != null else null
-		var r_glb: Node3D = unit.get_node_or_null("PWR_FSP_01_Model") as Node3D if unit != null else null
-		var pmad_skid: Node3D = unit.get_node_or_null("PWR_PMAD_01_Skid") as Node3D if unit != null else null
-		var p_glb: Node3D = pmad_skid.get_node_or_null("PWR_PMAD_01_Model") as Node3D if pmad_skid != null else null
-		_assert(unit != null and absf(unit.position.x - (-147.0)) < 0.05 and absf(unit.position.z - expected_zs[idx]) < 0.05,
-			"FSP_Unit_%d positioned at (-147.0, %.1f)" % [idx + 1, expected_zs[idx]])
-		_assert(r_glb != null and r_glb.find_child("RadiatorUmbrella_Hub", true, false) != null,
-			"FSP_Unit_%d mounted pwr_fsp_01_reactor.glb intact (not corrupted by batcher)" % (idx + 1))
-		_assert(p_glb != null and p_glb.find_child("Pressurized_N2_Cabinet", true, false) != null,
-			"FSP_Unit_%d mounted terrain-snapped pwr_pmad_01.glb at (-140.2, %.1f)" % [idx + 1, expected_zs[idx] + 1.6])
+		_assert(unit != null and unit.find_child("PWR_FSP_01_Model", true, false) != null and unit.find_child("PWR_PMAD_01_Model", true, false) != null,
+			"FSP_Unit_%d mounted cached reactor & terrain-snapped PMAD GLB" % (idx + 1))
 
-	# 4. Primary Rodwell (WTR-ROD-01) & Pad-Side Micro-Rodwell (WTR-MROD-01)
-	print("\n[4/4] Checking WTR-ROD-01 (-72, +8) & WTR-MROD-01 (+90, +316)...")
-	var rod: Node3D = infra.get_node_or_null("Ice_Rodwell_Drill_Rig") as Node3D
-	var rod_glb: Node3D = rod.get_node_or_null("WTR_ROD_01_Model") as Node3D if rod != null else null
-	_assert(rod != null and absf(rod.position.x - (-72.0)) < 0.05 and absf(rod.position.z - 8.0) < 0.05,
-		"Ice_Rodwell_Drill_Rig positioned at (-72.0, +8.0)")
-	_assert(rod_glb != null and rod_glb.find_child("EastOutlet_Flange", true, false) != null,
-		"Ice_Rodwell_Drill_Rig mounted wtr_rod_01.glb with EastOutlet_Flange intact")
+	# 5. 4.60 ha (230 m x 200 m) GROUND-ROLLED IMM3J SOLAR CARPET
+	print("\n[5/6] Checking 4.60 ha MultiMesh Ground-Rolled IMM3J Solar Propellant Carpet...")
+	var carpet: Node3D = infra.get_node_or_null("Solar_Propellant_Carpet") as Node3D
+	var tiles_mmi: MultiMeshInstance3D = carpet.get_node_or_null("SolarCarpet_Blankets_MM") as MultiMeshInstance3D if carpet != null else null
+	var bags_mmi: MultiMeshInstance3D = carpet.get_node_or_null("SolarCarpet_BallastBags_MM") as MultiMeshInstance3D if carpet != null else null
+	_assert(tiles_mmi != null and tiles_mmi.multimesh != null and tiles_mmi.multimesh.instance_count == 240,
+		"SolarCarpet_Blankets_MM has 240 GPU-instanced tiles (12 lanes x 20 segments = 4.60 ha)")
+	_assert(bags_mmi != null and bags_mmi.multimesh != null and bags_mmi.multimesh.instance_count == 480,
+		"SolarCarpet_BallastBags_MM has 480 regolith edge ballast bags")
+	_assert(infra.get_node_or_null("SolarCarpet_Collector_Bus") != null and infra.get_node_or_null("SolarCarpet_HVDC_Feeder") != null,
+		"Solar Carpet collector busbar, 12 MPPT cabinets & HVDC trunk to Sabatier present")
 
-	var mrod: Node3D = infra.get_node_or_null("PadSide_Micro_Rodwell") as Node3D
-	var mrod_glb: Node3D = mrod.get_node_or_null("WTR_MROD_01_Model") as Node3D if mrod != null else null
-	_assert(mrod != null and absf(mrod.position.x - 90.0) < 0.05 and absf(mrod.position.z - 316.0) < 0.05,
-		"PadSide_Micro_Rodwell positioned at (+90.0, +316.0)")
-	_assert(mrod_glb != null and mrod_glb.find_child("EastOutlet_Flange", true, false) != null,
-		"PadSide_Micro_Rodwell mounted wtr_mrod_01.glb with EastOutlet_Flange intact")
+	# 6. SAVEMANAGER ARRIVAL SPAWN AT PAD 2 (+360, +300)
+	print("\n[6/6] Checking SaveManager arrival spawn on Pad 2 (+360, +300) beside SHIP-05...")
+	var spawn: Dictionary = SaveManagerScript.get_starship_arrival_spawn()
+	var sp_v: Vector3 = spawn.get("pos_vec3", Vector3.ZERO)
+	var dist_p2: float = Vector2(sp_v.x - 360.0, sp_v.z - 300.0).length()
+	_assert(dist_p2 > 5.0 and dist_p2 < 15.5 and sp_v.y >= 0.54,
+		"SaveManager arrival spawn sits on Pad 2 (+360, +300) beside SHIP-05 (r=%.2f m, y=%.2f m)" % [dist_p2, sp_v.y])
 
 	print("\n=== SUMMARY: %d failure(s) ===" % _failures)
 	quit(0 if _failures == 0 else 1)

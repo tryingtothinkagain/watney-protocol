@@ -509,8 +509,8 @@ func _test_save_exists_and_starship_arrival_spawn(failures: Array[String]) -> vo
 	_assert_near(pos.y, float(pos_arr[1]), EPS, "pos_vec3.y matches pos[1]", failures)
 	_assert_near(pos.z, float(pos_arr[2]), EPS, "pos_vec3.z matches pos[2]", failures)
 
-	# Must sit flush on the sintered basalt touchdown pad (r < 15.5 m from (180, 300), y >= 0.54)
-	var pad_xz := Vector2(180.0, 300.0)
+	# Must sit flush on the sintered basalt touchdown pad 2 (r < 15.5 m from (360, 300), y >= 0.54)
+	var pad_xz := Vector2(360.0, 300.0)
 	var rel_pad := Vector2(pos.x - pad_xz.x, pos.z - pad_xz.y)
 	var pad_r := rel_pad.length()
 	_assert(pad_r < 15.5 and pad_r > 5.0,

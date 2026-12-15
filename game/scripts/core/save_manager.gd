@@ -18,9 +18,9 @@ const DEFAULT_SAVE_DIR: String = "user://saves"
 const AUTOSAVE_SLOT_ID: String = "autosave"
 const QUICKSAVE_SLOT_ID: String = "quicksave"
 
-# Locked SpaceX Starship (Ship 4) ICON Project Olympus sintered basalt pad coordinates
-# (matches mars_surface_infra_builder.gd & mars_landscape_builder.gd)
-const STARSHIP_PAD_XZ: Vector2 = Vector2(180.0, 300.0)
+# Locked SpaceX Starship (Ship 5, Sol 1 Player Arrival) ICON Project Olympus Pad 2 coordinates
+# (matches mars_surface_infra_builder.gd & mars_landscape_builder.gd; Pad 1 Ship 4 is at 180, 300)
+const STARSHIP_PAD_XZ: Vector2 = Vector2(360.0, 300.0)
 const STARSHIP_PAD_TOP_Y: float = 0.54
 # Ship-local offset right outside the parked yellow external crew lift basket at (1.48, 0, 5.12):
 # Clears lift truss collider [0.68..2.28, 4.32..5.92], leg #1 footpad [-0.95..0.95, 5.40..7.30],

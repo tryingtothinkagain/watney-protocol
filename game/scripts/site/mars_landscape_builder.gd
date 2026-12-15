@@ -59,10 +59,15 @@ const HAB_HALF_X: float = 11.15
 const HAB_Z0: float = -5.25
 const HAB_Z1: float = 5.65
 
-# Starship Landing Pad + ICON Project Olympus 3D-Printed Blast Deflector Array
+# Starship Landing Pads 1 & 2 + ICON Project Olympus 3D-Printed Blast Deflector Aprons
+# Pad 1 (+180, +300): SHIP-04 (Wave 1 Pioneer Ship, Priority Refill)
+# Pad 2 (+360, +300): SHIP-05 (Sol 1 Player Arrival Ship, 180 m East DOD 6055.09 ILD compliant!)
 const STARSHIP_PAD_CX: float = 180.0
 const STARSHIP_PAD_CZ: float = 300.0
 const STARSHIP_PAD_Y: float = 0.40
+const STARSHIP_PAD2_CX: float = 360.0
+const STARSHIP_PAD2_CZ: float = 300.0
+const STARSHIP_PAD2_Y: float = 0.40
 const STARSHIP_PAD_RADIUS: float = 36.0
 const STARSHIP_PAD_BLEND_RADIUS: float = 62.0
 const STARSHIP_ROCK_EXCLUSION_RADIUS: float = 48.0
@@ -99,6 +104,7 @@ static var _dtm_elev_scale: float = (HIRISE_DEFAULT_MAX_ELEV - HIRISE_DEFAULT_MI
 static var _dtm_raw_rgb: PackedByteArray = PackedByteArray()
 static var _dtm_meta: Dictionary = {}
 static var _solar_terrace_base_y: float = 0.0
+static var _propellant_carpet_base_y: float = 0.0
 static var _albedo_tex: Texture2D = null
 static var _albedo_attempted: bool = false
 static var _sfs_normal_tex: Texture2D = null
@@ -192,6 +198,7 @@ static func _ensure_nasa_dtm_loaded() -> void:
 	_dtm_available = _dtm_w >= 2 and _dtm_h >= 2 and _dtm_raw_rgb.size() >= _dtm_w * _dtm_h * 3
 	if _dtm_available:
 		_solar_terrace_base_y = _sample_nasa_bilinear_clamped(95.0, 3.0)
+		_propellant_carpet_base_y = _sample_nasa_bilinear_clamped(245.0, 510.0)
 
 
 ## Loads co-registered 4096x4096 NASA HiRISE de-shaded ferric albedo texture for GPU PBR upscaling.
@@ -403,12 +410,17 @@ static func sample_terrain_height(x: float, z: float) -> float:
 	if x >= PAD_X_MIN and x <= PAD_X_MAX and z >= PAD_Z_MIN and z <= PAD_Z_MAX:
 		return PAD_Y
 
-	# 2. Strictly flat circular Starship Landing Pad + ICON Project Olympus blast-deflector apron
+	# 2. Strictly flat circular Starship Landing Pads 1 & 2 + ICON Project Olympus blast-deflector aprons
 	var sp_dx := x - STARSHIP_PAD_CX
 	var sp_dz := z - STARSHIP_PAD_CZ
 	var sp_d2 := sp_dx * sp_dx + sp_dz * sp_dz
 	if sp_d2 <= STARSHIP_PAD_RADIUS * STARSHIP_PAD_RADIUS:
 		return STARSHIP_PAD_Y
+	var sp2_dx := x - STARSHIP_PAD2_CX
+	var sp2_dz := z - STARSHIP_PAD2_CZ
+	var sp2_d2 := sp2_dx * sp2_dx + sp2_dz * sp2_dz
+	if sp2_d2 <= STARSHIP_PAD_RADIUS * STARSHIP_PAD_RADIUS:
+		return STARSHIP_PAD2_Y
 
 	# 3. Real NASA MRO HiRISE stereo elevation (with seamless C1 outer continuation past ±4,096 m)
 	var terrain_y: float
@@ -436,6 +448,16 @@ static func sample_terrain_height(x: float, z: float) -> float:
 			var s_flat := 1.0 - _smoothstep(0.0, 20.0, s_dist)
 			terrain_y = lerpf(terrain_y, _solar_terrace_base_y, s_flat * 0.85)
 
+	# 4B. CON-EXC-01 LANCE-graded 4.60 ha Propellant Solar Carpet Terrace (X in [126..364], Z in [406..614])
+	# Smoothly graded flat prior to unrolling thin-film IMM3J blankets (26 m C1 outer blend skirt!)
+	if x > 98.0 and x < 392.0 and z > 378.0 and z < 642.0:
+		var c_qx := maxf(absf(x - 245.0) - 120.0, 0.0)
+		var c_qz := maxf(absf(z - 510.0) - 105.0, 0.0)
+		var c_dist := sqrt(c_qx * c_qx + c_qz * c_qz)
+		if c_dist < 26.0:
+			var c_flat := 1.0 - _smoothstep(0.0, 26.0, c_dist)
+			terrain_y = lerpf(terrain_y, _propellant_carpet_base_y, c_flat)
+
 	# 5. Smooth C1 blend off the main outpost pad (0..36 m)
 	var qx := maxf(absf(x - PAD_CX) - PAD_HX, 0.0)
 	var qz := maxf(absf(z - PAD_CZ) - PAD_HZ, 0.0)
@@ -444,11 +466,15 @@ static func sample_terrain_height(x: float, z: float) -> float:
 		var pad_blend := _smoothstep(0.0, 36.0, pad_dist)
 		terrain_y = lerpf(PAD_Y, terrain_y, pad_blend)
 
-	# 6. Smooth C1 blend off the circular Starship Landing Pad (36..62 m)
+	# 6. Smooth C1 blend off circular Starship Landing Pads 1 & 2 (36..62 m)
 	if sp_d2 < STARSHIP_PAD_BLEND_RADIUS * STARSHIP_PAD_BLEND_RADIUS:
 		var sp_dist := sqrt(sp_d2)
 		var sp_t := _smoothstep(STARSHIP_PAD_RADIUS, STARSHIP_PAD_BLEND_RADIUS, sp_dist)
 		terrain_y = lerpf(STARSHIP_PAD_Y, terrain_y, sp_t)
+	if sp2_d2 < STARSHIP_PAD_BLEND_RADIUS * STARSHIP_PAD_BLEND_RADIUS:
+		var sp2_dist := sqrt(sp2_d2)
+		var sp2_t := _smoothstep(STARSHIP_PAD_RADIUS, STARSHIP_PAD_BLEND_RADIUS, sp2_dist)
+		terrain_y = lerpf(STARSHIP_PAD2_Y, terrain_y, sp2_t)
 
 	return terrain_y
 
@@ -461,6 +487,10 @@ static func sample_terrain_normal(x: float, z: float, eps: float = 0.5) -> Vecto
 	var sp_dz := z - STARSHIP_PAD_CZ
 	var sp_inner := maxf(STARSHIP_PAD_RADIUS - eps, 0.0)
 	if sp_dx * sp_dx + sp_dz * sp_dz <= sp_inner * sp_inner:
+		return Vector3.UP
+	var sp2_dx := x - STARSHIP_PAD2_CX
+	var sp2_dz := z - STARSHIP_PAD2_CZ
+	if sp2_dx * sp2_dx + sp2_dz * sp2_dz <= sp_inner * sp_inner:
 		return Vector3.UP
 	var hl := sample_terrain_height(x - eps, z)
 	var hr := sample_terrain_height(x + eps, z)
@@ -1017,11 +1047,35 @@ static func _is_rock_excluded(x: float, z: float, margin: float) -> bool:
 	# 4. West Reactor & ISRU drill pad + FSP berm reserve
 	if x > -162.0 - margin and x < -64.0 + margin and z > -42.0 - margin and z < 24.0 + margin:
 		return true
-	# 5. Starship Landing Pad + ICON Project Olympus blast-deflector apron (r <= 48 m strictly rock-free)
+	# 5. Starship Landing Pads 1 (+180, +300) & 2 (+360, +300) + Olympus aprons (r <= 48 m rock-free)
 	var sp_dx := x - STARSHIP_PAD_CX
 	var sp_dz := z - STARSHIP_PAD_CZ
 	var sp_excl := STARSHIP_ROCK_EXCLUSION_RADIUS + margin + 0.05
 	if sp_dx * sp_dx + sp_dz * sp_dz <= sp_excl * sp_excl:
+		return true
+	var sp2_dx := x - STARSHIP_PAD2_CX
+	var sp2_dz := z - STARSHIP_PAD2_CZ
+	if sp2_dx * sp2_dx + sp2_dz * sp2_dz <= sp_excl * sp_excl:
+		return true
+	# 5B. Pad-Side Sabatier ISRU Depot (+100, +310), 3x ISRU Rodwells, NW Precursor Hulks & 4.60 ha Solar Carpet
+	var sab_dx := x - 100.0
+	var sab_dz := z - 310.0
+	var sab_r := 24.0 + margin
+	if sab_dx * sab_dx + sab_dz * sab_dz <= sab_r * sab_r:
+		return true
+	for rod_c: Vector2 in [Vector2(50.0, 340.0), Vector2(50.0, 385.0), Vector2(95.0, 385.0)]:
+		var rdx := x - rod_c.x
+		var rdz := z - rod_c.y
+		var rr := 8.0 + margin
+		if rdx * rdx + rdz * rdz <= rr * rr:
+			return true
+	for hulk_c: Vector2 in [Vector2(-210.0, 290.0), Vector2(-275.0, 315.0), Vector2(-340.0, 295.0)]:
+		var hdx := x - hulk_c.x
+		var hdz := z - hulk_c.y
+		var hr := 18.0 + margin
+		if hdx * hdx + hdz * hdz <= hr * hr:
+			return true
+	if x >= 124.0 - margin and x <= 366.0 + margin and z >= 402.0 - margin and z <= 616.0 + margin:
 		return true
 	# 6. 10 m-wide rock-free rover haul corridor from North outpost pad (50, 28) to Starship entry (160, 268)
 	var ab := ROVER_HAUL_END - ROVER_HAUL_START

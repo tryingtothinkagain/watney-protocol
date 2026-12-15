@@ -6815,7 +6815,7 @@ func _add_ambient_probe(
 	rp.cull_mask = 1 << 19 # empty unused layer 20 (zero geometry drawn during staggered atlas prime)
 	rp.enable_shadows = false
 	rp.max_distance = 0.0
-	rp.intensity = 0.0
+	rp.intensity = 1.0 # Godot 4.8 Forward+ scales ambient_color_energy by intensity (cull_mask is empty layer 20, so specular stays pure black)
 	rp.ambient_mode = ReflectionProbe.AMBIENT_COLOR
 	rp.ambient_color = col
 	rp.ambient_color_energy = 0.0
@@ -6843,6 +6843,13 @@ func _request_probe_prime(rp: ReflectionProbe) -> void:
 func _is_probe_on_screen(rp: ReflectionProbe) -> bool:
 	if not is_instance_valid(rp):
 		return false
+	var vp := get_viewport()
+	var cam := vp.get_camera_3d() if vp != null else null
+	if cam != null:
+		var rel := (cam.global_position - rp.global_position).abs()
+		var half := rp.size * 0.5 + Vector3(0.25, 0.25, 0.25)
+		if rel.x <= half.x and rel.y <= half.y and rel.z <= half.z:
+			return true
 	var n: Variant = rp.get_meta("_vis_notifier", null)
 	if n is VisibleOnScreenNotifier3D and is_instance_valid(n):
 		return (n as VisibleOnScreenNotifier3D).is_on_screen()
@@ -6882,21 +6889,33 @@ func _process(delta: float) -> void:
 				_probe_prime_queue.append(_priming_probe)
 			_priming_probe = null
 	if _priming_probe == null and not _probe_prime_queue.is_empty():
-		for qi in range(_probe_prime_queue.size()):
+		var vp_p := get_viewport()
+		var cam_p := vp_p.get_camera_3d() if vp_p != null else null
+		var cam_pos_p := cam_p.global_position if cam_p != null else Vector3.ZERO
+		var best_idx := -1
+		var best_score := INF
+		var qi := 0
+		while qi < _probe_prime_queue.size():
 			var cand: ReflectionProbe = _probe_prime_queue[qi] as ReflectionProbe
 			if not is_instance_valid(cand) or bool(cand.get_meta("_primed", false)):
 				_probe_prime_queue.remove_at(qi)
-				break
+				continue
 			if _is_probe_on_screen(cand):
-				_probe_prime_queue.remove_at(qi)
-				# Stay strictly UPDATE_ONCE (compatible with 64x64 reflection atlas, zero UPDATE_ALWAYS warnings)
-				# while toggling visibility once to guarantee Forward+ allocates & bakes its on-screen atlas slot.
-				cand.update_mode = ReflectionProbe.UPDATE_ONCE
-				cand.visible = false
-				cand.visible = true
-				_priming_probe = cand
-				_priming_frames_left = 2
-				break
+				var dist_sq := cand.global_position.distance_squared_to(cam_pos_p)
+				# Prioritize actively lit/spilled probes (ambient_color_energy > 0.001) closest to the camera
+				var score := dist_sq + (0.0 if cand.ambient_color_energy > 0.001 else 100000.0)
+				if score < best_score:
+					best_score = score
+					best_idx = qi
+			qi += 1
+		if best_idx >= 0:
+			var chosen: ReflectionProbe = _probe_prime_queue[best_idx] as ReflectionProbe
+			_probe_prime_queue.remove_at(best_idx)
+			# Prime on-screen for 2 frames via UPDATE_ALWAYS (requires reflection_size=256 in project.godot)
+			# so Forward+ reliably allocates its atlas slot before locking permanently at UPDATE_ONCE.
+			chosen.update_mode = ReflectionProbe.UPDATE_ALWAYS
+			_priming_probe = chosen
+			_priming_frames_left = 2
 
 func _update_hab_light_culling(force: bool = false) -> void:
 	## Spatial light culling per hab floor: hides enclosed windowless hab/basement OmniLight3D groups

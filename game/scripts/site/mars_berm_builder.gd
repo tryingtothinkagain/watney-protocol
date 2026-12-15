@@ -54,13 +54,17 @@ static func build_starship_blast_berms(
 	parent: Node3D,
 	pad_center: Vector3,
 	height_fn: Callable,
-	rocks_glb_meshes: Array = []
+	rocks_glb_meshes: Array = [],
+	berm_root_name: String = "StarshipBlastBerms",
+	trimesh_col_name: String = "StarshipBermTrimesh",
+	seed_offset: int = 0
 ) -> Node3D:
 	var root := Node3D.new()
-	root.name = "StarshipBlastBerms"
+	root.name = berm_root_name
 	parent.add_child(root)
 
-	var berm_mat := get_berm_material()
+	var base_mat := get_berm_material()
+	var berm_mat: ShaderMaterial = base_mat.duplicate() as ShaderMaterial if base_mat != null else null
 	if berm_mat != null:
 		berm_mat.set_shader_parameter("blast_center_xz", Vector2(pad_center.x, pad_center.z))
 
@@ -90,14 +94,14 @@ static func build_starship_blast_berms(
 	_append_closed_ring_berm(
 		st, pad_center, height_fn,
 		128, main_prof_r, main_prof_h, main_prof_blast,
-		STARSHIP_BERM_HEIGHT_M, 701, true, cobble_spots
+		STARSHIP_BERM_HEIGHT_M, 701 + seed_offset, true, cobble_spots
 	)
 
 	st.generate_normals()
 	var berm_mesh := st.commit()
 
 	var mi := MeshInstance3D.new()
-	mi.name = "StarshipBlastBermsMesh"
+	mi.name = berm_root_name + "Mesh"
 	mi.mesh = berm_mesh
 	mi.material_override = berm_mat
 	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
@@ -105,10 +109,10 @@ static func build_starship_blast_berms(
 
 	# Walkable Layer-1 ConcavePolygonShape3D trimesh collider directly from the gentle ~32 deg berm surface
 	# so EVA crew & rovers can walk/drive smoothly up & over the 360-deg continuous berm onto the pad!
-	_add_starship_berm_trimesh_collider(root, berm_mesh)
+	_add_starship_berm_trimesh_collider(root, berm_mesh, trimesh_col_name)
 
 	# Restrained berm-toe angular basalt cobbles (1 lean MultiMeshInstance3D, shadow OFF)
-	_build_toe_cobbles(root, "StarshipBermCobbles", cobble_spots, rocks_glb_meshes, 4211)
+	_build_toe_cobbles(root, berm_root_name + "Cobbles", cobble_spots, rocks_glb_meshes, 4211 + seed_offset)
 
 	# Attach lightweight sky/haze uniform sync node so berm haze tracks MarsClock automatically
 	_attach_atmo_sync(root, berm_mat)
@@ -613,14 +617,18 @@ static func _emit_quad_cw(
 # SOLID LAYER-1 STATIC COLLIDERS & RESTRAINED TOE COBBLES
 # ---------------------------------------------------------------------------
 
-static func _add_starship_berm_trimesh_collider(parent: Node3D, berm_mesh: ArrayMesh) -> void:
+static func _add_starship_berm_trimesh_collider(
+	parent: Node3D,
+	berm_mesh: ArrayMesh,
+	trimesh_col_name: String = "StarshipBermTrimesh"
+) -> void:
 	var body := StaticBody3D.new()
 	body.name = "StarshipBermCollision"
 	body.collision_layer = 1
 	body.collision_mask = 0
 	parent.add_child(body)
 	var cs := CollisionShape3D.new()
-	cs.name = "StarshipBermTrimesh"
+	cs.name = trimesh_col_name
 	cs.shape = berm_mesh.create_trimesh_shape()
 	body.add_child(cs)
 
