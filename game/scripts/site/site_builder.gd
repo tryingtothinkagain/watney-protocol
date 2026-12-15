@@ -6275,6 +6275,7 @@ func _build_interior_lights(hab_root: Node3D) -> void:
 	var hyg_north_z := 0.30 - WALL_T * 0.5 # inner face of hygiene north wall inside toilet cubicles (+0.15)
 
 	var fx_hyg_w := _vanity_mirror_fixture(up_root, Vector3(-WALL_T * 0.5, vanity_y, -2.25), -1.0, 0.84, 1.20, 6.0, vanity_4000k)
+	_add_hygiene_soft_ambient_fill(fx_hyg_w["light"], Vector3(-hyg_mid_x, 1.65, -2.25), vanity_4000k)
 	var fx_shw_w := _wall_sconce_fixture(up_root, Vector3(-hyg_mid_x, vanity_y, hyg_south_z), Vector3(0.0, 0.0, 1.0), 0.48, 0.65, 4.2, stall_soft)
 	var fx_toi_w := _wall_sconce_fixture(up_root, Vector3(-hyg_mid_x, vanity_y, hyg_north_z), Vector3(0.0, 0.0, -1.0), 0.48, 0.65, 4.2, stall_soft)
 	var sws_hyg_w := _add_switch_panel(up_root, Vector3(-1.995, 1.42, -1.52), PI * 0.5, "HYGIENE W", [
@@ -6284,6 +6285,7 @@ func _build_interior_lights(hab_root: Node3D) -> void:
 	], false)
 
 	var fx_hyg_e := _vanity_mirror_fixture(up_root, Vector3(WALL_T * 0.5, vanity_y, -2.25), 1.0, 0.84, 1.20, 6.0, vanity_4000k)
+	_add_hygiene_soft_ambient_fill(fx_hyg_e["light"], Vector3(hyg_mid_x, 1.65, -2.25), vanity_4000k)
 	var fx_shw_e := _wall_sconce_fixture(up_root, Vector3(hyg_mid_x, vanity_y, hyg_south_z), Vector3(0.0, 0.0, 1.0), 0.48, 0.65, 4.2, stall_soft)
 	var fx_toi_e := _wall_sconce_fixture(up_root, Vector3(hyg_mid_x, vanity_y, hyg_north_z), Vector3(0.0, 0.0, -1.0), 0.48, 0.65, 4.2, stall_soft)
 	var sws_hyg_e := _add_switch_panel(up_root, Vector3(1.995, 1.42, -1.52), -PI * 0.5, "HYGIENE E", [
@@ -6624,6 +6626,30 @@ func _build_interior_lights(hab_root: Node3D) -> void:
 	_batch_static_boxes(up_root)
 	_batch_static_boxes(down_root)
 
+func _add_hygiene_soft_ambient_fill(parent_light: Light3D, room_center: Vector3, col: Color) -> void:
+	## Strictly-contained non-shadow bounce fill inside each hygiene pod (omni_range=1.05 m < 1.075 m
+	## corridor wall & 1.225 m shared wet wall -> zero wall bleed, zero extra shadow-atlas slots!).
+	## Also casts a crisp specular highlight across the polished aerospace stainless-steel vanity mirror.
+	var fill := OmniLight3D.new()
+	fill.name = "HygieneSoftBounceFill"
+	fill.shadow_enabled = false
+	fill.omni_range = 1.05
+	fill.omni_attenuation = 1.10
+	fill.light_color = col
+	fill.light_energy = 0.0
+	fill.light_specular = 0.65
+	fill.distance_fade_enabled = true
+	fill.distance_fade_begin = 14.0
+	fill.distance_fade_length = 3.0
+	fill.position = room_center - parent_light.position
+	parent_light.add_child(fill)
+	_dimmable_fixtures.append({
+		"light": fill,
+		"base_energy": 0.44,
+		"diffusers": [],
+		"parent_gated": true,
+	})
+
 func _add_ambient_probe(
 	parent: Node3D,
 	probe_name: String,
@@ -6636,9 +6662,8 @@ func _add_ambient_probe(
 	col: Color
 ) -> ReflectionProbe:
 	## Zero-steady-state-cost interior ReflectionProbe ambient bounce volume bounded to a room/zone.
-	## Starts in UPDATE_ONCE (zero GPU cost off-screen); the first time the room enters the camera
-	## frustum, a lightweight VisibleOnScreenNotifier3D primes its Forward+ atlas slot for 2 frames
-	## on empty cull layer 20, then permanently locks UPDATE_ONCE and frees itself.
+	## Primes strictly while ON-SCREEN for 2 real frames (so Forward+ always allocates its reflection
+	## atlas slot before locking UPDATE_ONCE — never dropped off-screen behind a FIFO queue!).
 	var rp := ReflectionProbe.new()
 	rp.name = probe_name
 	rp.position = Vector3((x0 + x1) * 0.5, (y0 + y1) * 0.5, (z0 + z1) * 0.5)
@@ -6654,19 +6679,32 @@ func _add_ambient_probe(
 	rp.ambient_color_energy = 0.0
 	rp.blend_distance = 0.06
 	rp.box_projection = false
+	rp.set_meta("_primed", false)
 	parent.add_child(rp)
 
 	var notifier := VisibleOnScreenNotifier3D.new()
 	notifier.aabb = AABB(-rp.size * 0.5, rp.size)
 	rp.add_child(notifier)
-	notifier.screen_entered.connect(_on_ambient_probe_entered.bind(rp, notifier), CONNECT_ONE_SHOT)
+	rp.set_meta("_vis_notifier", notifier)
+	notifier.screen_entered.connect(_request_probe_prime.bind(rp))
 	return rp
 
-func _on_ambient_probe_entered(rp: ReflectionProbe, notifier: VisibleOnScreenNotifier3D) -> void:
-	if is_instance_valid(notifier):
-		notifier.queue_free()
-	if is_instance_valid(rp) and not _probe_prime_queue.has(rp):
-		_probe_prime_queue.append(rp)
+func _request_probe_prime(rp: ReflectionProbe) -> void:
+	if not is_instance_valid(rp):
+		return
+	if bool(rp.get_meta("_primed", false)):
+		return
+	if _priming_probe == rp or _probe_prime_queue.has(rp):
+		return
+	_probe_prime_queue.append(rp)
+
+func _is_probe_on_screen(rp: ReflectionProbe) -> bool:
+	if not is_instance_valid(rp):
+		return false
+	var n: Variant = rp.get_meta("_vis_notifier", null)
+	if n is VisibleOnScreenNotifier3D and is_instance_valid(n):
+		return (n as VisibleOnScreenNotifier3D).is_on_screen()
+	return true
 
 func _process(delta: float) -> void:
 	_update_hab_light_culling(false)
@@ -6680,19 +6718,37 @@ func _process(delta: float) -> void:
 		var cur_bx := _h1_gym_bike_pivot.rotation_degrees.x
 		if absf(cur_bx - _h1_gym_bike_target_deg) > 0.05:
 			_h1_gym_bike_pivot.rotation_degrees.x = move_toward(cur_bx, _h1_gym_bike_target_deg, 150.0 * delta)
-	# Stagger ReflectionProbe atlas priming to at most 1 probe at a time (zero camera-pan GPU spikes at 144 Hz)
+	# Stagger ReflectionProbe atlas priming to at most 1 VISIBLE probe at a time.
+	# Never locks a probe as primed unless it actually completed 2 real ON-SCREEN frames!
 	if _priming_probe != null:
-		_priming_frames_left -= 1
-		if _priming_frames_left <= 0:
-			if is_instance_valid(_priming_probe):
+		if not is_instance_valid(_priming_probe):
+			_priming_probe = null
+		elif _is_probe_on_screen(_priming_probe):
+			_priming_frames_left -= 1
+			if _priming_frames_left <= 0:
 				_priming_probe.update_mode = ReflectionProbe.UPDATE_ONCE
+				_priming_probe.set_meta("_primed", true)
+				var done_n: Variant = _priming_probe.get_meta("_vis_notifier", null)
+				if done_n is VisibleOnScreenNotifier3D and is_instance_valid(done_n):
+					(done_n as VisibleOnScreenNotifier3D).queue_free()
+				_priming_probe.remove_meta("_vis_notifier")
+				_priming_probe = null
+		else:
+			# Camera looked away before GPU primed this probe -> pause at UPDATE_ONCE & keep queued!
+			_priming_probe.update_mode = ReflectionProbe.UPDATE_ONCE
+			if not _probe_prime_queue.has(_priming_probe):
+				_probe_prime_queue.append(_priming_probe)
 			_priming_probe = null
 	if _priming_probe == null and not _probe_prime_queue.is_empty():
-		while not _probe_prime_queue.is_empty():
-			var next_rp: ReflectionProbe = _probe_prime_queue.pop_front()
-			if is_instance_valid(next_rp):
-				next_rp.update_mode = ReflectionProbe.UPDATE_ALWAYS
-				_priming_probe = next_rp
+		for qi in range(_probe_prime_queue.size()):
+			var cand: ReflectionProbe = _probe_prime_queue[qi] as ReflectionProbe
+			if not is_instance_valid(cand) or bool(cand.get_meta("_primed", false)):
+				_probe_prime_queue.remove_at(qi)
+				break
+			if _is_probe_on_screen(cand):
+				_probe_prime_queue.remove_at(qi)
+				cand.update_mode = ReflectionProbe.UPDATE_ALWAYS
+				_priming_probe = cand
 				_priming_frames_left = 2
 				break
 
@@ -7160,6 +7216,8 @@ func _update_ambient_zones(sync_fixtures: bool = true) -> void:
 			if rp != null:
 				rp.ambient_color_energy = eff_e
 				rp.ambient_color = col
+				if eff_e > 0.001 and not bool(rp.get_meta("_primed", false)):
+					_request_probe_prime(rp)
 
 func _update_stair_bounce() -> void:
 	var night_dim := get_night_dim_factor()
