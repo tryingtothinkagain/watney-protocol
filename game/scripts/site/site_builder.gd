@@ -3363,20 +3363,13 @@ const BERTH_MOD_PATHS := {
 func _get_berth_mod_script_path(hab_name: String, berth_idx: int) -> String:
 	return str(BERTH_MOD_PATHS.get("%s_%d" % [hab_name, berth_idx], ""))
 
+const GlbAssetCacheScript := preload("res://scripts/core/glb_asset_cache.gd")
+
 func _load_berth_glb(res_path: String) -> Node3D:
 	## Runtime GLB loader for custom berth hero props (res://assets/props/berths/...glb).
-	## Marks imported meshes no_batch so static box batching never mangles imported GLB geometry.
-	var abs_path := ProjectSettings.globalize_path(res_path)
-	if not FileAccess.file_exists(abs_path):
-		push_warning("SiteBuilder._load_berth_glb: missing GLB at %s" % res_path)
-		return null
-	var gltf := GLTFDocument.new()
-	var state := GLTFState.new()
-	var err := gltf.append_from_file(abs_path, state)
-	if err != OK:
-		push_warning("SiteBuilder._load_berth_glb: failed to load %s (err=%d)" % [res_path, err])
-		return null
-	var scene_root := gltf.generate_scene(state) as Node3D
+	## Uses shared GlbAssetCache at full 2048px cap (preserving crisp 2K pinboard/SOP typography)
+	## with hardware S3TC/RGTC compression + mipmaps and zero duplicate GPU texture copies.
+	var scene_root: Node3D = GlbAssetCacheScript.instantiate_glb(res_path, GlbAssetCacheScript.DEFAULT_MAX_TEXTURE_DIM)
 	if scene_root == null:
 		return null
 	_mark_subtree_no_batch(scene_root)
@@ -6896,7 +6889,11 @@ func _process(delta: float) -> void:
 				break
 			if _is_probe_on_screen(cand):
 				_probe_prime_queue.remove_at(qi)
-				cand.update_mode = ReflectionProbe.UPDATE_ALWAYS
+				# Stay strictly UPDATE_ONCE (compatible with 64x64 reflection atlas, zero UPDATE_ALWAYS warnings)
+				# while toggling visibility once to guarantee Forward+ allocates & bakes its on-screen atlas slot.
+				cand.update_mode = ReflectionProbe.UPDATE_ONCE
+				cand.visible = false
+				cand.visible = true
 				_priming_probe = cand
 				_priming_frames_left = 2
 				break

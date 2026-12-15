@@ -130,15 +130,17 @@ void fragment() {
 	// Combine 2048^2 Cycles-baked tangent normal map + subtle close-up triplanar micro-basalt grain (UDN blend!)
 	vec3 world_n_final = wn;
 	if (has_baked_normal) {
-		vec3 bn = texture(baked_normal_tex, UV).rgb * 2.0 - 1.0;
+		vec2 bn_xy = texture(baked_normal_tex, UV).rg * 2.0 - 1.0;
+		// Reconstruct tangent-space Z cleanly from XY so both 2-channel BC5/RGTC and 3-channel RGB normals match identically
+		float bn_z = sqrt(max(0.04, 1.0 - dot(bn_xy, bn_xy)));
 		// Project world-space micro-basalt grain into tangent space without drowning out 2048^2 Cycles facets
 		vec3 wt = normalize((INV_VIEW_MATRIX * vec4(TANGENT, 0.0)).xyz);
 		vec3 wb = normalize((INV_VIEW_MATRIX * vec4(BINORMAL, 0.0)).xyz);
 		vec2 micro_ts = vec2(dot(micro_n_world, wt), dot(micro_n_world, wb));
-		vec3 combined_ts = normalize(vec3(bn.xy * 1.12 + micro_ts * 0.58, max(bn.z, 0.22)));
+		vec3 combined_ts = normalize(vec3(bn_xy * 1.12 + micro_ts * 0.58, max(bn_z, 0.22)));
 		NORMAL_MAP = combined_ts * 0.5 + 0.5;
 		NORMAL_MAP_DEPTH = 1.12;
-		world_n_final = normalize(wn + micro_n_world * 0.65 + wt * bn.x * 0.55 + wb * bn.y * 0.55);
+		world_n_final = normalize(wn + micro_n_world * 0.65 + wt * bn_xy.x * 0.55 + wb * bn_xy.y * 0.55);
 	} else {
 		world_n_final = normalize(wn + micro_n_world);
 		NORMAL = normalize((VIEW_MATRIX * vec4(world_n_final, 0.0)).xyz);

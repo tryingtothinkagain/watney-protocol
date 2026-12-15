@@ -201,20 +201,8 @@ static func _load_nasa_albedo_texture() -> Texture2D:
 	if _albedo_attempted:
 		return _albedo_tex
 	_albedo_attempted = true
-
-	var tex: Texture2D = null
-	var abs_a := ProjectSettings.globalize_path(NASA_ALBEDO_PATH)
-	if FileAccess.file_exists(abs_a):
-		var img := Image.load_from_file(abs_a)
-		if img != null and not img.is_empty():
-			if not img.has_mipmaps():
-				img.generate_mipmaps()
-			tex = ImageTexture.create_from_image(img)
-	if tex == null and ResourceLoader.exists(NASA_ALBEDO_PATH):
-		var loaded: Resource = ResourceLoader.load(NASA_ALBEDO_PATH)
-		if loaded is Texture2D:
-			tex = loaded as Texture2D
-	_albedo_tex = tex
+	var glb_cache := preload("res://scripts/core/glb_asset_cache.gd")
+	_albedo_tex = glb_cache.load_compressed_texture(NASA_ALBEDO_PATH, 4096, false, false)
 	return _albedo_tex
 
 
@@ -224,43 +212,17 @@ static func _load_nasa_sfs_normal_texture() -> Texture2D:
 	if _sfs_normal_attempted:
 		return _sfs_normal_tex
 	_sfs_normal_attempted = true
-
-	var tex: Texture2D = null
-	var abs_n := ProjectSettings.globalize_path(NASA_SFS_NORMAL_PATH)
-	if FileAccess.file_exists(abs_n):
-		var img := Image.load_from_file(abs_n)
-		if img != null and not img.is_empty():
-			if img.is_compressed():
-				img.decompress()
-			if not img.has_mipmaps():
-				img.generate_mipmaps()
-			tex = ImageTexture.create_from_image(img)
-	if tex == null and ResourceLoader.exists(NASA_SFS_NORMAL_PATH):
-		var loaded: Resource = ResourceLoader.load(NASA_SFS_NORMAL_PATH)
-		if loaded is Texture2D:
-			tex = loaded as Texture2D
-	_sfs_normal_tex = tex
+	var glb_cache := preload("res://scripts/core/glb_asset_cache.gd")
+	_sfs_normal_tex = glb_cache.load_compressed_texture(NASA_SFS_NORMAL_PATH, 4096, false, false)
 	return _sfs_normal_tex
 
 
-## Direct disk texture loader with mipmaps + ResourceLoader fallback (zero stale .import cache).
+## Deduplicated, S3TC-compressed + mipmapped texture loader shared with MarsBermBuilder.
 static func _load_image_texture_direct(res_path: String) -> Texture2D:
 	if _pbr_tex_cache.has(res_path):
 		return _pbr_tex_cache[res_path]
-	var tex: Texture2D = null
-	var abs_p := ProjectSettings.globalize_path(res_path)
-	if FileAccess.file_exists(abs_p):
-		var img := Image.load_from_file(abs_p)
-		if img != null and not img.is_empty():
-			if img.is_compressed():
-				img.decompress()
-			if not img.has_mipmaps():
-				img.generate_mipmaps()
-			tex = ImageTexture.create_from_image(img)
-	if tex == null and ResourceLoader.exists(res_path):
-		var loaded: Resource = ResourceLoader.load(res_path)
-		if loaded is Texture2D:
-			tex = loaded as Texture2D
+	var glb_cache := preload("res://scripts/core/glb_asset_cache.gd")
+	var tex: Texture2D = glb_cache.load_compressed_texture(res_path, 4096, false, false)
 	_pbr_tex_cache[res_path] = tex
 	return tex
 
@@ -285,20 +247,10 @@ static func _load_sculpted_rock_assets(albedo_tex: Texture2D, basalt_pbr: Dictio
 	if _rock_shader == null and ResourceLoader.exists(ROCK_SHADER_PATH):
 		_rock_shader = ResourceLoader.load(ROCK_SHADER_PATH) as Shader
 
-	var abs_glb := ProjectSettings.globalize_path(ROCK_GLB_PATH)
-	if not FileAccess.file_exists(abs_glb):
-		push_warning("MarsLandscapeBuilder: mars_basalt_rocks.glb not found at %s; using procedural rocks." % ROCK_GLB_PATH)
-		return _sculpted_rock_cache
-
-	var doc := GLTFDocument.new()
-	var state := GLTFState.new()
-	var err := doc.append_from_file(abs_glb, state)
-	if err != OK:
-		push_warning("MarsLandscapeBuilder: Failed to parse mars_basalt_rocks.glb (err=%d)." % err)
-		return _sculpted_rock_cache
-
-	var glb_root := doc.generate_scene(state)
+	var glb_cache := preload("res://scripts/core/glb_asset_cache.gd")
+	var glb_root: Node3D = glb_cache.instantiate_glb(ROCK_GLB_PATH, glb_cache.DEFAULT_MAX_TEXTURE_DIM)
 	if glb_root == null:
+		push_warning("MarsLandscapeBuilder: Failed to load mars_basalt_rocks.glb; using procedural rocks.")
 		return _sculpted_rock_cache
 
 	var found_by_name: Dictionary = {}

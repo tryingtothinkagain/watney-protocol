@@ -772,14 +772,8 @@ static func _ensure_cobble_asset_loaded() -> void:
 		return
 	_cobble_attempted = true
 
-	var abs_glb := ProjectSettings.globalize_path(ROCK_GLB_PATH)
-	if not FileAccess.file_exists(abs_glb):
-		return
-	var doc := GLTFDocument.new()
-	var state := GLTFState.new()
-	if doc.append_from_file(abs_glb, state) != OK:
-		return
-	var scene_root := doc.generate_scene(state)
+	var glb_cache := preload("res://scripts/core/glb_asset_cache.gd")
+	var scene_root: Node3D = glb_cache.instantiate_glb(ROCK_GLB_PATH, glb_cache.DEFAULT_MAX_TEXTURE_DIM)
 	if scene_root == null:
 		return
 
@@ -825,18 +819,8 @@ static func _find_mesh_by_name(node: Node, target: String) -> MeshInstance3D:
 static func _load_tex_direct(res_path: String) -> Texture2D:
 	if _tex_cache.has(res_path):
 		return _tex_cache[res_path]
-	var tex: Texture2D = null
-	var abs_p := ProjectSettings.globalize_path(res_path)
-	if FileAccess.file_exists(abs_p):
-		var img := Image.load_from_file(abs_p)
-		if img != null and not img.is_empty():
-			if not img.has_mipmaps():
-				img.generate_mipmaps()
-			tex = ImageTexture.create_from_image(img)
-	if tex == null and ResourceLoader.exists(res_path):
-		var loaded: Resource = ResourceLoader.load(res_path)
-		if loaded is Texture2D:
-			tex = loaded as Texture2D
+	var glb_cache := preload("res://scripts/core/glb_asset_cache.gd")
+	var tex: Texture2D = glb_cache.load_compressed_texture(res_path, 4096, false, false)
 	_tex_cache[res_path] = tex
 	return tex
 

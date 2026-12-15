@@ -1183,20 +1183,13 @@ static func _mark_subtree_no_batch(node: Node) -> void:
 		_mark_subtree_no_batch(child)
 
 
+const GlbAssetCacheScript := preload("res://scripts/core/glb_asset_cache.gd")
+
+
 static func load_vehicle_glb(res_path: String) -> Node3D:
-	## Loads a Stage 3 Blender 5.3.1 vehicle/infrastructure GLB directly via GLTFDocument (zero .import PNG extraction bloat)
-	## while preserving all embedded 2K/4K PBR maps, node hierarchy, and articulated pivots.
-	var abs_path := ProjectSettings.globalize_path(res_path)
-	if not FileAccess.file_exists(abs_path):
-		push_warning("MarsSurfaceInfraBuilder: GLB not found at %s" % res_path)
-		return null
-	var doc := GLTFDocument.new()
-	var state := GLTFState.new()
-	var err := doc.append_from_file(abs_path, state)
-	if err != OK:
-		push_warning("MarsSurfaceInfraBuilder: failed to parse %s (err=%d)" % [res_path, err])
-		return null
-	var scene_root := doc.generate_scene(state) as Node3D
+	## Loads a Stage 3 Blender 5.3.1 vehicle/infrastructure GLB through the shared VRAM-compressed
+	## GlbAssetCache (deduplicates GPU meshes/textures across 3x FSP, 3x PMAD, 3x Excavators, etc.).
+	var scene_root: Node3D = GlbAssetCacheScript.instantiate_glb(res_path, GlbAssetCacheScript.DEFAULT_MAX_TEXTURE_DIM)
 	if scene_root != null:
 		_mark_subtree_no_batch(scene_root)
 	return scene_root

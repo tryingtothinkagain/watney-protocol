@@ -1766,18 +1766,11 @@ func _build_phase4_conduits() -> void:
 	_add_box(_conduits_root, Vector3(72.0, 0.06, 0.06), Vector3(-6.0, y_bus + 0.20, 24.15), _mats["fiber_yellow"], false)
 
 
+const GlbAssetCacheScript := preload("res://scripts/core/glb_asset_cache.gd")
+
+
 func _load_glb_scene(res_path: String) -> Node3D:
-	var abs_path: String = ProjectSettings.globalize_path(res_path)
-	if not FileAccess.file_exists(abs_path):
-		push_warning("Wave2ConstructionController: GLB missing at %s" % res_path)
-		return null
-	var doc := GLTFDocument.new()
-	var state := GLTFState.new()
-	var err := doc.append_from_file(abs_path, state)
-	if err != OK:
-		push_warning("Wave2ConstructionController: failed to parse %s (err=%d)" % [res_path, err])
-		return null
-	return doc.generate_scene(state) as Node3D
+	return GlbAssetCacheScript.instantiate_glb(res_path, GlbAssetCacheScript.DEFAULT_MAX_TEXTURE_DIM)
 
 
 func _add_solid_collider(parent: Node3D, sz: Vector3, pos: Vector3) -> CollisionShape3D:
