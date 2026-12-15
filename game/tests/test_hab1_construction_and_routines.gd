@@ -140,13 +140,122 @@ func _run() -> void:
 		"Sol 500: Roof panels installing sequentially (H4=%d, H5=%d, H6=%d)" % [int(rp500[0]), int(rp500[1]), int(rp500[2])])
 	_assert((wave2.get_node("CON_ROOF_01_TrussJibCrane") as Node3D).visible == true, "Sol 500: Truss Jib Crane hoisting roof panels")
 
-	# Sol 680 -> Phase 4 (Completed & Pressurized Standby)
+	# Sol 680 -> Phase 4 (Completed & Pressurized Standby + Finish Grading)
 	wave2.set_sol_override(680.0)
 	_assert(int(wave2.last_state["phase"]) == 4, "Sol 680 -> Phase 4 (%s)" % str(wave2.last_state["phase_name"]))
 	var rp680: Array = wave2.last_state["hab_roof_panels"]
 	_assert(int(rp680[0]) == 12 and int(rp680[1]) == 12 and int(rp680[2]) == 12, "Sol 680: All 36/36 vaulted roof panels installed")
 	_assert((h6_node.get_node("StandbyGreenBeacon") as Node3D).visible == true, "Sol 680: Glowing green pressurized standby beacon ON")
 	_assert((wave2.get_node("Phase4_HVDC_Glycol_Conduits") as Node3D).visible == true, "Sol 680: Phase 4 HVDC/glycol conduits connected")
+
+	# ------------------------------------------------------------------
+	# 2B. CHOREOGRAPHED MULTI-VEHICLE ROUTINES (ITEM 5 VERIFICATION)
+	# ------------------------------------------------------------------
+	print("\n[2B/5] Verifying choreographed multi-vehicle routines (IPEx pair, Hauler, Gantry, LSMS Crane)...")
+	var static_exc: Node3D = infra_root.get_node_or_null("Autonomous_Regolith_Excavator") as Node3D
+	var exc_a_node: Node3D = wave2.get_node_or_null("CON_EXC_01A_GradingExcavator") as Node3D
+	var exc_b_node: Node3D = wave2.get_node_or_null("CON_EXC_01_ActiveExcavator") as Node3D
+	var sinter_glow: Node3D = wave2.get_node_or_null("MicrowaveSinterGlowPatch") as Node3D
+	var hop_wheel: Node3D = active_gantry.find_child("Hopper_SupportWheel_Roll", true, false) as Node3D
+	_assert(exc_a_node != null and exc_b_node != null, "Redundant IPEx excavator pair (CON-EXC-01A & CON-EXC-01B) present")
+
+	# Phase 1: Unit A LANCE grading ON + Unit B rotary dig + Gantry boustrophedon sintering w/ glow & rolling wheel
+	wave2.set_sol_override(80.0)
+	var ms80: Dictionary = wave2.last_machinery_state
+	_assert(bool((ms80["exc_a"] as Dictionary)["visible"]) and bool((ms80["exc_b"] as Dictionary)["visible"]) and (static_exc == null or not static_exc.visible),
+		"Phase 1: Strictly 2 IPEx excavators visible on Mars (dynamic Unit A + Unit B active, static H1 unit hidden)")
+	_assert(bool((ms80["exc_a"] as Dictionary)["lance_visible"]) == true, "Phase 1: Unit A equips LANCE leveling blade for perimeter spoil grading")
+	_assert(sinter_glow != null and sinter_glow.visible == true, "Phase 1: MicrowaveSinterGlowPatch active beneath waveguide horn")
+	var hop_rot_1: float = hop_wheel.rotation.z if hop_wheel != null else 0.0
+	wave2.set_sol_override(80.0 + 0.002)
+	var hop_rot_2: float = hop_wheel.rotation.z if hop_wheel != null else 0.0
+	_assert(absf(hop_rot_2 - hop_rot_1) > 0.1, "Phase 1: Hopper_SupportWheel_Roll rotates smoothly with GantryBridge_X (delta=%.2f rad)" % absf(hop_rot_2 - hop_rot_1))
+
+	# Phase 2: Synchronized alternating tandem loading + high-pour (-68 deg) + skip fill rise + curved yaw + 52 deg dump!
+	# HAUL_CYCLE_FREQ = 240.0 -> cycle_idx = floor(sol * 240). Even cycle = 200.0 (idx 48000), Odd cycle = 200.0 + 1/240 (idx 48001)!
+	var cyc_len_sol: float = 1.0 / Wave2Ctrl.HAUL_CYCLE_FREQ
+	var even_base_sol: float = 200.0 # floor(200 * 240) = 48000 (even -> Unit A loads!)
+	var odd_base_sol: float = 200.0 + cyc_len_sol # 48001 (odd -> Unit B loads!)
+
+	# Check WAIT_LOAD / HIGH_POUR on even cycle (Unit A high-pours at -68 deg while Hauler skip fills 0 -> 1)
+	wave2.set_sol_override(even_base_sol + 0.06 * cyc_len_sol)
+	var fill_start: float = float((wave2.last_machinery_state["hauler"] as Dictionary)["fill_frac"])
+	wave2.set_sol_override(even_base_sol + 0.14 * cyc_len_sol)
+	var ms_pour_even: Dictionary = wave2.last_machinery_state
+	var fill_mid: float = float((ms_pour_even["hauler"] as Dictionary)["fill_frac"])
+	var exc_a_arm_even: float = float((ms_pour_even["exc_a"] as Dictionary)["front_arm_deg"])
+	var sep_even: float = ((ms_pour_even["exc_a"] as Dictionary)["pos"] as Vector3).distance_to((ms_pour_even["exc_b"] as Dictionary)["pos"] as Vector3)
+	_assert(str((ms_pour_even["hauler"] as Dictionary)["state"]) == "WAIT_LOAD" and fill_mid > fill_start + 0.35,
+		"Phase 2 (even cycle): Hauler WAIT_LOAD fills smoothly during high-pour (%.2f -> %.2f)" % [fill_start, fill_mid])
+	_assert(absf(exc_a_arm_even - (-68.0)) < 0.5 and bool((ms_pour_even["exc_a"] as Dictionary)["pouring"]),
+		"Phase 2 (even cycle): Unit A reaches exact -68.0 deg high-pour & pours into skip (arm=%.1f deg)" % exc_a_arm_even)
+	_assert(sep_even > 4.0, "Phase 2: Unit A & Unit B stay cleanly separated (dist=%.2f m)" % sep_even)
+
+	# Check odd cycle alternates cleanly to Unit B high-pour!
+	wave2.set_sol_override(odd_base_sol + 0.14 * cyc_len_sol)
+	var ms_pour_odd: Dictionary = wave2.last_machinery_state
+	var exc_b_arm_odd: float = float((ms_pour_odd["exc_b"] as Dictionary)["front_arm_deg"])
+	_assert(absf(exc_b_arm_odd - (-68.0)) < 0.5 and bool((ms_pour_odd["exc_b"] as Dictionary)["pouring"]),
+		"Phase 2 (odd cycle): Alternating tandem loader swaps cleanly to Unit B high-pour (arm=%.1f deg)" % exc_b_arm_odd)
+
+	# Check Hauler HAUL_LOADED curved yaw + DUMP_52DEG
+	var haul_yaws: Array[float] = []
+	for k in range(5):
+		wave2.set_sol_override(even_base_sol + (0.28 + float(k) * 0.06) * cyc_len_sol)
+		haul_yaws.append(float((wave2.last_machinery_state["hauler"] as Dictionary)["yaw"]))
+	var max_yaw_jump: float = 0.0
+	for k in range(1, haul_yaws.size()):
+		max_yaw_jump = maxf(max_yaw_jump, absf(fposmod(haul_yaws[k] - haul_yaws[k - 1] + PI, TAU) - PI))
+	_assert(max_yaw_jump < 1.2, "Phase 2: Hauler HAUL_LOADED uses smooth curved steering (max step=%.2f rad)" % max_yaw_jump)
+
+	wave2.set_sol_override(even_base_sol + 0.665 * cyc_len_sol)
+	var ms_dump: Dictionary = wave2.last_machinery_state
+	var dump_deg_p2: float = float((ms_dump["hauler"] as Dictionary)["dump_deg"])
+	_assert(str((ms_dump["hauler"] as Dictionary)["state"]) == "DUMP_52DEG" and dump_deg_p2 > 45.0,
+		"Phase 2: Hauler executes 52 deg skip dump at cantilevered gantry silo (%.1f deg)" % dump_deg_p2)
+
+	# Check Gantry smooth inter-hab crawl repositioning between H4 (-30) -> H5 (0) at Sol 221.0
+	wave2.set_sol_override(221.0)
+	var ms_repo: Dictionary = wave2.last_machinery_state["gantry"] as Dictionary
+	var gx_mid: float = float(ms_repo["bridge_x"])
+	_assert(bool(ms_repo["repositioning"]) and gx_mid > -22.0 and gx_mid < -8.0,
+		"Phase 2: Rail-less Crawler Gantry smoothly crawls H4 -> H5 mid-span (world X=%.2f m)" % gx_mid)
+
+	# Phase 3: LSMS Crane Mode A stowed transit (Sol 469.75) vs Mode B deployed pick/slew/seat (Sol 500) + Hauler Casting Apron dump!
+	wave2.set_sol_override(469.75)
+	var ms_crane_tr: Dictionary = wave2.last_machinery_state["crane"] as Dictionary
+	_assert(not bool(ms_crane_tr["deployed"]) and str(ms_crane_tr["state"]) == "TRANSIT_RELOCATE" and float(ms_crane_tr["wheel_rot"]) > 1.0,
+		"Phase 3 (Sol 469.75): LSMS Crane folds to Mode A Stowed Transit driving H4 -> H5 (wheel_rot=%.1f rad)" % float(ms_crane_tr["wheel_rot"]))
+
+	var crane_cyc_sol: float = 1.0 / Wave2Ctrl.CRANE_HOIST_FREQ
+	var c_base: float = floor(500.0 * Wave2Ctrl.CRANE_HOIST_FREQ) / Wave2Ctrl.CRANE_HOIST_FREQ
+	wave2.set_sol_override(c_base + 0.08 * crane_cyc_sol)
+	var ms_c_pick: Dictionary = wave2.last_machinery_state["crane"] as Dictionary
+	wave2.set_sol_override(c_base + 0.42 * crane_cyc_sol)
+	var ms_c_slew: Dictionary = wave2.last_machinery_state["crane"] as Dictionary
+	wave2.set_sol_override(c_base + 0.64 * crane_cyc_sol)
+	var ms_c_seat: Dictionary = wave2.last_machinery_state["crane"] as Dictionary
+	_assert(bool(ms_c_pick["deployed"]) and not bool(ms_c_pick["payload_visible"]) and float(ms_c_pick["slewing_yaw"]) < -1.2,
+		"Phase 3 (Sol 500): LSMS Crane deployed Mode B lowers empty hook over West staging panel (yaw=%.2f rad)" % float(ms_c_pick["slewing_yaw"]))
+	_assert(bool(ms_c_slew["payload_visible"]) and float(ms_c_slew["slewing_yaw"]) > -1.3 and float(ms_c_slew["slewing_yaw"]) < -0.1,
+		"Phase 3 (Sol 500): LSMS Crane slews suspended vaulted roof panel smoothly toward hab bay (yaw=%.2f rad)" % float(ms_c_slew["slewing_yaw"]))
+	_assert(bool(ms_c_seat["payload_visible"]) and absf(float(ms_c_seat["slewing_yaw"])) < 0.05,
+		"Phase 3 (Sol 500): LSMS Crane seats roof panel squarely over active hab bay (yaw=%.2f rad)" % float(ms_c_seat["slewing_yaw"]))
+
+	# Check Phase 3 Hauler dumps aggregate at West Roof Casting Apron
+	var p3_base: float = floor(500.0 * Wave2Ctrl.HAUL_CYCLE_FREQ) / Wave2Ctrl.HAUL_CYCLE_FREQ
+	wave2.set_sol_override(p3_base + 0.665 * cyc_len_sol)
+	var ms_p3_haul: Dictionary = wave2.last_machinery_state["hauler"] as Dictionary
+	_assert(str(ms_p3_haul["state"]) == "DUMP_52DEG" and float(ms_p3_haul["dump_deg"]) > 45.0,
+		"Phase 3: Hauler delivers & dumps aggregate (%.1f deg) at West Roof Casting Apron" % float(ms_p3_haul["dump_deg"]))
+
+	# Phase 4 Standby (Sol 750): Strictly 2 excavators parked neatly (Unit A back at H1 West Yard, Unit B at NW Yard), Crane stowed!
+	wave2.set_sol_override(750.0)
+	var ms750: Dictionary = wave2.last_machinery_state
+	_assert(not bool((ms750["exc_a"] as Dictionary)["visible"]) and (static_exc == null or static_exc.visible) and bool((ms750["exc_b"] as Dictionary)["visible"]),
+		"Phase 4 Standby (Sol 750): Strictly 2 excavators parked neatly (Unit A returned to H1 West Yard, Unit B parked NW Yard)")
+	_assert(not bool((ms750["crane"] as Dictionary)["deployed"]) and str((ms750["hauler"] as Dictionary)["state"]) == "STANDBY_PARKED",
+		"Phase 4 Standby (Sol 750): LSMS Crane stowed Mode A & Hauler parked in NW Yard standby")
 
 	# Reset debug override back to live MarsClock
 	wave2.set_sol_override(-1.0)

@@ -8,6 +8,9 @@ var switch_name: String = "Light"
 var target_light: Light3D = null
 var target_diffusers: Array[MeshInstance3D] = []
 var _is_on: bool = true
+var _manual_on: bool = true
+var _npc_lit: bool = false
+var _manual_override_off: bool = false
 var _rocker: Node3D = null
 var _led_mat: StandardMaterial3D = null
 
@@ -27,20 +30,55 @@ func setup(
 	target_diffusers = diffusers
 	_rocker = rocker_pivot
 	_led_mat = led_mat
+	_manual_on = start_on
+	_npc_lit = false
+	_manual_override_off = false
 	_is_on = start_on
 	collision_layer = 2
 	collision_mask = 0
 	_apply_state()
 
 func toggle() -> void:
-	_is_on = not _is_on
+	var eff := is_effectively_on()
+	if eff:
+		_manual_on = false
+		_manual_override_off = _npc_lit
+	else:
+		_manual_on = true
+		_manual_override_off = false
 	_apply_state()
 	toggled.emit(_is_on)
+
+func set_manual_on(on: bool) -> void:
+	_manual_on = on
+	if on:
+		_manual_override_off = false
+	_apply_state()
+
+func get_manual_on() -> bool:
+	return _manual_on
+
+func set_npc_lit(lit: bool) -> bool:
+	## Updates occupancy-driven virtual->rendered light state without clobbering manual switch state.
+	## Returns true if the effective rendered light state changed.
+	if not lit:
+		_manual_override_off = false
+	var prev_eff := _is_on
+	_npc_lit = lit
+	var next_eff := is_effectively_on()
+	if next_eff == prev_eff:
+		return false
+	_apply_state()
+	return true
+
+func is_effectively_on() -> bool:
+	return _manual_on or (_npc_lit and not _manual_override_off)
 
 func get_prompt() -> String:
 	return "[Click / F] %s: %s" % [switch_name, ("ON" if _is_on else "OFF")]
 
 func _apply_state() -> void:
+	_is_on = is_effectively_on()
 	if target_light != null:
 		target_light.visible = _is_on
 	for mi in target_diffusers:

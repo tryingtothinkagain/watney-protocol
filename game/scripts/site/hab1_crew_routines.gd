@@ -1,22 +1,15 @@
 class_name Hab1CrewRoutines
 extends Node3D
-## Stage 3 Rough: Floating T-Pose Hab 1 Advance Crew (Nadya, Cal, Mateo, Dr. Samira)
-## with deterministic seeded-random Martian daily life routines and constant
-## real-world walking speed (1.25 m/real-second, NEVER scaled by MarsClock.time_scale!).
+## Stage 3 Rough — Full 11-Crew Multi-Hab Daily Life Routines (H1 + H2 + H3 + Brick Tunnels)
+## & Occupancy-Aware Virtual/Rendered Room Lighting Feed (Item 1 + Item 1a).
 ##
-## Architecture (HAB1_AND_WAVE2_CONSTRUCTION_DRAFT.md Rev 2.1):
-##  - 4 lightweight zero-rigging floating T-pose humanoid placeholders with color coding
-##    and overhead billboarded Label3D ("<Name>\n<Activity>").
-##  - Seeded-random per-sol scheduler hash(sol_index, crew_id):
-##      * Pre-dawn staggered wake w/ +/-18 min daily random jitter
-##      * Occupancy-aware Hygiene Pods (HYG W / HYG E; Galley coffee fallback if full)
-##      * Meals, 2-floor Work Shifts (NOC, Fab Shop, Utilities, Medbay)
-##      * Evening Rec (19:15-21:30): GYM (max 2 slots -> calls set_h1_gym_state on group
-##        "h1_gym_controller"), TV_MOVIES, READING, or CARDS (STRICT SOCIAL RULE:
-##        CARDS ONLY runs if >= 2 crew pick cards simultaneously; solo falls back!).
-##  - Strictly 1.25 m/real-second ground traversal on unscaled wall-clock delta along
-##    Hab 1's 2-floor waypoint graph (Living Deck <-> Ship's Stair <-> Basement).
-##    Only snaps cleanly on discrete time skips (|delta_sol_min| > 45 min).
+## Preserves 100% backward compatibility with class_name Hab1CrewRoutines, node name
+## "Hab1CrewRoutines", group "hab1_crew_routines", H1 waypoint IDs, and test_hab1_construction_and_routines.gd.
+##
+## Roster (11 Non-Player Crewmembers — Player's H2 B-04 Agronomy Lab & H2 Berth 4 strictly reserved!):
+##   H1 (x = -30): Nadya Koroleva, Cal MacLeod, Mateo Delgado, Dr. Samira Al-Mansoor
+##   H2 (x =   0): Dr. Keiko Takahashi (B-01), Dr. Tessa Lindholm (B-02), Dr. Kwame Mensah (B-03)
+##   H3 (x = +30): Dr. Elena Reyes (B-01), Dr. Lukas Weber (B-02), Lin Mei-Hua "Mei" (B-03), Owen "Ollie" Halvorsen (B-04)
 
 const WALK_SPEED_REAL_MPS: float = 1.25
 const SNAP_JUMP_THRESHOLD_MIN: float = 45.0
@@ -25,10 +18,12 @@ const BASEMENT_FLOOR_Y: float = -2.68
 const SOL_LENGTH_FALLBACK: float = 1477.0
 
 const CREW_DEFS: Array[Dictionary] = [
+	# --- HAB 1 (x = -30.0 m) — Meridian Site Services (Wave 1) ---
 	{
 		"id": "nadya",
 		"name": "Nadya",
 		"full_name": "Nadya Koroleva",
+		"hab": "H1",
 		"color": Color(0.84, 0.36, 0.14), # Burnt-Orange
 		"accent": Color(0.32, 0.14, 0.06),
 		"wake_base_min": 325.0, # 05:25
@@ -43,7 +38,8 @@ const CREW_DEFS: Array[Dictionary] = [
 	{
 		"id": "cal",
 		"name": "Cal",
-		"full_name": "Cal MacLeod",
+		"full_name": "Callum MacLeod",
+		"hab": "H1",
 		"color": Color(0.24, 0.48, 0.74), # Steel-Blue
 		"accent": Color(0.12, 0.24, 0.40),
 		"wake_base_min": 345.0, # 05:45
@@ -59,6 +55,7 @@ const CREW_DEFS: Array[Dictionary] = [
 		"id": "mateo",
 		"name": "Mateo",
 		"full_name": "Mateo Delgado",
+		"hab": "H1",
 		"color": Color(0.18, 0.64, 0.56), # Teal-Green
 		"accent": Color(0.08, 0.32, 0.28),
 		"wake_base_min": 360.0, # 06:00
@@ -74,6 +71,7 @@ const CREW_DEFS: Array[Dictionary] = [
 		"id": "samira",
 		"name": "Dr. Samira",
 		"full_name": "Dr. Samira Al-Mansoor",
+		"hab": "H1",
 		"color": Color(0.92, 0.91, 0.89), # Medical-White
 		"accent": Color(0.76, 0.14, 0.16), # Crimson medical band
 		"wake_base_min": 335.0, # 05:35
@@ -85,9 +83,129 @@ const CREW_DEFS: Array[Dictionary] = [
 		"shift2_wp": "bsmt_med_bench",
 		"shift2_lbl": "Medbay Assay Bench",
 	},
+	# --- HAB 2 (x = 0.0 m) — Life Sciences & Geology (Wave 2; Player owns H2 Berth 4 & H2 B-04!) ---
+	{
+		"id": "keiko",
+		"name": "Dr. Keiko",
+		"full_name": "Dr. Keiko Takahashi",
+		"hab": "H2_PLAYER",
+		"color": Color(0.22, 0.58, 0.36), # Botanical Emerald
+		"accent": Color(0.10, 0.28, 0.18),
+		"wake_base_min": 340.0, # 05:40
+		"bed_base_min": 1320.0, # 22:00
+		"berth_wp": "h2_berth_keiko",
+		"galley_wp": "h2_galley_seat_0",
+		"shift1_wp": "h2_lab_a",
+		"shift1_lbl": "H2 B-01 SynBio/DMM",
+		"shift2_wp": "h2_lab_a",
+		"shift2_lbl": "H2 B-01 Bio-ECLSS",
+	},
+	{
+		"id": "tessa",
+		"name": "Dr. Tessa",
+		"full_name": "Dr. Tessa Lindholm",
+		"hab": "H2_PLAYER",
+		"color": Color(0.30, 0.62, 0.72), # Nordic Ice-Teal
+		"accent": Color(0.14, 0.32, 0.40),
+		"wake_base_min": 355.0, # 05:55
+		"bed_base_min": 1330.0, # 22:10
+		"berth_wp": "h2_berth_tessa",
+		"galley_wp": "h2_galley_seat_1",
+		"shift1_wp": "h2_lab_b",
+		"shift1_lbl": "H2 B-02 Geochem Assay",
+		"shift2_wp": "h2_lab_b",
+		"shift2_lbl": "H2 B-02 ICP Lab",
+	},
+	{
+		"id": "kwame",
+		"name": "Dr. Kwame",
+		"full_name": "Dr. Kwame Mensah",
+		"hab": "H2_PLAYER",
+		"color": Color(0.76, 0.50, 0.22), # Ochre Basalt
+		"accent": Color(0.36, 0.22, 0.08),
+		"wake_base_min": 370.0, # 06:10
+		"bed_base_min": 1350.0, # 22:30
+		"berth_wp": "h2_berth_kwame",
+		"galley_wp": "h2_galley_seat_2",
+		"shift1_wp": "h2_lab_c",
+		"shift1_lbl": "H2 B-03 Petrology Lab",
+		"shift2_wp": "h2_lab_c",
+		"shift2_lbl": "H2 B-03 Core Samples",
+	},
+	# --- HAB 3 (x = +30.0 m) — Applied Frontier Engineering (Wave 2) ---
+	{
+		"id": "elena",
+		"name": "Dr. Elena",
+		"full_name": "Dr. Elena Reyes",
+		"hab": "H3",
+		"color": Color(0.64, 0.38, 0.68), # Coral Violet
+		"accent": Color(0.32, 0.16, 0.36),
+		"wake_base_min": 350.0, # 05:50
+		"bed_base_min": 1325.0, # 22:05
+		"berth_wp": "h3_berth_elena",
+		"galley_wp": "h3_galley_seat_0",
+		"shift1_wp": "h3_lab_a",
+		"shift1_lbl": "H3 B-01 Human Factors",
+		"shift2_wp": "h3_lab_a",
+		"shift2_lbl": "H3 B-01 Psych/Sleep",
+	},
+	{
+		"id": "lukas",
+		"name": "Dr. Lukas",
+		"full_name": "Dr. Lukas Weber",
+		"hab": "H3",
+		"color": Color(0.36, 0.46, 0.62), # Arctic Slate
+		"accent": Color(0.16, 0.22, 0.32),
+		"wake_base_min": 330.0, # 05:30
+		"bed_base_min": 1310.0, # 21:50
+		"berth_wp": "h3_berth_lukas",
+		"galley_wp": "h3_galley_seat_1",
+		"shift1_wp": "h3_lab_b",
+		"shift1_lbl": "H3 B-02 Geophysics/GPR",
+		"shift2_wp": "h3_lab_b",
+		"shift2_lbl": "H3 B-02 Space Weather",
+	},
+	{
+		"id": "mei",
+		"name": "Mei",
+		"full_name": "Lin Mei-Hua",
+		"hab": "H3",
+		"color": Color(0.80, 0.38, 0.26), # Kiln Terracotta
+		"accent": Color(0.40, 0.16, 0.10),
+		"wake_base_min": 380.0, # 06:20
+		"bed_base_min": 1365.0, # 22:45
+		"berth_wp": "h3_berth_mei",
+		"galley_wp": "h3_galley_seat_2",
+		"shift1_wp": "h3_lab_c",
+		"shift1_lbl": "H3 B-03 Basalt Ceramics",
+		"shift2_wp": "h3_lab_c",
+		"shift2_lbl": "H3 B-03 Rockwool Kiln",
+	},
+	{
+		"id": "ollie",
+		"name": "Ollie",
+		"full_name": "Owen Halvorsen",
+		"hab": "H3",
+		"color": Color(0.46, 0.56, 0.52), # Industrial Titanium
+		"accent": Color(0.22, 0.28, 0.26),
+		"wake_base_min": 395.0, # 06:35
+		"bed_base_min": 1380.0, # 23:00
+		"berth_wp": "h3_berth_ollie",
+		"galley_wp": "h3_galley_seat_3",
+		"shift1_wp": "h3_lab_d",
+		"shift1_lbl": "H3 B-04 Suits/Robotics",
+		"shift2_wp": "h3_lab_d",
+		"shift2_lbl": "H3 B-04 SMD & Controls",
+	},
 ]
 
-var _hab_x: float = -30.0
+const HAB_PREFIX := {
+	"H1": "",
+	"H2_PLAYER": "h2_",
+	"H3": "h3_",
+}
+
+var _hab_x: float = -30.0 # H1 origin; H2 = _hab_x + 30.0 (0.0); H3 = _hab_x + 60.0 (+30.0)
 var _mars_clock: Node = null
 var _waypoints: Dictionary = {} # String -> Vector3 (world space)
 var _edges: Dictionary = {}     # String -> Array[String]
@@ -100,6 +218,8 @@ var _last_total_min: float = 0.0
 var _last_gym_treadmill: bool = false
 var _last_gym_bike: bool = false
 var _gym_state_initialized: bool = false
+var _last_occ_sig: String = ""
+var _awake_room_occupancy: Dictionary = {}
 
 # Optional override for deterministic headless testing without mutating MarsClock
 var debug_time_override_active: bool = false
@@ -116,6 +236,7 @@ func setup(hab_x: float = -30.0) -> void:
 
 func _ready() -> void:
 	add_to_group("hab1_crew_routines")
+	add_to_group("outpost_crew_routines")
 	_resolve_mars_clock()
 	if _waypoints.is_empty():
 		_build_waypoint_graph()
@@ -151,6 +272,7 @@ func step_real(delta_real: float) -> void:
 
 	var treadmill_busy: bool = false
 	var bike_busy: bool = false
+	var awake_occ: Dictionary = {}
 
 	for def in CREW_DEFS:
 		var cid: String = str(def["id"])
@@ -202,11 +324,19 @@ func step_real(delta_real: float) -> void:
 		var walking_suffix: String = "" if (cs["path"] as Array).is_empty() else " (Walking)"
 		lbl.text = "%s\n%s%s" % [str(def["name"]), act_label, walking_suffix]
 
-		# Detect active gym equipment usage
+		# Detect active H1 Countermeasure Gym usage (from ANY hab's crew!)
 		if target_wp == "bsmt_gym_treadmill" and node.position.distance_to(_waypoints["bsmt_gym_treadmill"] as Vector3) < 0.85:
 			treadmill_busy = true
 		elif target_wp == "bsmt_gym_bike" and node.position.distance_to(_waypoints["bsmt_gym_bike"] as Vector3) < 0.85:
 			bike_busy = true
+
+		# Track live room key & logical awake occupancy (Item 1a: sleeping NPCs NEVER turn lights on!)
+		var room_key: String = _classify_world_pos_to_room(node.position)
+		cs["room_key"] = room_key
+		var is_sleeping: bool = (act_label == "Sleeping" and (cs["path"] as Array).is_empty())
+		cs["is_awake"] = not is_sleeping
+		if not is_sleeping and not room_key.is_empty():
+			awake_occ[room_key] = int(awake_occ.get(room_key, 0)) + 1
 
 	if (not _gym_state_initialized) or treadmill_busy != _last_gym_treadmill or bike_busy != _last_gym_bike:
 		_gym_state_initialized = true
@@ -214,9 +344,21 @@ func step_real(delta_real: float) -> void:
 		_last_gym_bike = bike_busy
 		_push_gym_state(treadmill_busy, bike_busy)
 
+	# Push logical awake room occupancy to SiteBuilder ONLY when occupancy changes
+	_awake_room_occupancy = awake_occ
+	var keys := awake_occ.keys()
+	keys.sort()
+	var sig := ""
+	for k in keys:
+		sig += "%s=%d;" % [str(k), int(awake_occ[k])]
+	if sig != _last_occ_sig:
+		_last_occ_sig = sig
+		_push_room_occupancy(awake_occ)
+
 
 func _snap_all_to_current_time() -> void:
 	_has_last_time = false
+	_last_occ_sig = "__force__"
 	step_real(0.0)
 
 
@@ -226,6 +368,37 @@ func _push_gym_state(treadmill_in_use: bool, bike_in_use: bool) -> void:
 	for ctrl in get_tree().get_nodes_in_group("h1_gym_controller"):
 		if ctrl.has_method("set_h1_gym_state"):
 			ctrl.call("set_h1_gym_state", treadmill_in_use, bike_in_use)
+
+
+func _push_room_occupancy(occ: Dictionary) -> void:
+	if not is_inside_tree():
+		return
+	for ctrl in get_tree().get_nodes_in_group("room_occupancy_lighting"):
+		if ctrl.has_method("set_npc_room_occupancy"):
+			ctrl.call("set_npc_room_occupancy", occ)
+
+
+func get_awake_room_occupancy() -> Dictionary:
+	return _awake_room_occupancy.duplicate()
+
+
+func get_crew_room(crew_id: String) -> String:
+	if _crew_state.has(crew_id):
+		return str((_crew_state[crew_id] as Dictionary).get("room_key", ""))
+	return ""
+
+
+func get_crew_activity(crew_id: String) -> String:
+	if _crew_state.has(crew_id):
+		return str((_crew_state[crew_id] as Dictionary).get("activity", ""))
+	return ""
+
+
+func get_all_crew_ids() -> Array[String]:
+	var ids: Array[String] = []
+	for def in CREW_DEFS:
+		ids.append(str(def["id"]))
+	return ids
 
 
 func get_crew_positions() -> Dictionary:
@@ -254,16 +427,66 @@ func force_crew_walk_test(crew_id: String, start_wp: String, target_wp: String) 
 	cs["path"] = _find_path(start_wp, target_wp)
 
 
+func _classify_world_pos_to_room(p: Vector3) -> String:
+	## Maps any NPC world position cleanly onto SiteBuilder's "<hab>:<zone_id>" room key.
+	var hab_name := ""
+	var hx := 0.0
+	if absf(p.x - _hab_x) <= 11.2:
+		hab_name = "H1"
+		hx = _hab_x
+	elif absf(p.x - (_hab_x + 30.0)) <= 11.2:
+		hab_name = "H2_PLAYER"
+		hx = _hab_x + 30.0
+	elif absf(p.x - (_hab_x + 60.0)) <= 11.2:
+		hab_name = "H3"
+		hx = _hab_x + 60.0
+	else:
+		return "" # inside inter-hab brick tunnels (handled by TunnelMotionLight)
+
+	var lx := p.x - hx
+	var lz := p.z
+	if p.y >= -0.35:
+		# Living Deck
+		if lz >= 0.30:
+			return hab_name + ":common"
+		if lx <= -4.6:
+			return hab_name + (":berth1" if lz < -2.475 else ":berth2")
+		if lx >= 4.6:
+			return hab_name + (":berth3" if lz < -2.475 else ":berth4")
+		if lx < -2.15:
+			return hab_name + ":hall_w"
+		if lx > 2.15:
+			return hab_name + ":hall_e"
+		return hab_name + (":hygiene_w" if lx < 0.0 else ":hygiene_e")
+	else:
+		# Basement
+		if lz >= -0.80 and lz <= 0.80:
+			return hab_name + ":basement_spine"
+		if lz < -0.80:
+			if lx < -5.575:
+				return hab_name + ":lab_a"
+			if lx < 0.0:
+				return hab_name + ":lab_b"
+			if lx < 5.575:
+				return hab_name + ":lab_c"
+			return hab_name + ":player_lab"
+		# North basement row (lz > 0.80)
+		if lx < -6.7:
+			return hab_name + ":storm_haven"
+		if lx < -2.4:
+			return hab_name + ":medical"
+		return hab_name + ":basement_storage"
+
+
 # ---------------------------------------------------------------------------
-# PURE DETERMINISTIC SEEDED-RANDOM DAILY SCHEDULE BUILDER
+# PURE DETERMINISTIC SEEDED-RANDOM DAILY SCHEDULE BUILDER (ALL 11 CREW)
 # ---------------------------------------------------------------------------
 
 static func _hash_u32(a: int, b: int, salt: int) -> int:
-	# Pure deterministic 32-bit mix (no global RNG mutation)
 	var h: int = (a * 73856093) ^ (b * 19349663) ^ (salt * 83492791)
 	h = ((h >> 16) ^ h) * 0x45d9f3b
 	h = ((h >> 16) ^ h) * 0x45d9f3b
-	h = (h >> 16) ^ h
+	h = ((h >> 16) ^ h)
 	return h & 0x7fffffff
 
 
@@ -271,50 +494,66 @@ static func _rand_unit(sol_index: int, crew_idx: int, salt: int) -> float:
 	return float(_hash_u32(sol_index, crew_idx, salt) % 100000) / 100000.0
 
 
+static func _hab_wp(hab: String, suffix: String) -> String:
+	return str(HAB_PREFIX.get(hab, "")) + suffix
+
+
 static func build_sol_schedule(sol_index: int) -> Dictionary:
 	var wake_mins: Dictionary = {}
-	var wake_order: Array[Dictionary] = []
+	var wake_order_by_hab: Dictionary = {"H1": [], "H2_PLAYER": [], "H3": []}
 
 	for idx in range(CREW_DEFS.size()):
 		var def: Dictionary = CREW_DEFS[idx]
 		var cid: String = str(def["id"])
+		var hab: String = str(def["hab"])
 		var jitter: float = (_rand_unit(sol_index, idx, 101) * 36.0) - 18.0 # +/-18 min daily wake jitter
 		var w_min: float = float(def["wake_base_min"]) + jitter
 		wake_mins[cid] = w_min
-		wake_order.append({"id": cid, "idx": idx, "wake": w_min})
+		(wake_order_by_hab[hab] as Array).append({"id": cid, "idx": idx, "wake": w_min, "hab": hab})
 
-	wake_order.sort_custom(func(a: Dictionary, b: Dictionary) -> bool: return float(a["wake"]) < float(b["wake"]))
-
-	# Occupancy-aware morning hygiene (HYG W & HYG E; 20 min each)
-	var pod_free_at: Array[float] = [0.0, 0.0]
-	var pod_wps: Array[String] = ["hyg_w", "hyg_e"]
+	# Occupancy-aware morning hygiene per hab (each hab has 2 pods: HYG W & HYG E; 20 min each)
 	var morning_hyg: Dictionary = {}
-	for item in wake_order:
-		var cid: String = str(item["id"])
-		var w: float = float(item["wake"])
-		var chosen_pod: int = 0 if pod_free_at[0] <= pod_free_at[1] else 1
-		var start_hyg: float = maxf(w, pod_free_at[chosen_pod])
-		var had_coffee_wait: bool = (start_hyg > w + 0.5)
-		pod_free_at[chosen_pod] = start_hyg + 20.0
-		morning_hyg[cid] = {
-			"wait_coffee": had_coffee_wait,
-			"hyg_start": start_hyg,
-			"hyg_end": start_hyg + 20.0,
-			"pod_wp": pod_wps[chosen_pod],
-		}
+	for hab_key in wake_order_by_hab.keys():
+		var hab: String = str(hab_key)
+		var arr: Array = wake_order_by_hab[hab] as Array
+		arr.sort_custom(func(a: Dictionary, b: Dictionary) -> bool: return float(a["wake"]) < float(b["wake"]))
+		var pod_free_at: Array[float] = [0.0, 0.0]
+		var pod_wps: Array[String] = [_hab_wp(hab, "hyg_w"), _hab_wp(hab, "hyg_e")]
+		for item in arr:
+			var cid: String = str(item["id"])
+			var w: float = float(item["wake"])
+			var chosen_pod: int = 0 if pod_free_at[0] <= pod_free_at[1] else 1
+			var start_hyg: float = maxf(w, pod_free_at[chosen_pod])
+			var had_coffee_wait: bool = (start_hyg > w + 0.5)
+			pod_free_at[chosen_pod] = start_hyg + 20.0
+			morning_hyg[cid] = {
+				"wait_coffee": had_coffee_wait,
+				"hyg_start": start_hyg,
+				"hyg_end": start_hyg + 20.0,
+				"pod_wp": pod_wps[chosen_pod],
+			}
 
-	# Evening Recreation (19:15 - 21:30 = 1155..1290 min)
+	# Evening Recreation (19:15 - 21:30 = 1155..1290 min) across all 11 crew
 	var rec_summary: Dictionary = compute_evening_rec(sol_index)
 	var rec_assign: Dictionary = rec_summary["assignments"] as Dictionary
 	var gym_slots: Dictionary = rec_summary["gym_slots"] as Dictionary
 
-	# Occupancy-aware evening hygiene (15 min each before bed)
-	var eve_pod_free: Array[float] = [1290.0, 1290.0]
+	# Occupancy-aware evening hygiene per hab (15 min each before bed)
+	var eve_pod_free_by_hab: Dictionary = {
+		"H1": [1290.0, 1290.0],
+		"H2_PLAYER": [1290.0, 1290.0],
+		"H3": [1290.0, 1290.0],
+	}
 	var schedules: Dictionary = {}
+
+	# Deterministic afternoon cross-hab collaboration selector (14:30 - 16:15 = 870..975 min)
+	# Gives authentic brick-tunnel foot traffic across H1 <-> H2 <-> H3 without disturbing Sol 1 09:00 Shift 1!
+	var collab_mode: int = _hash_u32(sol_index, 99, 911) % 3
 
 	for idx in range(CREW_DEFS.size()):
 		var def: Dictionary = CREW_DEFS[idx]
 		var cid: String = str(def["id"])
+		var hab: String = str(def["hab"])
 		var w_min: float = float(wake_mins[cid])
 		var mh: Dictionary = morning_hyg[cid] as Dictionary
 		var hyg_start: float = float(mh["hyg_start"])
@@ -326,42 +565,77 @@ static func build_sol_schedule(sol_index: int) -> Dictionary:
 		var dinner_start: float = 1080.0 + (_rand_unit(sol_index, idx, 303) * 16.0 - 8.0)
 		var dinner_end: float = 1150.0
 
+		# Optional afternoon cross-hab tunnel collaboration block (870..975 min)
+		var visit_wp := ""
+		var visit_lbl := ""
+		if cid == "kwame" and collab_mode != 2:
+			visit_wp = "h3_lab_c"
+			visit_lbl = "Rockwool Sync (H3 Mei)"
+		elif cid == "mei" and collab_mode == 2:
+			visit_wp = "h2_lab_b"
+			visit_lbl = "Leachate Assay (H2 Tessa)"
+		elif cid == "samira" and collab_mode == 0:
+			visit_wp = "h2_common_center"
+			visit_lbl = "H2 Crew Wellness Check"
+		elif cid == "samira" and collab_mode == 1:
+			visit_wp = "h3_lab_a"
+			visit_lbl = "H3 Med Sync (Dr. Elena)"
+		elif cid == "mateo" and collab_mode != 1:
+			visit_wp = "h2_bsmt_chx"
+			visit_lbl = "H2 CHX Dehumidifier Check"
+		elif cid == "ollie" and collab_mode == 1:
+			visit_wp = "bsmt_fab"
+			visit_lbl = "H1 Shop Actuator Sync"
+		elif cid == "lukas" and collab_mode == 2:
+			visit_wp = "bsmt_noc_1"
+			visit_lbl = "H1 NOC Weather Briefing"
+		elif cid == "keiko" and collab_mode == 0:
+			visit_wp = "bsmt_util_w"
+			visit_lbl = "H1 Bio-ECLSS Sync"
+
 		var rec_type: String = str(rec_assign[cid])
 		var rec_wp: String = str(def["berth_wp"])
 		var rec_lbl: String = "Reading"
 		if rec_type == "GYM":
 			var slot_i: int = int(gym_slots.get(cid, 0))
 			rec_wp = "bsmt_gym_treadmill" if slot_i == 0 else "bsmt_gym_bike"
-			rec_lbl = "Gym (Treadmill)" if slot_i == 0 else "Gym (Cycle)"
+			rec_lbl = "H1 Gym (Treadmill)" if slot_i == 0 else "H1 Gym (Cycle)"
 		elif rec_type == "CARDS":
 			rec_wp = str(def["galley_wp"])
 			rec_lbl = "Playing Cards"
 		elif rec_type == "TV_MOVIES":
-			rec_wp = "lounge_tv_1" if (idx % 2 == 0) else "lounge_tv_2"
+			rec_wp = _hab_wp(hab, "lounge_tv_1" if (idx % 2 == 0) else "lounge_tv_2")
 			rec_lbl = "Lounge TV / Movie"
 		else:
-			rec_wp = str(def["berth_wp"]) if (_rand_unit(sol_index, idx, 404) < 0.65) else "lounge_read"
+			rec_wp = str(def["berth_wp"]) if (_rand_unit(sol_index, idx, 404) < 0.65) else _hab_wp(hab, "lounge_read")
 			rec_lbl = "Reading"
 
-		var eve_pod: int = 0 if eve_pod_free[0] <= eve_pod_free[1] else 1
+		var eve_pods: Array = eve_pod_free_by_hab[hab] as Array
+		var eve_pod: int = 0 if float(eve_pods[0]) <= float(eve_pods[1]) else 1
 		var bed_target: float = float(def["bed_base_min"]) + (_rand_unit(sol_index, idx, 505) * 20.0 - 10.0)
-		var eve_hyg_start: float = maxf(1290.0, maxf(bed_target - 20.0, eve_pod_free[eve_pod]))
+		var eve_hyg_start: float = maxf(1290.0, maxf(bed_target - 20.0, float(eve_pods[eve_pod])))
 		var eve_hyg_end: float = eve_hyg_start + 15.0
-		eve_pod_free[eve_pod] = eve_hyg_end
+		eve_pods[eve_pod] = eve_hyg_end
+		var eve_pod_wp: String = _hab_wp(hab, "hyg_w" if eve_pod == 0 else "hyg_e")
 
 		var blocks: Array[Dictionary] = []
 		blocks.append({"start": 0.0, "end": w_min, "wp": str(def["berth_wp"]), "label": "Sleeping"})
 		if bool(mh["wait_coffee"]):
-			blocks.append({"start": w_min, "end": hyg_start, "wp": "galley_coffee", "label": "Morning Coffee (HYG Full)"})
+			blocks.append({"start": w_min, "end": hyg_start, "wp": _hab_wp(hab, "galley_coffee"), "label": "Morning Coffee (HYG Full)"})
 		blocks.append({"start": hyg_start, "end": hyg_end, "wp": str(mh["pod_wp"]), "label": "Morning Hygiene"})
 		blocks.append({"start": hyg_end, "end": bfast_end, "wp": str(def["galley_wp"]), "label": "Breakfast"})
 		blocks.append({"start": bfast_end, "end": lunch_start, "wp": str(def["shift1_wp"]), "label": str(def["shift1_lbl"])})
 		blocks.append({"start": lunch_start, "end": lunch_end, "wp": str(def["galley_wp"]), "label": "Lunch"})
-		blocks.append({"start": lunch_end, "end": dinner_start, "wp": str(def["shift2_wp"]), "label": str(def["shift2_lbl"])})
+		if not visit_wp.is_empty():
+			blocks.append({"start": lunch_end, "end": 870.0, "wp": str(def["shift2_wp"]), "label": str(def["shift2_lbl"])})
+			blocks.append({"start": 870.0, "end": 975.0, "wp": visit_wp, "label": visit_lbl})
+			blocks.append({"start": 975.0, "end": dinner_start, "wp": str(def["shift2_wp"]), "label": str(def["shift2_lbl"])})
+		else:
+			blocks.append({"start": lunch_end, "end": dinner_start, "wp": str(def["shift2_wp"]), "label": str(def["shift2_lbl"])})
 		blocks.append({"start": dinner_start, "end": dinner_end, "wp": str(def["galley_wp"]), "label": "Dinner"})
 		blocks.append({"start": dinner_end, "end": 1290.0, "wp": rec_wp, "label": rec_lbl})
 		blocks.append({"start": 1290.0, "end": eve_hyg_start, "wp": str(def["berth_wp"]), "label": "Wind Down"})
-		blocks.append({"start": eve_hyg_start, "end": eve_hyg_end, "wp": pod_wps[eve_pod], "label": "Evening Hygiene"})
+		blocks.append({"start": eve_hyg_start, "end": eve_hyg_end, "wp": eve_pod_wp, "label": "Evening Hygiene"})
 		blocks.append({"start": eve_hyg_end, "end": 1600.0, "wp": str(def["berth_wp"]), "label": "Sleeping"})
 
 		schedules[cid] = blocks
@@ -377,7 +651,7 @@ static func build_sol_schedule(sol_index: int) -> Dictionary:
 static func compute_evening_rec(sol_index: int) -> Dictionary:
 	# Weighted seeded-random preference ordering per crew across ["GYM", "TV_MOVIES", "READING", "CARDS"]
 	var options: Array[String] = ["GYM", "TV_MOVIES", "READING", "CARDS"]
-	var weights: Array[float] = [0.27, 0.23, 0.20, 0.30]
+	var weights: Array[float] = [0.22, 0.24, 0.22, 0.32]
 
 	var ranked_prefs: Dictionary = {}
 	var picks: Dictionary = {}
@@ -387,7 +661,6 @@ static func compute_evening_rec(sol_index: int) -> Dictionary:
 		var scored: Array[Dictionary] = []
 		for o_i in range(options.size()):
 			var u: float = maxf(0.0001, _rand_unit(sol_index, idx, 700 + o_i * 31))
-			# Exponential race weighted key -> true weighted permutation without replacement
 			var score: float = -log(u) / weights[o_i]
 			scored.append({"opt": options[o_i], "score": score})
 		scored.sort_custom(func(a: Dictionary, b: Dictionary) -> bool: return float(a["score"]) < float(b["score"]))
@@ -397,55 +670,59 @@ static func compute_evening_rec(sol_index: int) -> Dictionary:
 		ranked_prefs[cid] = pref_list
 		picks[cid] = pref_list[0]
 
-	# Step 1: Enforce GYM max 2 concurrent slots
-	var gym_ids: Array[String] = []
-	for def in CREW_DEFS:
-		var cid: String = str(def["id"])
+	# Step 1: Enforce global shared H1-GYM-01 max 2 concurrent slots across all 11 crew!
+	# Prioritize by deterministic per-sol roll order so H1, H2, AND H3 crew share the H1 gym fairly!
+	var gym_candidates: Array[Dictionary] = []
+	for idx in range(CREW_DEFS.size()):
+		var cid: String = str(CREW_DEFS[idx]["id"])
 		if str(picks[cid]) == "GYM":
-			gym_ids.append(cid)
-	if gym_ids.size() > 2:
-		for extra_i in range(2, gym_ids.size()):
-			var ecid: String = gym_ids[extra_i]
+			gym_candidates.append({"id": cid, "prio": _rand_unit(sol_index, idx, 811)})
+	gym_candidates.sort_custom(func(a: Dictionary, b: Dictionary) -> bool: return float(a["prio"]) < float(b["prio"]))
+	if gym_candidates.size() > 2:
+		for extra_i in range(2, gym_candidates.size()):
+			var ecid: String = str(gym_candidates[extra_i]["id"])
 			var plist: Array = ranked_prefs[ecid] as Array
 			for alt in plist:
 				if str(alt) != "GYM":
 					picks[ecid] = str(alt)
 					break
 
-	# Step 2: Enforce STRICT SOCIAL RULE — CARDS ONLY runs if >= 2 crew want CARDS!
-	var cards_ids: Array[String] = []
-	for def in CREW_DEFS:
-		var cid: String = str(def["id"])
-		if str(picks[cid]) == "CARDS":
-			cards_ids.append(cid)
-
-	if cards_ids.size() == 1:
-		var solo_cid: String = cards_ids[0]
-		var current_gym_count: int = 0
+	# Step 2: Enforce STRICT SOCIAL RULE per hab lounge — CARDS ONLY runs in a hab if >= 2 crew in that hab want CARDS!
+	for hab_name: String in ["H1", "H2_PLAYER", "H3"]:
+		var hab_cards: Array[String] = []
 		for def in CREW_DEFS:
-			if str(picks[str(def["id"])]) == "GYM":
-				current_gym_count += 1
-		var plist: Array = ranked_prefs[solo_cid] as Array
-		var fallback: String = "READING"
-		for alt in plist:
-			var a_str: String = str(alt)
-			if a_str == "CARDS":
-				continue
-			if a_str == "GYM" and current_gym_count >= 2:
-				continue
-			fallback = a_str
-			break
-		picks[solo_cid] = fallback
+			if str(def["hab"]) == hab_name and str(picks[str(def["id"])]) == "CARDS":
+				hab_cards.append(str(def["id"]))
+		if hab_cards.size() == 1:
+			var solo_cid: String = hab_cards[0]
+			var current_gym_count: int = 0
+			for def in CREW_DEFS:
+				if str(picks[str(def["id"])]) == "GYM":
+					current_gym_count += 1
+			var plist: Array = ranked_prefs[solo_cid] as Array
+			var fallback: String = "READING"
+			for alt in plist:
+				var a_str: String = str(alt)
+				if a_str == "CARDS":
+					continue
+				if a_str == "GYM" and current_gym_count >= 2:
+					continue
+				fallback = a_str
+				break
+			picks[solo_cid] = fallback
 
 	# Final tallies & gym equipment slot assignment (0 = Treadmill, 1 = Cycle)
 	var final_cards: int = 0
 	var final_gym: int = 0
 	var gym_slots: Dictionary = {}
+	var cards_by_hab: Dictionary = {"H1": 0, "H2_PLAYER": 0, "H3": 0}
 	for def in CREW_DEFS:
 		var cid: String = str(def["id"])
+		var hab: String = str(def["hab"])
 		var p: String = str(picks[cid])
 		if p == "CARDS":
 			final_cards += 1
+			cards_by_hab[hab] = int(cards_by_hab[hab]) + 1
 		elif p == "GYM":
 			gym_slots[cid] = final_gym
 			final_gym += 1
@@ -453,6 +730,7 @@ static func compute_evening_rec(sol_index: int) -> Dictionary:
 	return {
 		"assignments": picks,
 		"cards_participants": final_cards,
+		"cards_by_hab": cards_by_hab,
 		"gym_participants": final_gym,
 		"gym_slots": gym_slots,
 	}
@@ -473,165 +751,226 @@ static func _query_activity_for_minute(sched: Dictionary, cid: String, minute_in
 
 
 # ---------------------------------------------------------------------------
-# HAB 1 TWO-FLOOR WAYPOINT GRAPH & BFS PATHFINDER
+# FULL 3-HAB + PRESSURIZED BRICK-TUNNEL WAYPOINT GRAPH & BFS PATHFINDER
 # ---------------------------------------------------------------------------
 
 func _build_waypoint_graph() -> void:
 	_waypoints.clear()
 	_edges.clear()
 
-	# Living Deck (y = +0.19 m, shifted by _hab_x = -30.0)
-	# Corridors & central north passage
-	_add_wp("corridor_w_s", -3.40, LIVING_FLOOR_Y, -3.375)
-	_add_wp("corridor_w_n", -3.40, LIVING_FLOOR_Y, -0.60)
-	_add_wp("corridor_w_mid", -3.40, LIVING_FLOOR_Y, 2.50)
-	_add_wp("corridor_e_s", 3.40, LIVING_FLOOR_Y, -3.375)
-	_add_wp("corridor_e_n", 3.40, LIVING_FLOOR_Y, -0.60)
-	_add_wp("corridor_e_mid", 3.40, LIVING_FLOOR_Y, 2.50)
-	_add_wp("common_center", 0.00, LIVING_FLOOR_Y, 2.50)
+	var h1_x := _hab_x
+	var h2_x := _hab_x + 30.0
+	var h3_x := _hab_x + 60.0
 
-	# Berths + exact door thresholds (zero wall/bed clipping)
-	_add_wp("berth_nadya_door", -4.60, LIVING_FLOOR_Y, -3.375)
-	_add_wp("berth_nadya", -9.20, LIVING_FLOOR_Y, -4.06)
-	_add_wp("berth_cal_door", -4.60, LIVING_FLOOR_Y, -0.60)
-	_add_wp("berth_cal", -9.20, LIVING_FLOOR_Y, -1.29)
-	_add_wp("berth_mateo_door", 4.60, LIVING_FLOOR_Y, -3.375)
-	_add_wp("berth_mateo", 9.20, LIVING_FLOOR_Y, -4.06)
-	_add_wp("berth_samira_door", 4.60, LIVING_FLOOR_Y, -0.60)
-	_add_wp("berth_samira", 9.20, LIVING_FLOOR_Y, -1.29)
+	# --- HAB 1 (preserves exact legacy waypoint names!) ---
+	_build_hab_living_graph(h1_x, "", ["berth_nadya", "berth_cal", "berth_mateo", "berth_samira"])
+	_build_hab_stair_graph(h1_x, "")
 
-	# Hygiene Pods + exact door thresholds
-	_add_wp("hyg_w_door", -2.15, LIVING_FLOOR_Y, -2.25)
-	_add_wp("hyg_w", -1.05, LIVING_FLOOR_Y, -2.25)
-	_add_wp("hyg_e_door", 2.15, LIVING_FLOOR_Y, -2.25)
-	_add_wp("hyg_e", 1.05, LIVING_FLOOR_Y, -2.25)
+	# H1 Basement Spine & Workstations / Gym
+	_add_wp_at(h1_x, "bsmt_spine_fab", -8.36, BASEMENT_FLOOR_Y, 0.00)
+	_add_wp_at(h1_x, "bsmt_spine_med", -4.55, BASEMENT_FLOOR_Y, 0.00)
+	_add_wp_at(h1_x, "bsmt_spine_util", -2.79, BASEMENT_FLOOR_Y, 0.00)
+	_add_wp_at(h1_x, "bsmt_spine_c", 1.55, BASEMENT_FLOOR_Y, 0.00)
+	_add_wp_at(h1_x, "bsmt_spine_noc1", 2.79, BASEMENT_FLOOR_Y, 0.00)
+	_add_wp_at(h1_x, "bsmt_spine_noc2", 8.36, BASEMENT_FLOOR_Y, 0.00)
 
-	# NW Lounge TV Sofa Seats
-	_add_wp("lounge_entry", -6.80, LIVING_FLOOR_Y, 3.30)
-	_add_wp("lounge_tv_1", -9.20, LIVING_FLOOR_Y, 4.95)
-	_add_wp("lounge_tv_2", -8.00, LIVING_FLOOR_Y, 4.95)
-	_add_wp("lounge_read", -10.45, LIVING_FLOOR_Y, 4.20)
+	_add_wp_at(h1_x, "door_fab", -8.36, BASEMENT_FLOOR_Y, -0.80)
+	_add_wp_at(h1_x, "bsmt_fab", -8.35, BASEMENT_FLOOR_Y, -3.70)
+	_add_wp_at(h1_x, "bsmt_fab_jig", -6.90, BASEMENT_FLOOR_Y, -2.95)
+	_add_wp_at(h1_x, "door_util", -2.79, BASEMENT_FLOOR_Y, -0.80)
+	_add_wp_at(h1_x, "bsmt_util_w", -4.05, BASEMENT_FLOOR_Y, -3.40)
+	_add_wp_at(h1_x, "bsmt_util_e", -1.55, BASEMENT_FLOOR_Y, -3.40)
+	_add_wp_at(h1_x, "door_noc1", 2.79, BASEMENT_FLOOR_Y, -0.80)
+	_add_wp_at(h1_x, "bsmt_noc_1", 2.80, BASEMENT_FLOOR_Y, -3.16)
+	_add_wp_at(h1_x, "door_noc2", 8.36, BASEMENT_FLOOR_Y, -0.80)
+	_add_wp_at(h1_x, "bsmt_noc_2", 7.40, BASEMENT_FLOOR_Y, -3.16)
+	_add_wp_at(h1_x, "door_med", -4.55, BASEMENT_FLOOR_Y, 0.80)
+	_add_wp_at(h1_x, "bsmt_med", -3.65, BASEMENT_FLOOR_Y, 3.60)
+	_add_wp_at(h1_x, "bsmt_med_bench", -5.45, BASEMENT_FLOOR_Y, 2.65)
+	_add_wp_at(h1_x, "bsmt_gym_entry", 8.36, BASEMENT_FLOOR_Y, 2.50)
+	_add_wp_at(h1_x, "bsmt_gym_treadmill", 7.95, BASEMENT_FLOOR_Y, 4.54)
+	_add_wp_at(h1_x, "bsmt_gym_bike", 9.35, BASEMENT_FLOOR_Y, 4.58)
+	_add_wp_at(h1_x, "bsmt_gym_rack", 10.12, BASEMENT_FLOOR_Y, 3.95)
 
-	# NE Galley Dining & Cards Table Chairs
-	_add_wp("galley_coffee", 4.35, LIVING_FLOOR_Y, 2.50)
-	_add_wp("galley_seat_0", 5.00, LIVING_FLOOR_Y, 2.93)
-	_add_wp("galley_seat_1", 6.10, LIVING_FLOOR_Y, 2.93)
-	_add_wp("galley_seat_2", 5.00, LIVING_FLOOR_Y, 4.17)
-	_add_wp("galley_seat_3", 6.10, LIVING_FLOOR_Y, 4.17)
-
-	# Ship's Stair (z = +1.35 m): Top (-1.45, +0.19) -> Mid (+0.05, -1.245) -> Foot (+1.55, -2.68)
-	_add_wp("stair_top", -1.45, LIVING_FLOOR_Y, 1.35)
-	_add_wp("stair_mid", 0.05, (LIVING_FLOOR_Y + BASEMENT_FLOOR_Y) * 0.5, 1.35)
-	_add_wp("stair_foot", 1.55, BASEMENT_FLOOR_Y, 1.35)
-
-	# Basement Spine (y = -2.68 m, z = 0.00 m aligned directly to every bay door!)
-	_add_wp("bsmt_spine_fab", -8.36, BASEMENT_FLOOR_Y, 0.00)
-	_add_wp("bsmt_spine_med", -4.55, BASEMENT_FLOOR_Y, 0.00)
-	_add_wp("bsmt_spine_util", -2.79, BASEMENT_FLOOR_Y, 0.00)
-	_add_wp("bsmt_spine_c", 1.55, BASEMENT_FLOOR_Y, 0.00)
-	_add_wp("bsmt_spine_noc1", 2.79, BASEMENT_FLOOR_Y, 0.00)
-	_add_wp("bsmt_spine_noc2", 8.36, BASEMENT_FLOOR_Y, 0.00)
-
-	# Basement Exact Door Thresholds & Workstations / Gym
-	_add_wp("door_fab", -8.36, BASEMENT_FLOOR_Y, -0.80)
-	_add_wp("bsmt_fab", -8.35, BASEMENT_FLOOR_Y, -3.70)
-	_add_wp("bsmt_fab_jig", -6.90, BASEMENT_FLOOR_Y, -2.95)
-
-	_add_wp("door_util", -2.79, BASEMENT_FLOOR_Y, -0.80)
-	_add_wp("bsmt_util_w", -4.05, BASEMENT_FLOOR_Y, -3.40)
-	_add_wp("bsmt_util_e", -1.55, BASEMENT_FLOOR_Y, -3.40)
-
-	_add_wp("door_noc1", 2.79, BASEMENT_FLOOR_Y, -0.80)
-	_add_wp("bsmt_noc_1", 2.80, BASEMENT_FLOOR_Y, -3.16)
-
-	_add_wp("door_noc2", 8.36, BASEMENT_FLOOR_Y, -0.80)
-	_add_wp("bsmt_noc_2", 7.40, BASEMENT_FLOOR_Y, -3.16)
-
-	_add_wp("door_med", -4.55, BASEMENT_FLOOR_Y, 0.80)
-	_add_wp("bsmt_med", -3.65, BASEMENT_FLOOR_Y, 3.60)
-	_add_wp("bsmt_med_bench", -5.45, BASEMENT_FLOOR_Y, 2.65)
-
-	_add_wp("bsmt_gym_entry", 8.36, BASEMENT_FLOOR_Y, 2.50)
-	_add_wp("bsmt_gym_treadmill", 7.95, BASEMENT_FLOOR_Y, 4.54)
-	_add_wp("bsmt_gym_bike", 9.35, BASEMENT_FLOOR_Y, 4.58)
-	_add_wp("bsmt_gym_rack", 10.12, BASEMENT_FLOOR_Y, 3.95)
-
-	# Connect Living Deck corridors & rooms strictly through doorways
-	_connect("corridor_w_s", "berth_nadya_door")
-	_connect("berth_nadya_door", "berth_nadya")
-	_connect("corridor_w_s", "corridor_w_n")
-	_connect("corridor_w_s", "hyg_w_door")
-	_connect("corridor_w_n", "hyg_w_door")
-	_connect("hyg_w_door", "hyg_w")
-	_connect("corridor_w_n", "berth_cal_door")
-	_connect("berth_cal_door", "berth_cal")
-	_connect("corridor_w_n", "corridor_w_mid")
-
-	_connect("corridor_e_s", "berth_mateo_door")
-	_connect("berth_mateo_door", "berth_mateo")
-	_connect("corridor_e_s", "corridor_e_n")
-	_connect("corridor_e_s", "hyg_e_door")
-	_connect("corridor_e_n", "hyg_e_door")
-	_connect("hyg_e_door", "hyg_e")
-	_connect("corridor_e_n", "berth_samira_door")
-	_connect("berth_samira_door", "berth_samira")
-	_connect("corridor_e_n", "corridor_e_mid")
-
-	_connect("corridor_w_mid", "common_center")
-	_connect("common_center", "corridor_e_mid")
-	_connect("corridor_w_mid", "lounge_entry")
-	_connect("lounge_entry", "lounge_tv_1")
-	_connect("lounge_entry", "lounge_tv_2")
-	_connect("lounge_entry", "lounge_read")
-
-	_connect("corridor_e_mid", "galley_coffee")
-	_connect("galley_coffee", "galley_seat_0")
-	_connect("galley_coffee", "galley_seat_1")
-	_connect("galley_coffee", "galley_seat_2")
-	_connect("galley_seat_1", "galley_seat_3")
-	_connect("galley_seat_2", "galley_seat_3")
-
-	# Connect Ship's Stair
-	_connect("corridor_w_mid", "stair_top")
-	_connect("common_center", "stair_top")
-	_connect("stair_top", "stair_mid")
-	_connect("stair_mid", "stair_foot")
-
-	# Connect Basement Spine & Bays strictly through exact bay doors
 	_connect("stair_foot", "bsmt_spine_c")
 	_connect("bsmt_spine_fab", "bsmt_spine_med")
 	_connect("bsmt_spine_med", "bsmt_spine_util")
 	_connect("bsmt_spine_util", "bsmt_spine_c")
 	_connect("bsmt_spine_c", "bsmt_spine_noc1")
 	_connect("bsmt_spine_noc1", "bsmt_spine_noc2")
-
 	_connect("bsmt_spine_fab", "door_fab")
 	_connect("door_fab", "bsmt_fab")
 	_connect("door_fab", "bsmt_fab_jig")
-
 	_connect("bsmt_spine_util", "door_util")
 	_connect("door_util", "bsmt_util_w")
 	_connect("door_util", "bsmt_util_e")
-
 	_connect("bsmt_spine_noc1", "door_noc1")
 	_connect("door_noc1", "bsmt_noc_1")
-
 	_connect("bsmt_spine_noc2", "door_noc2")
 	_connect("door_noc2", "bsmt_noc_2")
-	_connect("bsmt_noc_1", "bsmt_noc_2") # Open merged B-03+B-04 NOC bay
-
+	_connect("bsmt_noc_1", "bsmt_noc_2")
 	_connect("bsmt_spine_med", "door_med")
 	_connect("door_med", "bsmt_med")
 	_connect("door_med", "bsmt_med_bench")
-
 	_connect("bsmt_spine_noc2", "bsmt_gym_entry")
 	_connect("bsmt_gym_entry", "bsmt_gym_treadmill")
 	_connect("bsmt_gym_entry", "bsmt_gym_bike")
 	_connect("bsmt_gym_entry", "bsmt_gym_rack")
 
+	# --- HAB 2 (x = 0.0 m; H2 Berth 4 & H2 B-04 Player Lab STRICTLY EXCLUDED!) ---
+	_build_hab_living_graph(h2_x, "h2_", ["h2_berth_tessa", "h2_berth_keiko", "h2_berth_kwame", ""])
+	_build_hab_stair_graph(h2_x, "h2_")
+	_build_standard_basement_labs_graph(h2_x, "h2_", false)
+	# Mateo's H2 CHX dehumidifier inspection spot (in open North basement utility bay, OUTSIDE Player Lab!)
+	_add_wp_at(h2_x, "h2_bsmt_chx", 7.50, BASEMENT_FLOOR_Y, 4.20)
+	_connect("h2_bsmt_spine_d", "h2_bsmt_chx")
+
+	# --- HAB 3 (x = +30.0 m; all 4 berths & all 4 labs B-01..B-04!) ---
+	_build_hab_living_graph(h3_x, "h3_", ["h3_berth_elena", "h3_berth_lukas", "h3_berth_mei", "h3_berth_ollie"])
+	_build_hab_stair_graph(h3_x, "h3_")
+	_build_standard_basement_labs_graph(h3_x, "h3_", true)
+
+	# --- PRESSURIZED CIRCULAR MARTIAN-BRICK BASEMENT TUNNELS (z = 0.0, y = -2.68 m) ---
+	_add_wp_world("tunnel_h1_h2_w", h1_x + 11.15, BASEMENT_FLOOR_Y, 0.00)
+	_add_wp_world("tunnel_h1_h2_mid", (h1_x + h2_x) * 0.5, BASEMENT_FLOOR_Y, 0.00)
+	_add_wp_world("tunnel_h1_h2_e", h2_x - 11.15, BASEMENT_FLOOR_Y, 0.00)
+	_connect("bsmt_spine_noc2", "tunnel_h1_h2_w")
+	_connect("tunnel_h1_h2_w", "tunnel_h1_h2_mid")
+	_connect("tunnel_h1_h2_mid", "tunnel_h1_h2_e")
+	_connect("tunnel_h1_h2_e", "h2_bsmt_spine_a")
+
+	_add_wp_world("tunnel_h2_h3_w", h2_x + 11.15, BASEMENT_FLOOR_Y, 0.00)
+	_add_wp_world("tunnel_h2_h3_mid", (h2_x + h3_x) * 0.5, BASEMENT_FLOOR_Y, 0.00)
+	_add_wp_world("tunnel_h2_h3_e", h3_x - 11.15, BASEMENT_FLOOR_Y, 0.00)
+	_connect("h2_bsmt_spine_d", "tunnel_h2_h3_w")
+	_connect("tunnel_h2_h3_w", "tunnel_h2_h3_mid")
+	_connect("tunnel_h2_h3_mid", "tunnel_h2_h3_e")
+	_connect("tunnel_h2_h3_e", "h3_bsmt_spine_a")
+
+
+func _build_hab_living_graph(hx: float, pfx: String, berth_ids: Array[String]) -> void:
+	_add_wp_at(hx, pfx + "corridor_w_s", -3.40, LIVING_FLOOR_Y, -3.375)
+	_add_wp_at(hx, pfx + "corridor_w_n", -3.40, LIVING_FLOOR_Y, -0.60)
+	_add_wp_at(hx, pfx + "corridor_w_mid", -3.40, LIVING_FLOOR_Y, 2.50)
+	_add_wp_at(hx, pfx + "corridor_e_s", 3.40, LIVING_FLOOR_Y, -3.375)
+	_add_wp_at(hx, pfx + "corridor_e_n", 3.40, LIVING_FLOOR_Y, -0.60)
+	_add_wp_at(hx, pfx + "corridor_e_mid", 3.40, LIVING_FLOOR_Y, 2.50)
+	_add_wp_at(hx, pfx + "common_center", 0.00, LIVING_FLOOR_Y, 2.50)
+
+	var berth_coords := [
+		[-4.60, -3.375, -9.20, -4.06, pfx + "corridor_w_s"],
+		[-4.60, -0.60, -9.20, -1.29, pfx + "corridor_w_n"],
+		[4.60, -3.375, 9.20, -4.06, pfx + "corridor_e_s"],
+		[4.60, -0.60, 9.20, -1.29, pfx + "corridor_e_n"],
+	]
+	for bi in range(4):
+		var bid: String = berth_ids[bi]
+		if bid.is_empty():
+			continue # Reserved Player Bedroom in H2!
+		var bc: Array = berth_coords[bi]
+		_add_wp_at(hx, bid + "_door", float(bc[0]), LIVING_FLOOR_Y, float(bc[1]))
+		_add_wp_at(hx, bid, float(bc[2]), LIVING_FLOOR_Y, float(bc[3]))
+		_connect(str(bc[4]), bid + "_door")
+		_connect(bid + "_door", bid)
+
+	_add_wp_at(hx, pfx + "hyg_w_door", -2.15, LIVING_FLOOR_Y, -2.25)
+	_add_wp_at(hx, pfx + "hyg_w", -1.05, LIVING_FLOOR_Y, -2.25)
+	_add_wp_at(hx, pfx + "hyg_e_door", 2.15, LIVING_FLOOR_Y, -2.25)
+	_add_wp_at(hx, pfx + "hyg_e", 1.05, LIVING_FLOOR_Y, -2.25)
+
+	_add_wp_at(hx, pfx + "lounge_entry", -6.80, LIVING_FLOOR_Y, 3.30)
+	_add_wp_at(hx, pfx + "lounge_tv_1", -9.20, LIVING_FLOOR_Y, 4.95)
+	_add_wp_at(hx, pfx + "lounge_tv_2", -8.00, LIVING_FLOOR_Y, 4.95)
+	_add_wp_at(hx, pfx + "lounge_read", -10.45, LIVING_FLOOR_Y, 4.20)
+
+	_add_wp_at(hx, pfx + "galley_coffee", 4.35, LIVING_FLOOR_Y, 2.50)
+	_add_wp_at(hx, pfx + "galley_seat_0", 5.00, LIVING_FLOOR_Y, 2.93)
+	_add_wp_at(hx, pfx + "galley_seat_1", 6.10, LIVING_FLOOR_Y, 2.93)
+	_add_wp_at(hx, pfx + "galley_seat_2", 5.00, LIVING_FLOOR_Y, 4.17)
+	_add_wp_at(hx, pfx + "galley_seat_3", 6.10, LIVING_FLOOR_Y, 4.17)
+
+	_connect(pfx + "corridor_w_s", pfx + "corridor_w_n")
+	_connect(pfx + "corridor_w_s", pfx + "hyg_w_door")
+	_connect(pfx + "corridor_w_n", pfx + "hyg_w_door")
+	_connect(pfx + "hyg_w_door", pfx + "hyg_w")
+	_connect(pfx + "corridor_w_n", pfx + "corridor_w_mid")
+
+	_connect(pfx + "corridor_e_s", pfx + "corridor_e_n")
+	_connect(pfx + "corridor_e_s", pfx + "hyg_e_door")
+	_connect(pfx + "corridor_e_n", pfx + "hyg_e_door")
+	_connect(pfx + "hyg_e_door", pfx + "hyg_e")
+	_connect(pfx + "corridor_e_n", pfx + "corridor_e_mid")
+
+	_connect(pfx + "corridor_w_mid", pfx + "common_center")
+	_connect(pfx + "common_center", pfx + "corridor_e_mid")
+	_connect(pfx + "corridor_w_mid", pfx + "lounge_entry")
+	_connect(pfx + "lounge_entry", pfx + "lounge_tv_1")
+	_connect(pfx + "lounge_entry", pfx + "lounge_tv_2")
+	_connect(pfx + "lounge_entry", pfx + "lounge_read")
+
+	_connect(pfx + "corridor_e_mid", pfx + "galley_coffee")
+	_connect(pfx + "galley_coffee", pfx + "galley_seat_0")
+	_connect(pfx + "galley_coffee", pfx + "galley_seat_1")
+	_connect(pfx + "galley_coffee", pfx + "galley_seat_2")
+	_connect(pfx + "galley_seat_1", pfx + "galley_seat_3")
+	_connect(pfx + "galley_seat_2", pfx + "galley_seat_3")
+
+
+func _build_hab_stair_graph(hx: float, pfx: String) -> void:
+	_add_wp_at(hx, pfx + "stair_top", -1.45, LIVING_FLOOR_Y, 1.35)
+	_add_wp_at(hx, pfx + "stair_mid", 0.05, (LIVING_FLOOR_Y + BASEMENT_FLOOR_Y) * 0.5, 1.35)
+	_add_wp_at(hx, pfx + "stair_foot", 1.55, BASEMENT_FLOOR_Y, 1.35)
+	_connect(pfx + "corridor_w_mid", pfx + "stair_top")
+	_connect(pfx + "common_center", pfx + "stair_top")
+	_connect(pfx + "stair_top", pfx + "stair_mid")
+	_connect(pfx + "stair_mid", pfx + "stair_foot")
+
+
+func _build_standard_basement_labs_graph(hx: float, pfx: String, include_lab_d: bool) -> void:
+	_add_wp_at(hx, pfx + "bsmt_spine_a", -8.36, BASEMENT_FLOOR_Y, 0.00)
+	_add_wp_at(hx, pfx + "bsmt_spine_b", -2.79, BASEMENT_FLOOR_Y, 0.00)
+	_add_wp_at(hx, pfx + "bsmt_spine_c", 1.55, BASEMENT_FLOOR_Y, 0.00)
+	_add_wp_at(hx, pfx + "bsmt_spine_c2", 2.79, BASEMENT_FLOOR_Y, 0.00)
+	_add_wp_at(hx, pfx + "bsmt_spine_d", 8.36, BASEMENT_FLOOR_Y, 0.00)
+
+	_connect(pfx + "stair_foot", pfx + "bsmt_spine_c")
+	_connect(pfx + "bsmt_spine_a", pfx + "bsmt_spine_b")
+	_connect(pfx + "bsmt_spine_b", pfx + "bsmt_spine_c")
+	_connect(pfx + "bsmt_spine_c", pfx + "bsmt_spine_c2")
+	_connect(pfx + "bsmt_spine_c2", pfx + "bsmt_spine_d")
+
+	_add_wp_at(hx, pfx + "door_lab_a", -8.36, BASEMENT_FLOOR_Y, -0.80)
+	_add_wp_at(hx, pfx + "lab_a", -8.36, BASEMENT_FLOOR_Y, -3.10)
+	_connect(pfx + "bsmt_spine_a", pfx + "door_lab_a")
+	_connect(pfx + "door_lab_a", pfx + "lab_a")
+
+	_add_wp_at(hx, pfx + "door_lab_b", -2.79, BASEMENT_FLOOR_Y, -0.80)
+	_add_wp_at(hx, pfx + "lab_b", -2.79, BASEMENT_FLOOR_Y, -3.10)
+	_connect(pfx + "bsmt_spine_b", pfx + "door_lab_b")
+	_connect(pfx + "door_lab_b", pfx + "lab_b")
+
+	_add_wp_at(hx, pfx + "door_lab_c", 2.79, BASEMENT_FLOOR_Y, -0.80)
+	_add_wp_at(hx, pfx + "lab_c", 2.79, BASEMENT_FLOOR_Y, -3.10)
+	_connect(pfx + "bsmt_spine_c2", pfx + "door_lab_c")
+	_connect(pfx + "door_lab_c", pfx + "lab_c")
+
+	if include_lab_d:
+		_add_wp_at(hx, pfx + "door_lab_d", 8.36, BASEMENT_FLOOR_Y, -0.80)
+		_add_wp_at(hx, pfx + "lab_d", 8.36, BASEMENT_FLOOR_Y, -3.10)
+		_connect(pfx + "bsmt_spine_d", pfx + "door_lab_d")
+		_connect(pfx + "door_lab_d", pfx + "lab_d")
+
 
 func _add_wp(wp_id: String, lx: float, ly: float, lz: float) -> void:
-	_waypoints[wp_id] = Vector3(_hab_x + lx, ly, lz)
+	_add_wp_at(_hab_x, wp_id, lx, ly, lz)
+
+
+func _add_wp_at(hx: float, wp_id: String, lx: float, ly: float, lz: float) -> void:
+	_add_wp_world(wp_id, hx + lx, ly, lz)
+
+
+func _add_wp_world(wp_id: String, wx: float, wy: float, wz: float) -> void:
+	_waypoints[wp_id] = Vector3(wx, wy, wz)
 	_edges[wp_id] = [] as Array[String]
 
 
@@ -684,7 +1023,7 @@ func _find_path(start_wp: String, goal_wp: String) -> Array[String]:
 
 
 # ---------------------------------------------------------------------------
-# ZERO-RIGGING FLOATING T-POSE PLACEHOLDER BUILDER
+# ZERO-RIGGING FLOATING T-POSE PLACEHOLDER BUILDER (ALL 11 CREW)
 # ---------------------------------------------------------------------------
 
 func _spawn_crew_placeholders() -> void:
@@ -720,11 +1059,11 @@ func _spawn_crew_placeholders() -> void:
 		_add_prim_box(crew_root, Vector3(0.14, 0.05, 0.05), Vector3(0.0, 1.64, -0.105), accent_mat)
 		# 3. Torso
 		_add_prim_box(crew_root, Vector3(0.36, 0.56, 0.20), Vector3(0.0, 1.20, 0.0), body_mat)
-		# 4. Chest accent stripe (medical crimson band for Dr. Samira, rank band for others)
+		# 4. Chest accent stripe
 		_add_prim_box(crew_root, Vector3(0.37, 0.10, 0.21), Vector3(0.0, 1.32, 0.0), accent_mat)
 		# 5. Outstretched T-pose arms bar (1.46 m wingspan)
 		_add_prim_box(crew_root, Vector3(1.46, 0.10, 0.10), Vector3(0.0, 1.39, 0.0), body_mat)
-		# 6-7. Floating legs (feet hover ~0.14 m above floor -> unmistakable Stage 3 rough placeholder!)
+		# 6-7. Floating legs
 		_add_prim_box(crew_root, Vector3(0.12, 0.72, 0.13), Vector3(-0.10, 0.50, 0.0), accent_mat)
 		_add_prim_box(crew_root, Vector3(0.12, 0.72, 0.13), Vector3(0.10, 0.50, 0.0), accent_mat)
 
@@ -749,6 +1088,8 @@ func _spawn_crew_placeholders() -> void:
 			"target_wp": start_wp,
 			"path": [] as Array[String],
 			"activity": "Initializing",
+			"room_key": "",
+			"is_awake": false,
 		}
 
 

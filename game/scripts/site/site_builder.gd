@@ -102,10 +102,15 @@ var _h1_gym_treadmill_in_use: bool = false
 var _h1_gym_bike_in_use: bool = false
 var _block2_tiein_bulkhead: Node3D = null
 var _block2_tjunction_root: Node3D = null
+var _occupancy_rooms: Dictionary = {} # "<hab>:<zone_id>" -> room lighting & bounds metadata
+var _npc_room_occupancy: Dictionary = {} # "<hab>:<zone_id>" -> int awake NPC count
+var _last_occ_obs_pos: Vector3 = Vector3(1e9, 1e9, 1e9)
+var _occ_dirty: bool = true
 
 func _ready() -> void:
 	print("SiteBuilder: building blockout…")
 	add_to_group("h1_gym_controller")
+	add_to_group("room_occupancy_lighting")
 	_build_ground()
 	MarsSurfaceInfraBuilder.build_surface_infrastructure(self, MarsLandscapeBuilder.sample_terrain_height)
 	_build_hab_instance("H1", -HAB_SPACING_X, false, true)
@@ -5809,22 +5814,23 @@ func _build_interior_lights(hab_root: Node3D) -> void:
 	var fx_kitchen := _pendant_fixture(up_root, Vector3(8.6, 2.74, 2.80), 1.55, 1.60, 9.5, warm_5500k)
 
 	# Common West Panel (3 switches) & Common East Panel (3 switches) beside hallway mouths
-	_add_switch_panel(up_root, Vector3(-5.25, 1.42, 0.455), 0.0, "COMMON WEST", [
+	var sws_common: Array[Node] = []
+	sws_common.append_array(_add_switch_panel(up_root, Vector3(-5.25, 1.42, 0.455), 0.0, "COMMON WEST", [
 		{"label": "TELEOPS", "fx": fx_teleops},
 		{"label": "LOUNGE", "fx": fx_lounge},
 		{"label": "W COMMON", "fx": fx_w_common},
-	])
-	_add_switch_panel(up_root, Vector3(5.25, 1.42, 0.455), 0.0, "COMMON EAST", [
+	]))
+	sws_common.append_array(_add_switch_panel(up_root, Vector3(5.25, 1.42, 0.455), 0.0, "COMMON EAST", [
 		{"label": "CENTER", "fx": fx_center},
 		{"label": "DINING", "fx": fx_dining},
 		{"label": "KITCHEN", "fx": fx_kitchen},
-	])
+	]))
 
 	# --- UPSTAIRS HALLWAYS (1 N-S linear pendant & 1 switch per hallway) ---
 	var fx_whall := _pendant_fixture(up_root, Vector3(-3.38, 2.72, -2.25), 1.65, 1.15, 6.8, warm_5500k, true)
 	var fx_ehall := _pendant_fixture(up_root, Vector3(3.38, 2.72, -2.25), 1.65, 1.15, 6.8, warm_5500k, true)
-	_add_switch_panel(up_root, Vector3(-2.305, 1.42, -0.25), -PI * 0.5, "W HALL", [{"label": "W HALL", "fx": fx_whall}])
-	_add_switch_panel(up_root, Vector3(2.305, 1.42, -0.25), PI * 0.5, "E HALL", [{"label": "E HALL", "fx": fx_ehall}])
+	var sws_whall := _add_switch_panel(up_root, Vector3(-2.305, 1.42, -0.25), -PI * 0.5, "W HALL", [{"label": "W HALL", "fx": fx_whall}])
+	var sws_ehall := _add_switch_panel(up_root, Vector3(2.305, 1.42, -0.25), PI * 0.5, "E HALL", [{"label": "E HALL", "fx": fx_ehall}])
 
 	# --- UPSTAIRS SMALL ROOMS (1 panel per berth & hygiene pod right inside door; all start OFF by default) ---
 	var is_player_hab := (hab_root.name == "H2_PLAYER")
@@ -5832,10 +5838,10 @@ func _build_interior_lights(hab_root: Node3D) -> void:
 	var fx_b2 := _pendant_fixture(up_root, Vector3(-7.8, 2.68, -1.0875), 1.15, 1.25, 6.5, berth_warm)
 	var fx_b3 := _pendant_fixture(up_root, Vector3(7.8, 2.66, -3.8625), 1.15, 1.25, 6.5, berth_warm)
 	var fx_b4 := _pendant_fixture(up_root, Vector3(7.8, 2.68, -1.0875), 1.15, 1.25, 6.5, berth_warm)
-	_add_switch_panel(up_root, Vector3(-4.755, 1.42, -4.175), -PI * 0.5, "BERTH 1", [{"label": "BERTH 1", "fx": fx_b1}], false)
-	_add_switch_panel(up_root, Vector3(-4.755, 1.42, -1.40), -PI * 0.5, "BERTH 2", [{"label": "BERTH 2", "fx": fx_b2}], false)
-	_add_switch_panel(up_root, Vector3(4.755, 1.42, -4.175), PI * 0.5, "BERTH 3", [{"label": "BERTH 3", "fx": fx_b3}], false)
-	_add_switch_panel(up_root, Vector3(4.755, 1.42, -1.40), PI * 0.5, "BERTH 4", [{"label": "BERTH 4", "fx": fx_b4}], false)
+	var sws_b1 := _add_switch_panel(up_root, Vector3(-4.755, 1.42, -4.175), -PI * 0.5, "BERTH 1", [{"label": "BERTH 1", "fx": fx_b1}], false)
+	var sws_b2 := _add_switch_panel(up_root, Vector3(-4.755, 1.42, -1.40), -PI * 0.5, "BERTH 2", [{"label": "BERTH 2", "fx": fx_b2}], false)
+	var sws_b3 := _add_switch_panel(up_root, Vector3(4.755, 1.42, -4.175), PI * 0.5, "BERTH 3", [{"label": "BERTH 3", "fx": fx_b3}], false)
+	var sws_b4 := _add_switch_panel(up_root, Vector3(4.755, 1.42, -1.40), PI * 0.5, "BERTH 4", [{"label": "BERTH 4", "fx": fx_b4}], false)
 
 	var stall_soft := Color(1.0, 0.95, 0.88)
 	var vanity_4000k := Color(1.0, 0.96, 0.91) # soft flattering 4000K mirror vanity light (no harsh top-down face shadows)
@@ -5847,7 +5853,7 @@ func _build_interior_lights(hab_root: Node3D) -> void:
 	var fx_hyg_w := _vanity_mirror_fixture(up_root, Vector3(-WALL_T * 0.5, vanity_y, -2.25), -1.0, 0.84, 1.20, 6.0, vanity_4000k)
 	var fx_shw_w := _wall_sconce_fixture(up_root, Vector3(-hyg_mid_x, vanity_y, hyg_south_z), Vector3(0.0, 0.0, 1.0), 0.48, 0.65, 4.2, stall_soft)
 	var fx_toi_w := _wall_sconce_fixture(up_root, Vector3(-hyg_mid_x, vanity_y, hyg_north_z), Vector3(0.0, 0.0, -1.0), 0.48, 0.65, 4.2, stall_soft)
-	_add_switch_panel(up_root, Vector3(-1.995, 1.42, -1.52), PI * 0.5, "HYGIENE W", [
+	var sws_hyg_w := _add_switch_panel(up_root, Vector3(-1.995, 1.42, -1.52), PI * 0.5, "HYGIENE W", [
 		{"label": "VANITY", "fx": fx_hyg_w},
 		{"label": "SHOWER", "fx": fx_shw_w},
 		{"label": "TOILET", "fx": fx_toi_w},
@@ -5856,7 +5862,7 @@ func _build_interior_lights(hab_root: Node3D) -> void:
 	var fx_hyg_e := _vanity_mirror_fixture(up_root, Vector3(WALL_T * 0.5, vanity_y, -2.25), 1.0, 0.84, 1.20, 6.0, vanity_4000k)
 	var fx_shw_e := _wall_sconce_fixture(up_root, Vector3(hyg_mid_x, vanity_y, hyg_south_z), Vector3(0.0, 0.0, 1.0), 0.48, 0.65, 4.2, stall_soft)
 	var fx_toi_e := _wall_sconce_fixture(up_root, Vector3(hyg_mid_x, vanity_y, hyg_north_z), Vector3(0.0, 0.0, -1.0), 0.48, 0.65, 4.2, stall_soft)
-	_add_switch_panel(up_root, Vector3(1.995, 1.42, -1.52), -PI * 0.5, "HYGIENE E", [
+	var sws_hyg_e := _add_switch_panel(up_root, Vector3(1.995, 1.42, -1.52), -PI * 0.5, "HYGIENE E", [
 		{"label": "VANITY", "fx": fx_hyg_e},
 		{"label": "SHOWER", "fx": fx_shw_e},
 		{"label": "TOILET", "fx": fx_toi_e},
@@ -5869,7 +5875,7 @@ func _build_interior_lights(hab_root: Node3D) -> void:
 	var fx_sp3 := _ceiling_panel_fixture(down_root, Vector3(2.7, b_fix_y, 0.0), Vector2(1.05, 0.30), 1.05, 7.2, warm_5500k)
 	var fx_sp4 := _ceiling_panel_fixture(down_root, Vector3(8.2, b_fix_y, 0.0), Vector2(1.05, 0.30), 1.05, 7.2, warm_5500k)
 	# Panel faces South (yaw = PI), so local +X maps to world -X (West); order E2..W1 puts W1..E2 monotonically West->East
-	_add_switch_panel(down_root, Vector3(-2.90, -1.33, 0.645), PI, "SPINE LIGHTS", [
+	var sws_spine := _add_switch_panel(down_root, Vector3(-2.90, -1.33, 0.645), PI, "SPINE LIGHTS", [
 		{"label": "SPINE E2", "fx": fx_sp4},
 		{"label": "SPINE E1", "fx": fx_sp3},
 		{"label": "SPINE W2", "fx": fx_sp2},
@@ -5887,18 +5893,18 @@ func _build_interior_lights(hab_root: Node3D) -> void:
 	var sw_lb := "UTILITIES" if is_h1 else ("GEOPHYSICS" if is_h3 else "LAB B")
 	var sw_lc := "NOC WEST" if is_h1 else ("BASALT CERAMICS" if is_h3 else "LAB C")
 	var sw_lp := "NOC EAST" if is_h1 else ("SUITS & ROBOTICS" if is_h3 else "PLAYER LAB")
-	_add_switch_panel(down_root, Vector3(-7.50, -1.33, -0.955), PI, sw_la, [{"label": sw_la, "fx": fx_lab_a}], false)
-	_add_switch_panel(down_root, Vector3(-1.95, -1.33, -0.955), PI, sw_lb, [{"label": sw_lb, "fx": fx_lab_b}], false)
-	_add_switch_panel(down_root, Vector3(3.63, -1.33, -0.955), PI, sw_lc, [{"label": sw_lc, "fx": fx_lab_c}], false)
-	_add_switch_panel(down_root, Vector3(9.20, -1.33, -0.955), PI, sw_lp, [{"label": sw_lp, "fx": fx_lab_p}], is_player_hab)
+	var sws_lab_a := _add_switch_panel(down_root, Vector3(-7.50, -1.33, -0.955), PI, sw_la, [{"label": sw_la, "fx": fx_lab_a}], false)
+	var sws_lab_b := _add_switch_panel(down_root, Vector3(-1.95, -1.33, -0.955), PI, sw_lb, [{"label": sw_lb, "fx": fx_lab_b}], false)
+	var sws_lab_c := _add_switch_panel(down_root, Vector3(3.63, -1.33, -0.955), PI, sw_lc, [{"label": sw_lc, "fx": fx_lab_c}], false)
+	var sws_lab_p := _add_switch_panel(down_root, Vector3(9.20, -1.33, -0.955), PI, sw_lp, [{"label": sw_lp, "fx": fx_lab_p}], is_player_hab)
 
 	var fx_storm := _ceiling_panel_fixture(down_root, Vector3(-8.85, b_fix_y, 2.95), Vector2(0.95, 0.36), 1.15, 6.5, storm_warm)
 	var fx_med := _ceiling_panel_fixture(down_root, Vector3(-4.55, b_fix_y, 2.95), Vector2(1.25, 0.44), 1.50, 6.8, clean_5500k)
 	var fx_st_w := _ceiling_panel_fixture(down_root, Vector3(1.80, b_fix_y, 3.15), Vector2(1.35, 0.42), 1.45, 8.0, warm_5500k)
 	var fx_st_e := _ceiling_panel_fixture(down_root, Vector3(8.00, b_fix_y, 3.15), Vector2(1.35, 0.42), 1.45, 8.0, warm_5500k)
-	_add_switch_panel(down_root, Vector3(-8.05, -1.33, 0.955), 0.0, "STORM HAVEN", [{"label": "STORM HAVEN", "fx": fx_storm}])
-	_add_switch_panel(down_root, Vector3(-3.70, -1.33, 0.955), 0.0, "MEDICAL", [{"label": "MEDICAL", "fx": fx_med}])
-	_add_switch_panel(down_root, Vector3(-2.245, -1.33, 2.60), PI * 0.5, "STORAGE", [
+	var sws_storm := _add_switch_panel(down_root, Vector3(-8.05, -1.33, 0.955), 0.0, "STORM HAVEN", [{"label": "STORM HAVEN", "fx": fx_storm}])
+	var sws_med := _add_switch_panel(down_root, Vector3(-3.70, -1.33, 0.955), 0.0, "MEDICAL", [{"label": "MEDICAL", "fx": fx_med}])
+	var sws_storage := _add_switch_panel(down_root, Vector3(-2.245, -1.33, 2.60), PI * 0.5, "STORAGE", [
 		{"label": "STORAGE W", "fx": fx_st_w},
 		{"label": "STORAGE E", "fx": fx_st_e},
 	])
@@ -6135,6 +6141,33 @@ func _build_interior_lights(hab_root: Node3D) -> void:
 				(door_node as Node).connect("openness_changed", cb)
 	_hab_doors[hab_tag] = _cur_hab_doors.duplicate()
 
+	# Register every room for occupancy-aware virtual/rendered lighting (Item 1a)
+	var hx_o := hab_root.position.x
+	_register_occupancy_room(hab_tag, "berth1", hx_o, Vector3(-11.0, -0.10, -5.1), Vector3(-4.6, 3.60, -2.475), [d_b1], [Vector3(hx_o - 4.60, 1.2, -3.375)], sws_b1, false)
+	_register_occupancy_room(hab_tag, "berth2", hx_o, Vector3(-11.0, -0.10, -2.475), Vector3(-4.6, 3.60, 0.30), [d_b2], [Vector3(hx_o - 4.60, 1.2, -0.60)], sws_b2, false)
+	_register_occupancy_room(hab_tag, "berth3", hx_o, Vector3(4.6, -0.10, -5.1), Vector3(11.0, 3.60, -2.475), [d_b3], [Vector3(hx_o + 4.60, 1.2, -3.375)], sws_b3, false)
+	_register_occupancy_room(hab_tag, "berth4", hx_o, Vector3(4.6, -0.10, -2.475), Vector3(11.0, 3.60, 0.30), [d_b4], [Vector3(hx_o + 4.60, 1.2, -0.60)], sws_b4, false)
+	_register_occupancy_room(hab_tag, "hygiene_w", hx_o, Vector3(-2.15, -0.10, -5.1), Vector3(0.0, 3.60, 0.30), [d_hygw], [Vector3(hx_o - 2.15, 1.2, -2.25)], sws_hyg_w, false)
+	_register_occupancy_room(hab_tag, "hygiene_e", hx_o, Vector3(0.0, -0.10, -5.1), Vector3(2.15, 3.60, 0.30), [d_hyge], [Vector3(hx_o + 2.15, 1.2, -2.25)], sws_hyg_e, false)
+	_register_occupancy_room(hab_tag, "hall_w", hx_o, Vector3(-4.6, -0.10, -5.1), Vector3(-2.15, 3.60, 0.30), [], [], sws_whall, true)
+	_register_occupancy_room(hab_tag, "hall_e", hx_o, Vector3(2.15, -0.10, -5.1), Vector3(4.6, 3.60, 0.30), [], [], sws_ehall, true)
+	_register_occupancy_room(hab_tag, "common", hx_o, Vector3(-11.0, -0.10, 0.30), Vector3(11.0, 3.60, 5.50), [], [], sws_common, true)
+	_register_occupancy_room(hab_tag, "lab_a", hx_o, Vector3(-11.0, -3.00, -5.1), Vector3(-5.575, -0.10, -0.80), [d_laba], [Vector3(hx_o - 8.36, -1.5, -0.80)], sws_lab_a, false)
+	_register_occupancy_room(hab_tag, "lab_b", hx_o, Vector3(-5.575, -3.00, -5.1), Vector3(0.0, -0.10, -0.80), [d_labb], [Vector3(hx_o - 2.79, -1.5, -0.80)], sws_lab_b, false)
+	if is_h1:
+		# H1 merged B-03 + B-04 NOC/SOC bay: opening EITHER door or entering either half lights the merged bay!
+		var h1_noc_doors := [d_labc, d_plab]
+		var h1_noc_dpos := [Vector3(hx_o + 2.79, -1.5, -0.80), Vector3(hx_o + 8.36, -1.5, -0.80)]
+		_register_occupancy_room(hab_tag, "lab_c", hx_o, Vector3(0.0, -3.00, -5.1), Vector3(11.0, -0.10, -0.80), h1_noc_doors, h1_noc_dpos, sws_lab_c, false, [hab_tag + ":player_lab"])
+		_register_occupancy_room(hab_tag, "player_lab", hx_o, Vector3(0.0, -3.00, -5.1), Vector3(11.0, -0.10, -0.80), h1_noc_doors, h1_noc_dpos, sws_lab_p, false, [hab_tag + ":lab_c"])
+	else:
+		_register_occupancy_room(hab_tag, "lab_c", hx_o, Vector3(0.0, -3.00, -5.1), Vector3(5.575, -0.10, -0.80), [d_labc], [Vector3(hx_o + 2.79, -1.5, -0.80)], sws_lab_c, false)
+		_register_occupancy_room(hab_tag, "player_lab", hx_o, Vector3(5.575, -3.00, -5.1), Vector3(11.0, -0.10, -0.80), [d_plab], [Vector3(hx_o + 8.36, -1.5, -0.80)], sws_lab_p, false)
+	_register_occupancy_room(hab_tag, "storm_haven", hx_o, Vector3(-11.0, -3.00, 0.80), Vector3(-6.7, -0.10, 5.50), [d_storm], [Vector3(hx_o - 8.85, -1.5, 0.80)], sws_storm, false)
+	_register_occupancy_room(hab_tag, "medical", hx_o, Vector3(-6.7, -3.00, 0.80), Vector3(-2.4, -0.10, 5.50), [d_med], [Vector3(hx_o - 4.55, -1.5, 0.80)], sws_med, false, [], is_h1)
+	_register_occupancy_room(hab_tag, "basement_spine", hx_o, Vector3(-11.0, -3.00, -0.80), Vector3(11.0, -0.10, 0.80), [], [], sws_spine, true)
+	_register_occupancy_room(hab_tag, "basement_storage", hx_o, Vector3(-2.4, -3.00, 0.80), Vector3(11.0, -0.10, 5.50), [], [], sws_storage, true)
+
 	# Reparent OmniLight3D nodes into per-floor spatial cull groups (keeps switches, diffusers & probes untouched
 	# while allowing zero-cost GPU culling of hidden distant/underground habs so the shadow atlas never overflows).
 	var up_lights_root := Node3D.new()
@@ -6213,6 +6246,7 @@ func _on_ambient_probe_entered(rp: ReflectionProbe, notifier: VisibleOnScreenNot
 
 func _process(delta: float) -> void:
 	_update_hab_light_culling(false)
+	update_room_occupancy_lighting(false)
 	# Smoothly fold/deploy Hab 1 ISS-inspired gym units (zero cost when stationary)
 	if _h1_gym_treadmill_pivot != null and is_instance_valid(_h1_gym_treadmill_pivot):
 		var cur_tx := _h1_gym_treadmill_pivot.rotation_degrees.x
@@ -6473,7 +6507,136 @@ func _on_mars_time_changed(_sol: int, _minutes: float) -> void:
 
 func _on_door_openness_changed(_open_t: float = 0.0) -> void:
 	_cull_dirty = true
+	_occ_dirty = true
+	update_room_occupancy_lighting(true)
 	_update_ambient_zones()
+
+func _register_occupancy_room(
+	hab_name: String,
+	zone_id: String,
+	hab_x: float,
+	local_min: Vector3,
+	local_max: Vector3,
+	doors: Array,
+	door_world_positions: Array,
+	switches: Array[Node],
+	is_open_zone: bool = false,
+	linked_keys: Array = [],
+	has_glass_bulkhead: bool = false
+) -> void:
+	var key := "%s:%s" % [hab_name, zone_id]
+	_occupancy_rooms[key] = {
+		"hab": hab_name,
+		"zone_id": zone_id,
+		"hab_x": hab_x,
+		"wmin": Vector3(hab_x + local_min.x, local_min.y, local_min.z),
+		"wmax": Vector3(hab_x + local_max.x, local_max.y, local_max.z),
+		"doors": doors,
+		"door_positions": door_world_positions,
+		"switches": switches,
+		"is_open_zone": is_open_zone,
+		"linked_keys": linked_keys,
+		"has_glass_bulkhead": has_glass_bulkhead,
+	}
+
+func set_npc_room_occupancy(occupied_map: Dictionary) -> void:
+	## Called by Hab1CrewRoutines whenever any awake NPC enters/exits a room or transitions to/from Sleeping.
+	_npc_room_occupancy = occupied_map.duplicate()
+	_occ_dirty = true
+	update_room_occupancy_lighting(true)
+
+func is_room_logically_occupied_awake(hab_name: String, zone_id: String) -> bool:
+	var key := "%s:%s" % [hab_name, zone_id]
+	if int(_npc_room_occupancy.get(key, 0)) > 0:
+		return true
+	var r: Dictionary = _occupancy_rooms.get(key, {}) as Dictionary
+	for lk in r.get("linked_keys", []):
+		if int(_npc_room_occupancy.get(str(lk), 0)) > 0:
+			return true
+	return false
+
+func is_room_rendered_lit(hab_name: String, zone_id: String) -> bool:
+	var key := "%s:%s" % [hab_name, zone_id]
+	var r: Dictionary = _occupancy_rooms.get(key, {}) as Dictionary
+	if r.is_empty():
+		return false
+	for sw_v in r.get("switches", []):
+		if sw_v is Node and is_instance_valid(sw_v):
+			var sw := sw_v as Node
+			if sw.has_method("is_effectively_on") and bool(sw.call("is_effectively_on")):
+				return true
+	return false
+
+func _resolve_observer_world_pos() -> Vector3:
+	var vp := get_viewport()
+	var cam := vp.get_camera_3d() if vp != null else null
+	if cam != null and is_instance_valid(cam):
+		return cam.global_position
+	var wp := get_node_or_null("WalkPlayer") as Node3D
+	if wp != null:
+		return wp.global_position + Vector3(0.0, 1.5, 0.0)
+	return Vector3(1e6, 1e6, 1e6)
+
+func update_room_occupancy_lighting(force: bool = false, observer_pos_override: Variant = null) -> void:
+	## Lazy virtual->rendered room lighting (144 Hz safe):
+	## Awake NPCs logically light their occupied room, while GPU Light3D / emissive / probe activation
+	## stays strictly OFF until the player is inside the room, opening/peering through its door nearby,
+	## or viewing an open/glazed room on the same hab floor. Sleeping NPCs NEVER turn lights on.
+	if _occupancy_rooms.is_empty():
+		return
+	var obs_pos: Vector3 = observer_pos_override as Vector3 if observer_pos_override is Vector3 else _resolve_observer_world_pos()
+	if not force and not _occ_dirty and obs_pos.distance_squared_to(_last_occ_obs_pos) < 0.0144:
+		return
+	_last_occ_obs_pos = obs_pos
+	_occ_dirty = false
+
+	var any_changed := false
+	for key in _occupancy_rooms.keys():
+		var r: Dictionary = _occupancy_rooms[key] as Dictionary
+		var hab_name: String = str(r["hab"])
+		var zone_id: String = str(r["zone_id"])
+		var logical_awake := is_room_logically_occupied_awake(hab_name, zone_id)
+		var want_npc_lit := false
+
+		if logical_awake:
+			var wmin: Vector3 = r["wmin"] as Vector3
+			var wmax: Vector3 = r["wmax"] as Vector3
+			var hx: float = float(r["hab_x"])
+			var same_floor := (obs_pos.y >= wmin.y - 0.15 and obs_pos.y <= wmax.y + 0.15)
+			var in_hab_xz := (absf(obs_pos.x - hx) <= 11.45 and obs_pos.z >= -5.55 and obs_pos.z <= 5.95)
+			# (a) Observer physically inside room (with 0.35 m doorway threshold margin)
+			var inside_room := (
+				obs_pos.x >= wmin.x - 0.35 and obs_pos.x <= wmax.x + 0.35
+				and obs_pos.y >= wmin.y - 0.10 and obs_pos.y <= wmax.y + 0.10
+				and obs_pos.z >= wmin.z - 0.35 and obs_pos.z <= wmax.z + 0.35
+			)
+			if inside_room:
+				want_npc_lit = true
+			elif same_floor and in_hab_xz:
+				if bool(r.get("is_open_zone", false)):
+					want_npc_lit = true
+				elif bool(r.get("has_glass_bulkhead", false)) and obs_pos.distance_to((wmin + wmax) * 0.5) <= 6.5:
+					want_npc_lit = true
+				else:
+					# (b) Room door open AND player nearby on the same floor/hab peering in
+					var doors: Array = r["doors"] as Array
+					var dpos_arr: Array = r["door_positions"] as Array
+					for di in range(doors.size()):
+						var dn = doors[di]
+						if dn is Node and is_instance_valid(dn) and dn.has_method("get_openness"):
+							if float(dn.call("get_openness")) > 0.02:
+								var dp: Vector3 = dpos_arr[di] as Vector3 if di < dpos_arr.size() else (wmin + wmax) * 0.5
+								if obs_pos.distance_to(dp) <= 9.0:
+									want_npc_lit = true
+									break
+
+		for sw_v in r["switches"]:
+			if sw_v is Node and is_instance_valid(sw_v) and (sw_v as Node).has_method("set_npc_lit"):
+				if bool((sw_v as Node).call("set_npc_lit", want_npc_lit)):
+					any_changed = true
+
+	if any_changed:
+		_apply_night_dimming()
 
 func _on_tunnel_motion_changed(_is_lit: bool = false, _level: float = 0.0) -> void:
 	_apply_night_dimming()
@@ -6785,8 +6948,9 @@ func _omni_fixture_light(parent: Node3D, pos: Vector3, range_m: float, energy: f
 	parent.add_child(l)
 	return l
 
-func _add_switch_panel(parent: Node3D, pos: Vector3, facing_yaw: float, title: String, entries: Array, default_on: bool = true) -> void:
+func _add_switch_panel(parent: Node3D, pos: Vector3, facing_yaw: float, title: String, entries: Array, default_on: bool = true) -> Array[Node]:
 	## Wall-mounted switch plate (local +Z faces into room) with individual clickable rockers
+	var created_switches: Array[Node] = []
 	var panel_root := Node3D.new()
 	panel_root.name = "SwitchPanel_" + title.replace(" ", "_")
 	panel_root.position = pos
@@ -6915,6 +7079,8 @@ func _add_switch_panel(parent: Node3D, pos: Vector3, facing_yaw: float, title: S
 		sw.toggled.connect(func(_on: bool) -> void:
 			_apply_night_dimming()
 		)
+		created_switches.append(sw)
+	return created_switches
 
 
 func _build_switch_key(sw: Node) -> String:
@@ -6944,7 +7110,7 @@ func serialize_site_state() -> Dictionary:
 			var idx := int(seen_counts.get(base_k, 0))
 			seen_counts[base_k] = idx + 1
 			var final_k := base_k if idx == 0 else ("%s#%d" % [base_k, idx])
-			switches_out[final_k] = bool(sw.get("_is_on")) if "_is_on" in sw else true
+			switches_out[final_k] = bool(sw.call("get_manual_on")) if sw.has_method("get_manual_on") else (bool(sw.get("_is_on")) if "_is_on" in sw else true)
 
 	var airlocks_out: Dictionary = {}
 	for hab_key in _hab_doors.keys():
@@ -6992,10 +7158,15 @@ func deserialize_site_state(state: Dictionary) -> void:
 				var final_k := base_k if idx == 0 else ("%s#%d" % [base_k, idx])
 				if switches_map.has(final_k):
 					var want_on := bool(switches_map[final_k])
-					if "_is_on" in sw:
-						sw.set("_is_on", want_on)
-					if sw.has_method("_apply_state"):
-						sw.call("_apply_state")
+					if sw.has_method("set_manual_on"):
+						sw.call("set_manual_on", want_on)
+					else:
+						if "_is_on" in sw:
+							sw.set("_is_on", want_on)
+						if sw.has_method("_apply_state"):
+							sw.call("_apply_state")
+		_occ_dirty = true
+		update_room_occupancy_lighting(true)
 		_apply_night_dimming()
 
 	var airlocks_v: Variant = state.get("airlocks", {})
