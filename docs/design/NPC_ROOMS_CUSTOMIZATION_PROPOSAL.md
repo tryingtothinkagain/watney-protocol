@@ -1,16 +1,16 @@
-# Stage 1 Proposal — NPC Bedroom & Office/Lab Customizations (All 11 Block 1 Crew)
+# NPC Bedroom & Office/Lab Customizations — All 11 Block 1 Crew (`D-030`)
 
-> **Status:** **Stage 1 Director Approval Proposal** (`docs/AGENT_GUIDE.md`, `D-006`)  
-> **Scope:** Proposal ONLY — zero `.gd` script edits and zero `MANIFEST.csv` edits until Director sign-off.  
-> **Grounded Against:** `CREW_AND_OUTPOST_BIBLE.md` (v0.7 Director Approved), `HAB1_AND_WAVE2_CONSTRUCTION_DRAFT.md` (Rev 2.1), `docs/MANIFEST.csv` (`H1-FAB-01`, `H1-WTR-01`, `H1-MED-01`, `H1-TEL-02`, `H2-LABA/B/C-01`, `H3-HFS/GEO/MAT/EVA-01`), and `site_builder.gd` berth/bay geometry.
+> **Status:** **DIRECTOR APPROVED (`D-030`, 2026-12-15)** — Ready for phased 3D implementation (`docs/AGENT_GUIDE.md`, `D-006`)  
+> **Grounded Against:** `CREW_AND_OUTPOST_BIBLE.md` (v0.7 Director Approved), `HAB1_AND_WAVE2_CONSTRUCTION_DRAFT.md` (Rev 2.1 + `D-030` NOC↔Shop swap), `HAB_INTERIOR_UTILITIES_AUDIT.md`, `docs/MANIFEST.csv` (`D-030` reconciled mass & trimmed berths/books), and `site_builder.gd` berth/bay geometry.
 
 ---
 
 ## Design Principles (Starship Realism + Instant Visual Storytelling)
 
-1. **Respect the `~15–25 kg` Personal Kit Cap (`CRW-W1-01` / `CRW-W2-01`):** Nobody flew a mahogany dresser or a 60 kg espresso machine from Earth. Every crew berth shares the exact standard `site_builder.gd` hardware shell (platform bed, nightstand, walnut desk, flanking bookcases, monitor, chair, rug) and gets its soul from **lighting temperature (`K`)**, **bedding/throw/rug palettes**, **lightweight pinned maps/photos/prints**, **compact personal mementos (`< 5 kg` total)**, and **`0 kg` Earth-mass local Martian craft** (PEEK-printed hooks, salvaged lander-aluminum trays, polished Arcadia basalt cobbles).
-2. **The "1.5-Second Occupancy-Light Read":** The moment you open a berth door or step past a basement bay and the occupancy-aware lights click on, the color palette, lighting warmth, focal prop, and wall pinboard immediately tell you *who lives or works here* — zero exposition needed.
-3. **Every Office/Lab Links Visually Back to the Player's Gameplay:** Each basement workspace includes at least one concrete physical prop or whiteboard note connecting straight to your Agronomy Lab (`H2 B-04`), the Martian `$` economy, or the 680-sol Block 2 build.
+1. **Respect the `~15–25 kg` Personal Kit Cap (`CRW-W1-01` / `CRW-W2-01`) & Trimmed Berth Mass (`D-030`):** Nobody flew a mahogany dresser or a 3-sided wall of bookshelves from Earth. Every crew berth shares the trimmed standard hardware shell (**`290 kg/berth`**, down from `370 kg/berth` — platform bed, nightstand, walnut desk, **1 compact shelf left of desk + compact caddy by the door**, monitor, chair, rug, plus a curated outpost library totaling **`75.4 kg` / `100` vols** across `H1–H3`) and gets its soul from **lighting temperature (`K`)**, **bedding/throw/rug palettes**, **lightweight pinned maps/photos/prints**, **compact personal mementos (`< 5 kg` total)**, and **`0 kg` Earth-mass local Martian craft** (PEEK-printed hooks, salvaged lander-aluminum trays, polished Arcadia basalt cobbles).
+2. **Carryable / Relocatable Personal Props (`D-030`):** Key signature personal items (e.g., **Mateo's travel acoustic guitar**, **Kwame's magnetic chess set**, **Samira's stethoscope**, **Mei's telephoto camera**, **Elena's board-game pouches**) are designed as **carryable/relocatable props** that move with their owner between berth, lounge, and workstation rather than staying glued permanently to one spot!
+3. **The "1.5-Second Occupancy-Light Read":** The moment you open a berth door or step past a basement bay and the occupancy-aware lights click on, the color palette, lighting warmth, focal prop, and wall pinboard immediately tell you *who lives or works here* — zero exposition needed.
+4. **Every Office/Lab Links Visually Back to the Player's Gameplay:** Each basement workspace includes at least one concrete physical prop or whiteboard note connecting straight to your Agronomy Lab (`H2 B-04`), the Martian `$` economy, or the 680-sol Block 2 build (keeping clinical/status boards **neutral placeholders** until live telemetry hooks up!).
 
 ---
 
@@ -18,13 +18,13 @@
 
 | Hab | Crew Member | Berth *(Loc)* | Bedroom Lighting & Textile Signature | Hero Bedroom Memento | Office / Basement Bay | Hero Lab Focal Prop & Player Link |
 |---|---|---|---|---|---|---|
-| **H1** | **Nadya Koroleva** *(Rus · Builder/Supt)* | `H1 B1` *(SW)* | `3000 K` warm utilitarian · Charcoal duvet, burnt-rust knit throw | Brass plumb-bob, vernier calipers & worn leather gloves | `H1 B-01` Fab/Nozzle Shop + `NOC Rig 2` | Lavacrete nozzle rebuild jig, `H4–H6` blueprint roll & custom **fixed-LED rack brackets** for Player |
-| **H1** | **Callum "Cal" MacLeod** *(Scot · Power/SCADA)* | `H1 B2` *(NW)* | `3200 K` crisp amber-neutral · Slate duvet, muted Scottish tartan wool throw | Steel thermos, FSP reactor wiring binders & North Sea rig photo | `H1 B-02` Utilities East (`500 V DC`) + `NOC Rig 1` | Arc-sealed `500 V DC` load bench & **amortized `$/kWh` whiteboard** tracking H2 grow-light peaks |
-| **H1** | **Mateo Delgado** *(Am · Water/Cryo-ISRU)* | `H1 B3` *(SE)* | `2700 K` warm acoustic · Deep denim duvet, terracotta desert-weave throw | **Travel acoustic guitar** *(manifested `2.2 kg`)* & Corpus Christi bay photo | `H1 B-02` Utilities West (RO/UPA/OGA) | `2,000 L` cisterns, Sabatier cryo gauge board & **H2 CHX condensate return meter** + `$/kg O₂` note |
-| **H1** | **Dr. Samira Al-Mansoor** *(Am · ER/Safety)* | `H1 B4` *(NE)* | `4500 K` clean clinical-calm · Crisp white-linen duvet, deep navy throw | Litmann stethoscope, McMurdo patch & spotless color-coded binders | `H1 MED M-01` Positive-Pressure Glass ER | Articulated trauma bed, ultrasound & **crew micronutrient / menu-fatigue chart** citing Player greens |
-| **H2** | **Dr. Tessa Lindholm** *(Swe · Analyt. Chem)* | `H2 B1` *(SW · Rig!)* | `4200 K` clean Nordic daylight · Oatmeal linen duvet, pale sage knit throw | Copper-tint gooseneck **pour-over coffee rig**, sourdough jar & Swedish birch print | `H2 B-02` Analytical Geochem Lab | Benchtop ICP-OES/IC, calibration curves & labeled **`H2-RES-B Ca²⁺` sample vials** from Player |
-| **H2** | **Dr. Keiko Takahashi** *(Jpn · Bio-ECLSS)* | `H2 B2` *(NW)* | `2800 K` serene warm glow · Indigo sashiko-stitch duvet, moss-green throw | Sealed glass micro-moss **terrarium flask** & hand-inked botanical sketches | `H2 B-01` SynBio & DMM Lab | Glowing anaerobic bioreactors, DMM agar plates & **Player root-compost recovery bucket** |
-| **H2** | **Dr. Kwame Mensah** *(Brit · Field Geologist)* | `H2 B3` *(SE)* | `3100 K` warm study · Espresso duvet, ochre/gold geometric-trim runner | Magnetic **travel chess set** mid-game & framed Arcadia HiRISE outcrop map | `H2 B-03` Petrology & Core Lab | Thin-section rock saw, XRF scanner & numbered basalt cores tagged **`FOR MEI / PLAYER WOOL`** |
+| **H1** | **Nadya Koroleva** *(Rus · Builder/Supt)* | `H1 B1` *(SW)* | `3000 K` warm utilitarian · Charcoal duvet, burnt-rust knit throw | Brass plumb-bob, calipers, Cyrillic notes/book & worn leather gloves | **`H1 B-03+B-04`** Unified Full Machine & Nozzle Shop | **Full-size 5-axis CNC, floor drill press, twin grinders, heavy layout tables**, nozzle jig & custom LED brackets |
+| **H1** | **Callum "Cal" MacLeod** *(Scot · Power/SCADA)* | `H1 B2` *(NW)* | `3200 K` crisp amber-neutral · Slate duvet, muted Scottish tartan wool throw | Steel thermos, FSP reactor wiring binders & North Sea rig photo | **`H1 B-01`** Compact NOC/SOC + `B-02` Utilities East | Dual teleop rigs, SCADA racks, arc-sealed `500 V DC` bench & **amortized `$/kWh` board** *(upstairs `H1-TEL-01` removed!)* |
+| **H1** | **Mateo Delgado** *(Am · Water/Cryo-ISRU)* | `H1 B3` *(SE)* | `2700 K` warm acoustic · Deep denim duvet, terracotta desert-weave throw | **Carryable travel acoustic guitar** *(manifested `2.2 kg`)* & Corpus Christi bay photo | `H1 B-02` Utilities West (RO/UPA/OGA) | `2,000 L` cisterns, Sabatier cryo gauge board & **H2 CHX condensate return meter** + `$/kg O₂` note |
+| **H1** | **Dr. Samira Al-Mansoor** *(Am · ER/Safety)* | `H1 B4` *(NE)* | `4500 K` clean clinical-calm · Crisp white-linen duvet, deep navy throw | Carryable Litmann stethoscope, McMurdo patch & spotless color-coded binders | `H1 MED M-01` Positive-Pressure Glass ER | Articulated trauma bed, ultrasound, `+15 Pa` medical `O₂` & **neutral placeholder clinical/compliance board** |
+| **H2** | **Dr. Tessa Lindholm** *(Swe · Analyt. Chem)* | `H2 B1` *(SW · Rig!)* | `4200 K` clean Nordic daylight · Oatmeal linen duvet, pale sage knit throw | Copper-tint gooseneck **pour-over coffee rig**, sourdough jar & Swedish birch print | `H2 B-02` Analytical Geochem Lab | Benchtop ICP-OES/IC, acid fume scrubber, calibration curves & labeled **`H2-RES-B Ca²⁺` sample vials** |
+| **H2** | **Dr. Keiko Takahashi** *(Jpn · Bio-ECLSS)* | `H2 B2` *(NW)* | `2800 K` serene warm glow · Indigo sashiko-stitch duvet, moss-green throw | **Japanese calligraphy scroll/art**, sealed micro-moss **terrarium flask** & botanical sketches | `H2 B-01` SynBio & DMM Lab | Glowing anaerobic bioreactors, Class II biosafety hood, `-80 °C` freezer & **Player root-compost bin** |
+| **H2** | **Dr. Kwame Mensah** *(Brit · Field Geologist)* | `H2 B3` *(SE)* | `3100 K` warm study · Espresso duvet, ochre/gold geometric-trim runner | **Carryable magnetic travel chess set** & framed Arcadia HiRISE outcrop map | `H2 B-03` Petrology & Core Lab | Wet thin-section rock saw w/ slurry catch, XRF scanner & numbered basalt cores tagged **`FOR MEI / PLAYER WOOL`** |
 | **H2** | ***THE PLAYER*** *(TIST Agronomist)* | *`H2 B4` (NE)* | *Customizable baseline (`3500 K`)* | *TIST mug & Dr. Harlan Reeves' laminated pH card* | *`H2 B-04` Agronomy Lab (by stair)* | *NFT racks, DWC buckets, 4-head doser, autoclave & Lab PC (already built!)* |
 | **H3** | **Dr. Elena Reyes** *(Am · Human Factors)* | `H3 B1` *(SW)* | `3000 K` warm cozy · Dusty rose-clay duvet, cream waffle-knit throw | Stack of compact **Euro board games** & pinned crew candid polaroids | `H3 B-01` Human Factors & Psych Lab | Circadian spectrum dome, salivary-cortisol tray & **`FRESH GREENS vs. CORTISOL ROI`** whiteboard |
 | **H3** | **Dr. Lukas Weber** *(Ger · Geophys/Weather)* | `H3 B2` *(NW)* | `4600 K` crisp cool-neutral · Charcoal duvet, ice-blue technical-fleece throw | Framed **SHARAD Mars radar cross-section** & Alpine mountaineering carabiner | `H3 B-02` Geophysics & Space-Weather Bay | Live **solar-magnetograph & 48-hr SPE Storm Alert wall**, GPR ice maps & dust-tau (`τ`) plotter |
@@ -38,10 +38,10 @@
 ### 1. Nadya Koroleva — Lead Structural Builder & Acting Station Superintendent
 - **A. Private Bedroom (`H1 Berth 1`, SW):**
   - *Lighting & Textiles:* Pragmatic **`3000 K`** warm-neutral desk lamp; dark charcoal duvet, heavy burnt-rust wool-blend throw, minimal slate rug. Zero frills, military-tidy bed corners.
-  - *Walls:* Laminated **Arcadia Brick-Grid Structural Blueprint** taped flat above the desk with red grease-pencil tolerance circles; a single small creased photo of a Siberian winter bridge crew tucked into the monitor bezel.
-  - *Desk & Local Craft:* Brushed stainless vernier calipers, a heavy **heirloom brass plumb-bob** resting on a salvaged lander-aluminum tray (`0 kg` Earth), a pair of scuffed leather work gloves hanging from a 3D-printed PEEK wall hook, and a stack of Meridian tenant lease binders she visibly resents (one binder has a sticky note: *"HQ WANTS 14 FORMS FOR ONE GASKET"*).
-- **B. Office / Workspace (`H1 B-01` Machine, Fab & Nozzle Shop + `NOC Rig 2`):**
-  - *Core Equipment (`H1-FAB-01`, `3,800 kg`):* 5-axis bench CNC mill/lathe with aluminum swarf tray, TIG/laser welder curtain, metal/PEEK 3D printer mid-print, hydraulic press, color-coded Al/Ti/SS bar-stock racks, and a heavy **Lavacrete 3D-Printer Nozzle Rebuild Jig** with two crusted sintered-basalt nozzle tips soaking in cleaner.
+  - *Walls & Cyrillic Touches (`D-030`):* Laminated **Arcadia Brick-Grid Structural Blueprint** taped flat above the desk with red grease-pencil tolerance circles and handwritten **Cyrillic margin notes** (*«ДОПУСК ±2 мм»*, *«ПРОВЕРИТЬ ШОВ»*); a single small creased photo of a Siberian winter bridge crew tucked into the monitor bezel, plus a worn Russian-edition structural mechanics handbook on her compact desk-left shelf.
+  - *Desk & Local Craft:* Brushed stainless vernier calipers, a heavy **heirloom brass plumb-bob** resting on a salvaged lander-aluminum tray (`0 kg` Earth), a pair of scuffed leather work gloves hanging from a 3D-printed PEEK wall hook by the door caddy, and a stack of Meridian tenant lease binders she visibly resents (one binder has a sticky note: *"HQ WANTS 14 FORMS FOR ONE GASKET"*).
+- **B. Office / Workspace (`H1 Merged Bay B-03+B-04` Full Machine, Fab & Nozzle Shop — Swapped per `D-030`!):**
+  - *Core Equipment (`H1-FAB-01`, **`5,400 kg`** + `H1-HVAC-01`):* Upgraded to the full double-bay footprint (`44.5 m²`) housing a **full-size 5-axis CNC machining center** with chip conveyor, **floor-standing heavy drill press**, **twin bench/pedestal grinders**, **large heavy-gauge steel layout & weld worktables**, TIG/laser welder curtain, metal/PEEK 3D printer mid-print, hydraulic press, color-coded Al/Ti/SS bar-stock racks, `600 m³/hr` cyclonic basalt-dust & weld-fume snorkel extractor + `8-bar` oil-free air receiver, and a heavy **Lavacrete 3D-Printer Nozzle Rebuild Jig** with stenciled Cyrillic tool-drawer labels (*«СВЕРЛА»*, *«СОПЛА»*) and two crusted sintered-basalt nozzle tips soaking in cleaner.
   - *Whiteboard & Player Link:* Magnetic steel shop board tracking **Block 2 (`H4–H6`) Wall Layer Height & Roof Panel Cure Count** (`0/36 → 36/36`) plus a **"SHOP QUEUE"** corner listing **`H2 PLAYER — 6x FIXED-HEIGHT LED BRACKETS (PAID)`** beside a wire basket holding freshly milled aluminum brackets!
 
 ---
@@ -50,9 +50,9 @@
 - **A. Private Bedroom (`H1 Berth 2`, NW):**
   - *Lighting & Textiles:* Crisp **`3200 K`** amber-neutral overhead dimmed low; steel-gray duvet with a folded **muted green-and-navy Scottish tartan wool throw** (`~0.8 kg` personal kit), dark charcoal rug.
   - *Walls:* Small weathered **North Sea offshore platform crew photo**, a laminated `500 V DC` Paschen-Safe Arc-Fault lockout-tagout card, and a tiny faded Saltire patch Velcroed above the nightstand.
-  - *Desk & Local Craft:* Scuffed stainless insulated thermos, heavy ring-bound **FSP-1/2/3 Reactor & PMAD Wiring Manuals**, a high-vis surveyor vest slung over the swivel chair, and a **polished dark Arcadia basalt cobble** used as a paperweight over utility printouts.
-- **B. Office / Workspace (`H1 B-02` Utilities East + `NOC Rig 1`):**
-  - *Core Equipment (`H1-TEL-02`, `H1-SCAD-01`):* East wall of `B-02` packed with `1 bar N₂` **arc-sealed `500 V DC` HVDC distribution breakers**, BESS cell-balance oscilloscope, and lockable red disconnect handles; `NOC Rig 1` features dual contoured HOTAS sticks + foot pedals running the **IPEx Excavator Pair** (`CON-EXC-01`) and autonomous Hauler.
+  - *Desk & Local Craft:* Scuffed stainless insulated thermos (carryable between berth & NOC!), heavy ring-bound **FSP-1/2/3 Reactor & PMAD Wiring Manuals** on the desk-left shelf, a high-vis surveyor vest slung over the swivel chair, and a **polished dark Arcadia basalt cobble** used as a paperweight over utility printouts.
+- **B. Office / Workspace (`H1 Bay B-01` Compact NOC/SOC + `H1 B-02` Utilities East — Swapped per `D-030`!):**
+  - *Core Equipment (`H1-TEL-02`, `H1-SCAD-01`):* **`H1 Bay B-01` (`21.6 m²`)** is now the dedicated **Compact NOC / SOC & Heavy-Equipment Teleops Command Bay** *(replacing the removed upstairs `H1-TEL-01` common-area desk!)*, fitted with two curved low-latency dual-HOTAS + foot-pedal teleop rigs (`IPEx Excavator Pair`, `CON-HAUL-01`, `CON-PRT-01`), live wall telemetry board, and the `2× 42U` ruggedized SCADA/utility-metering/DTN server cluster (`H1-SCAD-01`) on a dedicated glycol coldplate. Adjacent **`B-02` East** houses `1 bar N₂` **arc-sealed `500 V DC` HVDC distribution breakers**, BESS cell-balance oscilloscope, and lockable red disconnect handles.
   - *Whiteboard & Player Link:* Hand-scrawled grease-pencil breakdown on the `B-02` breaker cabinet showing **Amortized FSP Reactor Cost → Live `$/kWh`** alongside a bar noting **`H2 AGRON PEAK: 4.0 kWe — SHIFT LEDS OFF-PEAK DURING PHASE 1 SINTERING!`**.
 
 ---
@@ -61,9 +61,9 @@
 - **A. Private Bedroom (`H1 Berth 3`, SE):**
   - *Lighting & Textiles:* Warmest room in H1 (**`2700 K`** soft amber bedside glow); deep indigo-denim duvet, warm terracotta-and-sand striped throw, woven desert-tone rug.
   - *Walls:* Sun-faded postcard of **Corpus Christi Bay shrimp boats**, laminated `CO₂ + 4 H₂ → CH₄ + 2 H₂O` Sabatier stoichiometry quick-chart, and acoustic-guitar chord sheets pinned beside the desk.
-  - *Desk & Local Craft:* **Travel acoustic guitar** (`H1-LNG-01`, manifested `2.2 kg`!) on a 3D-printed PEEK wall cradle (moves between his berth and H1 Lounge), studio over-ear headphones, a handwritten water mass-balance logbook, and two sintered Martian-brick coasters holding a ceramic mug.
+  - *Desk & Local Craft:* **Carryable travel acoustic guitar** (`H1-LNG-01`, manifested `2.2 kg` — docks on a PEEK wall cradle here or travels with Mateo into H1 Lounge during evening rec!), studio over-ear headphones, a handwritten water mass-balance logbook, and two sintered Martian-brick coasters holding a ceramic mug.
 - **B. Office / Workspace (`H1 B-02` Utilities West — Water/UPA/OGA + Sabatier Telemetry):**
-  - *Core Equipment (`H1-WTR-01` + Utility Redesign):* `2 × 1,000 L` vertical stainless potable cisterns, `600 L` greywater surge tank, 3-stage RO/perchlorate ion-exchange rack, rotary **UPA Urine Distiller**, **OGA PEM Water Electrolyzer (`12 kg O₂/sol`)**, and a live secondary monitor displaying **Pad-Side Sabatier (`+100, +310`) LOX/LCH₄ tank pressures & Micro-Rodwell temp**.
+  - *Core Equipment (`H1-WTR-01`, `H1-UPA-01`, `H1-CST-01`, `H1-OGA-01`):* `2 × 1,000 L` vertical stainless potable cisterns, `600 L` greywater surge tank, 3-stage RO/perchlorate ion-exchange rack, rotary **UPA Urine Distiller**, **OGA PEM Water Electrolyzer (`12 kg O₂/sol`)**, and a live secondary monitor displaying **Pad-Side Sabatier (`+100, +310`) LOX/LCH₄ tank pressures & Micro-Rodwell temp**.
   - *Whiteboard & Player Link:* A laminated water-budget board tracking **`H2 CHX TRANSPIRATION RETURN: 95% RECLAIMED`** right next to a bold red reminder sticker: **`1 AIRLOCK CYCLE = $X AMORTIZED O2 (RODWELL + OGA + FSP kWh) — CHECK SEALS!`** and a spare LiOH canister count (`CO₂ Scrubber Bounty` foreshadow!).
 
 ---
@@ -72,10 +72,10 @@
 - **A. Private Bedroom (`H1 Berth 4`, NE):**
   - *Lighting & Textiles:* Clean, calm **`4500 K`** neutral-white lighting with a warm `2900 K` bedside reading sconce; immaculate crisp off-white linen duvet, neatly folded deep navy-slate throw, spotless floor with zero stray clutter.
   - *Walls:* Framed **McMurdo Station Winter-Over patch** beside a Houston Level-1 Trauma ER residency photo and a crisp laminated **Arcadia Radiation Dose & `0.38 g` Bone-Density Countermeasure Schedule**.
-  - *Desk & Local Craft:* Coiled black stethoscope draped neatly over a PEEK hook, color-coded medical compliance binders, compact electronic tablet on stand, ceramic teacup (mint tea sachets in a tiny airtight tin), and a small potted **plastic-free 3D-printed desk organizer**.
+  - *Desk & Local Craft:* Carryable coiled black stethoscope draped neatly over a PEEK hook (moves with her to `MED M-01` during clinic hours), color-coded medical compliance binders on the desk-left shelf, compact electronic tablet on stand, ceramic teacup (mint tea sachets in a tiny airtight tin), and a small **plastic-free 3D-printed desk organizer**.
 - **B. Office / Workspace (`H1 MED M-01` Positive-Pressure Glass ER / Trauma Bay):**
-  - *Core Equipment (`H1-MED-01`, `1,850 kg`):* Sealed positive-pressure sliding glass/titanium entry door isolating it from shop dust; articulated stainless/composite trauma exam bed, multi-parameter vitals monitor, portable handheld ultrasound dock, blood-panel centrifuge, locked glass-front pharma vault, medical mini-autoclave, and eyewash station.
-  - *Whiteboard & Player Link:* Privacy-coded **12-Crew Micronutrient & Menu-Fatigue Trend Chart** (`Vitamin C / Folate / Potassium` dipping around Sol 60–90 → sharp green recovery arrows labeled **`H2 FRESH PRODUCE START`**) plus a **Perchlorate Brine Safety Sign-Off** checklist.
+  - *Core Equipment (`H1-MED-01`, `1,850 kg` + `H1-HVAC-01`):* Sealed `+15 Pa` positive-pressure sliding glass/titanium entry door isolating it from shop dust; articulated stainless/composite trauma exam bed, multi-parameter vitals monitor, dedicated medical-grade `O₂` wall manifold, portable handheld ultrasound dock, blood-panel centrifuge, locked glass-front pharma vault, medical mini-autoclave, and eyewash station.
+  - *Whiteboard & Player Link (`D-030` Neutral Placeholder):* A clean, **neutral placeholder Clinical & Site-Safety Compliance Board** (blank/baseline crew wellness grid, `0.38 g` countermeasure compliance checkboxes, SPE radiation-dosimeter log columns, and Perchlorate Brine Safety Sign-Off checklist — ready to populate dynamically once live crew-nutrition & health telemetry systems come online, with zero premature hardcoded spoilers!).
 
 ---
 
@@ -97,10 +97,10 @@
 ### 6. Dr. Keiko Takahashi — Bioregenerative Ecology & Microbial Bio-ECLSS
 - **A. Private Bedroom (`H2 Berth 2`, NW):**
   - *Lighting & Textiles:* Quiet, contemplative **`2800 K`** warm lantern-like desk glow; deep indigo duvet with subtle geometric *sashiko*-inspired stitching, soft moss-green wool throw, tatami-textured pale woven mat beside the bed.
-  - *Walls:* Delicate hand-inked **rhizosphere & root-nodule botanical sketches** pinned with tiny brass magnets, plus a small black-and-white print of Japanese cedar moss gardens.
-  - *Desk & Local Craft:* A **sealed borosilicate micro-terrarium flask** containing a tiny living clump of Earth *Bryum* moss & damp charcoal under a 1 W mini-LED (her personal talisman of a living Mars — `< 0.4 kg`!), a cast-resin teacup, fountain-pen ink bottle, and worn paperback ecology texts.
+  - *Walls (`D-030` Calligraphy Art):* A lightweight **Japanese *shodō* calligraphy hanging scroll/print** (bold sumi-ink kanji — e.g., *生 / Sei*, "life / growth", mounted on slim cedar dowels) as the visual anchor beside delicate hand-inked **rhizosphere & root-nodule botanical sketches** pinned with tiny brass magnets and a small black-and-white print of Kyoto cedar moss gardens.
+  - *Desk & Local Craft:* A **sealed borosilicate micro-terrarium flask** containing a tiny living clump of Earth *Bryum* moss & damp charcoal under a 1 W mini-LED (her personal talisman of a living Mars — `< 0.4 kg`!), a cast-resin teacup, fountain-pen ink bottle, and worn paperback ecology texts on her desk-left shelf.
 - **B. Office / Workspace (`H2 B-01` SynBio, Defined Mars Media & Bio-ECLSS Lab):**
-  - *Core Equipment (`H2-LABA-01`, `1,150 kg`):* Twin glowing **anaerobic perchlorate-reduction bioreactors** (*Dechloromonas* consortia), orbital incubator-shaker, Class-II biosafety cabinet, stacked Petri dishes of Pioneer Labs-style **Defined Mars Media (DMM)**, and sealed dark-brown regolith-compost digestion jars.
+  - *Core Equipment (`H2-LABA-01`, `1,150 kg` + `H2-UTL-01`):* Twin glowing **anaerobic perchlorate-reduction bioreactors** (*Dechloromonas* consortia), orbital incubator-shaker, Class-II biosafety cabinet w/ `-15 Pa` room exhaust, glycol-cooled `-80 °C` biological cryo-freezer, stacked Petri dishes of Pioneer Labs-style **Defined Mars Media (DMM)**, and sealed dark-brown regolith-compost digestion jars.
   - *Whiteboard & Player Link:* A **Habitat Spore & Air-Quality Biofilm Monitor** (flags root-rot / *Pythium* spikes in H2!), plus a clearly labeled **`H2 AGRONOMY ROOT & STEM COMPOST BIN`** beside the door where your harvested lettuce roots turn into dark living Martian proto-soil and recovered nutrient tea!
 
 ---
@@ -162,21 +162,19 @@
 
 ---
 
-## Manifest & Mass Budget Sanity Check (`docs/MANIFEST.csv` — Audit Only, Zero Edits!)
+## Manifest & Mass Reconciliation (`docs/MANIFEST.csv` — Reconciled under `D-030`!)
 
-- **Already Manifested (`0 kg` New Mass Required!):**
-  - Every single major basement lab instrument (`H1-FAB-01`, `H1-WTR-01`, `H1-MED-01`, `H1-TEL-02`, `H2-LABA/B/C-01`, `H3-HFS/GEO/MAT/EVA-01`), every standard berth furniture set (`H1-BRT-01`, `H23-BRT-01`), all ~18 books/berth (`H1-BOOK-01`, `BK-REF-01`), Mateo's `2.2 kg` guitar (`H1-LNG-01`), and Tessa's pour-over coffee gear (`H2-LABB-01`) are **ALREADY in `docs/MANIFEST.csv`!**
-- **Personal Mementos (`~1–4 kg` per crew):** Covered 100% inside each crewmember's already-manifested **`40 kg` IVA Suit & Personal Flight Kit** (`CRW-W1-01` on Ship 3, `CRW-W2-01` on Ship 4 — zero ship mass overrun!).
+- **Berth Furniture & Library Mass Trim (`D-030`):** Standard berth furniture trimmed from `370 → 290 kg/berth` (1 compact shelf left of desk + compact door caddy: saves `-320 kg` Ship 3, `-640 kg` Ship 4) and redundant duplicated physical book sets trimmed from `187 kg → 75.4 kg` (`100` curated vols across `H1–H3`).
+- **H1 NOC ↔ Shop Swap & Common Teleops Removal (`D-030`):** Upstairs `H1-TEL-01` removed (`-215 kg` Ship 3), `H1-TEL-02` & `H1-SCAD-01` moved to `H1 Bay B-01 (Compact NOC/SOC)`, and `H1-FAB-01` expanded to `5,400 kg` inside `H1 Merged Bay B-03+B-04 (Full Machine & Nozzle Shop)` — keeping Ship 3 at **`85,251.5 kg` (`85.3%`)** and Ship 4 at **`90,320.0 kg` (`90.3%`)** including all approved `HAB_INTERIOR_UTILITIES_AUDIT.md` safety utilities!
+- **Personal Mementos & Carryable Props (`~1–4 kg` per crew):** Covered 100% inside each crewmember's already-manifested **`40 kg` IVA Suit & Personal Flight Kit** (`CRW-W1-01`, `CRW-W2-01`).
 - **Local Zero-Earth-Mass Martian Craft (`0 kg` Earth Cap):** Basalt cobble paperweights, annealed basalt-glass marbles, sintered brick coasters, 3D-printed PEEK hooks/cradles, and salvaged lander-aluminum trays use local ISRU material or `H1-FAB-01` scrap.
-- **Potential Future Prop-Level Notes (Optional `MANIFEST.csv` note-column enrichment only if desired):** None of the customizations above require adding a single extra kilogram to Ships 1–4!
 
 ---
 
-## Director Sign-Off & Open Tweaks
+## Approved Phased Implementation Order (`D-030`)
 
-1. **Overall Vibe & Personalities:** Do all 11 bedrooms and basement workspaces hit the grounded, lived-in *Red Mars* / NASA CHAPEA tone you want — any character whose colors, hobby, or hero prop you want swapped or dialed up/down?
-2. **Berth Assignments:** Confirm the berth mapping (`H1`: B1 Nadya, B2 Cal, B3 Mateo, B4 Samira; `H2`: B1 Tessa [existing rig!], B2 Keiko, B3 Kwame, B4 Player; `H3`: B1 Elena, B2 Lukas, B3 Mei, B4 Ollie)?
-3. **Implementation Order (Once Approved):** Recommend rolling out customizations in **3 clean passes**:
-   - **Pass 1:** **Hab 2** (Player's own hab — `Tessa`, `Keiko`, `Kwame` berths + Labs `B-01..B-03`, right outside your Agronomy Lab!)
-   - **Pass 2:** **Hab 1** (`Nadya`, `Cal`, `Mateo`, `Samira` berths + Shop/Utilities/Medbay/NOC finishing props)
-   - **Pass 3:** **Hab 3** (`Elena`, `Lukas`, `Mei`, `Ollie` berths + Labs `B-01..B-04`, completing all 12 rooms across Block 1!)
+1. **Berth Assignments Locked:** `H1`: B1 Nadya, B2 Cal, B3 Mateo, B4 Samira · `H2`: B1 Tessa *(existing rig)*, B2 Keiko, B3 Kwame, B4 Player · `H3`: B1 Elena, B2 Lukas, B3 Mei, B4 Ollie.
+2. **Rollout Sequence:**
+   - **Pass 1:** **Hab 1** (NOC↔Shop swap, remove upstairs `H1-TEL-01`, trimmed berths, Cyrillic & shop upgrade, neutral `MED M-01` board)
+   - **Pass 2:** **Hab 2** (Player's own hab — `Tessa`, `Keiko` w/ calligraphy scroll, `Kwame` berths + Labs `B-01..B-03`)
+   - **Pass 3:** **Hab 3** (`Elena`, `Lukas`, `Mei`, `Ollie` berths + Labs `B-01..B-04` w/ `H3-UTL-01` safety utilities)

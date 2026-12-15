@@ -66,6 +66,9 @@ Tutorial/onboarding, pre-resupply pressure, shipment calendar beats, open lab ma
 ### M4+ — Post-Alpha (forbidden until M3 accepted)
 Automation depth, staff, modules, import-politics, multi-colony, genetics, and Act II bioregenerative utilities (e.g., **Duckweed Greywater Biofilter** — mechanism & pricing note in `docs/design/DUCKWEED_GREYWATER_NOTE.md`).
 
+#### Low-Priority Polish Backlog (M4+ / Post-M3)
+- **Working `LAND-STARSHIP-01` Cargo/Crew Elevator & Walkable Payload/Hab Interior Inspection (`D-030`):** Functional winch-cable crew/cargo lift descending from `VEH-SS-04`'s upper airlock hatch down to the ICON Project Olympus Pad apron, allowing the player to ride up and walk through the stripped-out Ship 4 transit cabin / payload bay decks.
+
 ## Archive note
 
 Do not copy old `game/` or design markdown from the archive unless the director approves a specific file.

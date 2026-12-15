@@ -144,10 +144,14 @@ func _build_hab_instance(hab_name: String, offset_x: float, has_west_tunnel: boo
 	var basement_root := _build_h2_basement(hab_root, has_west_tunnel, has_east_tunnel)
 	if hab_root.name == "H2_PLAYER":
 		_build_player_lab_fitout(basement_root)
+		HabUtilitiesBuilder.build_h2_lab_fitouts(self, basement_root)
 	elif hab_root.name == "H1":
 		_build_h1_basement_fitout(basement_root)
+		HabUtilitiesBuilder.build_h1_specialized_utilities(self, basement_root)
+	elif hab_root.name == "H3":
+		HabUtilitiesBuilder.build_h3_lab_fitouts(self, basement_root)
 	HabUtilitiesBuilder.build_under_stair_mep(self, basement_root, _stair_dims())
-	HabUtilitiesBuilder.build_bulk_storage(self, basement_root, hab_root.name == "H1")
+	HabUtilitiesBuilder.build_bulk_storage(self, basement_root, hab_root.name == "H1", hab_root.name)
 	if hab_root.name != "H1":
 		HabUtilitiesBuilder.build_local_cdra_ahu(self, basement_root, Vector3(9.45, BASEMENT_Y + FLOOR_T * 0.5, 5.14), PI, "LocalCDRA_AHU")
 	if hab_root.name == "H2_PLAYER":
@@ -1611,11 +1615,12 @@ func _build_h2_living(hab_root: Node3D) -> Node3D:
 	_csg_outer_l(2.15, 0.3, y0, wall_h) # HALL_E.NW
 	_csg_outer_l(4.6, 0.3, y0, wall_h) # HALL_E.NE
 
-	# Room interiors (floors, doors, inner coves, furnishings)
-	_add_berth(root, -11.0, -4.6, -5.1, BERTH_DIV_Z, true, B1_DOOR_Z, "BERTH 1", y0, h)
-	_add_berth(root, -11.0, -4.6, BERTH_DIV_Z, 0.3, true, B2_DOOR_Z, "BERTH 2", y0, h)
-	_add_berth(root, 4.6, 11.0, -5.1, BERTH_DIV_Z, false, B1_DOOR_Z, "BERTH 3", y0, h)
-	_add_berth(root, 4.6, 11.0, BERTH_DIV_Z, 0.3, false, B2_DOOR_Z, "BERTH 4", y0, h)
+	# Room interiors (floors, doors, inner coves, customized per-crew furnishings)
+	var hname := hab_root.name
+	_add_berth(root, -11.0, -4.6, -5.1, BERTH_DIV_Z, true, B1_DOOR_Z, "BERTH 1", y0, h, hname, 1)
+	_add_berth(root, -11.0, -4.6, BERTH_DIV_Z, 0.3, true, B2_DOOR_Z, "BERTH 2", y0, h, hname, 2)
+	_add_berth(root, 4.6, 11.0, -5.1, BERTH_DIV_Z, false, B1_DOOR_Z, "BERTH 3", y0, h, hname, 3)
+	_add_berth(root, 4.6, 11.0, BERTH_DIV_Z, 0.3, false, B2_DOOR_Z, "BERTH 4", y0, h, hname, 4)
 	_add_hygiene_pod(root, -2.15, 0.0, -5.1, 0.3, false, HYG_DOOR_Z, "HYGIENE W", y0, h)
 	_add_hygiene_pod(root, 0.0, 2.15, -5.1, 0.3, true, HYG_DOOR_Z, "HYGIENE E", y0, h)
 	# Physical anodized door plaques on corridor walls beside discrete enclosed living rooms
@@ -1623,11 +1628,16 @@ func _build_h2_living(hab_root: Node3D) -> Node3D:
 	var wall_off := WALL_T * 0.5 + 0.005
 	var berth_acc := Color(0.62, 0.42, 0.30)
 	var hyg_acc := Color(0.32, 0.54, 0.62)
-	var is_h1 := (hab_root.name == "H1")
-	_add_wall_plaque(root, Vector3(-4.6 + wall_off, up_plaque_y, B1_DOOR_Z + 0.72), PI * 0.5, "CREW Q-01", "B1 · NADYA" if is_h1 else "BERTH 1", berth_acc)
-	_add_wall_plaque(root, Vector3(-4.6 + wall_off, up_plaque_y, B2_DOOR_Z - 0.72), PI * 0.5, "CREW Q-02", "B2 · CAL" if is_h1 else "BERTH 2", berth_acc)
-	_add_wall_plaque(root, Vector3(4.6 - wall_off, up_plaque_y, B1_DOOR_Z + 0.72), -PI * 0.5, "CREW Q-03", "B3 · MATEO" if is_h1 else "BERTH 3", berth_acc)
-	_add_wall_plaque(root, Vector3(4.6 - wall_off, up_plaque_y, B2_DOOR_Z - 0.72), -PI * 0.5, "CREW Q-04", "B4 · DR. SAMIRA" if is_h1 else "BERTH 4", berth_acc)
+	var is_h1 := (hname == "H1")
+	var is_h3 := (hname == "H3")
+	var b1_lbl := "B1 · NADYA" if is_h1 else ("B1 · DR. ELENA" if is_h3 else "B1 · DR. TESSA")
+	var b2_lbl := "B2 · CAL" if is_h1 else ("B2 · DR. LUKAS" if is_h3 else "B2 · DR. KEIKO")
+	var b3_lbl := "B3 · MATEO" if is_h1 else ("B3 · LIN MEI-HUA" if is_h3 else "B3 · DR. KWAME")
+	var b4_lbl := "B4 · DR. SAMIRA" if is_h1 else ("B4 · OLLIE" if is_h3 else "B4 · PLAYER")
+	_add_wall_plaque(root, Vector3(-4.6 + wall_off, up_plaque_y, B1_DOOR_Z + 0.72), PI * 0.5, "CREW Q-01", b1_lbl, berth_acc)
+	_add_wall_plaque(root, Vector3(-4.6 + wall_off, up_plaque_y, B2_DOOR_Z - 0.72), PI * 0.5, "CREW Q-02", b2_lbl, berth_acc)
+	_add_wall_plaque(root, Vector3(4.6 - wall_off, up_plaque_y, B1_DOOR_Z + 0.72), -PI * 0.5, "CREW Q-03", b3_lbl, berth_acc)
+	_add_wall_plaque(root, Vector3(4.6 - wall_off, up_plaque_y, B2_DOOR_Z - 0.72), -PI * 0.5, "CREW Q-04", b4_lbl, berth_acc)
 	_add_wall_plaque(root, Vector3(-2.15 - wall_off, up_plaque_y, HYG_DOOR_Z - 0.72), -PI * 0.5, "HAB H-01", "HYGIENE", hyg_acc)
 	_add_wall_plaque(root, Vector3(2.15 + wall_off, up_plaque_y, HYG_DOOR_Z - 0.72), PI * 0.5, "HAB H-02", "HYGIENE", hyg_acc)
 	_floor(root, -4.6, -2.15, -5.1, 0.3, y0, Color(0.53, 0.49, 0.45), 3)
@@ -1690,7 +1700,9 @@ func _build_h2_living(hab_root: Node3D) -> Node3D:
 
 	var ftop := y0 + FLOOR_T * 0.5
 	_build_lounge_props(root, ftop)
-	_build_teleops_props(root, ftop)
+	# Director note: Hab 1 already has its dedicated basement NOC (B-01), so omit the common-area teleops station in H1!
+	if not is_h1:
+		_build_teleops_props(root, ftop)
 	_build_kitchen_props(root, ftop)
 	_build_dining_props(root, ftop)
 	if is_h1:
@@ -2927,6 +2939,345 @@ func _build_berth_bookcase(
 		else:
 			_fill_bookshelf_row_x(parent, x_center, inner_w - 0.02, top_y, zc + 0.02, depth_z - 0.11, seed_idx + si * 5)
 
+func _berth_kelvin_color(hab_name: String, berth_idx: int) -> Color:
+	var p := _get_berth_profile(hab_name, berth_idx)
+	return p["lamp_col"] as Color
+
+func _add_berth_soft_ambient_fill(parent_light: Light3D, berth_center: Vector3, col: Color) -> void:
+	## Softens harsh bedroom shadows when the berth light is ON via wider pendant penumbra +
+	## 2 strictly-contained non-shadow ceiling-bounce fills (omni_range=1.42 m < 1.46 m wall gap ->
+	## ZERO bleed into adjacent dark rooms or outside roofs, ZERO extra shadow-atlas slots!).
+	if parent_light is OmniLight3D:
+		var pl := parent_light as OmniLight3D
+		pl.shadow_blur = 2.6
+		pl.light_size = 0.25
+		pl.omni_attenuation = 0.92
+	for x_off: float in [-1.25, 1.25]:
+		var fill := OmniLight3D.new()
+		fill.name = "BerthSoftBounceFill_W" if x_off < 0.0 else "BerthSoftBounceFill_E"
+		fill.shadow_enabled = false
+		fill.omni_range = 1.42
+		fill.omni_attenuation = 1.15
+		fill.light_color = col
+		fill.light_energy = 0.0
+		fill.light_specular = 0.12
+		fill.distance_fade_enabled = true
+		fill.distance_fade_begin = 14.0
+		fill.distance_fade_length = 3.0
+		# Parented to target_light so LightSwitch visibility toggles it automatically in lockstep!
+		fill.position = (berth_center + Vector3(x_off, 0.0, 0.0)) - parent_light.position
+		parent_light.add_child(fill)
+		_dimmable_fixtures.append({
+			"light": fill,
+			"base_energy": 0.48,
+			"diffusers": [],
+			"parent_gated": true,
+		})
+
+func _get_berth_profile(hab_name: String, berth_idx: int) -> Dictionary:
+	## Returns per-crew bedding, throw, rug & Kelvin lighting profile (NPC_ROOMS_CUSTOMIZATION_PROPOSAL.md).
+	var key := "%s_%d" % [hab_name, berth_idx]
+	match key:
+		"H1_1": # Nadya Koroleva (3000K charcoal / burnt-rust)
+			return {"duvet": Color(0.24, 0.25, 0.28), "throw": Color(0.64, 0.29, 0.16), "rug_field": Color(0.32, 0.33, 0.36), "rug_stripe": Color(0.62, 0.30, 0.18), "lamp_col": Color(1.0, 0.90, 0.78)}
+		"H1_2": # Cal MacLeod (3200K slate / Scottish tartan green-navy)
+			return {"duvet": Color(0.30, 0.34, 0.40), "throw": Color(0.18, 0.36, 0.28), "rug_field": Color(0.28, 0.30, 0.33), "rug_stripe": Color(0.22, 0.40, 0.32), "lamp_col": Color(1.0, 0.91, 0.80)}
+		"H1_3": # Mateo Delgado (2700K warm denim / terracotta desert)
+			return {"duvet": Color(0.22, 0.32, 0.46), "throw": Color(0.72, 0.38, 0.24), "rug_field": Color(0.50, 0.40, 0.32), "rug_stripe": Color(0.74, 0.42, 0.26), "lamp_col": Color(1.0, 0.86, 0.70)}
+		"H1_4": # Dr. Samira Al-Mansoor (4500K crisp clinical white / deep navy)
+			return {"duvet": Color(0.90, 0.91, 0.90), "throw": Color(0.16, 0.24, 0.38), "rug_field": Color(0.46, 0.48, 0.52), "rug_stripe": Color(0.20, 0.28, 0.42), "lamp_col": Color(0.97, 0.98, 1.0)}
+		"H2_PLAYER_1": # Dr. Tessa Lindholm (4200K Nordic oatmeal / pale sage)
+			return {"duvet": Color(0.78, 0.74, 0.66), "throw": Color(0.56, 0.66, 0.56), "rug_field": Color(0.64, 0.58, 0.48), "rug_stripe": Color(0.50, 0.60, 0.50), "lamp_col": Color(0.98, 0.97, 0.94)}
+		"H2_PLAYER_2": # Dr. Keiko Takahashi (2800K indigo sashiko / moss green)
+			return {"duvet": Color(0.19, 0.26, 0.40), "throw": Color(0.32, 0.46, 0.30), "rug_field": Color(0.66, 0.62, 0.48), "rug_stripe": Color(0.24, 0.34, 0.46), "lamp_col": Color(1.0, 0.88, 0.74)}
+		"H2_PLAYER_3": # Dr. Kwame Mensah (3100K espresso / ochre-gold)
+			return {"duvet": Color(0.30, 0.23, 0.19), "throw": Color(0.74, 0.54, 0.20), "rug_field": Color(0.42, 0.28, 0.22), "rug_stripe": Color(0.76, 0.56, 0.22), "lamp_col": Color(1.0, 0.90, 0.78)}
+		"H3_1": # Dr. Elena Reyes (3000K dusty rose-clay / cream waffle)
+			return {"duvet": Color(0.64, 0.42, 0.38), "throw": Color(0.86, 0.82, 0.74), "rug_field": Color(0.62, 0.56, 0.50), "rug_stripe": Color(0.66, 0.44, 0.40), "lamp_col": Color(1.0, 0.90, 0.78)}
+		"H3_2": # Dr. Lukas Weber (4600K charcoal / ice-blue)
+			return {"duvet": Color(0.24, 0.26, 0.29), "throw": Color(0.44, 0.66, 0.80), "rug_field": Color(0.32, 0.35, 0.39), "rug_stripe": Color(0.46, 0.68, 0.82), "lamp_col": Color(0.95, 0.97, 1.0)}
+		"H3_3": # Lin Mei-Hua (3200K twilight-cobalt / burnt amber)
+			return {"duvet": Color(0.20, 0.28, 0.48), "throw": Color(0.78, 0.42, 0.18), "rug_field": Color(0.28, 0.30, 0.34), "rug_stripe": Color(0.80, 0.44, 0.20), "lamp_col": Color(1.0, 0.91, 0.80)}
+		"H3_4": # Owen "Ollie" Halvorsen (2700K dim hacker-amber / olive)
+			return {"duvet": Color(0.34, 0.38, 0.28), "throw": Color(0.52, 0.54, 0.56), "rug_field": Color(0.28, 0.29, 0.26), "rug_stripe": Color(0.74, 0.48, 0.16), "lamp_col": Color(1.0, 0.85, 0.68)}
+		_: # H2_PLAYER_4 — THE PLAYER (3500K clean baseline)
+			return {"duvet": Color(0.33, 0.42, 0.50), "throw": Color(0.62, 0.37, 0.28), "rug_field": Color(0.44, 0.40, 0.36), "rug_stripe": Color(0.58, 0.38, 0.29), "lamp_col": Color(1.0, 0.93, 0.84)}
+
+func _make_calligraphy_mat() -> StandardMaterial3D:
+	## Procedural high-contrast Japanese shodo ink-brush hanging scroll ("共生" / "生") for Dr. Keiko's berth!
+	var key := "keiko_shodo_scroll"
+	if _emissive_mats.has(key):
+		return _emissive_mats[key]
+	var w := 192
+	var h := 320
+	var img := Image.create(w, h, false, Image.FORMAT_RGBA8)
+	img.fill(Color(0.93, 0.90, 0.82))
+	# Subtle washi paper fibers & indigo silk border
+	for y in range(h):
+		for x in range(w):
+			if x < 14 or x >= w - 14 or y < 20 or y >= h - 20:
+				img.set_pixel(x, y, Color(0.18, 0.24, 0.36))
+			elif x < 18 or x >= w - 18 or y < 24 or y >= h - 24:
+				img.set_pixel(x, y, Color(0.76, 0.66, 0.44))
+	var ink := Color(0.10, 0.10, 0.12)
+	# Brush-stroke helper via soft circular dabs (bold Kanji "生" — Life / Growth + "土" — Earth/Soil!)
+	var draw_stroke := func(p0: Vector2, p1: Vector2, r0: float, r1: float) -> void:
+		var steps := 28
+		for si in range(steps + 1):
+			var t := float(si) / float(steps)
+			var pt := p0.lerp(p1, t)
+			var rad := lerpf(r0, r1, t)
+			var ir := int(ceil(rad))
+			for dy in range(-ir, ir + 1):
+				for dx in range(-ir, ir + 1):
+					if float(dx * dx + dy * dy) <= rad * rad:
+						var px := int(pt.x) + dx
+						var py := int(pt.y) + dy
+						if px >= 18 and px < w - 18 and py >= 24 and py < h - 24:
+							img.set_pixel(px, py, ink)
+	# Top character: "生" (Life)
+	draw_stroke.call(Vector2(66, 56), Vector2(46, 104), 7.5, 4.5) # left sweep
+	draw_stroke.call(Vector2(56, 86), Vector2(142, 82), 6.5, 8.0) # upper horizontal
+	draw_stroke.call(Vector2(96, 46), Vector2(96, 152), 8.5, 7.5) # center vertical
+	draw_stroke.call(Vector2(62, 118), Vector2(134, 114), 6.0, 7.0) # mid horizontal
+	draw_stroke.call(Vector2(42, 152), Vector2(152, 148), 7.5, 8.5) # bottom horizontal
+	# Lower character: "土" (Earth / Soil)
+	draw_stroke.call(Vector2(58, 212), Vector2(136, 208), 7.0, 7.5)
+	draw_stroke.call(Vector2(96, 178), Vector2(96, 258), 8.5, 8.0)
+	draw_stroke.call(Vector2(44, 258), Vector2(150, 254), 8.0, 8.5)
+	# Traditional vermilion artist hanko seal stamp (bottom-left)
+	img.fill_rect(Rect2i(34, 268, 22, 22), Color(0.74, 0.16, 0.14))
+	img.fill_rect(Rect2i(38, 272, 14, 14), Color(0.93, 0.90, 0.82))
+	img.fill_rect(Rect2i(41, 275, 8, 8), Color(0.74, 0.16, 0.14))
+	img.generate_mipmaps()
+	var mat := StandardMaterial3D.new()
+	mat.albedo_texture = ImageTexture.create_from_image(img)
+	mat.roughness = 0.82
+	_emissive_mats[key] = mat
+	return mat
+
+func _make_wall_art_mat(key: String, kind: String) -> StandardMaterial3D:
+	## Procedural framed wall prints (SHARAD radar, blue Mars sunset, HiRISE map, Swedish birch, retro posters).
+	if _emissive_mats.has(key):
+		return _emissive_mats[key]
+	var w := 192
+	var h := 128
+	var img := Image.create(w, h, false, Image.FORMAT_RGBA8)
+	match kind:
+		"sharad":
+			img.fill(Color(0.05, 0.08, 0.14))
+			for x in range(w):
+				var surf_y := int(34.0 + 5.0 * sin(float(x) * 0.06))
+				var ice_bot := int(86.0 + 10.0 * sin(float(x) * 0.035 + 1.1))
+				for y in range(surf_y, mini(h - 6, ice_bot)):
+					var t := float(y - surf_y) / maxf(1.0, float(ice_bot - surf_y))
+					img.set_pixel(x, y, Color(0.14, 0.56, 0.88).lerp(Color(0.08, 0.22, 0.44), t))
+				img.fill_rect(Rect2i(x, surf_y - 2, 1, 3), Color(0.88, 0.56, 0.30))
+		"mars_sunset":
+			for y in range(h):
+				var t := float(y) / float(h)
+				var col := Color(0.12, 0.18, 0.34).lerp(Color(0.46, 0.62, 0.82), clampf(t * 1.4, 0.0, 1.0))
+				if y > int(h * 0.68):
+					col = Color(0.16, 0.10, 0.09)
+				for x in range(w):
+					img.set_pixel(x, y, col)
+			# Pale blue Martian sun halo at horizon
+			var sc := Vector2(w * 0.52, h * 0.62)
+			for y in range(h):
+				for x in range(w):
+					var d := Vector2(x, y).distance_to(sc)
+					if d < 28.0 and y <= int(h * 0.68):
+						var g := 1.0 - d / 28.0
+						img.set_pixel(x, y, img.get_pixel(x, y).lerp(Color(0.86, 0.94, 1.0), g * g))
+		"hirise":
+			for y in range(h):
+				for x in range(w):
+					var v := 0.5 + 0.35 * sin(float(x) * 0.07) * cos(float(y) * 0.09) + 0.15 * sin(float(x + y) * 0.14)
+					var c := Color(0.46, 0.26, 0.18).lerp(Color(0.76, 0.52, 0.34), clampf(v, 0.0, 1.0))
+					if absf(fmod(v * 8.0, 1.0)) < 0.08:
+						c = c.darkened(0.35)
+					img.set_pixel(x, y, c)
+			for pt: Vector2i in [Vector2i(52, 44), Vector2i(118, 72), Vector2i(148, 36)]:
+				img.fill_rect(Rect2i(pt.x - 3, pt.y - 3, 6, 6), Color(0.92, 0.22, 0.18))
+		"birch":
+			for y in range(h):
+				var t := float(y) / float(h)
+				var sky := Color(0.78, 0.84, 0.88).lerp(Color(0.88, 0.72, 0.36), clampf(t, 0.0, 1.0))
+				for x in range(w):
+					img.set_pixel(x, y, sky)
+			for tx: int in [34, 72, 118, 156]:
+				img.fill_rect(Rect2i(tx, 10, 10, h - 18), Color(0.94, 0.93, 0.90))
+				for by in range(18, h - 18, 16):
+					img.fill_rect(Rect2i(tx + 1, by, 7, 3), Color(0.24, 0.24, 0.22))
+		"polaroids":
+			img.fill(Color(0.24, 0.22, 0.20))
+			var cols := [Color(0.26, 0.54, 0.36), Color(0.74, 0.44, 0.26), Color(0.32, 0.48, 0.68), Color(0.66, 0.48, 0.34)]
+			for pi in range(6):
+				var px := 12 + (pi % 3) * 60
+				var py := 10 + (pi / 3) * 58
+				img.fill_rect(Rect2i(px, py, 48, 50), Color(0.94, 0.93, 0.90))
+				img.fill_rect(Rect2i(px + 4, py + 4, 40, 34), cols[pi % cols.size()])
+		_: # retro sci-fi / Siberian bridge
+			img.fill(Color(0.12, 0.15, 0.22))
+			img.fill_rect(Rect2i(0, 84, w, 44), Color(0.68, 0.34, 0.18))
+			var sc2 := Vector2(w * 0.5, 52.0)
+			for y in range(h):
+				for x in range(w):
+					if Vector2(x, y).distance_to(sc2) < 26.0:
+						img.set_pixel(x, y, Color(0.92, 0.72, 0.30))
+	img.generate_mipmaps()
+	var mat := StandardMaterial3D.new()
+	mat.albedo_texture = ImageTexture.create_from_image(img)
+	mat.roughness = 0.65
+	_emissive_mats[key] = mat
+	return mat
+
+func _add_framed_art(parent: Node3D, pos: Vector3, yaw: float, sz: Vector2, mat: Material) -> void:
+	var frame_m := _pbr_mat("powdercoat", Color(0.18, 0.20, 0.23))
+	var root := Node3D.new()
+	root.position = pos
+	root.rotation.y = yaw
+	parent.add_child(root)
+	_prop_pbr_box(Vector3(sz.x + 0.04, sz.y + 0.04, 0.022), frame_m, Vector3.ZERO, root, false, false)
+	var mi := MeshInstance3D.new()
+	var qm := QuadMesh.new()
+	qm.size = sz
+	mi.mesh = qm
+	mi.material_override = mat
+	mi.position = Vector3(0.0, 0.0, 0.013)
+	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	root.add_child(mi)
+
+func _add_berth_personal_props(
+	berth_root: Node3D,
+	hab_name: String,
+	berth_idx: int,
+	out_x: float,
+	in_dir: float,
+	in_z0: float,
+	in_z1: float,
+	ftop: float,
+	desk_cx: float,
+	desk_top_y: float
+) -> void:
+	## Places each crewmember's bespoke wall art, cultural accents & personal mementos (0 extra shadow omnis!).
+	var steel_m := _pbr_mat("brushed_steel", Color(0.76, 0.78, 0.82))
+	var brass_m := _pbr_mat("brushed_brass", Color(0.84, 0.68, 0.34))
+	var wood_m := _pbr_mat("wood", Color(0.64, 0.44, 0.26))
+	var dark_m := _pbr_mat("powdercoat", Color(0.18, 0.20, 0.24))
+	var red_m := _pbr_mat("powdercoat", Color(0.74, 0.20, 0.18))
+	var green_m := _pbr_mat("powdercoat", Color(0.22, 0.56, 0.34))
+	var blue_m := _pbr_mat("powdercoat", Color(0.22, 0.44, 0.68))
+	var glass_m := StandardMaterial3D.new()
+	glass_m.albedo_color = Color(0.74, 0.90, 0.92, 0.34)
+	glass_m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	glass_m.roughness = 0.06
+
+	var wall_s_z := in_z0 + 0.022 # South wall above desk facing +Z (yaw = 0)
+	var wall_n_z := in_z1 - 0.022 # North wall facing -Z (yaw = PI)
+	var key := "%s_%d" % [hab_name, berth_idx]
+
+	match key:
+		"H1_1": # NADYA KOROLEVA — Cyrillic wall placards, Siberian bridge photo, calipers, brass plumb-bob & lease binders!
+			HabUtilitiesBuilder._add_board_label(berth_root, Vector3(desk_cx - in_dir * 0.10, ftop + 1.50, wall_s_z), 0.0, Vector2(0.96, 0.50),
+				Color(0.92, 0.90, 0.84), Color(0.18, 0.14, 0.14),
+				"АРКАДИЯ-1 · СТРОЙПЛОЩАДКА\nДОПУСК ±0.5 мм · ГОСТ\nБЛОК 2 (H4–H6) · ГРАФИК")
+			_add_framed_art(berth_root, Vector3(out_x + in_dir * 2.85, ftop + 1.54, wall_n_z), PI, Vector2(0.56, 0.38), _make_wall_art_mat("nadya_bridge", "retro"))
+			# Brass plumb-bob on lander-aluminum tray + vernier calipers on desk + Meridian lease binders
+			_prop_pbr_box(Vector3(0.22, 0.014, 0.16), steel_m, Vector3(desk_cx - in_dir * 0.44, desk_top_y + 0.007, in_z0 + 0.44), berth_root, false, false)
+			_prop_cyl(0.004, 0.024, 0.065, brass_m, Vector3(desk_cx - in_dir * 0.44, desk_top_y + 0.044, in_z0 + 0.44), berth_root, Vector3(0.0, 0.0, PI * 0.5), false, 12)
+			_prop_pbr_box(Vector3(0.26, 0.008, 0.042), steel_m, Vector3(desk_cx + in_dir * 0.46, desk_top_y + 0.006, in_z0 + 0.48), berth_root, false, false, Vector3(0.0, 0.22, 0.0))
+		"H1_2": # CAL MACLEOD — North Sea rig photo, FSP binders, steel thermos, basalt cobble paperweight
+			_add_framed_art(berth_root, Vector3(desk_cx, ftop + 1.52, wall_s_z), 0.0, Vector2(0.72, 0.46), _make_wall_art_mat("cal_rig", "mars_sunset"))
+			HabUtilitiesBuilder._add_board_label(berth_root, Vector3(out_x + in_dir * 3.10, ftop + 1.52, wall_n_z), PI, Vector2(0.74, 0.40),
+				Color(0.94, 0.88, 0.72), Color(0.16, 0.18, 0.22),
+				"500V DC LOTO CARD\nPASCHEN-SAFE SEALED\nFSP-1/2/3 MICROGRID")
+			# Insulated stainless thermos + dark basalt cobble paperweight
+			_prop_cyl(0.042, 0.044, 0.24, steel_m, Vector3(desk_cx + in_dir * 0.54, desk_top_y + 0.12, in_z0 + 0.24), berth_root, Vector3.ZERO, false, 14)
+			_prop_mesh(_mesh_superellipsoid(Vector3(0.085, 0.052, 0.068), 0.65, 0.55, true, 12, 8), dark_m, Vector3(desk_cx - in_dir * 0.44, desk_top_y + 0.026, in_z0 + 0.42), berth_root, Vector3.ZERO, false)
+		"H1_3": # MATEO DELGADO — Corpus Christi postcard, Sabatier chart, AND detachable H1_Mateo_GuitarWallMount!
+			_add_framed_art(berth_root, Vector3(desk_cx - in_dir * 0.28, ftop + 1.52, wall_s_z), 0.0, Vector2(0.46, 0.34), _make_wall_art_mat("mateo_bay", "birch"))
+			HabUtilitiesBuilder._add_board_label(berth_root, Vector3(desk_cx + in_dir * 0.28, ftop + 1.52, wall_s_z), 0.0, Vector2(0.56, 0.36),
+				Color(0.94, 0.92, 0.86), Color(0.16, 0.24, 0.34),
+				"SABATIER ISRU\nCO2 + 4H2 -> CH4 + 2H2O\nCORPUS CHRISTI, TX")
+			# Wall-mounted travel acoustic guitar on North wall (group "mateo_guitar_cradle" — hides when Mateo carries it!)
+			var g_cradle := Node3D.new()
+			g_cradle.name = "H1_Mateo_GuitarWallMount"
+			g_cradle.add_to_group("mateo_guitar_cradle")
+			g_cradle.position = Vector3(out_x + in_dir * 3.15, ftop + 1.38, wall_n_z - 0.08)
+			g_cradle.rotation.y = PI
+			berth_root.add_child(g_cradle)
+			var g_body := _mesh_superellipsoid(Vector3(0.34, 0.44, 0.095), 0.58, 0.42, false, 14, 10)
+			_prop_mesh(g_body, wood_m, Vector3(0.0, -0.18, 0.0), g_cradle, Vector3.ZERO, false)
+			_prop_pbr_box(Vector3(0.052, 0.48, 0.026), dark_m, Vector3(0.0, 0.24, -0.01), g_cradle, false, false)
+			_prop_cyl(0.048, 0.048, 0.012, dark_m, Vector3(0.0, -0.12, 0.048), g_cradle, Vector3(PI * 0.5, 0.0, 0.0), false, 14)
+			_mark_subtree_no_batch(g_cradle)
+		"H1_4": # DR. SAMIRA AL-MANSOOR — McMurdo patch, radiation schedule, coiled stethoscope on PEEK hook
+			HabUtilitiesBuilder._add_board_label(berth_root, Vector3(desk_cx, ftop + 1.52, wall_s_z), 0.0, Vector2(0.84, 0.46),
+				Color(0.95, 0.96, 0.97), Color(0.14, 0.22, 0.34),
+				"MCMURDO WINTER-OVER · ER\nARCADIA 0.38g COUNTERMEASURE\nRADIATION DOSE LOG: NOMINAL")
+			# Coiled stethoscope hanging cleanly on North wall PEEK hook
+			var st_pos := Vector3(out_x + in_dir * 3.10, ftop + 1.48, wall_n_z - 0.04)
+			_prop_mesh(HabUtilitiesBuilder._torus_mesh(0.09, 0.012), dark_m, st_pos, berth_root, Vector3(PI * 0.5, 0.0, 0.0), false)
+			_prop_cyl(0.026, 0.026, 0.016, steel_m, st_pos + Vector3(0.0, -0.11, 0.0), berth_root, Vector3(PI * 0.5, 0.0, 0.0), false, 12)
+		"H2_PLAYER_1": # DR. TESSA LINDHOLM — Swedish birch print, copper gooseneck pour-over kettle & "SOL 1 MOTHER" jar!
+			_add_framed_art(berth_root, Vector3(desk_cx, ftop + 1.52, wall_s_z), 0.0, Vector2(0.76, 0.48), _make_wall_art_mat("tessa_birch", "birch"))
+			# Copper gooseneck pour-over kettle + ceramic V60 dripper + "SOL 1 MOTHER" glass sourdough jar
+			var kx := desk_cx + in_dir * 0.48
+			_prop_cyl(0.052, 0.068, 0.14, brass_m, Vector3(kx, desk_top_y + 0.07, in_z0 + 0.24), berth_root, Vector3.ZERO, false, 16)
+			_prop_cyl(0.008, 0.008, 0.12, brass_m, Vector3(kx - in_dir * 0.075, desk_top_y + 0.09, in_z0 + 0.24), berth_root, Vector3(0.0, 0.0, in_dir * 0.52), false, 8)
+			var jar_mi := _prop_cyl(0.042, 0.042, 0.11, glass_m, Vector3(desk_cx - in_dir * 0.46, desk_top_y + 0.055, in_z0 + 0.42), berth_root, Vector3.ZERO, false, 14)
+			jar_mi.set_meta("no_batch", true)
+			_prop_cyl(0.036, 0.036, 0.05, _pbr_mat("ceramic", Color(0.86, 0.80, 0.66)), Vector3(desk_cx - in_dir * 0.46, desk_top_y + 0.028, in_z0 + 0.42), berth_root, Vector3.ZERO, false, 12)
+		"H2_PLAYER_2": # DR. KEIKO TAKAHASHI — Framed Japanese shodo calligraphy scroll ("生土") & glowing Bryum moss terrarium!
+			_add_framed_art(berth_root, Vector3(desk_cx, ftop + 1.54, wall_s_z), 0.0, Vector2(0.46, 0.74), _make_calligraphy_mat())
+			# Sealed borosilicate Bryum moss micro-terrarium flask with 1W mini-LED glow!
+			var tx := desk_cx + in_dir * 0.48
+			var tz := in_z0 + 0.26
+			var t_gls := _prop_cyl(0.068, 0.088, 0.20, glass_m, Vector3(tx, desk_top_y + 0.10, tz), berth_root, Vector3.ZERO, false, 16)
+			t_gls.set_meta("no_batch", true)
+			_prop_cyl(0.076, 0.082, 0.04, dark_m, Vector3(tx, desk_top_y + 0.02, tz), berth_root, Vector3.ZERO, false, 14)
+			_prop_mesh(_mesh_superellipsoid(Vector3(0.11, 0.05, 0.11), 0.70, 0.70, true, 12, 8), green_m, Vector3(tx, desk_top_y + 0.055, tz), berth_root, Vector3.ZERO, false)
+			_emissive_box(Vector3(0.05, 0.010, 0.05), Color(0.86, 0.96, 0.82), Color(0.90, 1.0, 0.86), 1.35, Vector3(tx, desk_top_y + 0.195, tz), berth_root)
+		"H2_PLAYER_3": # DR. KWAME MENSAH — HiRISE Arcadia outcrop map, mid-game magnetic travel chess set & basalt cobbles!
+			_add_framed_art(berth_root, Vector3(desk_cx, ftop + 1.52, wall_s_z), 0.0, Vector2(0.84, 0.50), _make_wall_art_mat("kwame_hirise", "hirise"))
+			# Mid-game magnetic wooden travel chess set on desk corner
+			var ch_x := desk_cx - in_dir * 0.46
+			var ch_z := in_z0 + 0.40
+			_prop_pbr_box(Vector3(0.24, 0.018, 0.24), wood_m, Vector3(ch_x, desk_top_y + 0.009, ch_z), berth_root, false, false)
+			for ci in range(6):
+				_prop_cyl(0.008, 0.011, 0.036, _pbr_mat("ceramic", Color(0.92, 0.88, 0.78)) if ci % 2 == 0 else dark_m, Vector3(ch_x - 0.07 + float(ci) * 0.028, desk_top_y + 0.036, ch_z + (0.04 if ci % 2 == 0 else -0.04)), berth_root, Vector3.ZERO, false, 8)
+		"H3_1": # DR. ELENA REYES — Crew candid polaroid collage & stacked compact Euro board games!
+			_add_framed_art(berth_root, Vector3(desk_cx, ftop + 1.52, wall_s_z), 0.0, Vector2(0.82, 0.50), _make_wall_art_mat("elena_polaroids", "polaroids"))
+			for gi in range(3):
+				var gcol := red_m if gi == 0 else (blue_m if gi == 1 else green_m)
+				_prop_pbr_box(Vector3(0.26, 0.046, 0.20), gcol, Vector3(desk_cx - in_dir * 0.48, desk_top_y + 0.023 + float(gi) * 0.048, in_z0 + 0.42), berth_root, false, false, Vector3(0.0, float(gi) * 0.08, 0.0))
+		"H3_2": # DR. LUKAS WEBER — Panoramic SHARAD glowing blue glacier radar cross-section print & alpine carabiner!
+			_add_framed_art(berth_root, Vector3(desk_cx, ftop + 1.52, wall_s_z), 0.0, Vector2(0.98, 0.46), _make_wall_art_mat("lukas_sharad", "sharad"))
+			_prop_mesh(HabUtilitiesBuilder._torus_mesh(0.038, 0.008), blue_m, Vector3(desk_cx + in_dir * 0.48, desk_top_y + 0.012, in_z0 + 0.46), berth_root, Vector3.ZERO, false)
+		"H3_3": # LIN MEI-HUA — 4 blue Mars-sunset astrophotography prints, 300mm telephoto astro-lens & 3 glass marbles!
+			for pi in range(4):
+				var px := desk_cx - 0.24 + float(pi % 2) * 0.48
+				var py := ftop + 1.36 + float(pi / 2) * 0.34
+				_add_framed_art(berth_root, Vector3(px, py, wall_s_z), 0.0, Vector2(0.40, 0.26), _make_wall_art_mat("mei_sunset", "mars_sunset"))
+			# Mirrorless camera + 300mm telephoto astro-lens on PEEK cradle + 3 basalt-glass marbles
+			_prop_pbr_box(Vector3(0.12, 0.085, 0.065), dark_m, Vector3(desk_cx - in_dir * 0.50, desk_top_y + 0.055, in_z0 + 0.38), berth_root, false, false)
+			_prop_cyl(0.038, 0.034, 0.22, dark_m, Vector3(desk_cx - in_dir * 0.36, desk_top_y + 0.055, in_z0 + 0.38), berth_root, Vector3(0.0, 0.0, PI * 0.5), false, 14)
+			for mi in range(3):
+				_prop_mesh(HabUtilitiesBuilder._sphere_mesh(0.014, 10, 8), blue_m if mi != 1 else brass_m, Vector3(desk_cx + in_dir * (0.42 + float(mi) * 0.042), desk_top_y + 0.014, in_z0 + 0.44), berth_root, Vector3.ZERO, false)
+		"H3_4": # OWEN "OLLIE" HALVORSEN — 75% mech keyboard, blinking 8 TB NVMe media server, retro sci-fi Tyvek posters!
+			for pi in range(2):
+				_add_framed_art(berth_root, Vector3(desk_cx - 0.26 + float(pi) * 0.52, ftop + 1.52, wall_s_z), 0.0, Vector2(0.42, 0.54), _make_wall_art_mat("ollie_scifi", "retro"))
+			# Brushed-aluminum 8 TB NVMe Outpost Media Server box with blinking soft green LEDs
+			var sx := desk_cx + in_dir * 0.50
+			_prop_pbr_box(Vector3(0.18, 0.12, 0.24), steel_m, Vector3(sx, desk_top_y + 0.06, in_z0 + 0.22), berth_root, false, false)
+			for li in range(3):
+				_emissive_box(Vector3(0.014, 0.012, 0.008), Color(0.12, 0.42, 0.20), Color(0.22, 0.94, 0.44), 1.4, Vector3(sx - 0.04 + float(li) * 0.04, desk_top_y + 0.08, in_z0 + 0.344), berth_root)
+		_: # H2_PLAYER_4 — THE PLAYER (Dr. Harlan Reeves' laminated pH reference card & TIST mug)
+			HabUtilitiesBuilder._add_board_label(berth_root, Vector3(desk_cx, ftop + 1.50, wall_s_z), 0.0, Vector2(0.72, 0.42),
+				Color(0.95, 0.94, 0.88), Color(0.16, 0.28, 0.22),
+				"DR. HARLAN REEVES · TIST\npH TARGET: 5.8 - 6.2 (NFT)\nEC: 1.4-2.2 mS/cm · STAY CURIOUS")
+
 func _add_berth(
 	parent: Node3D,
 	x0: float,
@@ -2937,7 +3288,9 @@ func _add_berth(
 	door_z: float,
 	title: String,
 	y0: float,
-	h: float
+	h: float,
+	hab_name: String = "H2_PLAYER",
+	berth_idx: int = 4
 ) -> void:
 	_floor(parent, x0, x1, z0, z1, y0, Color(0.52, 0.46, 0.40), 4)
 	var part_z0 := absf(z0 - H2_Z0) > 0.05
@@ -2962,7 +3315,8 @@ func _add_berth(
 	berth_root.name = title.replace(" ", "_") + "_Props"
 	parent.add_child(berth_root)
 
-	# Material palette — every surface carries a distinct procedural PBR texture + normal map
+	# Per-crew textile, rug & Kelvin lighting profile
+	var prof := _get_berth_profile(hab_name, berth_idx)
 	var frame_m := _pbr_mat("powdercoat", Color(0.26, 0.28, 0.32))
 	var frame_lt_m := _pbr_mat("powdercoat", Color(0.32, 0.35, 0.39))
 	var frame_dk_m := _pbr_mat("powdercoat", Color(0.18, 0.20, 0.23))
@@ -2972,15 +3326,15 @@ func _add_berth(
 	var brass_m := _pbr_mat("brushed_brass", Color(0.84, 0.70, 0.42))
 	var sheet_m := _pbr_mat("linen", Color(0.84, 0.82, 0.78))
 	var pillow_m := _pbr_mat("linen", Color(0.89, 0.87, 0.83))
-	var duvet_m := _pbr_mat("duvet", Color(0.33, 0.42, 0.50))
-	var throw_m := _pbr_mat("knit", Color(0.62, 0.37, 0.28))
+	var duvet_m := _pbr_mat("duvet", prof["duvet"] as Color)
+	var throw_m := _pbr_mat("knit", prof["throw"] as Color)
 	var headboard_pad_m := _pbr_mat("knit", Color(0.38, 0.37, 0.36))
 	var leather_m := _pbr_mat("leather", Color(0.22, 0.23, 0.25))
-	var rug_border_m := _pbr_mat("woven_rug", Color(0.30, 0.28, 0.26))
-	var rug_field_m := _pbr_mat("woven_rug", Color(0.44, 0.40, 0.36))
-	var rug_stripe_m := _pbr_mat("woven_rug", Color(0.58, 0.38, 0.29))
+	var rug_border_m := _pbr_mat("woven_rug", (prof["rug_field"] as Color).darkened(0.25))
+	var rug_field_m := _pbr_mat("woven_rug", prof["rug_field"] as Color)
+	var rug_stripe_m := _pbr_mat("woven_rug", prof["rug_stripe"] as Color)
 	var gold_c := Color(0.80, 0.68, 0.40)
-	var lamp_warm := Color(1.0, 0.86, 0.64)
+	var lamp_warm: Color = prof["lamp_col"] as Color
 
 	# --- 1. PLATFORM BED against far outer wall & South wall, head at North ---
 	var bed_w := 1.18
@@ -2997,9 +3351,7 @@ func _add_berth(
 	_prop_pbr_box(Vector3(0.024, 0.22, 1.06), frame_lt_m, Vector3(drawer_x, ftop + 0.19, drw_cz), berth_root, false, false)
 	for hz: float in [-0.26, 0.26]:
 		_add_bar_handle(berth_root, Vector3(drawer_x + in_dir * 0.012, ftop + 0.23, drw_cz + hz), 0.15, "z", Vector3(in_dir, 0.0, 0.0), steel_m, 0.007)
-	# Cleanly stacked soft bedding (zero overlap / zero Z-fighting):
-	#   Mattress top = 0.490 | Duvet rests cleanly on top (0.485..0.545) + inboard drape skirt
-	#   Linen fold cuff (0.540..0.578) | Knit throw blanket on South foot (0.544..0.578) + drape skirt
+	# Cleanly stacked soft bedding (zero overlap / zero Z-fighting)
 	var matt_mesh := _mesh_superellipsoid(Vector3(bed_w - 0.05, 0.150, bed_l - 0.05), 0.30, 0.28, false, 18, 10)
 	_prop_mesh(matt_mesh, sheet_m, Vector3(bed_cx, ftop + 0.415, bed_cz), berth_root, Vector3.ZERO, false)
 	var duvet_l := bed_l * 0.64
@@ -3010,67 +3362,45 @@ func _add_berth(
 	_prop_mesh(duvet_side_mesh, duvet_m, Vector3(out_x + in_dir * (0.66 + bed_w * 0.5 + 0.004), ftop + 0.445, duvet_cz), berth_root, Vector3.ZERO, false)
 	var cuff_mesh := _mesh_superellipsoid(Vector3(bed_w + 0.04, 0.050, 0.22), 0.48, 0.36, false, 16, 8)
 	_prop_mesh(cuff_mesh, sheet_m, Vector3(bed_cx, ftop + 0.556, duvet_cz + duvet_l * 0.5 - 0.07), berth_root, Vector3.ZERO, false)
-	# Chunky knit terracotta throw blanket softly draped over South foot & rounded down bed edge
 	var throw_top_mesh := _mesh_superellipsoid(Vector3(bed_w + 0.05, 0.044, 0.34), 0.46, 0.36, false, 16, 8)
 	_prop_mesh(throw_top_mesh, throw_m, Vector3(bed_cx, ftop + 0.558, in_z0 + 0.28), berth_root, Vector3.ZERO, false)
 	var throw_drop_mesh := _mesh_superellipsoid(Vector3(0.048, 0.205, 0.33), 0.48, 0.38, false, 12, 8)
 	_prop_mesh(throw_drop_mesh, throw_m, Vector3(out_x + in_dir * (0.66 + bed_w * 0.5 + 0.024), ftop + 0.462, in_z0 + 0.28), berth_root, Vector3.ZERO, false)
-	# Sculpted organic plump sleeping pillows + knit lumbar reading cushion resting cleanly atop mattress
 	var pillow_mesh := _mesh_superellipsoid(Vector3(0.49, 0.145, 0.36), 0.72, 0.60, false, 16, 10)
 	_prop_mesh(pillow_mesh, pillow_m, Vector3(bed_cx - 0.26, ftop + 0.555, in_z0 + 1.74), berth_root, Vector3(0.08, 0.06, 0.0), false)
 	_prop_mesh(pillow_mesh, pillow_m, Vector3(bed_cx + 0.26, ftop + 0.555, in_z0 + 1.74), berth_root, Vector3(0.08, -0.05, 0.0), false)
 	var lumbar_mesh := _mesh_superellipsoid(Vector3(0.44, 0.160, 0.145), 0.72, 0.58, false, 16, 10)
 	_prop_mesh(lumbar_mesh, throw_m, Vector3(bed_cx, ftop + 0.575, in_z0 + 1.54), berth_root, Vector3(0.18, 0.07, 0.0), false)
-	# Grained walnut headboard with softly pillowed knit upholstered reading backrest pad
 	_prop_pbr_box(Vector3(bed_w, 0.62, 0.052), wood_dk_m, Vector3(bed_cx, ftop + 0.65, in_z0 + 1.985), berth_root, true, true)
 	var pad_mesh := _mesh_superellipsoid(Vector3(bed_w - 0.10, 0.44, 0.058), 0.38, 0.34, false, 16, 10)
 	_prop_mesh(pad_mesh, headboard_pad_m, Vector3(bed_cx, ftop + 0.70, in_z0 + 1.942), berth_root, Vector3.ZERO, false)
 
-	# --- 2. NORTH-OUTER CORNER NIGHTSTAND / BOOKSHELF (dz in [2.04, 2.43], d in [0.10, 1.24]) ---
+	# --- 2. SLEEK BEDSIDE NIGHTSTAND ONLY (Director trim: removed bulky corner bookshelf!) ---
 	var corner_z0 := in_z0 + 2.04
 	var corner_z1 := in_z1 - 0.045
 	var corner_dz := corner_z1 - corner_z0
 	var corner_zc := (corner_z0 + corner_z1) * 0.5
-	var cb_w := 0.46
-	var cb_h := 1.48
-	var cb_cx := out_x + in_dir * (0.10 + cb_w * 0.5)
-	_prop_pbr_box(Vector3(0.024, cb_h, corner_dz), frame_dk_m, Vector3(out_x + in_dir * 0.112, ftop + cb_h * 0.5, corner_zc), berth_root, true, false)
-	for cz_s: float in [corner_z0 + 0.014, corner_z1 - 0.014]:
-		_prop_pbr_box(Vector3(cb_w, cb_h, 0.028), frame_m, Vector3(cb_cx, ftop + cb_h * 0.5, cz_s), berth_root, true, true)
-	_prop_pbr_box(Vector3(cb_w, 0.03, corner_dz + 0.01), wood_m, Vector3(cb_cx, ftop + cb_h - 0.015, corner_zc), berth_root, false, false)
-	_prop_pbr_box(Vector3(cb_w - 0.03, 0.58, corner_dz - 0.04), frame_lt_m, Vector3(cb_cx + in_dir * 0.01, ftop + 0.30, corner_zc), berth_root, false, false)
-	var cb_shelves: Array[float] = [0.60, 0.89, 1.18]
-	var cb_classics: Array = [
-		[{"title": "THE ODYSSEY", "w": 0.044, "h": 0.235, "col": Color(0.56, 0.46, 0.30), "band": gold_c}],
-		[{"title": "MOBY-DICK", "w": 0.048, "h": 0.242, "col": Color(0.22, 0.32, 0.42), "band": gold_c}],
-		[{"title": "MONTE CRISTO", "w": 0.052, "h": 0.248, "col": Color(0.46, 0.18, 0.22), "band": gold_c}],
-	]
-	for ci in range(cb_shelves.size()):
-		var csy: float = cb_shelves[ci]
-		_prop_pbr_box(Vector3(cb_w - 0.03, 0.024, corner_dz - 0.056), wood_m, Vector3(cb_cx + in_dir * 0.01, ftop + csy, corner_zc), berth_root, false, false)
-		_fill_bookshelf_row_z(berth_root, cb_cx + in_dir * 0.04, cb_w - 0.14, ftop + csy + 0.012, corner_zc, corner_dz - 0.08, in_dir, 3 + ci * 7, cb_classics[ci])
-	# Connected bedside nightstand (powdercoat carcass + walnut top + twin drawers with cylindrical pulls)
-	var ns_w := 0.68
+	var ns_w := 0.74
 	var ns_h := 0.62
-	var ns_cx := out_x + in_dir * (0.56 + ns_w * 0.5)
+	var ns_cx := out_x + in_dir * (0.48 + ns_w * 0.5)
 	_prop_pbr_box(Vector3(ns_w - 0.04, 0.05, corner_dz - 0.06), frame_dk_m, Vector3(ns_cx, ftop + 0.025, corner_zc), berth_root, false, false)
 	_prop_pbr_box(Vector3(ns_w, ns_h - 0.08, corner_dz - 0.02), frame_m, Vector3(ns_cx, ftop + 0.05 + (ns_h - 0.08) * 0.5, corner_zc), berth_root, true, true)
 	_prop_pbr_box(Vector3(ns_w + 0.02, 0.034, corner_dz), wood_m, Vector3(ns_cx, ftop + ns_h - 0.017, corner_zc), berth_root, false, false)
-	var ns_face_x := out_x + in_dir * (0.56 + ns_w + 0.01)
+	var ns_face_x := out_x + in_dir * (0.48 + ns_w + 0.01)
 	for ndi in range(2):
 		var ndy := ftop + 0.19 + float(ndi) * 0.24
 		_prop_pbr_box(Vector3(0.022, 0.205, corner_dz - 0.08), frame_lt_m, Vector3(ns_face_x, ndy, corner_zc), berth_root, false, false)
 		_add_bar_handle(berth_root, Vector3(ns_face_x + in_dir * 0.011, ndy + 0.012, corner_zc), 0.12, "z", Vector3(in_dir, 0.0, 0.0), steel_m, 0.0065)
-	# Cylindrical tapered bedside reading lamp (pooled linen lampshade material)
-	var lamp_x := out_x + in_dir * 0.78
+	# Cylindrical tapered bedside reading lamp (per-crew Kelvin shade!)
+	var lamp_x := out_x + in_dir * 0.74
 	var lamp_z := corner_zc + 0.04
 	_prop_cyl(0.058, 0.066, 0.022, frame_dk_m, Vector3(lamp_x, ftop + ns_h + 0.011, lamp_z), berth_root, Vector3.ZERO, false, 18)
 	_prop_cyl(0.011, 0.015, 0.185, brass_m, Vector3(lamp_x, ftop + ns_h + 0.112, lamp_z), berth_root, Vector3.ZERO, false, 12)
-	var shade_key := "linen_lampshade"
+	var shade_key := "linen_lampshade_%d_%d" % [roundi(lamp_warm.r * 100.0), roundi(lamp_warm.b * 100.0)]
 	if not _emissive_mats.has(shade_key):
 		var sm := StandardMaterial3D.new()
 		var linen_tex := _make_pbr_tex_set("linen")
-		sm.albedo_color = Color(0.95, 0.89, 0.78)
+		sm.albedo_color = Color(0.95, 0.90, 0.82)
 		sm.albedo_texture = linen_tex["albedo"]
 		sm.normal_enabled = true
 		sm.normal_texture = linen_tex["normal"]
@@ -3084,18 +3414,15 @@ func _add_berth(
 		_emissive_mats[shade_key] = sm
 	_prop_cyl(0.068, 0.092, 0.155, _emissive_mats[shade_key], Vector3(lamp_x, ftop + ns_h + 0.242, lamp_z), berth_root, Vector3.ZERO, false, 20)
 	_prop_cyl(0.010, 0.012, 0.018, brass_m, Vector3(lamp_x, ftop + ns_h + 0.326, lamp_z), berth_root, Vector3.ZERO, false, 10)
-	# Rounded-bezel Mars Sol digital alarm clock facing South toward pillow
-	var clk_x := out_x + in_dir * 0.96
+	var clk_x := out_x + in_dir * 0.94
 	var clk_mesh := _mesh_superellipsoid(Vector3(0.115, 0.056, 0.046), 0.34, 0.34, false, 12, 8)
 	_prop_mesh(clk_mesh, frame_dk_m, Vector3(clk_x, ftop + ns_h + 0.028, corner_zc + 0.09), berth_root, Vector3(-0.14, 0.0, 0.0), false)
 	_emissive_box(Vector3(0.080, 0.022, 0.004), Color(0.14, 0.34, 0.22), Color(0.28, 0.86, 0.48), 1.20, Vector3(clk_x, ftop + ns_h + 0.030, corner_zc + 0.066), berth_root)
-	# Public-domain classic lying flat on nightstand: MEDITATIONS (Marcus Aurelius)
 	var ns_book_yaw := PI * 0.5 if in_dir > 0.0 else -PI * 0.5
-	_add_flat_classic_book(berth_root, Vector3(out_x + in_dir * 1.11, ftop + ns_h, corner_zc - 0.03), Vector2(0.155, 0.215), 0.028, ns_book_yaw - in_dir * 0.12, Color(0.30, 0.38, 0.30), gold_c, "MEDITATIONS", "M. AURELIUS")
-	# Cylindrical glazed ceramic water mug with C-handle
-	_add_ceramic_mug(berth_root, Vector3(out_x + in_dir * 0.95, ftop + ns_h, corner_zc - 0.085), Color(0.84, 0.82, 0.77), in_dir, false)
+	_add_flat_classic_book(berth_root, Vector3(out_x + in_dir * 1.08, ftop + ns_h, corner_zc - 0.03), Vector2(0.155, 0.215), 0.028, ns_book_yaw - in_dir * 0.12, Color(0.30, 0.38, 0.30), gold_c, "MEDITATIONS", "M. AURELIUS")
+	_add_ceramic_mug(berth_root, Vector3(out_x + in_dir * 0.92, ftop + ns_h, corner_zc - 0.085), Color(0.84, 0.82, 0.77), in_dir, false)
 
-	# --- 3. SOUTH WALL BUILT-IN STORAGE & STUDY RUN (d in [1.34, 5.44], unified 1.90 m crown height) ---
+	# --- 3. SOUTH WALL BUILT-IN STORAGE & STUDY RUN (Trimmed: Wardrobe + ONE Sleek Left Bookcase + Open Desk + Entry Caddy!) ---
 	var unit_h := 1.90
 
 	# 3a. Full-Height 2-Year Crew Wardrobe-Chest (d in [1.34, 2.32], 0.98 m W x 0.54 m D x 1.90 m H)
@@ -3108,13 +3435,11 @@ func _add_berth(
 	_prop_pbr_box(Vector3(wd_w, unit_h - 0.11, wd_d), frame_m, Vector3(wd_cx, ftop + 0.075 + (unit_h - 0.11) * 0.5, wd_cz), berth_root, true, true)
 	_prop_pbr_box(Vector3(wd_w + 0.012, 0.036, wd_d + 0.014), wood_m, Vector3(wd_cx, ftop + unit_h - 0.018, wd_cz + 0.007), berth_root, false, false)
 	_prop_pbr_box(Vector3(wd_w - 0.02, 0.028, 0.032), wood_dk_m, Vector3(wd_cx, ftop + 0.95, wd_front_z + 0.008), berth_root, false, false)
-	# 4 deep folded-clothing drawers with cylindrical brushed-steel bar pulls
 	for di in range(4):
 		var dy := ftop + 0.185 + float(di) * 0.210
 		_prop_pbr_box(Vector3(wd_w - 0.06, 0.184, 0.024), frame_lt_m, Vector3(wd_cx, dy, wd_front_z + 0.012), berth_root, false, false)
 		for hx: float in [-0.22, 0.22]:
 			_add_bar_handle(berth_root, Vector3(wd_cx + hx, dy + 0.018, wd_front_z + 0.024), 0.15, "x", Vector3(0.0, 0.0, 1.0), steel_m, 0.007)
-	# Twin hinged upper wardrobe doors with vertical cylindrical steel bar pulls, louvers & brushed ID plate
 	var door_panel_w := wd_w * 0.5 - 0.036
 	var door_panel_h := 0.86
 	var door_cy := ftop + 1.415
@@ -3127,16 +3452,32 @@ func _add_berth(
 			_prop_pbr_box(Vector3(door_panel_w - 0.12, 0.012, 0.010), frame_dk_m, Vector3(dpx, ftop + 1.75 + float(li) * 0.026, wd_front_z + 0.026), berth_root, false, false)
 	_prop_pbr_box(Vector3(0.12, 0.038, 0.006), steel_m, Vector3(wd_cx - in_dir * 0.23, ftop + 1.64, wd_front_z + 0.027), berth_root, false, false)
 
-	# 3b. Unified Bookshelf · Desk (with Overhead Bookshelf) · Bookshelf wall unit (d in [2.36, 5.44])
-	var shelf_w := 0.82
-	var shelf_d := 0.36
+	# 3b. ONE Sleek Bookcase to the Left of the Desk (d in [2.36..3.18]) + Open Desk (no bulky overhead bridge!)
+	#     + Compact Entry Storage Caddy / Coat-Hook Strip / Boot Cubby beside the bedroom door (d in [4.68..5.46])!
+	var shelf_w := 0.80
+	var shelf_d := 0.34
 	var b1_cx := out_x + in_dir * (2.36 + shelf_w * 0.5)
-	var desk_cx := out_x + in_dir * 3.90
-	var b2_cx := out_x + in_dir * (4.62 + shelf_w * 0.5)
-	_build_berth_bookcase(berth_root, b1_cx, shelf_w, shelf_d, unit_h, ftop, in_z0 + 0.02, frame_m, frame_dk_m, wood_m, steel_m, 11, true)
-	_build_berth_bookcase(berth_root, b2_cx, shelf_w, shelf_d, unit_h, ftop, in_z0 + 0.02, frame_m, frame_dk_m, wood_m, steel_m, 29, false)
+	var desk_cx := out_x + in_dir * 3.92
+	_build_berth_bookcase(berth_root, b1_cx, shelf_w, shelf_d, unit_h, ftop, in_z0 + 0.02, frame_m, frame_dk_m, wood_m, steel_m, 11 + berth_idx * 7, true)
 
-	# Grained walnut workstation desk bridged cleanly between the two tall bookcases
+	# Compact Entry Storage Caddy / Coat-Hook Rail / Boot Cubby beside bedroom door (replaces bulky 2nd bookcase!)
+	var caddy_root := Node3D.new()
+	caddy_root.name = "BerthEntryCaddy"
+	berth_root.add_child(caddy_root)
+	var cd_w := 0.74
+	var cd_d := 0.34
+	var cd_cx := out_x + in_dir * (4.72 + cd_w * 0.5)
+	var cd_cz := in_z0 + 0.02 + cd_d * 0.5
+	# Low boot cubby bench (h = 0.46 m) + mid drop-tray shelf (h = 0.96 m) + wall PEEK coat-hook rail (h = 1.56 m)
+	_prop_pbr_box(Vector3(cd_w, 0.44, cd_d), frame_m, Vector3(cd_cx, ftop + 0.22, cd_cz), caddy_root, true, true)
+	_prop_pbr_box(Vector3(cd_w + 0.02, 0.034, cd_d + 0.02), wood_m, Vector3(cd_cx, ftop + 0.455, cd_cz), caddy_root, false, false)
+	_prop_pbr_box(Vector3(cd_w - 0.08, 0.028, 0.22), wood_m, Vector3(cd_cx, ftop + 0.96, in_z0 + 0.13), caddy_root, false, false)
+	_prop_pbr_box(Vector3(cd_w - 0.04, 0.085, 0.026), wood_dk_m, Vector3(cd_cx, ftop + 1.56, in_z0 + 0.034), caddy_root, false, false)
+	for hk_i in range(4):
+		var hkx := cd_cx - 0.24 + float(hk_i) * 0.16
+		_prop_cyl(0.008, 0.010, 0.055, steel_m, Vector3(hkx, ftop + 1.56, in_z0 + 0.062), caddy_root, Vector3(PI * 0.5 - 0.28, 0.0, 0.0), false, 8)
+
+	# Grained walnut workstation desk (generous open wall space above for framed personal art & pinboards!)
 	var desk_w := 1.44
 	var desk_d := 0.62
 	var desk_h := 0.75
@@ -3148,19 +3489,17 @@ func _add_berth(
 	for lx: float in [-desk_w * 0.5 + 0.04, desk_w * 0.5 - 0.04]:
 		_prop_pbr_box(Vector3(0.04, desk_h, 0.04), frame_m, Vector3(desk_cx + lx, ftop + desk_h * 0.5, in_z0 + desk_d - 0.04), berth_root, false, false)
 		_prop_pbr_box(Vector3(0.04, 0.04, desk_d - 0.06), frame_m, Vector3(desk_cx + lx, ftop + 0.04, desk_cz), berth_root, false, false)
-	var ped_cx := out_x + in_dir * 3.39
+	var ped_cx := out_x + in_dir * 3.41
 	_prop_pbr_box(Vector3(0.38, desk_h - 0.06, desk_d - 0.08), frame_m, Vector3(ped_cx, ftop + (desk_h - 0.06) * 0.5, desk_cz - 0.02), berth_root, true, false)
 	for pi in range(3):
 		var py := ftop + 0.14 + float(pi) * 0.205
 		_prop_pbr_box(Vector3(0.34, 0.175, 0.02), frame_lt_m, Vector3(ped_cx, py, in_z0 + desk_d - 0.04), berth_root, false, false)
 		_add_bar_handle(berth_root, Vector3(ped_cx, py + 0.015, in_z0 + desk_d - 0.03), 0.10, "x", Vector3(0.0, 0.0, 1.0), steel_m, 0.006)
-	# Pebbled leather desk mat (softly rounded corners) + sculpted leather wrist rest
 	var mon_cx := desk_cx + in_dir * 0.12
 	var mat_mesh := _mesh_superellipsoid(Vector3(0.84, 0.006, 0.34), 0.18, 0.18, false, 16, 6)
 	_prop_mesh(mat_mesh, leather_m, Vector3(mon_cx + in_dir * 0.04, desk_top_y + 0.003, in_z0 + 0.43), berth_root, Vector3.ZERO, false)
 	var wrist_mesh := _mesh_superellipsoid(Vector3(0.37, 0.016, 0.064), 0.55, 0.38, true, 14, 8)
 	_prop_mesh(wrist_mesh, leather_m, Vector3(mon_cx, desk_top_y + 0.008, in_z0 + 0.538), berth_root, Vector3.ZERO, false)
-	# Detailed widescreen monitor with textured powdercoat chassis, tapered neck, curved base & dark-mode UI
 	var mon_z := in_z0 + 0.17
 	var mon_cy := desk_top_y + 0.27
 	_prop_pbr_box(Vector3(0.62, 0.36, 0.024), frame_dk_m, Vector3(mon_cx, mon_cy, mon_z), berth_root, false, false)
@@ -3174,13 +3513,12 @@ func _add_berth(
 	_prop_cyl(0.018, 0.024, 0.175, steel_m, Vector3(mon_cx, desk_top_y + 0.088, mon_z - 0.016), berth_root, Vector3.ZERO, false, 12)
 	var base_mesh := _mesh_superellipsoid(Vector3(0.24, 0.016, 0.165), 0.28, 0.30, true, 14, 6)
 	_prop_mesh(base_mesh, frame_dk_m, Vector3(mon_cx, desk_top_y + 0.008, mon_z), berth_root, Vector3.ZERO, false)
-	# Low-profile keyboard + sculpted ergonomic dome mouse with cylindrical scroll wheel
 	_prop_pbr_box(Vector3(0.37, 0.015, 0.135), frame_dk_m, Vector3(mon_cx, desk_top_y + 0.011, in_z0 + 0.43), berth_root, false, false, Vector3(0.05, 0.0, 0.0))
 	_prop_pbr_box(Vector3(0.34, 0.008, 0.110), frame_lt_m, Vector3(mon_cx, desk_top_y + 0.021, in_z0 + 0.425), berth_root, false, false, Vector3(0.05, 0.0, 0.0))
 	var mouse_mesh := _mesh_superellipsoid(Vector3(0.064, 0.036, 0.108), 0.78, 0.70, true, 14, 8)
 	_prop_mesh(mouse_mesh, frame_dk_m, Vector3(mon_cx + in_dir * 0.275, desk_top_y + 0.016, in_z0 + 0.45), berth_root, Vector3.ZERO, false)
 	_prop_cyl(0.007, 0.007, 0.006, steel_m, Vector3(mon_cx + in_dir * 0.275, desk_top_y + 0.030, in_z0 + 0.422), berth_root, Vector3(0.0, 0.0, PI * 0.5), false, 10)
-	# Articulated tubular desk lamp (round weighted base, tubular arms, pivot joints, tapered conical shade)
+	# Articulated tubular desk lamp (per-crew Kelvin shade!)
 	var dl_x := desk_cx - in_dir * 0.58
 	var dl_z := in_z0 + 0.15
 	_prop_cyl(0.060, 0.066, 0.018, frame_dk_m, Vector3(dl_x, desk_top_y + 0.009, dl_z), berth_root, Vector3.ZERO, false, 16)
@@ -3192,27 +3530,14 @@ func _add_berth(
 	_prop_cyl(0.026, 0.062, 0.086, frame_dk_m, hood_pos, berth_root, hood_rot, false, 16)
 	var hood_down := Basis.from_euler(hood_rot) * Vector3(0.0, -0.036, 0.0)
 	_prop_cyl(0.048, 0.048, 0.006, _emissive_mat(Color(0.96, 0.90, 0.78), lamp_warm, 1.35), hood_pos + hood_down, berth_root, hood_rot, false, 14)
-	# Cylindrical pen cup with angled pens + cylindrical glazed terracotta coffee mug + WALDEN lying flat
 	_add_pen_cup(berth_root, Vector3(desk_cx - in_dir * 0.38, desk_top_y, in_z0 + 0.16))
 	_add_ceramic_mug(berth_root, Vector3(desk_cx + in_dir * 0.55, desk_top_y, in_z0 + 0.25), Color(0.72, 0.36, 0.24), in_dir, true)
-	_add_flat_classic_book(berth_root, Vector3(desk_cx - in_dir * 0.48, desk_top_y, in_z0 + 0.44), Vector2(0.16, 0.22), 0.026, in_dir * 0.16, Color(0.24, 0.36, 0.26), gold_c, "WALDEN", "H. D. THOREAU")
-	# Overhead Desk Bookshelf bridging both flanking bookcases flush at height 1.90 m
-	var oh_d := 0.32
-	var oh_z := in_z0 + 0.02 + oh_d * 0.5
-	_prop_pbr_box(Vector3(desk_w, 0.44, 0.024), frame_dk_m, Vector3(desk_cx, ftop + 1.68, in_z0 + 0.032), berth_root, false, false)
-	_prop_pbr_box(Vector3(desk_w, 0.028, oh_d), wood_m, Vector3(desk_cx, ftop + 1.48, oh_z), berth_root, false, true)
-	_prop_pbr_box(Vector3(desk_w, 0.036, oh_d + 0.012), wood_m, Vector3(desk_cx, ftop + unit_h - 0.018, oh_z + 0.006), berth_root, false, false)
-	_prop_pbr_box(Vector3(0.028, 0.40, oh_d - 0.02), frame_m, Vector3(desk_cx, ftop + 1.68, oh_z), berth_root, false, false)
-	_prop_pbr_box(Vector3(1.16, 0.014, 0.044), frame_dk_m, Vector3(desk_cx, ftop + 1.462, in_z0 + 0.24), berth_root, false, false)
-	_emissive_box(Vector3(1.10, 0.008, 0.028), Color(0.96, 0.91, 0.80), lamp_warm, 1.30, Vector3(desk_cx, ftop + 1.454, in_z0 + 0.24), berth_root)
-	var oh_classics_l: Array = [{"title": "THE ILIAD", "w": 0.044, "h": 0.236, "col": Color(0.52, 0.36, 0.24), "band": gold_c}]
-	var oh_classics_r: Array = [{"title": "JANE EYRE", "w": 0.042, "h": 0.232, "col": Color(0.38, 0.24, 0.32), "band": gold_c}]
-	_fill_bookshelf_row_x(berth_root, desk_cx - 0.35, 0.64, ftop + 1.494, oh_z + 0.015, oh_d - 0.10, 41, oh_classics_l)
-	_fill_bookshelf_row_x(berth_root, desk_cx + 0.35, 0.64, ftop + 1.494, oh_z + 0.015, oh_d - 0.10, 53, oh_classics_r)
+	# Bespoke per-crew wall art, cultural accents & personal mementos!
+	_add_berth_personal_props(berth_root, hab_name, berth_idx, out_x, in_dir, in_z0, in_z1, ftop, desk_cx, desk_top_y)
 	# Sculpted ergonomic swivel task chair facing South (-Z)
 	_build_task_chair(berth_root, Vector3(mon_cx, ftop, in_z0 + 0.90), PI + in_dir * 0.12)
 
-	# --- 4. WOVEN AREA RUG (textured braided carpet with border & terracotta weave stripes) ---
+	# --- 4. WOVEN AREA RUG (bespoke per-crew palette!) ---
 	var rug_cx := out_x + in_dir * 3.45
 	var rug_cz := in_z0 + 1.60
 	_prop_pbr_box(Vector3(3.24, 0.011, 1.14), rug_border_m, Vector3(rug_cx, ftop + 0.0055, rug_cz), berth_root, false, false)
@@ -3302,10 +3627,10 @@ func _build_h2_basement(hab_root: Node3D, has_west_tunnel: bool, has_east_tunnel
 	var lab_specs: Array
 	if is_h1:
 		lab_specs = [
-			[lab_doors[0], "BAY B-01", "MACHINE / FAB SHOP", Color(0.74, 0.52, 0.22)],
+			[lab_doors[0], "NOC B-01", "NOC / TELEOPS", Color(0.82, 0.56, 0.18)],
 			[lab_doors[1], "BAY B-02", "UTILITIES: WATER & POWER", Color(0.26, 0.54, 0.72)],
-			[lab_doors[2], "NOC B-03", "NOC / TELEOPS COMMAND", Color(0.82, 0.56, 0.18)],
-			[lab_doors[3], "NOC B-04", "NOC / TELEOPS COMMAND", Color(0.82, 0.56, 0.18)],
+			[lab_doors[2], "FAB B-03", "MACHINE SHOP", Color(0.74, 0.52, 0.22)],
+			[lab_doors[3], "FAB B-04", "MACHINE SHOP", Color(0.74, 0.52, 0.22)],
 		]
 	elif is_h3:
 		lab_specs = [
@@ -3316,9 +3641,9 @@ func _build_h2_basement(hab_root: Node3D, has_west_tunnel: bool, has_east_tunnel
 		]
 	else:
 		lab_specs = [
-			[lab_doors[0], "LAB B-01", "LAB A", Color(0.38, 0.50, 0.64)],
-			[lab_doors[1], "LAB B-02", "LAB B", Color(0.38, 0.50, 0.64)],
-			[lab_doors[2], "LAB B-03", "LAB C", Color(0.38, 0.50, 0.64)],
+			[lab_doors[0], "LAB B-01", "SYNBIO & DMM", Color(0.24, 0.56, 0.36)],
+			[lab_doors[1], "LAB B-02", "ANALYTICAL GEOCHEM", Color(0.32, 0.52, 0.66)],
+			[lab_doors[2], "LAB B-03", "PETROLOGY & CORES", Color(0.62, 0.44, 0.28)],
 			[lab_doors[3], "LAB B-04", "AGRONOMY LAB", Color(0.28, 0.58, 0.42)],
 		]
 	for ls: Array in lab_specs:
@@ -3619,15 +3944,22 @@ func _build_h1_living_fitout(root: Node3D, ftop: float) -> void:
 	for mug_p: Vector3 in [Vector3(4.86, ftop + 0.835, 3.32), Vector3(6.14, ftop + 0.835, 3.78)]:
 		_prop_cyl(0.040, 0.038, 0.10, ceramic_m, mug_p, fit, Vector3.ZERO, false, 12)
 
-	# --- 3. NW LOUNGE REC DETAIL (zero colliders inside NW lounge sofa test box!) ---
-	# Mateo's acoustic guitar resting on a compact wire stand tucked just south-east of the TV partition
+	# --- 3. NW LOUNGE REC DETAIL (zero colliders inside NW lounge sofa test box z > 2.60!) ---
+	# Grounded low walnut/steel media credenza + twin vertical mounting columns supporting H1's Lounge TV
+	# (replaces the omitted H1 common-area teleops partition so the TV never floats & opens up the West lounge!)
+	var tv_x := -8.60
+	var tv_z := 2.41
+	_prop_pbr_box(Vector3(1.88, 0.44, 0.36), locker_m, Vector3(tv_x, ftop + 0.22, tv_z), fit, true, true)
+	_prop_pbr_box(Vector3(1.92, 0.036, 0.38), wood_m, Vector3(tv_x, ftop + 0.455, tv_z), fit, false, false)
+	for brx: float in [tv_x - 0.50, tv_x + 0.50]:
+		_prop_cyl(0.024, 0.026, 1.04, steel_dk_m, Vector3(brx, ftop + 0.96, tv_z), fit, Vector3.ZERO, false, 12)
+	# Sleek empty A-frame wire guitar stand in H1 Lounge (Mateo carries his guitar from H1 B3 wall mount!)
 	var g_x := -6.68
 	var g_z := 2.52
-	var g_wood := _pbr_mat("wood", Color(0.68, 0.46, 0.26))
-	var g_body := _mesh_superellipsoid(Vector3(0.36, 0.44, 0.10), 0.58, 0.42, false, 14, 10)
-	_prop_mesh(g_body, g_wood, Vector3(g_x, ftop + 0.34, g_z), fit, Vector3(-0.18, -0.35, 0.0), false)
-	_prop_pbr_box(Vector3(0.055, 0.50, 0.028), bezel_m, Vector3(g_x + 0.02, ftop + 0.78, g_z - 0.07), fit, false, false, Vector3(-0.18, -0.35, 0.0))
-	_prop_cyl(0.052, 0.052, 0.012, bezel_m, Vector3(g_x - 0.01, ftop + 0.40, g_z + 0.048), fit, Vector3(PI * 0.5 - 0.18, -0.35, 0.0), false, 14)
+	for sx: float in [-0.14, 0.14]:
+		_prop_cyl(0.008, 0.008, 0.44, bezel_m, Vector3(g_x + sx, ftop + 0.20, g_z), fit, Vector3(-0.22, 0.0, sx * 0.35), false, 8)
+		_prop_cyl(0.008, 0.008, 0.32, bezel_m, Vector3(g_x + sx, ftop + 0.14, g_z - 0.10), fit, Vector3(0.45, 0.0, 0.0), false, 8)
+	_prop_cyl(0.009, 0.009, 0.30, bezel_m, Vector3(g_x, ftop + 0.39, g_z - 0.04), fit, Vector3(0.0, 0.0, PI * 0.5), false, 8)
 
 func _build_h1_teleop_rig(
 	parent: Node3D,
@@ -3636,12 +3968,14 @@ func _build_h1_teleop_rig(
 	ftop: float,
 	cz: float,
 	primary_col: Color,
-	accent_col: Color
+	accent_col: Color,
+	rig_scale: float = 1.0
 ) -> void:
 	## Curved triple-monitor + dual HOTAS heavy-equipment teleoperations station facing South (-Z).
 	var rig := Node3D.new()
 	rig.name = rig_name
 	rig.position = Vector3(cx, ftop, cz)
+	rig.scale = Vector3(rig_scale, 1.0, rig_scale)
 	parent.add_child(rig)
 
 	var frame_m := _pbr_mat("powdercoat", Color(0.20, 0.22, 0.26))
@@ -3728,94 +4062,175 @@ func _build_h1_basement_fitout(parent: Node3D) -> void:
 	var esd_mat_m := _pbr_mat("rubber", Color(0.18, 0.32, 0.46))
 
 	# =========================================================================
-	# 1. MERGED B-03 + B-04: NOC / SOC & HEAVY-EQUIPMENT TELEOPS COMMAND BAY
-	#    (x in [0.15..10.85], z in [-5.05..-0.95], clear of North doors & switches)
+	# 1. B-01 (SW, x in [-10.85..-5.725], z in [-5.05..-0.95]): COMPACT NOC / SOC COMMAND BAY
+	#    Cal's TeleopRig_1 + Nadya's TeleopRig_2 + SCADA/DTN Rack + H1_NOC_StatusLabel Wall!
 	# =========================================================================
-	_build_h1_teleop_rig(fit, "TeleopRig_1", 2.80, ftop, -3.78, Color(0.82, 0.48, 0.16), Color(0.18, 0.62, 0.74))
-	_build_h1_teleop_rig(fit, "TeleopRig_2", 7.40, ftop, -3.78, Color(0.16, 0.64, 0.72), Color(0.24, 0.76, 0.46))
+	_build_h1_teleop_rig(fit, "TeleopRig_1", -9.52, ftop, -4.02, Color(0.82, 0.48, 0.16), Color(0.18, 0.62, 0.74), 0.80)
+	_build_h1_teleop_rig(fit, "TeleopRig_2", -7.08, ftop, -4.02, Color(0.16, 0.64, 0.72), Color(0.24, 0.76, 0.46), 0.80)
 
-	# 3.6 m x 1.3 m Wall-Mounted Live NOC / SOC & Wave 2 (H4-H6) Construction Status Wall on West divider (x = +0.20)
-	var nw_x := 0.20
+	# Wall-Mounted Live NOC / SOC & Wave 2 (H4-H6) Construction Status Wall on East divider of B-01 (x = -5.76, facing -X)
+	var nw_x := -5.76
 	var nw_y := ftop + 1.48
-	var nw_z := -2.95
-	_prop_pbr_box(Vector3(0.065, 1.34, 3.64), bezel_m, Vector3(nw_x, nw_y, nw_z), fit, false, true)
-	_emissive_box(Vector3(0.014, 1.22, 3.50), Color(0.04, 0.08, 0.12), Color(0.06, 0.14, 0.22), 0.42, Vector3(nw_x + 0.036, nw_y, nw_z), fit)
-	_emissive_box(Vector3(0.018, 0.036, 3.50), Color(0.86, 0.54, 0.14), Color(0.95, 0.60, 0.16), 1.35, Vector3(nw_x + 0.038, nw_y + 0.59, nw_z), fit)
-	# Slim telemetry shelf below the status wall
-	_prop_pbr_box(Vector3(0.36, 0.040, 2.40), frame_m, Vector3(nw_x + 0.19, ftop + 0.74, nw_z), fit, true, true)
-	_prop_pbr_box(Vector3(0.18, 0.024, 0.46), bezel_m, Vector3(nw_x + 0.20, ftop + 0.77, nw_z - 0.35), fit, false, false)
+	var nw_z := -2.55
+	_prop_pbr_box(Vector3(0.065, 1.24, 2.68), bezel_m, Vector3(nw_x, nw_y, nw_z), fit, false, true)
+	_emissive_box(Vector3(0.014, 1.12, 2.54), Color(0.04, 0.08, 0.12), Color(0.06, 0.14, 0.22), 0.42, Vector3(nw_x - 0.036, nw_y, nw_z), fit)
+	_emissive_box(Vector3(0.018, 0.034, 2.54), Color(0.86, 0.54, 0.14), Color(0.95, 0.60, 0.16), 1.35, Vector3(nw_x - 0.038, nw_y + 0.54, nw_z), fit)
+	_prop_pbr_box(Vector3(0.32, 0.040, 2.00), frame_m, Vector3(nw_x - 0.17, ftop + 0.74, nw_z), fit, true, true)
 
 	var noc_lbl := Label3D.new()
 	noc_lbl.name = "H1_NOC_StatusLabel"
 	noc_lbl.add_to_group("h1_noc_status_board")
 	noc_lbl.text = "H1 NOC / SOC  ·  WAVE 2 (H4–H6) TELEOPS\nSOL 001  |  PHASE 1: SITE PREP  |  ACTIVE: H4\nWALL HEIGHT: 0.00 m  |  500V DC BUS: NOMINAL\nSHIFT CREW: NADYA (GANTRY) · CAL (EXCAVATOR)"
-	noc_lbl.font_size = 46
-	noc_lbl.pixel_size = 0.0022
+	noc_lbl.font_size = 40
+	noc_lbl.pixel_size = 0.0019
 	noc_lbl.modulate = Color(0.86, 0.95, 0.98)
 	noc_lbl.outline_size = 4
 	noc_lbl.outline_modulate = Color(0.03, 0.05, 0.08)
-	noc_lbl.position = Vector3(nw_x + 0.052, nw_y - 0.02, nw_z)
-	noc_lbl.rotation = Vector3(0.0, PI * 0.5, 0.0)
+	noc_lbl.position = Vector3(nw_x - 0.052, nw_y - 0.02, nw_z)
+	noc_lbl.rotation = Vector3(0.0, -PI * 0.5, 0.0)
 	fit.add_child(noc_lbl)
 
-	# East-wall Survey & Blueprint Drafting Table (x = 9.95, z = -2.95)
-	var dt_x := 9.95
-	var dt_z := -2.95
-	_prop_pbr_box(Vector3(1.16, 0.048, 2.04), wood_m, Vector3(dt_x, ftop + 0.88, dt_z), fit, true, true)
-	for lx: float in [dt_x - 0.48, dt_x + 0.48]:
-		for lz: float in [dt_z - 0.88, dt_z + 0.88]:
-			_prop_pbr_box(Vector3(0.055, 0.86, 0.055), frame_m, Vector3(lx, ftop + 0.43, lz), fit, false, true)
-	# Illuminated blueprint light-table pad + rolled survey drawings
-	_emissive_box(Vector3(0.76, 0.014, 1.18), Color(0.14, 0.30, 0.42), Color(0.18, 0.46, 0.62), 0.68, Vector3(dt_x - 0.04, ftop + 0.912, dt_z + 0.14), fit)
-	for rz: float in [dt_z - 0.78, dt_z - 0.64]:
-		_prop_cyl(0.032, 0.032, 0.78, med_wht_m, Vector3(dt_x + 0.06, ftop + 0.935, rz), fit, Vector3(0.0, 0.0, PI * 0.5), false, 12)
+	# Ruggedized Outpost SCADA / Utility Metering & DTN Historian Rack w/ Glycol Coldplate on West wall (x=-10.58, z=-2.15)
+	var scada_root := Node3D.new()
+	scada_root.name = "H1_NOC_SCADA_Rack"
+	fit.add_child(scada_root)
+	_prop_pbr_box(Vector3(0.66, 1.98, 0.92), frame_m, Vector3(-10.58, ftop + 0.99, -2.15), scada_root, true, true)
+	for rui in range(5):
+		_prop_pbr_box(Vector3(0.03, 0.22, 0.78), steel_dk_m, Vector3(-10.24, ftop + 0.34 + float(rui) * 0.32, -2.15), scada_root, false, false)
+		_emissive_box(Vector3(0.012, 0.024, 0.24), Color(0.08, 0.30, 0.20), Color(0.18, 0.88, 0.52), 1.15, Vector3(-10.22, ftop + 0.36 + float(rui) * 0.32, -2.15), scada_root)
+	var pg_blu_m := _pbr_mat("powdercoat", Color(0.18, 0.44, 0.72))
+	var pg_ret_m := _pbr_mat("powdercoat", Color(0.72, 0.36, 0.20))
+	_prop_cyl(0.022, 0.022, 1.96, pg_blu_m, Vector3(-10.54, ftop + 1.00, -1.64), scada_root, Vector3.ZERO, false, 10)
+	_prop_cyl(0.022, 0.022, 1.96, pg_ret_m, Vector3(-10.44, ftop + 1.00, -1.64), scada_root, Vector3.ZERO, false, 10)
 
 	# =========================================================================
-	# 2. B-01 (SW): MACHINE, FABRICATION & PRINT-NOZZLE REBUILD SHOP
-	#    (x in [-10.85..-5.725], z in [-5.05..-0.95])
+	# 2. MERGED B-03 + B-04 (x in [0.15..10.85], z in [-5.05..-0.95], 44.5 m2):
+	#    NADYA KOROLEVA'S FULL-SCALE HEAVY MACHINE, FABRICATION & NOZZLE SHOP!
 	# =========================================================================
-	# Heavy steel workbench along South wall (x = -8.35, z = -4.58)
-	var wb_x := -8.35
-	var wb_z := -4.58
-	_prop_pbr_box(Vector3(3.90, 0.065, 0.80), wood_m, Vector3(wb_x, ftop + 0.88, wb_z), fit, true, true)
-	for lx: float in [wb_x - 1.82, wb_x, wb_x + 1.82]:
-		_prop_pbr_box(Vector3(0.07, 0.85, 0.74), frame_m, Vector3(lx, ftop + 0.425, wb_z), fit, false, true)
-	# Under-bench red mechanic tool drawer chests + heavy bench vise
-	_prop_pbr_box(Vector3(1.10, 0.76, 0.68), red_tool_m, Vector3(wb_x - 1.15, ftop + 0.40, wb_z + 0.02), fit, true, true)
-	_prop_pbr_box(Vector3(1.10, 0.76, 0.68), red_tool_m, Vector3(wb_x + 1.15, ftop + 0.40, wb_z + 0.02), fit, true, true)
-	_prop_pbr_box(Vector3(0.24, 0.18, 0.30), blue_bin_m, Vector3(wb_x - 0.18, ftop + 1.00, wb_z + 0.24), fit, false, true)
-	_prop_cyl(0.012, 0.012, 0.26, steel_m, Vector3(wb_x - 0.18, ftop + 0.98, wb_z + 0.42), fit, Vector3(0.0, 0.0, PI * 0.5), false, 10)
-	# Overhead perforated steel tool pegboard + hanging tools + spare parts bins
-	_prop_pbr_box(Vector3(3.60, 0.78, 0.036), steel_dk_m, Vector3(wb_x, ftop + 1.56, -5.04), fit, false, false)
-	for ti in range(9):
-		var tx := wb_x - 1.44 + float(ti) * 0.36
-		_prop_pbr_box(Vector3(0.045, 0.26 + float(ti % 3) * 0.06, 0.020), steel_m if ti % 2 == 0 else hazard_m, Vector3(tx, ftop + 1.58, -5.00), fit, false, false)
-	for bi in range(6):
-		_prop_pbr_box(Vector3(0.24, 0.14, 0.20), blue_bin_m if bi % 2 == 0 else hazard_m, Vector3(wb_x - 1.35 + float(bi) * 0.54, ftop + 1.00, wb_z - 0.26), fit, false, false)
+	# 2A. FULL-SIZE FLOOR-STANDING 5-AXIS CNC MACHINING CENTER (2.45 x 1.75 x 2.26 m at x=1.65, z=-4.08)
+	var cnc_root := Node3D.new()
+	cnc_root.name = "H1_Shop_CNC_5Axis"
+	fit.add_child(cnc_root)
+	var cx := 1.65
+	var cz := -4.08
+	# Heavy cast-iron base plinth + chip/coolant trough + enclosed steel machining cabinet
+	_prop_pbr_box(Vector3(2.45, 0.78, 1.72), frame_m, Vector3(cx, ftop + 0.39, cz), cnc_root, true, true)
+	_prop_pbr_box(Vector3(2.50, 0.08, 1.76), hazard_m, Vector3(cx, ftop + 0.78, cz), cnc_root, false, false)
+	_prop_pbr_box(Vector3(2.40, 1.44, 1.66), cab_lt_m, Vector3(cx, ftop + 1.54, cz), cnc_root, true, true)
+	# Recessed dark viewing window frame + translucent safety glass + interior 5-axis trunnion rotary table & heavy spindle!
+	_prop_pbr_box(Vector3(1.56, 0.96, 0.14), bezel_m, Vector3(cx - 0.12, ftop + 1.48, cz + 0.78), cnc_root, false, false)
+	var cnc_glass_m := StandardMaterial3D.new()
+	cnc_glass_m.albedo_color = Color(0.68, 0.84, 0.90, 0.28)
+	cnc_glass_m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	cnc_glass_m.roughness = 0.08
+	var cnc_win := _prop_pbr_box(Vector3(1.42, 0.84, 0.024), cnc_glass_m, Vector3(cx - 0.12, ftop + 1.48, cz + 0.85), cnc_root, false, false)
+	cnc_win.set_meta("no_batch", true)
+	# Internal 5-axis spindle head + rotary trunnion chuck (visible through viewing bay)
+	_prop_cyl(0.11, 0.085, 0.44, steel_m, Vector3(cx - 0.12, ftop + 1.72, cz + 0.64), cnc_root, Vector3.ZERO, false, 16)
+	_prop_cyl(0.24, 0.24, 0.16, steel_dk_m, Vector3(cx - 0.12, ftop + 1.12, cz + 0.64), cnc_root, Vector3.ZERO, false, 18)
+	# Side chip-conveyor trough + articulated CNC operator control console on right wing
+	_prop_pbr_box(Vector3(0.46, 0.56, 0.68), steel_dk_m, Vector3(cx - 1.38, ftop + 0.30, cz - 0.25), cnc_root, true, true)
+	_prop_pbr_box(Vector3(0.44, 0.56, 0.24), bezel_m, Vector3(cx + 1.06, ftop + 1.42, cz + 0.94), cnc_root, false, true, Vector3(0.0, -0.30, 0.0))
+	_emissive_box(Vector3(0.36, 0.30, 0.012), Color(0.08, 0.24, 0.36), Color(0.18, 0.64, 0.82), 0.92, Vector3(cx + 1.02, ftop + 1.48, cz + 1.06), cnc_root, -0.30)
 
-	# 5-Axis Bench CNC Mill / Lathe Silhouette along West wall (x = -10.38, z = -2.85)
-	var cnc_x := -10.38
-	var cnc_z := -2.85
-	_prop_pbr_box(Vector3(0.92, 0.84, 1.80), frame_m, Vector3(cnc_x, ftop + 0.42, cnc_z), fit, true, true)
-	_prop_pbr_box(Vector3(0.88, 0.94, 1.56), cab_lt_m, Vector3(cnc_x - 0.02, ftop + 1.31, cnc_z), fit, true, true)
-	_prop_pbr_box(Vector3(0.94, 0.075, 1.82), hazard_m, Vector3(cnc_x, ftop + 0.84, cnc_z), fit, false, false)
-	# Viewing bay + CNC spindle & chuck silhouette + glowing control pendant
-	_prop_pbr_box(Vector3(0.06, 0.56, 0.96), bezel_m, Vector3(cnc_x + 0.43, ftop + 1.32, cnc_z), fit, false, false)
-	_prop_cyl(0.085, 0.065, 0.34, steel_m, Vector3(cnc_x + 0.14, ftop + 1.46, cnc_z), fit, Vector3.ZERO, false, 14)
-	_prop_pbr_box(Vector3(0.14, 0.36, 0.28), bezel_m, Vector3(cnc_x + 0.50, ftop + 1.36, cnc_z + 0.72), fit, false, false)
-	_emissive_box(Vector3(0.012, 0.22, 0.22), Color(0.12, 0.34, 0.46), Color(0.18, 0.56, 0.70), 0.75, Vector3(cnc_x + 0.575, ftop + 1.40, cnc_z + 0.72), fit)
+	# 2B. INDUSTRIAL FLOOR-STANDING DRILL PRESS (x=3.62, z=-4.56)
+	var dp_root := Node3D.new()
+	dp_root.name = "H1_Shop_DrillPress"
+	fit.add_child(dp_root)
+	var dpx := 3.62
+	var dpz := -4.56
+	_prop_pbr_box(Vector3(0.56, 0.08, 0.68), frame_m, Vector3(dpx, ftop + 0.04, dpz), dp_root, true, true)
+	_prop_cyl(0.055, 0.058, 1.88, steel_m, Vector3(dpx, ftop + 0.98, dpz - 0.14), dp_root, Vector3.ZERO, true, 16)
+	_prop_pbr_box(Vector3(0.46, 0.055, 0.46), steel_dk_m, Vector3(dpx, ftop + 1.04, dpz + 0.04), dp_root, true, true)
+	_prop_pbr_box(Vector3(0.34, 0.26, 0.68), blue_bin_m, Vector3(dpx, ftop + 1.86, dpz - 0.02), dp_root, false, true)
+	_prop_cyl(0.042, 0.026, 0.22, steel_m, Vector3(dpx, ftop + 1.56, dpz + 0.14), dp_root, Vector3.ZERO, false, 14)
+	# 3-spoke radial quill feed handles
+	for ha: float in [0.0, 2.09, 4.18]:
+		_prop_cyl(0.010, 0.010, 0.26, steel_m, Vector3(dpx + 0.22, ftop + 1.66 + sin(ha) * 0.10, dpz + 0.10 + cos(ha) * 0.10), dp_root, Vector3(ha, 0.0, 0.0), false, 8)
 
-	# 3D Lavacrete Print-Nozzle Rebuild Jig & Parts Rack along East wall (x = -6.16, z = -2.95)
-	var jg_x := -6.16
-	var jg_z := -2.95
-	_prop_pbr_box(Vector3(0.68, 0.86, 1.85), frame_m, Vector3(jg_x, ftop + 0.43, jg_z), fit, true, true)
-	_prop_pbr_box(Vector3(0.72, 0.045, 1.88), steel_m, Vector3(jg_x, ftop + 0.88, jg_z), fit, false, false)
-	# Calibration gantry holding conical lavacrete print-nozzle assembly + spare auger shaft
-	for gz: float in [jg_z - 0.52, jg_z + 0.12]:
-		_prop_cyl(0.024, 0.024, 0.82, steel_m, Vector3(jg_x, ftop + 1.30, gz), fit, Vector3.ZERO, false, 10)
-	_prop_pbr_box(Vector3(0.12, 0.08, 0.72), hazard_m, Vector3(jg_x, ftop + 1.70, jg_z - 0.20), fit, false, false)
-	_prop_cyl(0.13, 0.055, 0.42, brass_m, Vector3(jg_x, ftop + 1.32, jg_z - 0.20), fit, Vector3.ZERO, false, 16)
-	_prop_cyl(0.048, 0.048, 0.58, steel_dk_m, Vector3(jg_x - 0.06, ftop + 0.96, jg_z + 0.52), fit, Vector3(PI * 0.5, 0.0, 0.0), false, 12)
+	# 2C. TWIN HEAVY-DUTY FLOOR/PEDESTAL GRINDERS (x=4.72 & x=5.58, z=-4.56)
+	var gr_root := Node3D.new()
+	gr_root.name = "H1_Shop_Grinders"
+	fit.add_child(gr_root)
+	for g_idx in range(2):
+		var gx := 4.72 if g_idx == 0 else 5.58
+		var gz := -4.56
+		_prop_pbr_box(Vector3(0.46, 0.07, 0.46), frame_m, Vector3(gx, ftop + 0.035, gz), gr_root, true, true)
+		_prop_cyl(0.085, 0.11, 0.96, frame_m, Vector3(gx, ftop + 0.52, gz), gr_root, Vector3.ZERO, true, 14)
+		_prop_cyl(0.14, 0.14, 0.36, blue_bin_m if g_idx == 0 else red_tool_m, Vector3(gx, ftop + 1.12, gz), gr_root, Vector3(0.0, 0.0, PI * 0.5), true, 16)
+		for side_x: float in [-0.24, 0.24]:
+			_prop_cyl(0.145, 0.145, 0.048, steel_dk_m, Vector3(gx + side_x, ftop + 1.12, gz), gr_root, Vector3(0.0, 0.0, PI * 0.5), false, 16)
+			_prop_cyl(0.125, 0.125, 0.036, med_wht_m, Vector3(gx + side_x, ftop + 1.12, gz + 0.02), gr_root, Vector3(0.0, 0.0, PI * 0.5), false, 16)
+			# Transparent spark shield + dust chute
+			var sp_s := _prop_pbr_box(Vector3(0.09, 0.12, 0.012), cnc_glass_m, Vector3(gx + side_x, ftop + 1.24, gz + 0.14), gr_root, false, false, Vector3(-0.35, 0.0, 0.0))
+			sp_s.set_meta("no_batch", true)
+
+	# 2D. BIG HONKING FLAT STEEL/BUTCHER-BLOCK ASSEMBLY & LAYOUT WORKTABLES!
+	# Main Central Assembly Island (3.00 m x 1.12 m flat worktop at x=5.45, z=-2.55)
+	var wt1 := Node3D.new()
+	wt1.name = "H1_Shop_Worktable_Main"
+	fit.add_child(wt1)
+	var t1x := 5.45
+	var t1z := -2.55
+	_prop_pbr_box(Vector3(3.00, 0.072, 1.12), wood_m, Vector3(t1x, ftop + 0.90, t1z), wt1, true, true)
+	_prop_pbr_box(Vector3(2.86, 0.036, 0.96), steel_dk_m, Vector3(t1x, ftop + 0.24, t1z), wt1, false, true)
+	for lx: float in [t1x - 1.38, t1x, t1x + 1.38]:
+		for lz: float in [t1z - 0.46, t1z + 0.46]:
+			_prop_pbr_box(Vector3(0.075, 0.88, 0.075), frame_m, Vector3(lx, ftop + 0.44, lz), wt1, false, true)
+	# Heavy machinist vise on SW corner + H4-H6 blueprint rolls + wire basket of milled Player fixed-LED brackets!
+	_prop_pbr_box(Vector3(0.24, 0.18, 0.30), blue_bin_m, Vector3(t1x - 1.24, ftop + 1.02, t1z + 0.34), wt1, false, true)
+	_prop_cyl(0.012, 0.012, 0.28, steel_m, Vector3(t1x - 1.24, ftop + 1.00, t1z + 0.52), wt1, Vector3(0.0, 0.0, PI * 0.5), false, 10)
+	for rz: float in [t1z - 0.24, t1z - 0.10]:
+		_prop_cyl(0.034, 0.034, 0.72, med_wht_m, Vector3(t1x + 0.88, ftop + 0.97, rz), wt1, Vector3(0.0, 0.0, PI * 0.5), false, 12)
+	# Milled aluminum fixed-LED bracket wire basket for Player!
+	_prop_pbr_box(Vector3(0.42, 0.14, 0.30), steel_dk_m, Vector3(t1x + 1.12, ftop + 1.00, t1z + 0.26), wt1, false, false)
+	for bi in range(4):
+		_prop_pbr_box(Vector3(0.07, 0.05, 0.22), steel_m, Vector3(t1x + 0.98 + float(bi) * 0.09, ftop + 1.06, t1z + 0.26), wt1, false, false)
+
+	# Second Big Honking Steel Layout & Nozzle-Rebuild Worktable (2.40 m x 0.98 m at x=8.75, z=-4.44)
+	var wt2 := Node3D.new()
+	wt2.name = "H1_Shop_Worktable_Layout"
+	fit.add_child(wt2)
+	var t2x := 8.75
+	var t2z := -4.44
+	_prop_pbr_box(Vector3(2.40, 0.064, 0.98), steel_m, Vector3(t2x, ftop + 0.90, t2z), wt2, true, true)
+	for lx: float in [t2x - 1.10, t2x + 1.10]:
+		for lz: float in [t2z - 0.42, t2z + 0.42]:
+			_prop_pbr_box(Vector3(0.075, 0.88, 0.075), frame_m, Vector3(lx, ftop + 0.44, lz), wt2, false, true)
+	_prop_pbr_box(Vector3(0.96, 0.74, 0.78), red_tool_m, Vector3(t2x - 0.52, ftop + 0.39, t2z), wt2, true, true)
+	# Lavacrete 3D-Printer Nozzle Rebuild Jig on East half of layout table + translucent amber TIG weld curtain
+	for gx: float in [t2x + 0.34, t2x + 0.86]:
+		_prop_cyl(0.022, 0.022, 0.76, steel_m, Vector3(gx, ftop + 1.30, t2z - 0.14), wt2, Vector3.ZERO, false, 10)
+	_prop_pbr_box(Vector3(0.62, 0.075, 0.12), hazard_m, Vector3(t2x + 0.60, ftop + 1.68, t2z - 0.14), wt2, false, false)
+	_prop_cyl(0.13, 0.055, 0.40, brass_m, Vector3(t2x + 0.60, ftop + 1.32, t2z - 0.14), wt2, Vector3.ZERO, false, 16)
+	var weld_curtain_m := StandardMaterial3D.new()
+	weld_curtain_m.albedo_color = Color(0.86, 0.46, 0.12, 0.46)
+	weld_curtain_m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	weld_curtain_m.roughness = 0.35
+	var wc_mi := _prop_pbr_box(Vector3(0.024, 1.90, 1.40), weld_curtain_m, Vector3(7.32, ftop + 1.06, -4.30), wt2, false, false)
+	wc_mi.set_meta("no_batch", true)
+	# East wall Al/Ti/SS Bar-Stock Rack (x=10.65, z=-2.95)
+	_prop_pbr_box(Vector3(0.46, 1.96, 1.72), frame_m, Vector3(10.68, ftop + 0.98, -2.95), fit, true, true)
+	for sy: float in [0.46, 0.96, 1.46]:
+		_prop_cyl(0.032, 0.032, 1.54, steel_m if sy < 1.2 else brass_m, Vector3(10.50, ftop + sy, -2.95), fit, Vector3(PI * 0.5, 0.0, 0.0), false, 12)
+
+	# 2E. Shop Specialized Utilities: 600 m3/hr Cyclonic Basalt-Dust & Weld-Fume Extractor + 50 L 8-Bar Air Receiver!
+	var dust_root := Node3D.new()
+	dust_root.name = "H1_Shop_DustExtractor"
+	fit.add_child(dust_root)
+	_prop_cyl(0.28, 0.12, 0.92, hazard_m, Vector3(0.56, ftop + 1.36, -2.05), dust_root, Vector3.ZERO, true, 16)
+	_prop_cyl(0.24, 0.24, 0.72, steel_dk_m, Vector3(0.56, ftop + 0.38, -2.05), dust_root, Vector3.ZERO, true, 16)
+	_prop_cyl(0.075, 0.075, 1.45, steel_m, Vector3(1.18, ftop + 1.96, -2.70), dust_root, Vector3(0.48, 0.0, -0.52), false, 12)
+
+	var air_root := Node3D.new()
+	air_root.name = "H1_Shop_AirCompressor"
+	fit.add_child(air_root)
+	_prop_cyl(0.20, 0.20, 0.92, blue_bin_m, Vector3(9.88, ftop + 0.34, -1.58), air_root, Vector3(0.0, 0.0, PI * 0.5), true, 18)
+	_prop_pbr_box(Vector3(0.38, 0.26, 0.24), steel_dk_m, Vector3(9.88, ftop + 0.64, -1.58), air_root, false, true)
+	# Nadya's Shop Queue & Block 2 Wall-Cure Whiteboard on South wall (x=6.60, z=-5.04)
+	HabUtilitiesBuilder._add_board_label(fit, Vector3(6.60, ftop + 1.62, -5.02), 0.0, Vector2(1.42, 0.68),
+		Color(0.92, 0.93, 0.90), Color(0.18, 0.16, 0.14),
+		"NADYA · MACHINE & NOZZLE SHOP\nBLOCK 2 ROOF CURE: 0/36 -> 36/36\nSHOP QUEUE: H2 PLAYER\n6x FIXED-HEIGHT LED BRACKETS (PAID)")
 
 	# =========================================================================
 	# 3. B-02 (SOUTH-CENTER): CENTRAL OUTPOST UTILITIES CORE (WATER / UPA / OGA / 500V DC / CDRA)
@@ -5833,11 +6248,20 @@ func _build_interior_lights(hab_root: Node3D) -> void:
 	var sws_ehall := _add_switch_panel(up_root, Vector3(2.305, 1.42, -0.25), PI * 0.5, "E HALL", [{"label": "E HALL", "fx": fx_ehall}])
 
 	# --- UPSTAIRS SMALL ROOMS (1 panel per berth & hygiene pod right inside door; all start OFF by default) ---
+	# Per-crew Kelvin warmth + softened shadows + strictly-contained non-shadow bounce fills (0 wall bleed, 0 extra shadow omnis!)
 	var is_player_hab := (hab_root.name == "H2_PLAYER")
-	var fx_b1 := _pendant_fixture(up_root, Vector3(-7.8, 2.66, -3.8625), 1.15, 1.25, 6.5, berth_warm)
-	var fx_b2 := _pendant_fixture(up_root, Vector3(-7.8, 2.68, -1.0875), 1.15, 1.25, 6.5, berth_warm)
-	var fx_b3 := _pendant_fixture(up_root, Vector3(7.8, 2.66, -3.8625), 1.15, 1.25, 6.5, berth_warm)
-	var fx_b4 := _pendant_fixture(up_root, Vector3(7.8, 2.68, -1.0875), 1.15, 1.25, 6.5, berth_warm)
+	var b1_col := _berth_kelvin_color(hab_root.name, 1)
+	var b2_col := _berth_kelvin_color(hab_root.name, 2)
+	var b3_col := _berth_kelvin_color(hab_root.name, 3)
+	var b4_col := _berth_kelvin_color(hab_root.name, 4)
+	var fx_b1 := _pendant_fixture(up_root, Vector3(-7.8, 2.66, -3.8625), 1.15, 1.45, 7.4, b1_col)
+	var fx_b2 := _pendant_fixture(up_root, Vector3(-7.8, 2.68, -1.0875), 1.15, 1.45, 7.4, b2_col)
+	var fx_b3 := _pendant_fixture(up_root, Vector3(7.8, 2.66, -3.8625), 1.15, 1.45, 7.4, b3_col)
+	var fx_b4 := _pendant_fixture(up_root, Vector3(7.8, 2.68, -1.0875), 1.15, 1.45, 7.4, b4_col)
+	_add_berth_soft_ambient_fill(fx_b1["light"], Vector3(-7.8, 1.50, -3.7875), b1_col)
+	_add_berth_soft_ambient_fill(fx_b2["light"], Vector3(-7.8, 1.50, -1.0875), b2_col)
+	_add_berth_soft_ambient_fill(fx_b3["light"], Vector3(7.8, 1.50, -3.7875), b3_col)
+	_add_berth_soft_ambient_fill(fx_b4["light"], Vector3(7.8, 1.50, -1.0875), b4_col)
 	var sws_b1 := _add_switch_panel(up_root, Vector3(-4.755, 1.42, -4.175), -PI * 0.5, "BERTH 1", [{"label": "BERTH 1", "fx": fx_b1}], false)
 	var sws_b2 := _add_switch_panel(up_root, Vector3(-4.755, 1.42, -1.40), -PI * 0.5, "BERTH 2", [{"label": "BERTH 2", "fx": fx_b2}], false)
 	var sws_b3 := _add_switch_panel(up_root, Vector3(4.755, 1.42, -4.175), PI * 0.5, "BERTH 3", [{"label": "BERTH 3", "fx": fx_b3}], false)
@@ -5889,10 +6313,10 @@ func _build_interior_lights(hab_root: Node3D) -> void:
 	# All lab lights start OFF by default except H2_PLAYER's Player Lab
 	var is_h1 := (hab_root.name == "H1")
 	var is_h3 := (hab_root.name == "H3")
-	var sw_la := "FAB SHOP" if is_h1 else ("HUMAN FACTORS" if is_h3 else "LAB A")
-	var sw_lb := "UTILITIES" if is_h1 else ("GEOPHYSICS" if is_h3 else "LAB B")
-	var sw_lc := "NOC WEST" if is_h1 else ("BASALT CERAMICS" if is_h3 else "LAB C")
-	var sw_lp := "NOC EAST" if is_h1 else ("SUITS & ROBOTICS" if is_h3 else "PLAYER LAB")
+	var sw_la := "NOC / TELEOPS" if is_h1 else ("HUMAN FACTORS" if is_h3 else "SYNBIO LAB")
+	var sw_lb := "UTILITIES" if is_h1 else ("GEOPHYSICS" if is_h3 else "GEOCHEM LAB")
+	var sw_lc := "SHOP WEST" if is_h1 else ("BASALT CERAMICS" if is_h3 else "PETROLOGY LAB")
+	var sw_lp := "SHOP EAST" if is_h1 else ("SUITS & ROBOTICS" if is_h3 else "PLAYER LAB")
 	var sws_lab_a := _add_switch_panel(down_root, Vector3(-7.50, -1.33, -0.955), PI, sw_la, [{"label": sw_la, "fx": fx_lab_a}], false)
 	var sws_lab_b := _add_switch_panel(down_root, Vector3(-1.95, -1.33, -0.955), PI, sw_lb, [{"label": sw_lb, "fx": fx_lab_b}], false)
 	var sws_lab_c := _add_switch_panel(down_root, Vector3(3.63, -1.33, -0.955), PI, sw_lc, [{"label": sw_lc, "fx": fx_lab_c}], false)
@@ -6437,6 +6861,8 @@ func _sync_dimmable_fixture_energies(night_dim: float) -> void:
 		var l: Light3D = entry["light"] as Light3D
 		if l != null and is_instance_valid(l):
 			var is_on := l.visible
+			if bool(entry.get("parent_gated", false)) and l.get_parent() is Node3D:
+				is_on = (l.get_parent() as Node3D).visible
 			l.light_energy = float(entry["base_energy"]) * night_dim if is_on else 0.0
 			for d: Dictionary in entry["diffusers"]:
 				var dm: StandardMaterial3D = d["mat"] as StandardMaterial3D

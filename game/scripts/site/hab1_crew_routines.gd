@@ -218,6 +218,8 @@ var _last_total_min: float = 0.0
 var _last_gym_treadmill: bool = false
 var _last_gym_bike: bool = false
 var _gym_state_initialized: bool = false
+var _last_mateo_carrying_guitar: bool = false
+var _mateo_guitar_initialized: bool = false
 var _last_occ_sig: String = ""
 var _awake_room_occupancy: Dictionary = {}
 
@@ -338,6 +340,21 @@ func step_real(delta_real: float) -> void:
 		if not is_sleeping and not room_key.is_empty():
 			awake_occ[room_key] = int(awake_occ.get(room_key, 0)) + 1
 
+		# Carryable personal props (Director Note #3: Mateo's acoustic guitar, mugs/thermos, field tablets!)
+		var prop_kind: String = _select_carried_prop(cid, act_label, target_wp, is_sleeping)
+		if str(cs.get("carried_prop", "")) != prop_kind:
+			cs["carried_prop"] = prop_kind
+			_apply_carried_prop_vis(cs, prop_kind)
+
+	# Sync Mateo's H1 B3 wall-mounted guitar cradle visibility (hides while Mateo carries it to Lounge!)
+	var mateo_guitar_out: bool = false
+	if _crew_state.has("mateo"):
+		mateo_guitar_out = (str((_crew_state["mateo"] as Dictionary).get("carried_prop", "")) == "guitar")
+	if (not _mateo_guitar_initialized) or mateo_guitar_out != _last_mateo_carrying_guitar:
+		_mateo_guitar_initialized = true
+		_last_mateo_carrying_guitar = mateo_guitar_out
+		_push_mateo_guitar_cradle(not mateo_guitar_out)
+
 	if (not _gym_state_initialized) or treadmill_busy != _last_gym_treadmill or bike_busy != _last_gym_bike:
 		_gym_state_initialized = true
 		_last_gym_treadmill = treadmill_busy
@@ -392,6 +409,53 @@ func get_crew_activity(crew_id: String) -> String:
 	if _crew_state.has(crew_id):
 		return str((_crew_state[crew_id] as Dictionary).get("activity", ""))
 	return ""
+
+
+func get_crew_carried_prop(crew_id: String) -> String:
+	if _crew_state.has(crew_id):
+		return str((_crew_state[crew_id] as Dictionary).get("carried_prop", ""))
+	return ""
+
+
+static func _select_carried_prop(cid: String, act_label: String, target_wp: String, is_sleeping: bool) -> String:
+	if is_sleeping:
+		return ""
+	if act_label == "Morning Hygiene" or act_label == "Evening Hygiene" or act_label.begins_with("H1 Gym") or act_label == "Wind Down":
+		return ""
+	# Mateo's travel acoustic guitar leaves his H1 B3 wall cradle whenever he heads to H1 Lounge rec!
+	if cid == "mateo" and (
+		act_label == "Lounge TV / Movie"
+		or act_label == "Playing Cards"
+		or target_wp.begins_with("lounge_")
+	):
+		return "guitar"
+	# Personal mug / Cal's thermos for coffee, breakfast, lunch & dinner
+	if act_label.begins_with("Morning Coffee") or act_label == "Breakfast" or act_label == "Lunch" or act_label == "Dinner":
+		return "mug"
+	# Field clipboard / glowing datapad during lab shifts, NOC ops & cross-hab inspection rounds
+	if act_label != "Reading" and act_label != "Lounge TV / Movie" and act_label != "Playing Cards":
+		return "tablet"
+	return ""
+
+
+func _apply_carried_prop_vis(cs: Dictionary, prop_kind: String) -> void:
+	var n_mug: Node3D = cs.get("prop_mug", null) as Node3D
+	var n_tab: Node3D = cs.get("prop_tablet", null) as Node3D
+	var n_gtr: Node3D = cs.get("prop_guitar", null) as Node3D
+	if n_mug != null:
+		n_mug.visible = (prop_kind == "mug")
+	if n_tab != null:
+		n_tab.visible = (prop_kind == "tablet")
+	if n_gtr != null:
+		n_gtr.visible = (prop_kind == "guitar")
+
+
+func _push_mateo_guitar_cradle(wall_mounted_visible: bool) -> void:
+	if not is_inside_tree():
+		return
+	for cradle in get_tree().get_nodes_in_group("mateo_guitar_cradle"):
+		if cradle is Node3D:
+			(cradle as Node3D).visible = wall_mounted_visible
 
 
 func get_all_crew_ids() -> Array[String]:
@@ -766,7 +830,7 @@ func _build_waypoint_graph() -> void:
 	_build_hab_living_graph(h1_x, "", ["berth_nadya", "berth_cal", "berth_mateo", "berth_samira"])
 	_build_hab_stair_graph(h1_x, "")
 
-	# H1 Basement Spine & Workstations / Gym
+	# H1 Basement Spine & Workstations / Gym (Swapped per Director approval: Compact NOC in B-01, Unified Machine Shop in B-03+B-04!)
 	_add_wp_at(h1_x, "bsmt_spine_fab", -8.36, BASEMENT_FLOOR_Y, 0.00)
 	_add_wp_at(h1_x, "bsmt_spine_med", -4.55, BASEMENT_FLOOR_Y, 0.00)
 	_add_wp_at(h1_x, "bsmt_spine_util", -2.79, BASEMENT_FLOOR_Y, 0.00)
@@ -774,16 +838,19 @@ func _build_waypoint_graph() -> void:
 	_add_wp_at(h1_x, "bsmt_spine_noc1", 2.79, BASEMENT_FLOOR_Y, 0.00)
 	_add_wp_at(h1_x, "bsmt_spine_noc2", 8.36, BASEMENT_FLOOR_Y, 0.00)
 
-	_add_wp_at(h1_x, "door_fab", -8.36, BASEMENT_FLOOR_Y, -0.80)
-	_add_wp_at(h1_x, "bsmt_fab", -8.35, BASEMENT_FLOOR_Y, -3.70)
-	_add_wp_at(h1_x, "bsmt_fab_jig", -6.90, BASEMENT_FLOOR_Y, -2.95)
+	# B-01 (SW): Compact NOC / SOC Command Bay (Cal Rig 1 at -9.52, Nadya Rig 2 at -7.08)
+	_add_wp_at(h1_x, "door_noc_b01", -8.36, BASEMENT_FLOOR_Y, -0.80)
+	_add_wp_at(h1_x, "bsmt_noc_1", -9.52, BASEMENT_FLOOR_Y, -3.18)
+	_add_wp_at(h1_x, "bsmt_noc_2", -7.08, BASEMENT_FLOOR_Y, -3.18)
+	# B-02 (South-Center): Outpost Utilities Core
 	_add_wp_at(h1_x, "door_util", -2.79, BASEMENT_FLOOR_Y, -0.80)
 	_add_wp_at(h1_x, "bsmt_util_w", -4.05, BASEMENT_FLOOR_Y, -3.40)
 	_add_wp_at(h1_x, "bsmt_util_e", -1.55, BASEMENT_FLOOR_Y, -3.40)
-	_add_wp_at(h1_x, "door_noc1", 2.79, BASEMENT_FLOOR_Y, -0.80)
-	_add_wp_at(h1_x, "bsmt_noc_1", 2.80, BASEMENT_FLOOR_Y, -3.16)
-	_add_wp_at(h1_x, "door_noc2", 8.36, BASEMENT_FLOOR_Y, -0.80)
-	_add_wp_at(h1_x, "bsmt_noc_2", 7.40, BASEMENT_FLOOR_Y, -3.16)
+	# Merged B-03 + B-04 (SE, 44.5 m2): Nadya's Full-Scale Heavy Machine, CNC & Nozzle Shop!
+	_add_wp_at(h1_x, "door_fab", 2.79, BASEMENT_FLOOR_Y, -0.80)
+	_add_wp_at(h1_x, "bsmt_fab", 3.55, BASEMENT_FLOOR_Y, -1.68)
+	_add_wp_at(h1_x, "door_fab_e", 8.36, BASEMENT_FLOOR_Y, -0.80)
+	_add_wp_at(h1_x, "bsmt_fab_jig", 7.80, BASEMENT_FLOOR_Y, -2.55)
 	_add_wp_at(h1_x, "door_med", -4.55, BASEMENT_FLOOR_Y, 0.80)
 	_add_wp_at(h1_x, "bsmt_med", -3.65, BASEMENT_FLOOR_Y, 3.60)
 	_add_wp_at(h1_x, "bsmt_med_bench", -5.45, BASEMENT_FLOOR_Y, 2.65)
@@ -798,17 +865,18 @@ func _build_waypoint_graph() -> void:
 	_connect("bsmt_spine_util", "bsmt_spine_c")
 	_connect("bsmt_spine_c", "bsmt_spine_noc1")
 	_connect("bsmt_spine_noc1", "bsmt_spine_noc2")
-	_connect("bsmt_spine_fab", "door_fab")
-	_connect("door_fab", "bsmt_fab")
-	_connect("door_fab", "bsmt_fab_jig")
+	_connect("bsmt_spine_fab", "door_noc_b01")
+	_connect("door_noc_b01", "bsmt_noc_1")
+	_connect("door_noc_b01", "bsmt_noc_2")
+	_connect("bsmt_noc_1", "bsmt_noc_2")
 	_connect("bsmt_spine_util", "door_util")
 	_connect("door_util", "bsmt_util_w")
 	_connect("door_util", "bsmt_util_e")
-	_connect("bsmt_spine_noc1", "door_noc1")
-	_connect("door_noc1", "bsmt_noc_1")
-	_connect("bsmt_spine_noc2", "door_noc2")
-	_connect("door_noc2", "bsmt_noc_2")
-	_connect("bsmt_noc_1", "bsmt_noc_2")
+	_connect("bsmt_spine_noc1", "door_fab")
+	_connect("door_fab", "bsmt_fab")
+	_connect("bsmt_spine_noc2", "door_fab_e")
+	_connect("door_fab_e", "bsmt_fab_jig")
+	_connect("bsmt_fab", "bsmt_fab_jig")
 	_connect("bsmt_spine_med", "door_med")
 	_connect("door_med", "bsmt_med")
 	_connect("door_med", "bsmt_med_bench")
@@ -1079,6 +1147,66 @@ func _spawn_crew_placeholders() -> void:
 		lbl.text = "%s\nInitializing" % str(def["name"])
 		crew_root.add_child(lbl)
 
+		# Carryable personal prop sockets (Director Note #3: mug/thermos, field tablet, Mateo's acoustic guitar!)
+		var prop_right := Node3D.new()
+		prop_right.name = "CarryPropRight"
+		prop_right.position = Vector3(0.76, 1.36, -0.06)
+		crew_root.add_child(prop_right)
+
+		var prop_mug := Node3D.new()
+		prop_mug.name = "CarryMug"
+		prop_mug.visible = false
+		prop_right.add_child(prop_mug)
+		var mug_mat := StandardMaterial3D.new()
+		mug_mat.albedo_color = Color(0.72, 0.76, 0.80) if cid == "cal" else Color(0.84, 0.44, 0.24)
+		mug_mat.metallic = 0.75 if cid == "cal" else 0.05
+		mug_mat.roughness = 0.30
+		var mug_h := 0.22 if cid == "cal" else 0.11 # Cal carries his tall stainless thermos!
+		var mug_cm := CylinderMesh.new()
+		mug_cm.top_radius = 0.042
+		mug_cm.bottom_radius = 0.040
+		mug_cm.height = mug_h
+		var mug_mi := MeshInstance3D.new()
+		mug_mi.mesh = mug_cm
+		mug_mi.material_override = mug_mat
+		mug_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		prop_mug.add_child(mug_mi)
+
+		var prop_tab := Node3D.new()
+		prop_tab.name = "CarryTablet"
+		prop_tab.visible = false
+		prop_right.add_child(prop_tab)
+		var tab_m := StandardMaterial3D.new()
+		tab_m.albedo_color = Color(0.14, 0.16, 0.20)
+		tab_m.roughness = 0.40
+		var tab_scr := StandardMaterial3D.new()
+		tab_scr.albedo_color = Color(0.14, 0.32, 0.42)
+		tab_scr.emission_enabled = true
+		tab_scr.emission = Color(0.24, 0.76, 0.90)
+		tab_scr.emission_energy_multiplier = 0.85
+		_add_prim_box(prop_tab, Vector3(0.024, 0.28, 0.21), Vector3.ZERO, tab_m)
+		_add_prim_box(prop_tab, Vector3(0.008, 0.23, 0.17), Vector3(-0.014, 0.0, 0.0), tab_scr)
+
+		var prop_gtr: Node3D = null
+		if cid == "mateo":
+			var prop_back := Node3D.new()
+			prop_back.name = "CarryPropBack"
+			prop_back.position = Vector3(0.02, 1.18, 0.17)
+			prop_back.rotation_degrees = Vector3(0.0, 0.0, -24.0)
+			crew_root.add_child(prop_back)
+			prop_gtr = Node3D.new()
+			prop_gtr.name = "CarryGuitar"
+			prop_gtr.visible = false
+			prop_back.add_child(prop_gtr)
+			var gtr_wood := StandardMaterial3D.new()
+			gtr_wood.albedo_color = Color(0.68, 0.46, 0.26)
+			gtr_wood.roughness = 0.45
+			var gtr_neck := StandardMaterial3D.new()
+			gtr_neck.albedo_color = Color(0.16, 0.14, 0.13)
+			gtr_neck.roughness = 0.55
+			_add_prim_box(prop_gtr, Vector3(0.32, 0.42, 0.09), Vector3(0.0, -0.14, 0.0), gtr_wood)
+			_add_prim_box(prop_gtr, Vector3(0.055, 0.48, 0.028), Vector3(0.0, 0.28, 0.0), gtr_neck)
+
 		var start_wp: String = str(def["berth_wp"])
 		crew_root.position = _waypoints[start_wp] as Vector3
 		_crew_state[cid] = {
@@ -1090,6 +1218,10 @@ func _spawn_crew_placeholders() -> void:
 			"activity": "Initializing",
 			"room_key": "",
 			"is_awake": false,
+			"carried_prop": "",
+			"prop_mug": prop_mug,
+			"prop_tablet": prop_tab,
+			"prop_guitar": prop_gtr,
 		}
 
 

@@ -234,15 +234,22 @@ func _run() -> void:
 	_assert(l_h2_laba.visible and l_h2_laba.light_energy > 0.5,
 		"Walking inside occupied H2 lab_a keeps light ON even with door closed")
 
-	# Verify H1 merged NOC bay (B-03 + B-04): opening West NOC door lights BOTH halves!
+	# Verify H1 merged Machine Shop bay (B-03 + B-04): during Shift 2 (800 min), Nadya works inside B-03+B-04!
+	# Opening West Shop door (d_h1_labc) lights BOTH halves of the merged 44.5 m2 shop!
+	clock.call("set_time", 1, 800.0)
+	crew._snap_all_to_current_time()
+	await process_frame
 	sb.call("update_room_occupancy_lighting", true, Vector3(-27.2, -1.2, 0.0))
 	_assert(not l_h1_labc.visible and not l_h1_plab.visible,
-		"H1 merged NOC stays technically OFF behind closed doors")
+		"H1 merged Machine Shop (B-03+B-04) stays technically OFF behind closed doors")
 	_open_door_instant(d_h1_labc, 1.0)
 	sb.call("update_room_occupancy_lighting", true, Vector3(-27.2, -1.2, 0.0))
 	_assert(l_h1_labc.visible and l_h1_plab.visible,
-		"Opening H1 NOC door lights BOTH halves of merged NOC bay when Nadya/Cal are working")
+		"Opening H1 Shop West door lights BOTH halves of merged Machine Shop when Nadya is working")
 	_open_door_instant(d_h1_labc, 0.0)
+	# Return to 09:00 for remaining lighting checks
+	clock.call("set_time", 1, 540.0)
+	crew._snap_all_to_current_time()
 
 	# Verify 50% Mars Night Dimming applies to NPC-lit rooms too!
 	clock.call("set_time", 1, 0.0) # Mars midnight -> sun_elev < -6 deg -> night_dim = 0.50
@@ -294,6 +301,134 @@ func _run() -> void:
 	# Verify Player's H2 B-04 Agronomy Lab remains default ON
 	_assert(l_h2_plab.visible and l_h2_plab.light_energy > 0.5,
 		"Player's H2 B-04 Agronomy Lab remains default ON")
+
+	# =========================================================================
+	# TEST 4: Approved H1/H2/H3 Interior Rework, Customized Rooms, Utilities & Carryable Props
+	# =========================================================================
+	var h1_node := main_inst.get_node_or_null("H1") as Node3D
+	var h2_node := main_inst.get_node_or_null("H2_PLAYER") as Node3D
+	var h3_node := main_inst.get_node_or_null("H3") as Node3D
+	_assert(h1_node != null and h2_node != null and h3_node != null, "H1, H2_PLAYER, and H3 roots present")
+
+	# 4a. H1 Common Teleops removed + H1 Basement Floorplan Swap: Compact NOC in B-01 (x < -5.5), Unified Machine Shop in B-03+B-04 (x > 0.0)
+	var h1_living := h1_node.get_node_or_null("H2_Living") as Node3D
+	var h2_living := h2_node.get_node_or_null("H2_Living") as Node3D
+	var h1_teleops_cols := 0
+	var h2_teleops_cols := 0
+	for pair_liv: Array in [[h1_living, -30.0, true], [h2_living, 0.0, false]]:
+		var lr: Node3D = pair_liv[0] as Node3D
+		var hx_l: float = float(pair_liv[1])
+		var is_h1_l: bool = bool(pair_liv[2])
+		if lr == null:
+			continue
+		var st_l: Array[Node] = [lr]
+		while not st_l.is_empty():
+			var n_l: Node = st_l.pop_back()
+			if n_l is CollisionShape3D:
+				var gp := (n_l as CollisionShape3D).global_position
+				var lx_l := gp.x - hx_l
+				if gp.y > 0.25 and gp.y < 1.30 and lx_l > -10.5 and lx_l < -6.3 and gp.z > 0.50 and gp.z < 2.10:
+					if is_h1_l:
+						h1_teleops_cols += 1
+					else:
+						h2_teleops_cols += 1
+			for ch in n_l.get_children():
+				st_l.append(ch)
+	_assert(h1_teleops_cols == 0 and h2_teleops_cols > 0,
+		"H1 common-area teleops station removed (H1 cols=%d, H2 cols=%d)" % [h1_teleops_cols, h2_teleops_cols])
+
+	var rig1 := h1_node.find_child("TeleopRig_1", true, false) as Node3D
+	var rig2 := h1_node.find_child("TeleopRig_2", true, false) as Node3D
+	var noc_lbl := h1_node.find_child("H1_NOC_StatusLabel", true, false) as Node3D
+	var scada := h1_node.find_child("H1_NOC_SCADA_Rack", true, false) as Node3D
+	_assert(rig1 != null and rig2 != null and noc_lbl != null and scada != null,
+		"H1 Compact NOC nodes (TeleopRig_1, TeleopRig_2, H1_NOC_StatusLabel, H1_NOC_SCADA_Rack) present")
+	if rig1 != null and rig2 != null and noc_lbl != null:
+		_assert(rig1.position.x < -5.575 and rig2.position.x < -5.575 and noc_lbl.position.x < -5.575,
+			"H1 Compact NOC located strictly inside B-01 (rig1=%.2f, rig2=%.2f, status=%.2f)" % [rig1.position.x, rig2.position.x, noc_lbl.position.x])
+
+	var cnc := h1_node.find_child("H1_Shop_CNC_5Axis", true, false) as Node3D
+	var dpress := h1_node.find_child("H1_Shop_DrillPress", true, false) as Node3D
+	var grinders := h1_node.find_child("H1_Shop_Grinders", true, false) as Node3D
+	var wt_main := h1_node.find_child("H1_Shop_Worktable_Main", true, false) as Node3D
+	var wt_lay := h1_node.find_child("H1_Shop_Worktable_Layout", true, false) as Node3D
+	var dust_ex := h1_node.find_child("H1_Shop_DustExtractor", true, false) as Node3D
+	var air_comp := h1_node.find_child("H1_Shop_AirCompressor", true, false) as Node3D
+	_assert(cnc != null and dpress != null and grinders != null and wt_main != null and wt_lay != null and dust_ex != null and air_comp != null,
+		"H1 Unified Machine Shop (B-03+B-04) has full-size 5-axis CNC, Drill Press, Grinders, Worktables, Dust Extractor & Air Compressor")
+	_assert(h1_node.find_child("H1_Med_O2_Manifold", true, false) != null and h1_node.find_child("H1_Med_PlaceholderBoard", true, false) != null and h1_node.find_child("H1_Gym_ExhaustDuct", true, false) != null,
+		"H1 specialized utilities (Med O2 manifold, neutral placeholder board, Gym exhaust duct) present")
+
+	# 4b. Bedroom furniture trim (BerthEntryCaddy x12) & softer non-shadow bounce fills (zero extra shadow omnis)
+	var caddy_count := 0
+	var fill_count := 0
+	var fill_shadows := 0
+	var stack: Array[Node] = [main_inst]
+	while not stack.is_empty():
+		var cur: Node = stack.pop_back()
+		if cur.name == "BerthEntryCaddy":
+			caddy_count += 1
+		elif cur.name.begins_with("BerthSoftBounceFill") and cur is OmniLight3D:
+			fill_count += 1
+			if (cur as OmniLight3D).shadow_enabled:
+				fill_shadows += 1
+		for ch in cur.get_children():
+			stack.append(ch)
+	_assert(caddy_count == 12, "All 12 berths trimmed to single bookcase + BerthEntryCaddy (got %d)" % caddy_count)
+	_assert(fill_count == 24 and fill_shadows == 0, "All 12 berths have 2x strictly-contained non-shadow soft bounce fills (count=%d, shadow=%d)" % [fill_count, fill_shadows])
+
+	# 4c. H3 Storage Bug Fixed + Common Spine LFP UPS & IFHX + H2/H3 Specialized Labs
+	_assert(h2_node.find_child("H2_AgronomyStorageRack", true, false) != null, "H2 has H2_AgronomyStorageRack")
+	_assert(h3_node.find_child("H2_AgronomyStorageRack", true, false) == null and h3_node.find_child("H3_CeramicsSuitsStorageRack", true, false) != null,
+		"H3 storage bug FIXED: zero Agronomy Salt Rack in H3; H3_CeramicsSuitsStorageRack present")
+	for h_chk in [h1_node, h2_node, h3_node]:
+		_assert(h_chk.find_child("UnderStair_LFP_UPS_20kWh", true, false) != null and h_chk.find_child("UnderStair_Glycol_IFHX_15kW", true, false) != null,
+			"%s has Common Spine 20 kWh LFP UPS & 15 kWth Glycol IFHX" % h_chk.name)
+
+	_assert(h2_node.find_child("H2_LabB01_Keiko", true, false) != null and h2_node.find_child("H2_LabB02_Tessa", true, false) != null and h2_node.find_child("H2_LabB03_Kwame", true, false) != null and h2_node.find_child("H2_GrowLightSubPanel", true, false) != null,
+		"H2 specialized labs (Keiko SynBio, Tessa Geochem, Kwame Petrology) & Grow-Light Sub-Panel present")
+	_assert(h3_node.find_child("H3_LabB01_Elena", true, false) != null and h3_node.find_child("H3_LabB02_Lukas", true, false) != null and h3_node.find_child("H3_Mei_KilnGlycolJacket", true, false) != null and h3_node.find_child("H3_Ollie_LiIonVault", true, false) != null and h3_node.find_child("H3_Ollie_PLSSManifold", true, false) != null and h3_node.find_child("H3_EastRF_ColdplateRack", true, false) != null,
+		"H3 specialized labs (Elena Acoustic, Lukas SPE/Glovebox, Mei 12kW Kiln Glycol Jacket, Ollie Vented Li-Ion Vault & PLSS, East RF Coldplate) present")
+
+	# 4d. Carryable Personal Props (Director Note #3: Mateo's acoustic guitar + wall mount sync, mugs, tablets!)
+	clock.call("set_time", 1, 540.0) # 09:00 Work shift
+	crew._snap_all_to_current_time()
+	_assert(crew.get_crew_carried_prop("nadya") == "tablet" and crew.get_crew_carried_prop("samira") == "tablet",
+		"Crew carry field tablets during work shifts (nadya=%s, samira=%s)" % [crew.get_crew_carried_prop("nadya"), crew.get_crew_carried_prop("samira")])
+
+	# Check Mateo's guitar wall mount vs carried state
+	var guitar_cradle := h1_node.find_child("H1_Mateo_GuitarWallMount", true, false) as Node3D
+	_assert(guitar_cradle != null, "H1_Mateo_GuitarWallMount exists in Mateo's berth (H1 B3)")
+	if guitar_cradle != null:
+		# While Mateo is sleeping at 02:00 -> guitar is mounted on H1 B3 wall cradle!
+		clock.call("set_time", 1, 120.0)
+		crew._snap_all_to_current_time()
+		_assert(crew.get_crew_carried_prop("mateo") == "" and guitar_cradle.visible == true,
+			"Mateo's guitar stays mounted on H1 B3 wall while sleeping")
+		# Find a sol where Mateo picks TV_MOVIES or CARDS in evening rec (1200 min -> Lounge!)
+		var mateo_lounge_sol := -1
+		for s in range(1, 30):
+			var rec := CrewRoutines.compute_evening_rec(s)
+			var pick := str((rec["assignments"] as Dictionary).get("mateo", ""))
+			if pick == "TV_MOVIES" or pick == "CARDS":
+				mateo_lounge_sol = s
+				break
+		_assert(mateo_lounge_sol > 0, "Found evening sol (%d) where Mateo heads to H1 Lounge rec" % mateo_lounge_sol)
+		if mateo_lounge_sol > 0:
+			clock.call("set_time", mateo_lounge_sol, 1210.0)
+			crew._snap_all_to_current_time()
+			_assert(crew.get_crew_carried_prop("mateo") == "guitar" and guitar_cradle.visible == false,
+				"Mateo visibly carries his acoustic guitar during H1 Lounge rec (and H1 B3 wall mount hides!)")
+
+	# Breakfast mug check (check Sol 1 735 min Lunch -> crew carry personal mug/thermos!)
+	clock.call("set_time", 1, 735.0)
+	crew._snap_all_to_current_time()
+	var any_mug := false
+	for cid in expected_ids:
+		if crew.get_crew_carried_prop(cid) == "mug":
+			any_mug = true
+			break
+	_assert(any_mug, "Crew visibly carry personal mugs / Cal's steel thermos during meals")
 
 	print("==============================================")
 	if _failures == 0:
