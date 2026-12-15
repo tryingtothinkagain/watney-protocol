@@ -946,10 +946,17 @@ func _build_hab_living_graph(hx: float, pfx: String, berth_ids: Array[String]) -
 	_add_wp_at(hx, pfx + "hyg_e_door", 2.15, LIVING_FLOOR_Y, -2.25)
 	_add_wp_at(hx, pfx + "hyg_e", 1.05, LIVING_FLOOR_Y, -2.25)
 
-	_add_wp_at(hx, pfx + "lounge_entry", -6.80, LIVING_FLOOR_Y, 3.30)
-	_add_wp_at(hx, pfx + "lounge_tv_1", -9.20, LIVING_FLOOR_Y, 4.95)
-	_add_wp_at(hx, pfx + "lounge_tv_2", -8.00, LIVING_FLOOR_Y, 4.95)
-	_add_wp_at(hx, pfx + "lounge_read", -10.45, LIVING_FLOOR_Y, 4.20)
+	if pfx.is_empty():
+		# Hab 1 90-deg rotated lounge: East sofa faces West (-X) toward SHELL_W TV; North return along SHELL_N
+		_add_wp_at(hx, "lounge_entry", -6.35, LIVING_FLOOR_Y, 3.45)
+		_add_wp_at(hx, "lounge_tv_1", -7.48, LIVING_FLOOR_Y, 3.05)
+		_add_wp_at(hx, "lounge_tv_2", -7.48, LIVING_FLOOR_Y, 4.05)
+		_add_wp_at(hx, "lounge_read", -8.80, LIVING_FLOOR_Y, 4.95)
+	else:
+		_add_wp_at(hx, pfx + "lounge_entry", -6.80, LIVING_FLOOR_Y, 3.30)
+		_add_wp_at(hx, pfx + "lounge_tv_1", -9.20, LIVING_FLOOR_Y, 4.95)
+		_add_wp_at(hx, pfx + "lounge_tv_2", -8.00, LIVING_FLOOR_Y, 4.95)
+		_add_wp_at(hx, pfx + "lounge_read", -10.45, LIVING_FLOOR_Y, 4.20)
 
 	_add_wp_at(hx, pfx + "galley_coffee", 4.35, LIVING_FLOOR_Y, 2.50)
 	_add_wp_at(hx, pfx + "galley_seat_0", 5.00, LIVING_FLOOR_Y, 2.93)

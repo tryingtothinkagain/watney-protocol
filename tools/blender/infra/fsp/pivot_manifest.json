@@ -1,0 +1,193 @@
+{
+  "asset_pair": "PWR-FSP-01 + PWR-PMAD-01",
+  "display_name": "NASA 40 kWe Fission Surface Power Reactor Unit + 500 V DC Paschen-Safe PMAD Skid",
+  "shared_material_count": 7,
+  "shared_material_budget": 7,
+  "shared_materials": [
+    "Mat_CFRP_Spars_2K",
+    "Mat_Gunmetal_Shield_4K",
+    "Mat_Quilted_Gold_MLI_2K",
+    "Mat_SafetyOchre_Hazard_2K",
+    "Mat_Telemetry_LED",
+    "Mat_Titanium_Mast_2K",
+    "Mat_Z93_Radiator_4K"
+  ],
+  "combined_tris_per_site": 29004,
+  "reactor": {
+    "total_tris": 22764,
+    "material_count": 7,
+    "materials": [
+      "Mat_CFRP_Spars_2K",
+      "Mat_Gunmetal_Shield_4K",
+      "Mat_Quilted_Gold_MLI_2K",
+      "Mat_SafetyOchre_Hazard_2K",
+      "Mat_Telemetry_LED",
+      "Mat_Titanium_Mast_2K",
+      "Mat_Z93_Radiator_4K"
+    ],
+    "bounds_godot": {
+      "min": [
+        -3.75,
+        0.0,
+        -3.75
+      ],
+      "max": [
+        3.75,
+        7.1,
+        3.75
+      ],
+      "size": [
+        7.5,
+        7.1,
+        7.5
+      ]
+    },
+    "per_object_tris": {
+      "FPSE_Convertor_01": 1284,
+      "FPSE_Convertor_02": 1284,
+      "FPSE_Convertor_03": 1284,
+      "FPSE_Convertor_04": 1284,
+      "GoldMLI_DustThermal_Baffle": 912,
+      "HazardPlacards_Mast": 296,
+      "RadiatorPetal_01": 244,
+      "RadiatorPetal_02": 244,
+      "RadiatorPetal_03": 244,
+      "RadiatorPetal_04": 244,
+      "RadiatorPetal_05": 244,
+      "RadiatorPetal_06": 244,
+      "RadiatorPetal_07": 244,
+      "RadiatorPetal_08": 244,
+      "RadiatorPetal_09": 244,
+      "RadiatorPetal_10": 244,
+      "RadiatorPetal_11": 244,
+      "RadiatorPetal_12": 244,
+      "RadiatorPetal_13": 244,
+      "RadiatorPetal_14": 244,
+      "RadiatorPetal_15": 244,
+      "RadiatorPetal_16": 244,
+      "RadiatorUmbrella_Hub": 3486,
+      "ReactorVessel_PitAssembly": 3394,
+      "StatusBeacon_Top": 184,
+      "Stirling_Conversion_Mast": 5452
+    },
+    "pit_assembly_max_radius_m": 1.6,
+    "berm_inner_toe_m": 1.66,
+    "pit_clearance_gap_mm": 60.0,
+    "guy_strut_crest_pads_godot": [
+      [
+        2.3688,
+        2.55,
+        2.3688
+      ],
+      [
+        -2.3688,
+        2.55,
+        2.3688
+      ],
+      [
+        -2.3688,
+        2.55,
+        -2.3688
+      ],
+      [
+        2.3688,
+        2.55,
+        -2.3688
+      ]
+    ],
+    "umbrella_hub_pivot_godot": [
+      0.0,
+      6.18,
+      0.0
+    ],
+    "status_beacon_pivot_godot": [
+      0.0,
+      6.95,
+      0.0
+    ],
+    "petal_count": 16,
+    "petal_cant_deg": 15.0,
+    "petal_stow_rot_z_deg": -75.0,
+    "glb_path": "C:\\Users\\Samuel\\.gemini\\antigravity\\brain\\5cd257d6-8992-49f6-bd17-57ade1d62bb6\\scratch\\infra_stage3\\fsp\\pwr_fsp_01_reactor.glb",
+    "glb_size_mb": 17.13
+  },
+  "pmad": {
+    "total_tris": 6240,
+    "material_count": 5,
+    "materials": [
+      "Mat_CFRP_Spars_2K",
+      "Mat_Gunmetal_Shield_4K",
+      "Mat_SafetyOchre_Hazard_2K",
+      "Mat_Telemetry_LED",
+      "Mat_Titanium_Mast_2K"
+    ],
+    "bounds_godot": {
+      "min": [
+        -1.2,
+        0.0,
+        -0.825
+      ],
+      "max": [
+        1.2,
+        1.54,
+        0.825
+      ],
+      "size": [
+        2.4,
+        1.54,
+        1.65
+      ]
+    },
+    "per_object_tris": {
+      "GroundPlinth_Skirt": 480,
+      "HVDC_Bushings_East": 812,
+      "Paschen_BreakerCanisters_01": 426,
+      "Paschen_BreakerCanisters_02": 426,
+      "PMAD_StatusPanel": 230,
+      "Pressurized_N2_Cabinet": 3866
+    },
+    "glb_path": "C:\\Users\\Samuel\\.gemini\\antigravity\\brain\\5cd257d6-8992-49f6-bd17-57ade1d62bb6\\scratch\\infra_stage3\\fsp\\pwr_pmad_01.glb",
+    "glb_size_mb": 6.36
+  },
+  "live_world_placement": {
+    "reactor_centers_xz": [
+      [
+        -147.0,
+        -30.0
+      ],
+      [
+        -147.0,
+        -10.0
+      ],
+      [
+        -147.0,
+        10.0
+      ]
+    ],
+    "pmad_local_offset_xz": [
+      6.8,
+      1.6
+    ],
+    "pmad_centers_xz": [
+      [
+        -140.2,
+        -28.4
+      ],
+      [
+        -140.2,
+        -8.4
+      ],
+      [
+        -140.2,
+        11.6
+      ]
+    ],
+    "hvdc_east_bushings_local_x": 1.2,
+    "berm_inner_toe_r": 1.66,
+    "berm_crest_r_range": [
+      2.94,
+      3.7
+    ],
+    "berm_crest_h_m": 2.68
+  }
+}

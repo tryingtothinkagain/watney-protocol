@@ -365,10 +365,34 @@ func _test_lounge_nw_corner(scene: Node) -> void:
 		var north_gap := 5.50 - max_north_z
 		print("  Hab %.0f lounge colliders=%d west_x=%.3f (gap=%.3fm) north_z=%.3f (gap=%.3fm) east_x=%.3f" % [hab_x, lounge_count, min_west_x, west_gap, max_north_z, north_gap, max_east_x])
 		_assert(lounge_count >= 5, "Hab %.0f found lounge furniture colliders (%d)" % [hab_x, lounge_count])
-		_assert(west_gap >= 0.04 and west_gap <= 0.14, "Hab %.0f west couch snugly clears SHELL_W (gap=%.3fm in [0.04..0.14])" % [hab_x, west_gap])
+		_assert(west_gap >= 0.04 and west_gap <= 0.14, "Hab %.0f west furniture snugly clears SHELL_W (gap=%.3fm in [0.04..0.14])" % [hab_x, west_gap])
 		_assert(north_gap >= 0.04 and north_gap <= 0.14, "Hab %.0f north couch snugly clears SHELL_N (gap=%.3fm in [0.04..0.14])" % [hab_x, north_gap])
 		_assert(cove_clips == 0, "Hab %.0f zero sofa colliders clip the NW r=0.15 corner cove" % hab_x)
 		_assert(max_east_x <= -7.05, "Hab %.0f lounge east edge (%.3f) opens central walkway east of x=-7.05" % [hab_x, max_east_x])
+		if absf(hab_x - (-30.0)) < 1.0:
+			var h1_tv := lr.find_child("H1_WestWall_TV", true, false) as Node3D
+			_assert(h1_tv != null, "H1 90-deg rotated West-wall TV (H1_WestWall_TV) mounted on SHELL_W")
+
+	# Verify BerthDoorCoatRack exists in all 12 berths on the door wall with NOTHING underneath it!
+	var coat_racks: Array[Node] = []
+	_collect_by_name(scene, "BerthDoorCoatRack", coat_racks)
+	_assert(coat_racks.size() == 12, "All 12 berths have BerthDoorCoatRack on the door wall (got %d)" % coat_racks.size())
+	var under_coat_obstructions := 0
+	for lr_b: Node in living_roots:
+		var hx_b := _hab_origin_x(lr_b)
+		var cols_b: Array[CollisionShape3D] = []
+		_collect_colliders(lr_b, cols_b)
+		for c_b: CollisionShape3D in cols_b:
+			var bs_b := c_b.shape as BoxShape3D
+			if bs_b == null:
+				continue
+			var gp_b := c_b.global_position
+			var lx_b := gp_b.x - hx_b
+			if gp_b.y > 0.20 and gp_b.y < 1.40 and absf(lx_b) >= 4.76 and absf(lx_b) <= 5.20:
+				# Coat racks sit at z = in_z0 + 0.46 -> -4.64 (B1/B3) and -1.865 (B2/B4)
+				if absf(gp_b.z - (-4.64)) < 0.30 or absf(gp_b.z - (-1.865)) < 0.30:
+					under_coat_obstructions += 1
+	_assert(under_coat_obstructions == 0, "Zero benches/caddies/obstructions underneath BerthDoorCoatRack across all 12 berths (found %d)" % under_coat_obstructions)
 
 
 func _test_l1_shadow_budget_and_culling(scene: Node) -> void:

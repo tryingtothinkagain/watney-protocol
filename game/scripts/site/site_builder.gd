@@ -1699,7 +1699,7 @@ func _build_h2_living(hab_root: Node3D) -> Node3D:
 	_box(Vector3(11.15, 0.09, 0.12), beam_col, Vector3(0.0, girder_y, well_z1 + 0.06), root, 1.0, false)
 
 	var ftop := y0 + FLOOR_T * 0.5
-	_build_lounge_props(root, ftop)
+	_build_lounge_props(root, ftop, is_h1)
 	# Director note: Hab 1 already has its dedicated basement NOC (B-01), so omit the common-area teleops station in H1!
 	if not is_h1:
 		_build_teleops_props(root, ftop)
@@ -1713,9 +1713,10 @@ func _build_h2_living(hab_root: Node3D) -> Node3D:
 	_build_airlock_interior(root, ftop)
 	return root
 
-func _build_lounge_props(root: Node3D, ftop: float) -> void:
+func _build_lounge_props(root: Node3D, ftop: float, is_h1: bool = false) -> void:
 	## Crew Lounge / Rec: woven wool rug, sculpted L-sectional sofa with plump cushions & knit throw pillows,
-	## walnut coffee table with ceramic mug & datapad, and telemetry/media display
+	## walnut coffee table with ceramic mug & datapad, and telemetry/media display.
+	## In H1 (no common-area teleops), rotated 90 degrees so the TV hangs flush on SHELL_W facing East!
 	var frame_m := _pbr_mat("powdercoat", Color(0.24, 0.25, 0.28))
 	var frame_lt_m := _pbr_mat("powdercoat", Color(0.30, 0.31, 0.34))
 	var sofa_m := _pbr_mat("linen", Color(0.40, 0.37, 0.34))
@@ -1727,10 +1728,6 @@ func _build_lounge_props(root: Node3D, ftop: float) -> void:
 	var rug_body_m := _pbr_mat("woven_rug", Color(0.38, 0.34, 0.31))
 	var screen_bezel_m := _pbr_mat("powdercoat", Color(0.15, 0.16, 0.18))
 
-	# Woven area rug with braided border (tucked with L-sectional into NW corner)
-	_prop_pbr_box(Vector3(3.90, 0.014, 2.35), rug_edge_m, Vector3(-8.78, ftop + 0.007, 4.19), root, false, false)
-	_prop_pbr_box(Vector3(3.60, 0.017, 2.05), rug_body_m, Vector3(-8.78, ftop + 0.009, 4.19), root, false, false)
-
 	# Shared sculpted sofa cushion meshes (watertight superellipsoids)
 	var seat_n_mesh := _mesh_superellipsoid(Vector3(0.89, 0.175, 0.76), 0.46, 0.38, false, 16, 10)
 	var back_n_mesh := _mesh_superellipsoid(Vector3(0.86, 0.42, 0.20), 0.52, 0.42, false, 16, 10)
@@ -1739,6 +1736,76 @@ func _build_lounge_props(root: Node3D, ftop: float) -> void:
 	var back_w_mesh := _mesh_superellipsoid(Vector3(0.20, 0.42, 0.96), 0.52, 0.42, false, 16, 10)
 	var arm_w_mesh := _mesh_superellipsoid(Vector3(0.86, 0.40, 0.16), 0.42, 0.36, false, 14, 8)
 	var throw_pil_mesh := _mesh_superellipsoid(Vector3(0.36, 0.30, 0.13), 0.72, 0.58, false, 14, 8)
+
+	if is_h1:
+		# H1 90-deg rotated lounge: TV flush on SHELL_W (x = -10.95, facing East +X) above low walnut console;
+		# L-sectional faces West (-X) with North return along SHELL_N, opening wide East & South walkways!
+		_prop_pbr_box(Vector3(2.35, 0.014, 3.60), rug_edge_m, Vector3(-8.78, ftop + 0.007, 3.65), root, false, false)
+		_prop_pbr_box(Vector3(2.05, 0.017, 3.30), rug_body_m, Vector3(-8.78, ftop + 0.009, 3.65), root, false, false)
+
+		# East 3-seat main sofa section facing West (-X) toward SHELL_W TV (x in [-7.94..-7.075], z in [2.135..4.985])
+		var es_x := -7.52
+		var es_z := 3.56
+		_prop_pbr_box(Vector3(0.84, 0.13, 2.85), frame_m, Vector3(es_x, ftop + 0.18, es_z), root, true, true)
+		for lx: float in [es_x - 0.35, es_x + 0.35]:
+			for lz: float in [es_z - 1.30, es_z + 1.30]:
+				_prop_cyl(0.020, 0.028, 0.12, frame_m, Vector3(lx, ftop + 0.06, lz), root, Vector3.ZERO, false, 10)
+		var seat_e_mesh := _mesh_superellipsoid(Vector3(0.76, 0.175, 0.89), 0.46, 0.38, false, 16, 10)
+		var back_e_mesh := _mesh_superellipsoid(Vector3(0.20, 0.42, 0.86), 0.52, 0.42, false, 16, 10)
+		for ci in range(3):
+			var cz := (es_z - 0.92) + float(ci) * 0.92
+			_prop_mesh(seat_e_mesh, cush_m, Vector3(es_x - 0.03, ftop + 0.33, cz), root, Vector3.ZERO, false)
+			_prop_mesh(back_e_mesh, sofa_m, Vector3(es_x + 0.29, ftop + 0.58, cz), root, Vector3(0.0, 0.0, 0.14), false)
+		_prop_pbr_box(Vector3(0.09, 0.46, 2.85), frame_lt_m, Vector3(es_x + 0.40, ftop + 0.50, es_z), root, true, true)
+		_prop_mesh(arm_w_mesh, sofa_m, Vector3(es_x, ftop + 0.42, es_z - 1.42), root, Vector3.ZERO, false, Vector3(0.84, 0.40, 0.16))
+
+		# North return chaise tucked snugly against SHELL_N (z = 4.99 -> 6.5 cm clear of z=5.50, x in [-9.89..-7.79])
+		var nr_x := -8.84
+		var nr_z := 4.99
+		_prop_pbr_box(Vector3(2.10, 0.13, 0.86), frame_m, Vector3(nr_x, ftop + 0.18, nr_z), root, true, true)
+		for lx: float in [nr_x - 0.95, nr_x + 0.95]:
+			for lz: float in [nr_z - 0.35, nr_z + 0.35]:
+				_prop_cyl(0.020, 0.028, 0.12, frame_m, Vector3(lx, ftop + 0.06, lz), root, Vector3.ZERO, false, 10)
+		var seat_nr_mesh := _mesh_superellipsoid(Vector3(0.99, 0.175, 0.76), 0.46, 0.38, false, 16, 10)
+		var back_nr_mesh := _mesh_superellipsoid(Vector3(0.96, 0.42, 0.20), 0.52, 0.42, false, 16, 10)
+		for ci in range(2):
+			var cx := (nr_x - 0.52) + float(ci) * 1.02
+			_prop_mesh(seat_nr_mesh, cush_m, Vector3(cx, ftop + 0.33, nr_z - 0.03), root, Vector3.ZERO, false)
+			_prop_mesh(back_nr_mesh, sofa_m, Vector3(cx, ftop + 0.58, nr_z + 0.29), root, Vector3(-0.14, 0.0, 0.0), false)
+		_prop_pbr_box(Vector3(2.10, 0.46, 0.09), frame_lt_m, Vector3(nr_x, ftop + 0.50, nr_z + 0.40), root, true, true)
+		_prop_mesh(arm_n_mesh, sofa_m, Vector3(nr_x - 1.04, ftop + 0.42, nr_z), root, Vector3.ZERO, false, Vector3(0.16, 0.40, 0.86))
+		# Plump knit accent throw pillows
+		_prop_mesh(throw_pil_mesh, pillow_a_m, Vector3(es_x + 0.09, ftop + 0.51, es_z - 1.10), root, Vector3(0.10, -PI * 0.5 + 0.24, 0.18), false)
+		_prop_mesh(throw_pil_mesh, pillow_b_m, Vector3(nr_x - 0.75, ftop + 0.51, nr_z + 0.09), root, Vector3(-0.18, -0.26, 0.10), false)
+
+		# Rotated walnut & steel coffee table (0.78 x 1.50 m, aligned N-S facing West TV)
+		var ct_x := -8.78
+		var ct_z := 3.45
+		_prop_pbr_box(Vector3(0.78, 0.044, 1.50), wood_m, Vector3(ct_x, ftop + 0.40, ct_z), root, true, true)
+		_prop_pbr_box(Vector3(0.62, 0.026, 1.34), frame_lt_m, Vector3(ct_x, ftop + 0.18, ct_z), root, false, false)
+		for lx: float in [ct_x - 0.33, ct_x + 0.33]:
+			for lz: float in [ct_z - 0.68, ct_z + 0.68]:
+				_prop_cyl(0.017, 0.021, 0.38, frame_m, Vector3(lx, ftop + 0.19, lz), root, Vector3.ZERO, false, 10)
+		_prop_pbr_box(Vector3(0.17, 0.014, 0.24), screen_bezel_m, Vector3(ct_x + 0.08, ftop + 0.43, ct_z - 0.32), root, false, false, Vector3(0.0, 0.22, 0.0))
+		_emissive_box(Vector3(0.13, 0.004, 0.20), Color(0.14, 0.30, 0.40), Color(0.16, 0.42, 0.56), 0.7, Vector3(ct_x + 0.08, ftop + 0.439, ct_z - 0.32), root, 0.22)
+		_add_ceramic_mug(root, Vector3(ct_x - 0.10, ftop + 0.422, ct_z + 0.35), Color(0.84, 0.81, 0.75), 1.0, true)
+
+		# Crew media & habitat telemetry TV hung flush on WESTERN WALL (SHELL_W, x = -10.95, facing East +X!)
+		var tv_z := 3.45
+		var tv_x := -10.945
+		var tv_root := Node3D.new()
+		tv_root.name = "H1_WestWall_TV"
+		root.add_child(tv_root)
+		_prop_pbr_box(Vector3(0.045, 0.94, 1.68), screen_bezel_m, Vector3(tv_x, ftop + 1.48, tv_z), tv_root, false, true)
+		_emissive_box(Vector3(0.012, 0.84, 1.58), Color(0.12, 0.22, 0.28), Color(0.14, 0.32, 0.42), 0.65, Vector3(tv_x + 0.026, ftop + 1.48, tv_z), tv_root)
+		# Low walnut & dark-steel media console along SHELL_W directly beneath the TV (x in [-10.95..-10.57], west_gap = 0.05m)
+		_prop_pbr_box(Vector3(0.38, 0.44, 1.90), frame_m, Vector3(-10.76, ftop + 0.22, tv_z), tv_root, true, true)
+		_prop_pbr_box(Vector3(0.40, 0.036, 1.94), wood_m, Vector3(-10.76, ftop + 0.455, tv_z), tv_root, false, false)
+		return
+
+	# Standard H2/H3 Lounge layout (woven area rug tucked with L-sectional into NW corner, facing South TV)
+	_prop_pbr_box(Vector3(3.90, 0.014, 2.35), rug_edge_m, Vector3(-8.78, ftop + 0.007, 4.19), root, false, false)
+	_prop_pbr_box(Vector3(3.60, 0.017, 2.05), rug_body_m, Vector3(-8.78, ftop + 0.009, 4.19), root, false, false)
 
 	# North modular sofa section pushed snugly into NW corner (6.5 cm clear of SHELL_N at z=5.50)
 	var ns_x := -8.63
@@ -3278,6 +3345,50 @@ func _add_berth_personal_props(
 				Color(0.95, 0.94, 0.88), Color(0.16, 0.28, 0.22),
 				"DR. HARLAN REEVES · TIST\npH TARGET: 5.8 - 6.2 (NFT)\nEC: 1.4-2.2 mS/cm · STAY CURIOUS")
 
+const BERTH_MOD_PATHS := {
+	"H1_1": "res://scripts/site/berths/berth_h1_b1_nadya.gd",
+	"H1_2": "res://scripts/site/berths/berth_h1_b2_cal.gd",
+	"H1_3": "res://scripts/site/berths/berth_h1_b3_mateo.gd",
+	"H1_4": "res://scripts/site/berths/berth_h1_b4_samira.gd",
+	"H2_PLAYER_1": "res://scripts/site/berths/berth_h2_b1_tessa.gd",
+	"H2_PLAYER_2": "res://scripts/site/berths/berth_h2_b2_keiko.gd",
+	"H2_PLAYER_3": "res://scripts/site/berths/berth_h2_b3_kwame.gd",
+	"H2_PLAYER_4": "res://scripts/site/berths/berth_h2_b4_player.gd",
+	"H3_1": "res://scripts/site/berths/berth_h3_b1_elena.gd",
+	"H3_2": "res://scripts/site/berths/berth_h3_b2_lukas.gd",
+	"H3_3": "res://scripts/site/berths/berth_h3_b3_mei.gd",
+	"H3_4": "res://scripts/site/berths/berth_h3_b4_ollie.gd",
+}
+
+func _get_berth_mod_script_path(hab_name: String, berth_idx: int) -> String:
+	return str(BERTH_MOD_PATHS.get("%s_%d" % [hab_name, berth_idx], ""))
+
+func _load_berth_glb(res_path: String) -> Node3D:
+	## Runtime GLB loader for custom berth hero props (res://assets/props/berths/...glb).
+	## Marks imported meshes no_batch so static box batching never mangles imported GLB geometry.
+	var abs_path := ProjectSettings.globalize_path(res_path)
+	if not FileAccess.file_exists(abs_path):
+		push_warning("SiteBuilder._load_berth_glb: missing GLB at %s" % res_path)
+		return null
+	var gltf := GLTFDocument.new()
+	var state := GLTFState.new()
+	var err := gltf.append_from_file(abs_path, state)
+	if err != OK:
+		push_warning("SiteBuilder._load_berth_glb: failed to load %s (err=%d)" % [res_path, err])
+		return null
+	var scene_root := gltf.generate_scene(state) as Node3D
+	if scene_root == null:
+		return null
+	_mark_subtree_no_batch(scene_root)
+	var st: Array[Node] = [scene_root]
+	while not st.is_empty():
+		var cur: Node = st.pop_back()
+		if cur is MeshInstance3D:
+			(cur as MeshInstance3D).cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
+		for ch in cur.get_children():
+			st.append(ch)
+	return scene_root
+
 func _add_berth(
 	parent: Node3D,
 	x0: float,
@@ -3460,7 +3571,7 @@ func _add_berth(
 	var desk_cx := out_x + in_dir * 3.92
 	_build_berth_bookcase(berth_root, b1_cx, shelf_w, shelf_d, unit_h, ftop, in_z0 + 0.02, frame_m, frame_dk_m, wood_m, steel_m, 11 + berth_idx * 7, true)
 
-	# Compact Entry Storage Caddy / Coat-Hook Rail / Boot Cubby beside bedroom door (replaces bulky 2nd bookcase!)
+	# Compact Entry Storage Caddy / Boot Cubby beside bedroom door (NO coat rack above it!)
 	var caddy_root := Node3D.new()
 	caddy_root.name = "BerthEntryCaddy"
 	berth_root.add_child(caddy_root)
@@ -3468,14 +3579,22 @@ func _add_berth(
 	var cd_d := 0.34
 	var cd_cx := out_x + in_dir * (4.72 + cd_w * 0.5)
 	var cd_cz := in_z0 + 0.02 + cd_d * 0.5
-	# Low boot cubby bench (h = 0.46 m) + mid drop-tray shelf (h = 0.96 m) + wall PEEK coat-hook rail (h = 1.56 m)
+	# Low boot cubby bench (h = 0.46 m) + mid drop-tray shelf (h = 0.96 m), clean open wall above
 	_prop_pbr_box(Vector3(cd_w, 0.44, cd_d), frame_m, Vector3(cd_cx, ftop + 0.22, cd_cz), caddy_root, true, true)
 	_prop_pbr_box(Vector3(cd_w + 0.02, 0.034, cd_d + 0.02), wood_m, Vector3(cd_cx, ftop + 0.455, cd_cz), caddy_root, false, false)
 	_prop_pbr_box(Vector3(cd_w - 0.08, 0.028, 0.22), wood_m, Vector3(cd_cx, ftop + 0.96, in_z0 + 0.13), caddy_root, false, false)
-	_prop_pbr_box(Vector3(cd_w - 0.04, 0.085, 0.026), wood_dk_m, Vector3(cd_cx, ftop + 1.56, in_z0 + 0.034), caddy_root, false, false)
+
+	# Wall-mounted Coat Rack moved strictly onto the DOOR WALL with 100% EMPTY FLOOR underneath!
+	# (Clears sliding door opening door_z +/- 0.50m, light switch at in_z0 + 0.925m, and South corner fillet)
+	var door_wall_x := door_x - in_dir * (WALL_T * 0.5)
+	var coat_z := in_z0 + 0.46
+	var coat_root := Node3D.new()
+	coat_root.name = "BerthDoorCoatRack"
+	berth_root.add_child(coat_root)
+	_prop_pbr_box(Vector3(0.026, 0.085, 0.62), wood_dk_m, Vector3(door_wall_x - in_dir * 0.015, ftop + 1.56, coat_z), coat_root, false, false)
 	for hk_i in range(4):
-		var hkx := cd_cx - 0.24 + float(hk_i) * 0.16
-		_prop_cyl(0.008, 0.010, 0.055, steel_m, Vector3(hkx, ftop + 1.56, in_z0 + 0.062), caddy_root, Vector3(PI * 0.5 - 0.28, 0.0, 0.0), false, 8)
+		var hkz := coat_z - 0.225 + float(hk_i) * 0.15
+		_prop_cyl(0.008, 0.010, 0.055, steel_m, Vector3(door_wall_x - in_dir * 0.044, ftop + 1.56, hkz), coat_root, Vector3(0.0, 0.0, in_dir * (PI * 0.5 - 0.28)), false, 8)
 
 	# Grained walnut workstation desk (generous open wall space above for framed personal art & pinboards!)
 	var desk_w := 1.44
@@ -3532,8 +3651,45 @@ func _add_berth(
 	_prop_cyl(0.048, 0.048, 0.006, _emissive_mat(Color(0.96, 0.90, 0.78), lamp_warm, 1.35), hood_pos + hood_down, berth_root, hood_rot, false, 14)
 	_add_pen_cup(berth_root, Vector3(desk_cx - in_dir * 0.38, desk_top_y, in_z0 + 0.16))
 	_add_ceramic_mug(berth_root, Vector3(desk_cx + in_dir * 0.55, desk_top_y, in_z0 + 0.25), Color(0.72, 0.36, 0.24), in_dir, true)
-	# Bespoke per-crew wall art, cultural accents & personal mementos!
-	_add_berth_personal_props(berth_root, hab_name, berth_idx, out_x, in_dir, in_z0, in_z1, ftop, desk_cx, desk_top_y)
+	# Zero-conflict modular per-berth polish hook (falls back cleanly to _add_berth_personal_props if script not yet created)
+	var berth_ctx := {
+		"out_x": out_x,
+		"door_x": door_x,
+		"door_wall_x": door_wall_x,
+		"in_dir": in_dir,
+		"door_z": door_z,
+		"in_z0": in_z0,
+		"in_z1": in_z1,
+		"ftop": ftop,
+		"wall_s_z": in_z0 + 0.022,
+		"wall_n_z": in_z1 - 0.022,
+		"desk_cx": desk_cx,
+		"desk_top_y": desk_top_y,
+		"mon_cx": mon_cx,
+		"ns_cx": ns_cx,
+		"ns_top_y": ftop + ns_h,
+		"ns_cz": corner_zc,
+		"shelf_cx": b1_cx,
+		"caddy_cx": cd_cx,
+		"caddy_top_y": ftop + 0.472,
+		"caddy_shelf_y": ftop + 0.974,
+		"bed_cx": bed_cx,
+		"bed_cz": bed_cz,
+		"wall_t": WALL_T,
+		"hab_name": hab_name,
+		"berth_idx": berth_idx,
+		"sb": self,
+		"load_glb": Callable(self, "_load_berth_glb"),
+	}
+	var mod_path := _get_berth_mod_script_path(hab_name, berth_idx)
+	if not mod_path.is_empty() and ResourceLoader.exists(mod_path):
+		var mod_script: Variant = load(mod_path)
+		if mod_script != null and mod_script.has_method("populate"):
+			mod_script.call("populate", berth_root, berth_ctx)
+		else:
+			_add_berth_personal_props(berth_root, hab_name, berth_idx, out_x, in_dir, in_z0, in_z1, ftop, desk_cx, desk_top_y)
+	else:
+		_add_berth_personal_props(berth_root, hab_name, berth_idx, out_x, in_dir, in_z0, in_z1, ftop, desk_cx, desk_top_y)
 	# Sculpted ergonomic swivel task chair facing South (-Z)
 	_build_task_chair(berth_root, Vector3(mon_cx, ftop, in_z0 + 0.90), PI + in_dir * 0.12)
 
@@ -3944,22 +4100,15 @@ func _build_h1_living_fitout(root: Node3D, ftop: float) -> void:
 	for mug_p: Vector3 in [Vector3(4.86, ftop + 0.835, 3.32), Vector3(6.14, ftop + 0.835, 3.78)]:
 		_prop_cyl(0.040, 0.038, 0.10, ceramic_m, mug_p, fit, Vector3.ZERO, false, 12)
 
-	# --- 3. NW LOUNGE REC DETAIL (zero colliders inside NW lounge sofa test box z > 2.60!) ---
-	# Grounded low walnut/steel media credenza + twin vertical mounting columns supporting H1's Lounge TV
-	# (replaces the omitted H1 common-area teleops partition so the TV never floats & opens up the West lounge!)
-	var tv_x := -8.60
-	var tv_z := 2.41
-	_prop_pbr_box(Vector3(1.88, 0.44, 0.36), locker_m, Vector3(tv_x, ftop + 0.22, tv_z), fit, true, true)
-	_prop_pbr_box(Vector3(1.92, 0.036, 0.38), wood_m, Vector3(tv_x, ftop + 0.455, tv_z), fit, false, false)
-	for brx: float in [tv_x - 0.50, tv_x + 0.50]:
-		_prop_cyl(0.024, 0.026, 1.04, steel_dk_m, Vector3(brx, ftop + 0.96, tv_z), fit, Vector3.ZERO, false, 12)
-	# Sleek empty A-frame wire guitar stand in H1 Lounge (Mateo carries his guitar from H1 B3 wall mount!)
-	var g_x := -6.68
-	var g_z := 2.52
-	for sx: float in [-0.14, 0.14]:
-		_prop_cyl(0.008, 0.008, 0.44, bezel_m, Vector3(g_x + sx, ftop + 0.20, g_z), fit, Vector3(-0.22, 0.0, sx * 0.35), false, 8)
-		_prop_cyl(0.008, 0.008, 0.32, bezel_m, Vector3(g_x + sx, ftop + 0.14, g_z - 0.10), fit, Vector3(0.45, 0.0, 0.0), false, 8)
-	_prop_cyl(0.009, 0.009, 0.30, bezel_m, Vector3(g_x, ftop + 0.39, g_z - 0.04), fit, Vector3(0.0, 0.0, PI * 0.5), false, 8)
+	# --- 3. NW LOUNGE REC DETAIL (zero colliders inside NW lounge sofa test box!) ---
+	# Sleek empty A-frame wire guitar stand tucked cleanly beside the South end of H1's SHELL_W media console
+	# (Mateo carries his acoustic guitar from H1 B3 wall mount!)
+	var g_x := -10.72
+	var g_z := 2.22
+	for sx: float in [-0.12, 0.12]:
+		_prop_cyl(0.008, 0.008, 0.44, bezel_m, Vector3(g_x, ftop + 0.20, g_z + sx), fit, Vector3(sx * 0.35, 0.0, 0.22), false, 8)
+		_prop_cyl(0.008, 0.008, 0.32, bezel_m, Vector3(g_x - 0.10, ftop + 0.14, g_z + sx), fit, Vector3(0.0, 0.0, -0.45), false, 8)
+	_prop_cyl(0.009, 0.009, 0.26, bezel_m, Vector3(g_x - 0.04, ftop + 0.39, g_z), fit, Vector3(PI * 0.5, 0.0, 0.0), false, 8)
 
 func _build_h1_teleop_rig(
 	parent: Node3D,

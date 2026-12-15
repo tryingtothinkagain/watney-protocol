@@ -160,6 +160,8 @@ static func build_surface_infrastructure(parent: Node3D, height_fn: Callable) ->
 				child.name == "OlympusPad"
 				or child.name == "Starship_Ship4"
 				or child.name == "MarsTrailheadSignpost"
+				or child.name == "Ice_Rodwell_Drill_Rig"
+				or child.name == "PadSide_Micro_Rodwell"
 				or child.name == "Autonomous_Regolith_Excavator"
 				or child.name == "Stowed_Lavacrete_3D_Gantry"
 				or child.name == "Pressurized_Rover_SEV1"
@@ -217,96 +219,38 @@ static func _build_fsp_farm(
 		unit.position = Vector3(p.x, gy, p.y)
 		farm_root.add_child(unit)
 
-		# b. Recessed reactor pit liner collar + stainless 316L reactor vessel head + B4C/W biological shield
-		_add_cyl(unit, 1.62, 1.62, 0.36, mats["steel_dark"], Vector3(0.0, 0.08, 0.0), Vector3.ZERO, true, 24)
-		_add_cyl(unit, 1.44, 1.44, 0.14, mats["carbon_dark"], Vector3(0.0, 0.22, 0.0), Vector3.ZERO, false, 20)
-		# Stainless reactor pressure vessel head & bolted flange collar
-		_add_cyl(unit, 0.72, 0.78, 1.35, mats["stainless"], Vector3(0.0, 0.72, 0.0), Vector3.ZERO, true, 20)
-		_add_cyl(unit, 0.96, 0.96, 0.28, mats["steel_dark"], Vector3(0.0, 1.48, 0.0), Vector3.ZERO, true, 20)
-		_add_cyl(unit, 0.88, 0.88, 0.12, mats["alu_truss"], Vector3(0.0, 1.66, 0.0), Vector3.ZERO, true, 20)
-		# Circumferential flange bolt bosses around shield collar
-		for bi in range(10):
-			var bang := float(bi) * TAU / 10.0
-			_add_cyl(unit, 0.045, 0.045, 0.16, mats["stainless"], Vector3(cos(bang) * 0.84, 1.64, sin(bang) * 0.84), Vector3.ZERO, false, 8)
-
-		# c. 5.0 m Vertical Stirling / Brayton Power-Conversion Mast (y = 1.65 .. 6.20 m)
-		_add_cyl(unit, 0.42, 0.50, 4.45, mats["alu_truss"], Vector3(0.0, 3.92, 0.0), Vector3.ZERO, true, 18)
-		# Structural stiffener ribs along mast (sub-11cm detail at 147 m -> shadow off)
-		for ry: float in [2.35, 3.45, 4.55, 5.55]:
-			_add_cyl(unit, 0.54, 0.54, 0.11, mats["steel_dark"], Vector3(0.0, ry, 0.0), Vector3.ZERO, false, 18)
-		# 4 opposing Free-Piston Stirling Engine (FPSE) alternator pods mid-mast
-		for si in range(4):
-			var sang := float(si) * PI * 0.5 + PI * 0.25
-			var pod_dir := Vector3(cos(sang), 0.0, sin(sang))
-			_add_cyl(
-				unit, 0.22, 0.22, 0.92, mats["stainless"],
-				Vector3(pod_dir.x * 0.64, 3.10, pod_dir.z * 0.64),
-				Vector3(0.0, -sang, PI * 0.5), true, 14
-			)
-			_add_cyl(
-				unit, 0.26, 0.26, 0.16, mats["steel_dark"],
-				Vector3(pod_dir.x * 1.06, 3.10, pod_dir.z * 1.06),
-				Vector3(0.0, -sang, PI * 0.5), false, 12
-			)
-		# Twin vertical coolant riser pipes up the mast to radiator hub (7.5cm detail at 147 m -> shadow off)
-		for side: float in [-1.0, 1.0]:
-			_add_cyl(unit, 0.075, 0.075, 3.85, mats["stainless"], Vector3(0.0, 4.15, side * 0.56), Vector3.ZERO, false, 10)
-
-		# 4 Diagonal anodized aluminum structural guy-struts anchored to concrete pads on the berm crest
-		for gi in range(4):
-			var gang := float(gi) * PI * 0.5 + PI * 0.25
-			var p_top := Vector3(cos(gang) * 0.46, 5.25, sin(gang) * 0.46)
-			var p_berm := Vector3(cos(gang) * 3.35, 2.55, sin(gang) * 3.35)
-			_add_strut(unit, p_top, p_berm, 0.055, mats["alu_truss"], false)
-			_add_box(unit, Vector3(0.46, 0.24, 0.46), mats["steel_dark"], p_berm + Vector3(0.0, -0.06, 0.0), Vector3.ZERO, false, false)
-
-		# d. Iconic 7.5 m-diameter Folding Conical Umbrella Heat-Rejection Radiator
-		# Matte-white Z-93 / Silver-Teflon coating (NO fake sci-fi nuclear glow!)
-		var hub_y := 6.18
-		_add_cyl(unit, 0.72, 0.64, 0.46, mats["alu_truss"], Vector3(0.0, hub_y, 0.0), Vector3.ZERO, true, 20)
-		_add_cyl(unit, 0.36, 0.68, 0.32, mats["z93_white"], Vector3(0.0, hub_y + 0.36, 0.0), Vector3.ZERO, true, 16)
-
-		var umbrella_mesh := _make_fsp_umbrella_mesh(0.68, 3.75, 16, deg_to_rad(15.0), 0.055)
-		_add_custom_mesh(unit, umbrella_mesh, mats["z93_white"], Vector3(0.0, hub_y + 0.08, 0.0), Vector3.ZERO, true)
-
-		# Dark carbon-composite radial edge spars + underside deployment bracing struts (16 petals)
-		var outer_r := 3.75
-		var inner_r := 0.68
-		var cone_rise := (outer_r - inner_r) * tan(deg_to_rad(15.0))
-		for pi in range(16):
-			var ang := float(pi) * TAU / 16.0
-			var ca := cos(ang)
-			var sa := sin(ang)
-			var spar_a := Vector3(ca * inner_r, hub_y + 0.04, sa * inner_r)
-			var spar_b := Vector3(ca * outer_r, hub_y + 0.04 + cone_rise, sa * outer_r)
-			_add_strut(unit, spar_a, spar_b, 0.026, mats["carbon_dark"], false)
-			# Every second rib gets a heavy diagonal brace down to the conversion mast collar
-			if pi % 2 == 0:
-				var brace_mid := spar_a.lerp(spar_b, 0.66) + Vector3(0.0, -0.05, 0.0)
-				var mast_anchor := Vector3(ca * 0.48, 4.95, sa * 0.48)
-				_add_strut(unit, mast_anchor, brace_mid, 0.032, mats["alu_truss"], false)
+		# b-d. Stage 3 Blender 5.3.1 GLB: NASA 40 kWe Fission Surface Power Reactor Unit (PWR-FSP-01)
+		# Pit assembly r_max = 1.60 m clears berm inner toe r = 1.66 m cleanly; 4 guy-strut crest pads
+		# seat at (+-2.369, 2.55, +-2.369) on berm crest; 7.5 m 16-petal Z-93 umbrella radiator at y = 6.18 m!
+		var reactor_glb := load_vehicle_glb("res://assets/infra/pwr_fsp_01_reactor.glb")
+		if reactor_glb != null:
+			reactor_glb.name = "PWR_FSP_01_Model"
+			unit.add_child(reactor_glb)
+		else:
+			_add_cyl(unit, 0.72, 0.78, 5.8, mats["alu_truss"], Vector3(0.0, 2.9, 0.0), Vector3.ZERO, true, 16)
+			_add_cyl(unit, 3.75, 0.68, 0.8, mats["z93_white"], Vector3(0.0, 6.2, 0.0), Vector3.ZERO, true, 16)
 
 		# Solid central mast collision box
 		_add_col_box(unit, Vector3(1.5, 6.6, 1.5), Vector3(0.0, 3.3, 0.0))
 
-		# e. PMAD / 500 V DC Transformer Skid seated cleanly outside East-SE side of berm
+		# e. Stage 3 Blender 5.3.1 GLB: 500 V DC Paschen-Safe PMAD Skid (PWR-PMAD-01)
+		# Independently snapped to height_fn outside East-SE side of berm at (-140.2, -28.4/-8.4/+11.6)!
 		var pmad_wx := p.x + 6.8
 		var pmad_wz := p.y + 1.6
 		var pmad_gy := float(height_fn.call(pmad_wx, pmad_wz))
 		var pmad_ly := pmad_gy - gy
 		var pmad_pos := Vector3(6.8, pmad_ly, 1.6)
-		_add_box(unit, Vector3(2.4, 0.65, 1.65), mats["steel_dark"], pmad_pos + Vector3(0.0, -0.22, 0.0), Vector3.ZERO, false, false)
-		_add_box(unit, Vector3(2.2, 1.32, 1.42), mats["alu_truss"], pmad_pos + Vector3(0.0, 0.76, 0.0), Vector3.ZERO, true, true)
-		_add_box(unit, Vector3(2.26, 0.14, 1.48), mats["steel_dark"], pmad_pos + Vector3(0.0, 1.46, 0.0), Vector3.ZERO, false, true)
-		# Cooling fins on north/south faces + HVDC bushings on east face
-		for fi in range(6):
-			var fx := -0.82 + float(fi) * 0.33
-			_add_box(unit, Vector3(0.04, 0.96, 1.54), mats["z93_white"], pmad_pos + Vector3(fx, 0.76, 0.0), Vector3.ZERO, false, false)
-		for bz: float in [-0.28, 0.28]:
-			_add_cyl(unit, 0.06, 0.08, 0.30, mats["copper_bus"], pmad_pos + Vector3(1.18, 0.98, bz), Vector3(0.0, 0.0, PI * 0.5), false, 10)
-		# Telemetry status LEDs (subtle, non-shadow-casting)
-		_add_box(unit, Vector3(0.04, 0.06, 0.06), mats["emissive_green"], pmad_pos + Vector3(1.11, 1.18, -0.45), Vector3.ZERO, false, false)
-		_add_box(unit, Vector3(0.04, 0.06, 0.06), mats["emissive_amber"], pmad_pos + Vector3(1.11, 1.18, -0.34), Vector3.ZERO, false, false)
+		var pmad_holder := Node3D.new()
+		pmad_holder.name = "PWR_PMAD_01_Skid"
+		pmad_holder.position = pmad_pos
+		unit.add_child(pmad_holder)
+		var pmad_glb := load_vehicle_glb("res://assets/infra/pwr_pmad_01.glb")
+		if pmad_glb != null:
+			pmad_glb.name = "PWR_PMAD_01_Model"
+			pmad_holder.add_child(pmad_glb)
+		else:
+			_add_box(pmad_holder, Vector3(2.2, 1.45, 1.42), mats["alu_truss"], Vector3(0.0, 0.72, 0.0), Vector3.ZERO, true, true)
+		_add_col_box(pmad_holder, Vector3(2.4, 1.54, 1.65), Vector3(0.0, 0.77, 0.0))
 		# Short armored conduit through east berm toe into PMAD skid
 		_add_strut(unit, Vector3(4.8, 0.45, 0.8), pmad_pos + Vector3(-1.05, 0.45, 0.0), 0.07, mats["steel_dark"], false)
 
@@ -583,85 +527,27 @@ static func _build_ice_rodwell_rig(
 	mats: Dictionary,
 	pos_xz: Vector2
 ) -> Node3D:
+	## Stage 3 Blender 5.3.1 GLB: Primary 5.8 m Glacial Ice Rodwell Rig (WTR-ROD-01) at (-72, +8)
+	## EastOutlet_Flange mates directly at (+1.85, 0.68, -0.45) to Rodwell_Transfer_Pipe!
 	var root := Node3D.new()
 	root.name = "Ice_Rodwell_Drill_Rig"
 	var gy := float(height_fn.call(pos_xz.x, pos_xz.y))
-	var min_y := _sample_min_height(height_fn, pos_xz.x, pos_xz.y, 2.8)
 	root.position = Vector3(pos_xz.x, gy, pos_xz.y)
 	parent.add_child(root)
 
-	var leg_drop := maxf(0.45, (gy - min_y) + 0.35)
+	var glb := load_vehicle_glb("res://assets/infra/wtr_rod_01.glb")
+	if glb != null:
+		glb.name = "WTR_ROD_01_Model"
+		root.add_child(glb)
+	else:
+		_add_box(root, Vector3(4.3, 0.4, 3.2), mats["steel_dark"], Vector3(0.0, 0.34, 0.0), Vector3.ZERO, true, true)
+		_add_cyl(root, 0.45, 0.45, 5.8, mats["alu_truss"], Vector3(-1.2, 2.9, 0.0), Vector3.ZERO, true, 12)
 
-	# Heavy steel skid deck + 4 hydraulic leveling outrigger jack legs
-	_add_box(root, Vector3(4.3, 0.28, 3.2), mats["steel_dark"], Vector3(0.0, 0.34, 0.0), Vector3.ZERO, true, true)
-	for sx: float in [-1.95, 1.95]:
-		for sz: float in [-1.45, 1.45]:
-			_add_cyl(root, 0.085, 0.085, 0.60 + leg_drop, mats["safety_amber"], Vector3(sx, 0.30 - (0.60 + leg_drop) * 0.5, sz), Vector3.ZERO, true, 10)
-			_add_box(root, Vector3(0.48, 0.16, 0.48), mats["steel_dark"], Vector3(sx, -leg_drop + 0.08, sz), Vector3.ZERO, false, false)
+	# Solid Layer-1 colliders matching WTR-ROD-01 skid, 1,500 L Gold-MLI buffer tank & 5.8 m derrick
+	_add_col_box(root, Vector3(4.4, 2.6, 3.4), Vector3(0.0, 1.3, 0.0))
+	_add_col_box(root, Vector3(1.6, 5.8, 1.6), Vector3(-1.15, 2.9, 0.0))
 
-	# 5.8 m Vertical Open-Lattice Drill Derrick (west side of skid, local x = -0.95)
-	var dx := -0.95
-	var bot_half := 0.72
-	var top_half := 0.34
-	var derrick_h := 5.80
-	var corners: Array[Vector2] = [
-		Vector2(-1.0, -1.0), Vector2(1.0, -1.0), Vector2(1.0, 1.0), Vector2(-1.0, 1.0)
-	]
-	for ci in range(4):
-		var c := corners[ci]
-		var p0 := Vector3(dx + c.x * bot_half, 0.48, c.y * bot_half)
-		var p1 := Vector3(dx + c.x * top_half, derrick_h, c.y * top_half)
-		_add_strut(root, p0, p1, 0.055, mats["alu_truss"], true)
-	# Horizontal tiers & X-bracing up the derrick
-	var n_bays := 5
-	for bi in range(n_bays):
-		var t0 := float(bi) / float(n_bays)
-		var t1 := float(bi + 1) / float(n_bays)
-		var y0 := lerpf(0.48, derrick_h, t0)
-		var y1 := lerpf(0.48, derrick_h, t1)
-		var h0 := lerpf(bot_half, top_half, t0)
-		var h1 := lerpf(bot_half, top_half, t1)
-		for ci in range(4):
-			var ca := corners[ci]
-			var cb := corners[(ci + 1) % 4]
-			var a0 := Vector3(dx + ca.x * h0, y0, ca.y * h0)
-			var b0 := Vector3(dx + cb.x * h0, y0, cb.y * h0)
-			var a1 := Vector3(dx + ca.x * h1, y1, ca.y * h1)
-			var b1 := Vector3(dx + cb.x * h1, y1, cb.y * h1)
-			_add_strut(root, a1, b1, 0.032, mats["alu_truss"], false)
-			_add_strut(root, a0, b1, 0.024, mats["steel_dark"], false)
-	# Crown block sheave & amber obstruction beacon at 5.95 m
-	_add_box(root, Vector3(0.84, 0.26, 0.84), mats["safety_amber"], Vector3(dx, derrick_h + 0.10, 0.0), Vector3.ZERO, false, true)
-	_add_cyl(root, 0.22, 0.22, 0.16, mats["steel_dark"], Vector3(dx, derrick_h + 0.32, 0.0), Vector3(PI * 0.5, 0.0, 0.0), false, 12)
-	_add_cyl(root, 0.075, 0.075, 0.12, mats["emissive_amber"], Vector3(dx, derrick_h + 0.56, 0.0), Vector3.ZERO, false, 10)
-
-	# Rotary Auger / Thermal-Lance Casing Head & Borehole Collar sunk into regolith
-	_add_cyl(root, 0.34, 0.42, 0.55 + leg_drop, mats["steel_dark"], Vector3(dx, 0.22 - leg_drop * 0.5, 0.0), Vector3.ZERO, true, 16)
-	_add_cyl(root, 0.18, 0.18, 0.42, mats["safety_amber"], Vector3(dx, 0.62, 0.0), Vector3.ZERO, true, 14)
-	# Stainless thermal drill stem + rotary top-drive motor carriage
-	_add_cyl(root, 0.075, 0.075, 4.95, mats["stainless"], Vector3(dx, 3.05, 0.0), Vector3.ZERO, true, 12)
-	_add_box(root, Vector3(0.68, 0.62, 0.64), mats["safety_amber"], Vector3(dx, 3.65, 0.0), Vector3.ZERO, false, true)
-	_add_cyl(root, 0.16, 0.16, 0.54, mats["steel_dark"], Vector3(dx + 0.42, 3.65, 0.0), Vector3(0.0, 0.0, PI * 0.5), false, 10)
-	_add_col_box(root, Vector3(1.6, 5.8, 1.6), Vector3(dx, 2.9, 0.0))
-
-	# 1,500 L Insulated Meltwater Buffer Tank (1.25 m dia x 1.70 m vertical silver-MLI drum)
-	var tx := 1.20
-	var tz := -0.45
-	_add_cyl(root, 0.62, 0.62, 1.62, mats["mli_silver"], Vector3(tx, 1.48, tz), Vector3.ZERO, true, 20)
-	_add_sphere(root, 0.62, mats["mli_silver"], Vector3(tx, 2.28, tz), Vector3(1.0, 0.42, 1.0), true, 18, 10)
-	_add_cyl(root, 0.65, 0.65, 0.10, mats["alu_truss"], Vector3(tx, 0.72, tz), Vector3.ZERO, false, 18)
-	_add_cyl(root, 0.65, 0.65, 0.10, mats["alu_truss"], Vector3(tx, 2.24, tz), Vector3.ZERO, false, 18)
-	_add_col_box(root, Vector3(1.3, 2.2, 1.3), Vector3(tx, 1.5, tz))
-
-	# Glycol Heater / Pump Skid & Hose Reel (local SE quadrant)
-	_add_box(root, Vector3(1.35, 1.08, 1.05), mats["alu_truss"], Vector3(1.15, 1.02, 0.88), Vector3.ZERO, true, true)
-	_add_box(root, Vector3(0.04, 0.06, 0.06), mats["emissive_green"], Vector3(1.84, 1.35, 0.88), Vector3.ZERO, false, false)
-	# Flexible hose reel drum
-	_add_cyl(root, 0.36, 0.36, 0.44, mats["copper_bus"], Vector3(0.15, 0.96, 1.02), Vector3(PI * 0.5, 0.0, 0.0), true, 14)
-	# Overhead process pipe from casing head to meltwater buffer tank
-	_add_strut(root, Vector3(dx + 0.18, 1.65, 0.0), Vector3(tx - 0.55, 1.95, tz), 0.055, mats["stainless"], false)
-
-	# Heat-Traced Insulated Meltwater Transfer Pipe running East to H1 West Utility Wall (-41.3, +4.0)
+	# Heat-Traced Insulated Meltwater Transfer Pipe running East from EastOutlet_Flange (+1.85, 0.68, -0.45) to H1 West (-41.3, +4.0)
 	var pipe_root := Node3D.new()
 	pipe_root.name = "Rodwell_Transfer_Pipe"
 	parent.add_child(pipe_root)
@@ -883,33 +769,25 @@ static func _build_padside_micro_rodwell(
 	pos_xz: Vector2,
 	sabatier_skid_xz: Vector2
 ) -> Node3D:
+	## Stage 3 Blender 5.3.1 GLB: Pad-Side 3.5 m Micro-Rodwell Rig (WTR-MROD-01) at (+90, +316)
+	## EastOutlet_Flange mates directly at (+1.15, 0.62, -0.35) to MicroRodwell_Transfer_Pipe!
 	var root := Node3D.new()
 	root.name = "PadSide_Micro_Rodwell"
 	var gy := float(height_fn.call(pos_xz.x, pos_xz.y))
 	root.position = Vector3(pos_xz.x, gy, pos_xz.y)
 	parent.add_child(root)
 
-	# Compact 2.6 x 2.2 m skid base embedded into HiRISE terrain
-	_add_box(root, Vector3(2.6, 0.45, 2.2), mats["steel_dark"], Vector3(0.0, 0.04, 0.0), Vector3.ZERO, true, true)
-	# 3.5 m vertical lattice thermal drill mast + casing head
-	var mast_h := 3.5
-	for sx: float in [-0.28, 0.28]:
-		for sz: float in [-0.28, 0.28]:
-			_add_cyl(root, 0.032, 0.035, mast_h, mats["alu_truss"], Vector3(-0.55 + sx, 0.25 + mast_h * 0.5, sz), Vector3.ZERO, true, 8)
-	for bi in range(4):
-		var by := 0.75 + float(bi) * 0.82
-		_add_box(root, Vector3(0.62, 0.06, 0.62), mats["steel_dark"], Vector3(-0.55, by, 0.0), Vector3.ZERO, false, false)
-	_add_cyl(root, 0.11, 0.14, 0.55, mats["stainless"], Vector3(-0.55, 0.35, 0.0), Vector3.ZERO, true, 12)
-	_add_cyl(root, 0.045, 0.045, 3.25, mats["stainless"], Vector3(-0.55, 1.85, 0.0), Vector3.ZERO, true, 10)
-	_add_box(root, Vector3(0.45, 0.42, 0.45), mats["safety_amber"], Vector3(-0.55, 3.55, 0.0), Vector3.ZERO, true, true)
-	# 500 L Gold-MLI Vertical Meltwater Buffer Tank (r = 0.46 m, h = 1.05 m)
-	_add_cyl(root, 0.46, 0.46, 1.05, mats["mli_gold"], Vector3(0.62, 0.88, -0.15), Vector3.ZERO, true, 16)
-	_add_sphere(root, 0.46, mats["mli_gold"], Vector3(0.62, 1.40, -0.15), Vector3(1.0, 0.45, 1.0), false, 12, 8)
-	_add_box(root, Vector3(0.62, 0.58, 0.56), mats["alu_truss"], Vector3(0.62, 0.54, 0.65), Vector3.ZERO, false, true)
-	_add_box(root, Vector3(0.04, 0.05, 0.05), mats["emissive_green"], Vector3(0.62, 0.74, 0.95), Vector3.ZERO, false, false)
-	_add_col_box(root, Vector3(2.6, 3.7, 2.2), Vector3(0.0, 1.85, 0.0))
+	var glb := load_vehicle_glb("res://assets/infra/wtr_mrod_01.glb")
+	if glb != null:
+		glb.name = "WTR_MROD_01_Model"
+		root.add_child(glb)
+	else:
+		_add_box(root, Vector3(2.6, 0.45, 2.2), mats["steel_dark"], Vector3(0.0, 0.04, 0.0), Vector3.ZERO, true, true)
+		_add_cyl(root, 0.35, 0.35, 3.5, mats["alu_truss"], Vector3(-0.55, 1.75, 0.0), Vector3.ZERO, true, 10)
 
-	# Short ~12 m foil-wrapped heat-traced meltwater line feeding Sabatier skid directly
+	_add_col_box(root, Vector3(2.68, 3.5, 2.28), Vector3(0.0, 1.75, 0.0))
+
+	# Short ~12 m foil-wrapped heat-traced meltwater line feeding Sabatier skid directly from EastOutlet_Flange (+1.15, 0.62, -0.35)
 	var pipe_root := Node3D.new()
 	pipe_root.name = "MicroRodwell_Transfer_Pipe"
 	parent.add_child(pipe_root)
@@ -1298,12 +1176,19 @@ static func _build_perchlorate_brine_skid(
 # 6A. AUTONOMOUS REGOLITH EXCAVATOR / EARTHMOVER (HAB 1'S BUILDER!)
 # ---------------------------------------------------------------------------
 
+static func _mark_subtree_no_batch(node: Node) -> void:
+	if node is MeshInstance3D:
+		node.set_meta("no_batch", true)
+	for child in node.get_children():
+		_mark_subtree_no_batch(child)
+
+
 static func load_vehicle_glb(res_path: String) -> Node3D:
-	## Loads a Stage 3 Blender 5.3.1 vehicle GLB directly via GLTFDocument (zero .import PNG extraction bloat)
+	## Loads a Stage 3 Blender 5.3.1 vehicle/infrastructure GLB directly via GLTFDocument (zero .import PNG extraction bloat)
 	## while preserving all embedded 2K/4K PBR maps, node hierarchy, and articulated pivots.
 	var abs_path := ProjectSettings.globalize_path(res_path)
 	if not FileAccess.file_exists(abs_path):
-		push_warning("MarsSurfaceInfraBuilder: vehicle GLB not found at %s" % res_path)
+		push_warning("MarsSurfaceInfraBuilder: GLB not found at %s" % res_path)
 		return null
 	var doc := GLTFDocument.new()
 	var state := GLTFState.new()
@@ -1311,7 +1196,10 @@ static func load_vehicle_glb(res_path: String) -> Node3D:
 	if err != OK:
 		push_warning("MarsSurfaceInfraBuilder: failed to parse %s (err=%d)" % [res_path, err])
 		return null
-	return doc.generate_scene(state) as Node3D
+	var scene_root := doc.generate_scene(state) as Node3D
+	if scene_root != null:
+		_mark_subtree_no_batch(scene_root)
+	return scene_root
 
 
 static func _build_regolith_excavator(
@@ -2777,14 +2665,14 @@ static func _build_olympus_pad(
 	pad_xz: Vector2,
 	pad_y: float,
 	approach_ang: float,
-	breach_ang: float,
+	_breach_ang: float,
 	ship_yaw: float,
 	mats: Dictionary
 ) -> Node3D:
-	## ICON Project Olympus sintered-basalt touchdown zone + 14 radial 3D-printed chevron
-	## blast deflector vanes + unbroken hab-shielding 3.2 m containment blast berm wall +
-	## baffled ENE (+22 deg) rover access chicane with overlapping curved outer shadow baffle berm
-	## + pad-edge cryogenic propellant umbilical manifold skid (7 batched MeshInstance3D draw calls).
+	## ICON Project Olympus sintered-basalt touchdown zone + Stage 3 360-deg counter-slanted
+	## printed herringbone acoustic splitter baffles (olympus_printed_baffles.glb, r = 15.5..20.55 m)
+	## + continuous 360-deg zero-gap walkable outer compacted-regolith blast berm (r = 21.4..32.35 m)
+	## + pad-edge cryogenic propellant umbilical manifold skid mating cleanly to Starship Aft_Cryo_QD_Panel!
 	var root := Node3D.new()
 	root.name = "OlympusPad"
 	root.position = Vector3(pad_xz.x, pad_y, pad_xz.y)
@@ -2792,7 +2680,6 @@ static func _build_olympus_pad(
 
 	var st_basalt := SurfaceTool.new(); st_basalt.begin(Mesh.PRIMITIVE_TRIANGLES)
 	var st_mark := SurfaceTool.new(); st_mark.begin(Mesh.PRIMITIVE_TRIANGLES)
-	var st_lava := SurfaceTool.new(); st_lava.begin(Mesh.PRIMITIVE_TRIANGLES)
 	var st_steel := SurfaceTool.new(); st_steel.begin(Mesh.PRIMITIVE_TRIANGLES)
 	var st_mli := SurfaceTool.new(); st_mli.begin(Mesh.PRIMITIVE_TRIANGLES)
 	var st_amber := SurfaceTool.new(); st_amber.begin(Mesh.PRIMITIVE_TRIANGLES)
@@ -2813,12 +2700,10 @@ static func _build_olympus_pad(
 		var t1 := Vector3(c1 * pad_r_top, pad_h, s1 * pad_r_top)
 		var b0 := Vector3(c0 * pad_r_bot, -0.18, s0 * pad_r_bot)
 		var b1 := Vector3(c1 * pad_r_bot, -0.18, s1 * pad_r_bot)
-		# Top sintered basalt deck (+Y normal)
 		_st_tri_cw(st_basalt, Vector3(0.0, pad_h, 0.0), t0, t1, Vector2(0.5, 0.5), Vector2(0.5 + c0 * 0.5, 0.5 + s0 * 0.5), Vector2(0.5 + c1 * 0.5, 0.5 + s1 * 0.5))
-		# Beveled ramp apron sloping seamlessly into graded regolith
 		_add_quad_cw(st_basalt, t0, b0, b1, t1)
 
-	# Solid walkable touchdown pad collider (cylinder flush at y = +0.14 m + ramp apron box along breach)
+	# Solid walkable touchdown pad collider (cylinder flush at y = +0.14 m)
 	var pad_body := StaticBody3D.new()
 	pad_body.name = "TouchdownPadCollider"
 	pad_body.collision_layer = 1
@@ -2833,7 +2718,6 @@ static func _build_olympus_pad(
 	root.add_child(pad_body)
 
 	# --- B. SCORCHED RAPTOR EXHAUST PLUME RING & PAINTED TOUCHDOWN TARGET MARKINGS ---
-	# Subtle dark carbonized engine plume center ring (r = 5.4 m, 0.008 m proud) in steel_dark
 	st_steel.set_smooth_group(-1)
 	var plume_segs := 24
 	for i in range(plume_segs):
@@ -2847,154 +2731,54 @@ static func _build_olympus_pad(
 			Vector2(0.5, 0.5), Vector2(0.5 + cos(a0) * 0.5, 0.5 + sin(a0) * 0.5), Vector2(0.5 + cos(a1) * 0.5, 0.5 + sin(a1) * 0.5)
 		)
 
-	# Painted safety-amber touchdown target rings (r = 10.6 m & r = 14.6 m), alignment ticks & breach guide lines
 	st_mark.set_smooth_group(-1)
 	var mark_y := pad_h + 0.012
 	_st_add_flat_ring(st_mark, 10.35, 10.75, mark_y, 32)
 	_st_add_flat_ring(st_mark, 14.30, 14.70, mark_y, 36)
-	# 12 radial perimeter alignment hash marks around target ring
 	for hi in range(12):
 		var ang := approach_ang + float(hi) * TAU / 12.0
 		var p_mid := Vector3(cos(ang) * 12.5, mark_y, sin(ang) * 12.5)
 		var h_xf := Transform3D(Basis(Vector3.UP, -ang), p_mid)
 		_st_add_box(st_mark, Vector3(2.8, 0.012, 0.34), h_xf)
-	# Twin painted rover access lane guide stripes through the baffled ENE (+22 deg) cargo breach
-	var breach_dir := Vector2(cos(breach_ang), sin(breach_ang))
-	var breach_perp := Vector2(-breach_dir.y, breach_dir.x)
-	for side: float in [-1.0, 1.0]:
-		var lane_c := breach_dir * 24.5 + breach_perp * (side * 4.8)
-		var lane_xf := Transform3D(Basis(Vector3.UP, -breach_ang), Vector3(lane_c.x, 0.03, lane_c.y))
-		_st_add_box(st_mark, Vector3(17.5, 0.03, 0.32), lane_xf)
 
-	# --- C. ICON PROJECT OLYMPUS RADIAL CHEVRON BLAST DEFLECTOR ARRAY (14 PRINTED VANES) ---
-	# 14 angled V-chevron 3D-printed basaltic-lavacrete vanes (r = 17.4 .. 24.4 m, rising 0.26 -> 2.48 m)
-	# Continuous unbroken deflector arc shields H1/H2/H3, ROSA solar farm & FSP reactors!
-	# 12 m cargo breach relocated to ENE (breach_ang = +22 deg) into open plains behind shadow baffle.
-	var breach_half_inner := 0.29 # ~12 m clear at r = 20.5 m
-	var arc_start := breach_ang + breach_half_inner
-	var arc_span := TAU - 2.0 * breach_half_inner
-	var vane_count := 14
-	st_lava.set_smooth_group(-1)
-	for vi in range(vane_count):
-		var frac := (float(vi) + 0.5) / float(vane_count)
-		var vang := arc_start + frac * arc_span
-		var d_ang := 0.145 # chevron vane half-angle (~3.0 m inner -> ~4.4 m outer base width)
-		var r_in := 17.4
-		var r_mid := 21.2
-		var r_out := 24.4
+	# --- C. STAGE 3 ICON PROJECT OLYMPUS 360-DEG COUNTER-SLANTED PRINTED HERRINGBONE BAFFLES ---
+	# 88 low 3D-printed lavacrete acoustic splitter vanes (\ +34 deg inner -> / -34 deg outer,
+	# r = 15.5..20.55 m, h = 0.90..1.06 m, ZERO gaps!) with per-vane trimesh collision so EVA crew
+	# can walk over the outer berm and weave cleanly right between the printed herringbone vanes!
+	var baffles_glb := load_vehicle_glb("res://assets/infra/olympus_printed_baffles.glb")
+	if baffles_glb != null:
+		baffles_glb.name = "Olympus_Printed_Baffles_Model"
+		baffles_glb.position = Vector3.ZERO
+		root.add_child(baffles_glb)
+		var baffle_body := StaticBody3D.new()
+		baffle_body.name = "OlympusBafflesCollision"
+		baffle_body.collision_layer = 1
+		baffle_body.collision_mask = 0
+		root.add_child(baffle_body)
+		for ring_name in ["OlympusAcousticBaffles_InnerRing", "OlympusAcousticBaffles_OuterRing"]:
+			var ring_mi := baffles_glb.find_child(ring_name, true, false) as MeshInstance3D
+			if ring_mi != null and ring_mi.mesh != null:
+				var bcs := CollisionShape3D.new()
+				bcs.shape = ring_mi.mesh.create_trimesh_shape()
+				bcs.transform = _get_relative_transform(baffles_glb, ring_mi)
+				baffle_body.add_child(bcs)
 
-		var cv := cos(vang); var sv := sin(vang)
-		var cl := cos(vang - d_ang); var sl := sin(vang - d_ang)
-		var cr := cos(vang + d_ang); var sr := sin(vang + d_ang)
-
-		# 3D chevron plow geometry: inner leading prow splits supersonic exhaust upward & laterally
-		var p_nose_top := Vector3(cv * r_in, 0.26, sv * r_in)
-		var p_nose_bot := Vector3(cv * (r_in - 0.55), -0.35, sv * (r_in - 0.55))
-		var p_crest_mid := Vector3(cv * r_mid, 1.48, sv * r_mid)
-		var p_crest_out := Vector3(cv * r_out, 2.48, sv * r_out)
-		var p_back_bot := Vector3(cv * (r_out + 1.05), -0.40, sv * (r_out + 1.05))
-
-		var p_l_in := Vector3(cl * (r_in + 0.8), -0.35, sl * (r_in + 0.8))
-		var p_l_mid := Vector3(cl * r_mid, 0.62, sl * r_mid)
-		var p_l_out := Vector3(cl * r_out, 1.68, sl * r_out)
-		var p_l_back := Vector3(cl * (r_out + 0.85), -0.40, sl * (r_out + 0.85))
-
-		var p_r_in := Vector3(cr * (r_in + 0.8), -0.35, sr * (r_in + 0.8))
-		var p_r_mid := Vector3(cr * r_mid, 0.62, sr * r_mid)
-		var p_r_out := Vector3(cr * r_out, 1.68, sr * r_out)
-		var p_r_back := Vector3(cr * (r_out + 0.85), -0.40, sr * (r_out + 0.85))
-
-		# Left sloped chevron ramp (angled upward + inward + left-lateral)
-		_add_quad_cw(st_lava, p_nose_top, p_l_in, p_l_mid, p_crest_mid)
-		_add_quad_cw(st_lava, p_crest_mid, p_l_mid, p_l_out, p_crest_out)
-		# Right sloped chevron ramp (angled upward + inward + right-lateral)
-		_add_quad_cw(st_lava, p_nose_top, p_crest_mid, p_r_mid, p_r_in)
-		_add_quad_cw(st_lava, p_crest_mid, p_crest_out, p_r_out, p_r_mid)
-		# Front prow bevels
-		_st_tri_cw(st_lava, p_nose_bot, p_l_in, p_nose_top, Vector2(0, 0), Vector2(1, 0), Vector2(0.5, 1))
-		_st_tri_cw(st_lava, p_nose_bot, p_nose_top, p_r_in, Vector2(0, 0), Vector2(0.5, 1), Vector2(1, 0))
-		# Outer deflector back cheek walls descending to buried toe
-		_add_quad_cw(st_lava, p_crest_out, p_l_out, p_l_back, p_back_bot)
-		_add_quad_cw(st_lava, p_crest_out, p_back_bot, p_r_back, p_r_out)
-		# Side cheek skirts grounding the left/right edges cleanly into regolith
-		var p_l_mid_bot := Vector3(p_l_mid.x, -0.38, p_l_mid.z)
-		var p_r_mid_bot := Vector3(p_r_mid.x, -0.38, p_r_mid.z)
-		_st_tri_cw(st_lava, p_l_in, p_l_mid_bot, p_l_mid, Vector2(0, 0), Vector2(1, 0), Vector2(1, 1))
-		_add_quad_cw(st_lava, p_l_mid, p_l_mid_bot, p_l_back, p_l_out)
-		_st_tri_cw(st_lava, p_r_in, p_r_mid, p_r_mid_bot, Vector2(0, 0), Vector2(1, 1), Vector2(1, 0))
-		_add_quad_cw(st_lava, p_r_mid, p_r_out, p_r_back, p_r_mid_bot)
-
-		# Solid layer-1 collision box on each chevron vane
-		var col_r := 21.4
-		_add_col_box(
-			root,
-			Vector3(6.6, 2.2, 3.4),
-			Vector3(cv * col_r, 1.05, sv * col_r),
-			Vector3(0.0, -vang, 0.0)
-		)
-
-	# --- D & D2. ULTRA-QUALITY BULLDOZED BLAST CONTAINMENT BERM + OVERLAPPING OUTER SHADOW BAFFLE CHICANE ---
-	# 100% continuous unbroken 3.28 m earthen containment berm across the entire Hab/ROSA/FSP-facing arc,
-	# preserving the exact +22 deg ENE cargo breach (breach_half_outer = 0.225) and overlapping [-3.2..+47.2 deg]
-	# outer shadow baffle chicane (0 direct/oblique Raptor LOS leaks!) with seamless mars_berm.gdshader toe blend!
-	var breach_half_outer := MarsBermBuilder.STARSHIP_BREACH_HALF_OUTER # ~13.0 m clear opening at r = 29.0 m, ENE +22 deg
-	var wall_start := breach_ang + breach_half_outer
-	var wall_span := TAU - 2.0 * breach_half_outer
-	var baffle_half := MarsBermBuilder.STARSHIP_BAFFLE_HALF
-	var baffle_start := breach_ang - baffle_half
-	var baffle_span := 2.0 * baffle_half
-
+	# --- D. CONTINUOUS 360-DEG ZERO-GAP WALKABLE COMPACTED-REGOLITH BLAST BERM (r = 21.4..32.35 m) ---
 	MarsBermBuilder.build_starship_blast_berms(root, Vector3(pad_xz.x, pad_y, pad_xz.y), height_fn)
 
-	# Low 3D-printed safety curbs guiding rovers smoothly through the baffled ENE (+22 deg) breach
-	st_lava.set_smooth_group(-1)
-	for side: float in [-1.0, 1.0]:
-		var curb_c := breach_dir * 23.0 + breach_perp * (side * 5.85)
-		var curb_xf := Transform3D(Basis(Vector3.UP, -breach_ang), Vector3(curb_c.x, 0.22, curb_c.y))
-		_st_add_box(st_lava, Vector3(13.5, 0.56, 0.72), curb_xf)
-		_add_col_box(root, Vector3(13.5, 0.65, 0.78), Vector3(curb_c.x, 0.28, curb_c.y), Vector3(0.0, -breach_ang, 0.0))
-
-	# --- E. BAFFLED CARGO GATE BEACON BOLLARDS, CHICANE ENTRY MARKERS & PERIMETER STROBES ---
+	# --- E. 12 EVENLY SPACED 360-DEG PERIMETER CREST MARKER STROBES (r = 26.55 m) ---
 	st_steel.set_smooth_group(-1)
 	st_amber.set_smooth_group(-1)
 	st_red.set_smooth_group(-1)
-	# Twin heavy-duty gateway beacon pylons flanking the main berm cargo breach (+22 deg)
-	for side: float in [-1.0, 1.0]:
-		var gate_p := breach_dir * 28.8 + breach_perp * (side * 6.55)
-		var g_pos := Vector3(gate_p.x, 0.0, gate_p.y)
-		var g_xf := Transform3D(Basis(Vector3.UP, -breach_ang), g_pos)
-		_st_add_box(st_steel, Vector3(0.95, 0.45, 0.95), g_xf * Transform3D(Basis.IDENTITY, Vector3(0.0, 0.12, 0.0)))
-		_st_add_cyl(st_steel, 0.14, 0.18, 2.35, 10, g_xf * Transform3D(Basis.IDENTITY, Vector3(0.0, 1.48, 0.0)))
-		_st_add_cyl(st_mark, 0.19, 0.19, 0.42, 10, g_xf * Transform3D(Basis.IDENTITY, Vector3(0.0, 1.05, 0.0)))
-		_st_add_cyl(st_amber, 0.16, 0.16, 0.24, 10, g_xf * Transform3D(Basis.IDENTITY, Vector3(0.0, 2.52, 0.0)))
-		_st_add_cyl(st_red, 0.14, 0.14, 0.20, 10, g_xf * Transform3D(Basis.IDENTITY, Vector3(0.0, 2.78, 0.0)))
-		_add_col_box(root, Vector3(0.95, 2.8, 0.95), Vector3(gate_p.x, 1.4, gate_p.y))
-
-	# Twin chicane-mouth entry guide bollards at the south/outpost-facing end of the baffle (-3.2 deg)
-	var chicane_ang := baffle_start
-	var cc := cos(chicane_ang); var cs := sin(chicane_ang)
-	for cr: float in [32.8, 39.4]:
-		var c_ly := float(height_fn.call(pad_xz.x + cc * cr, pad_xz.y + cs * cr)) - pad_y
-		var c_pos := Vector3(cc * cr, c_ly, cs * cr)
-		_st_add_box(st_steel, Vector3(0.65, 0.35, 0.65), Transform3D(Basis.IDENTITY, c_pos + Vector3(0.0, 0.08, 0.0)))
-		_st_add_cyl(st_steel, 0.10, 0.12, 1.75, 8, Transform3D(Basis.IDENTITY, c_pos + Vector3(0.0, 1.02, 0.0)))
-		_st_add_cyl(st_mark, 0.13, 0.13, 0.32, 8, Transform3D(Basis.IDENTITY, c_pos + Vector3(0.0, 0.80, 0.0)))
-		_st_add_cyl(st_amber, 0.13, 0.13, 0.22, 8, Transform3D(Basis.IDENTITY, c_pos + Vector3(0.0, 1.98, 0.0)))
-		_add_col_box(root, Vector3(0.70, 2.1, 0.70), c_pos + Vector3(0.0, 1.05, 0.0))
-
-	# 8 Low-profile amber perimeter marker lights along the main blast berm crest + 3 on the shadow baffle crest
-	for li in range(8):
-		var ang := wall_start + (float(li) + 0.5) / 8.0 * wall_span
-		var lp := Vector3(cos(ang) * 28.75, 3.20, sin(ang) * 28.75)
+	var crest_r := MarsBermBuilder.STARSHIP_BERM_CREST_R
+	var crest_h := MarsBermBuilder.STARSHIP_BERM_HEIGHT_M
+	for li in range(12):
+		var ang := approach_ang + float(li) * TAU / 12.0
+		var ca := cos(ang); var sa := sin(ang)
+		var ly := float(height_fn.call(pad_xz.x + ca * crest_r, pad_xz.y + sa * crest_r)) - pad_y
+		var lp := Vector3(ca * crest_r, ly + crest_h, sa * crest_r)
 		_st_add_cyl(st_steel, 0.10, 0.14, 0.36, 8, Transform3D(Basis.IDENTITY, lp + Vector3(0.0, 0.16, 0.0)))
 		_st_add_cyl(st_amber, 0.12, 0.12, 0.16, 8, Transform3D(Basis.IDENTITY, lp + Vector3(0.0, 0.40, 0.0)))
-	for bi in range(3):
-		var ang := baffle_start + (float(bi) + 0.5) / 3.0 * baffle_span
-		var ca := cos(ang); var sa := sin(ang)
-		var b_ly := float(height_fn.call(pad_xz.x + ca * 42.75, pad_xz.y + sa * 42.75)) - pad_y
-		var bp := Vector3(ca * 42.75, b_ly + 3.20, sa * 42.75)
-		_st_add_cyl(st_steel, 0.10, 0.14, 0.36, 8, Transform3D(Basis.IDENTITY, bp + Vector3(0.0, 0.16, 0.0)))
-		_st_add_cyl(st_amber, 0.12, 0.12, 0.16, 8, Transform3D(Basis.IDENTITY, bp + Vector3(0.0, 0.40, 0.0)))
 
 	# --- F. PAD-EDGE CRYOGENIC PROPELLANT UMBILICAL MANIFOLD SKID (r = 13.8 m) ---
 	# Positioned just outside landing leg ring on the East-SE pad rim, ready for ISRU LOX/LCH4 refueling!
@@ -3003,38 +2787,38 @@ static func _build_olympus_pad(
 	var skid_rot := Basis(Vector3.UP, -skid_ang + PI * 0.5)
 	var skid_xf := Transform3D(skid_rot, skid_pos)
 
-	# Heavy steel skid deck + valve manifold rack + 4.0 m QD umbilical stanchion
 	_st_add_box(st_steel, Vector3(3.6, 0.28, 2.2), skid_xf * Transform3D(Basis.IDENTITY, Vector3(0.0, 0.14, 0.0)))
 	_st_add_box(st_steel, Vector3(1.65, 1.45, 1.15), skid_xf * Transform3D(Basis.IDENTITY, Vector3(-0.75, 0.98, 0.0)))
 	_st_add_box(st_steel, Vector3(0.42, 3.85, 0.42), skid_xf * Transform3D(Basis.IDENTITY, Vector3(-1.35, 2.15, -0.55)))
 	_st_add_box(st_steel, Vector3(1.25, 0.28, 0.32), skid_xf * Transform3D(Basis.IDENTITY, Vector3(-0.80, 3.88, -0.55)))
-	# Safety bumper & amber/red armed telemetry beacons on skid
 	_st_add_box(st_mark, Vector3(3.64, 0.12, 2.24), skid_xf * Transform3D(Basis.IDENTITY, Vector3(0.0, 0.28, 0.0)))
 	_st_add_box(st_amber, Vector3(0.14, 0.14, 0.14), skid_xf * Transform3D(Basis.IDENTITY, Vector3(-1.35, 4.18, -0.55)))
 	_st_add_box(st_red, Vector3(0.08, 0.10, 0.08), skid_xf * Transform3D(Basis.IDENTITY, Vector3(-0.75, 1.56, 0.60)))
 	_add_col_box(root, Vector3(3.7, 2.8, 2.3), skid_pos + Vector3(0.0, 1.4, 0.0), skid_rot.get_euler())
 
-	# Twin vertical MLI-wrapped cryogenic surge/accumulator tanks on East half of skid
 	st_mli.set_smooth_group(0)
 	for tx: float in [0.55, 1.32]:
 		_st_add_cyl(st_mli, 0.36, 0.36, 1.85, 14, skid_xf * Transform3D(Basis.IDENTITY, Vector3(tx, 1.24, 0.0)))
 		_st_add_cyl(st_mli, 0.10, 0.36, 0.26, 14, skid_xf * Transform3D(Basis.IDENTITY, Vector3(tx, 2.29, 0.0)))
 
-	# Twin insulated flexible LOX & LCH4 cryogenic hoses snaking from manifold skid to Starship aft QD port!
+	# Twin insulated flexible LOX & LCH4 cryogenic hoses mating directly to land_starship_01.glb
+	# Aft_Cryo_QD_Panel: lox_port = (0.894, 4.45, 4.46), lch4_port = (1.406, 4.45, 4.46)!
 	var ship_basis := Basis(Vector3.UP, ship_yaw)
+	var qd_ports: Array[Vector3] = [
+		Vector3(0.894, pad_h + 4.45, 4.46),
+		Vector3(1.406, pad_h + 4.45, 4.46),
+	]
 	for hi in range(2):
-		var h_off := -0.32 + float(hi) * 0.64
 		var p_start := skid_xf * Vector3(-0.35 + float(hi) * 0.45, 1.15, -0.95)
-		var p_end := ship_basis * Vector3(h_off * 0.8 + 1.15, pad_h + 4.45, 4.46)
+		var p_end := ship_basis * qd_ports[hi]
 		var p_mid1 := p_start.lerp(p_end, 0.28); p_mid1.y = pad_h + 0.18
 		var p_mid2 := p_start.lerp(p_end, 0.68); p_mid2.y = pad_h + 0.22
 		var p_mid3 := p_start.lerp(p_end, 0.90); p_mid3.y = pad_h + 2.35
 		_st_add_tube_path(st_mli, [p_start, p_mid1, p_mid2, p_mid3, p_end], 0.105, 8)
 
-	# --- COMMIT 7 BATCHED MATERIAL MESHES (<= 7 DRAW CALLS FOR ENTIRE OLYMPUS PAD) ---
+	# --- COMMIT 6 BATCHED PAD MATERIAL MESHES ---
 	_commit_st_mesh(root, "Pad_SinteredBasalt", st_basalt, mats["sintered_basalt"], false, false)
 	_commit_st_mesh(root, "Pad_Markings", st_mark, mats["safety_amber"], false, false)
-	_commit_st_mesh(root, "Pad_OlympusLavacrete", st_lava, mats["printed_lavacrete"], true, false)
 	_commit_st_mesh(root, "Pad_SteelHardware", st_steel, mats["steel_dark"], true, false)
 	_commit_st_mesh(root, "Pad_CryoMLI", st_mli, mats["mli_silver"], true, false)
 	_commit_st_mesh(root, "Pad_AmberBeacons", st_amber, mats["emissive_amber"], false, true)
@@ -3049,136 +2833,45 @@ static func _build_starship_ship4(
 	ship_yaw: float,
 	mats: Dictionary
 ) -> Node3D:
-	## Full-scale SpaceX Starship (Ship 4 — Arrived 2037-12-17, Sol 1 Crew Lander):
-	##  - 50.0 m total height, 9.0 m diameter (r = 4.50 m), tangent-ogive nosecone (33.5..50.0 m)
-	##  - Brushed 304L stainless leeward face (+Z, facing the habs!) + windward black hex ceramic TPS (-Z)
-	##  - 6 deployed telescoping Mars landing legs + wide crush-core footpads (walkable under skirt!)
-	##  - 6 Raptor engines (3 center sea-level + 3 outer large RVac bells) in heat-blued Inconel
-	##  - 4 articulated aero flaps (2 forward + 2 aft) with stainless backs & black TPS fronts
-	##  - Crew viewports, leeward cargo bay hatch + overhead winch davit + crew access ladder truss
-	##  - Pre-batched into strictly 6 MeshInstance3D draw calls!
+	## Stage 3 Blender 5.3.1 GLB: SpaceX Starship V3 Mars Crew/Cargo Lander (LAND-STARSHIP-01 / Ship 4)
+	##  - 50.26 m tall, 9.0 m diameter, brushed 304L stainless leeward (+Z toward habs) + windward hex ceramic TPS (-Z)
+	##  - Open leeward cargo bay doors (-102/+102 deg), WinchDavit_Arm deployed, CrewElevator_Platform lowered
+	##    flush to pad (y = 0.0) with WinchCable_Scalable stretched cleanly up into the open cargo bay!
+	##  - Solid hull collider starts at y = 2.65 m + 6 leg colliders at exact 30/90/150/210/270/330 deg from +Z
+	##    keeping under-skirt archway walkable & SaveManager arrival spawn (2.65, 0.02, 7.65) 100% clear!
 	var root := Node3D.new()
 	root.name = "Starship_Ship4"
 	root.position = Vector3(pad_xz.x, base_y, pad_xz.y)
 	root.rotation.y = ship_yaw
 	parent.add_child(root)
 
-	var st_steel := SurfaceTool.new(); st_steel.begin(Mesh.PRIMITIVE_TRIANGLES)
-	var st_tps := SurfaceTool.new(); st_tps.begin(Mesh.PRIMITIVE_TRIANGLES)
-	var st_rap := SurfaceTool.new(); st_rap.begin(Mesh.PRIMITIVE_TRIANGLES)
-	var st_visor := SurfaceTool.new(); st_visor.begin(Mesh.PRIMITIVE_TRIANGLES)
-	var st_amber := SurfaceTool.new(); st_amber.begin(Mesh.PRIMITIVE_TRIANGLES)
-	var st_red := SurfaceTool.new(); st_red.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var glb := load_vehicle_glb("res://assets/infra/land_starship_01.glb")
+	if glb != null:
+		glb.name = "LAND_STARSHIP_01_Model"
+		root.add_child(glb)
+		# Lower CrewElevator_Platform flush onto sintered pad (y = 0.0) & stretch hoist cables cleanly
+		# up to WinchDavit_Arm anchor (y = 30.20 m) per pivot_manifest.json formula!
+		var elev := glb.find_child("CrewElevator_Platform", true, false) as Node3D
+		var cable := glb.find_child("WinchCable_Scalable", true, false) as Node3D
+		if elev != null:
+			elev.position.y = 0.0
+		if cable != null:
+			var elev_y: float = elev.position.y if elev != null else 0.0
+			cable.scale.y = 30.200 - (elev_y + 2.350)
+	else:
+		# Graceful fallback if GLB is missing
+		_add_cyl(root, 4.5, 4.5, 44.0, mats["starship_steel"], Vector3(0.0, 24.4, 0.0), Vector3.ZERO, true, 24)
 
-	# --- A. 50.0 m BRUSHED 304L STAINLESS HULL + TANGENT-OGIVE NOSECONE ---
-	# Build exact vertical profile (radius, y) from aft skirt lip y=2.4 m to rounded nosecap y=50.0 m
-	var hull_r := 4.50
-	var skirt_y := 2.40
-	var ogive_y0 := 33.50
-	var hull_profile: Array[Vector2] = [
-		Vector2(hull_r, skirt_y),
-		Vector2(hull_r, 6.2),
-		Vector2(hull_r, 12.8),
-		Vector2(hull_r, 19.6),
-		Vector2(hull_r, 26.8),
-		Vector2(hull_r, ogive_y0),
-	]
-	# Smooth tangent-ogive from y = 33.5 m to y = 49.1 m (rho = 33.80 m -> exact C1 join at 33.5 m)
-	var rho := 33.80
-	var og_steps := 12
-	for oi in range(1, og_steps + 1):
-		var h := lerpf(0.0, 15.65, float(oi) / float(og_steps))
-		var r_og := maxf(0.55, sqrt(maxf(0.01, rho * rho - h * h)) + (hull_r - rho))
-		hull_profile.append(Vector2(r_og, ogive_y0 + h))
-	# Rounded hemispherical nosecap (r = 0.55 m -> 0.0 m at y = 50.0 m)
-	var cap_r0 := hull_profile[hull_profile.size() - 1].x
-	var cap_y0 := hull_profile[hull_profile.size() - 1].y
-	var cap_h := 50.0 - cap_y0
-	for ci in range(1, 5):
-		var phi := float(ci) / 4.0 * PI * 0.5
-		hull_profile.append(Vector2(maxf(0.02, cap_r0 * cos(phi)), cap_y0 + cap_h * sin(phi)))
-
-	st_steel.set_smooth_group(0)
-	_st_add_lathe(st_steel, hull_profile, 36, 0.0, TAU, Transform3D.IDENTITY, false)
-
-	# Subtle horizontal circumferential weld-ring ribs separating LOX, LCH4 & payload sections
-	for wy: float in [2.52, 11.4, 20.6, 28.4, 33.5]:
-		_st_add_cyl(st_steel, hull_r + 0.05, hull_r + 0.05, 0.14, 36, Transform3D(Basis.IDENTITY, Vector3(0.0, wy, 0.0)), false, false)
-
-	# Dark inner aft skirt liner + engine bay thrust-structure bulkhead dome (y = 2.4 .. 4.1 m)
-	st_rap.set_smooth_group(0)
-	var skirt_in_prof: Array[Vector2] = [
-		Vector2(hull_r - 0.16, skirt_y),
-		Vector2(hull_r - 0.16, 4.10),
-		Vector2(0.10, 4.25),
-	]
-	_st_add_lathe(st_rap, skirt_in_prof, 28, 0.0, TAU, Transform3D.IDENTITY, true)
-	# Solid bottom skirt lip rim closing outer hull to inner liner
-	_st_add_flat_ring_flip(st_steel, hull_r - 0.16, hull_r, skirt_y, 32)
-
-	# --- B. WINDWARD 180° BLACK HEXAGONAL CERAMIC TPS HEATSHIELD SHELL (-Z HALF) ---
-	# Wraps exact windward half (angle in [PI - 0.04 .. TAU + 0.04], where z = sin(ang) <= 0!)
-	# Offset +0.048 m proud of stainless hull with zero z-fighting at any distance
-	var tps_profile: Array[Vector2] = []
-	for pt: Vector2 in hull_profile:
-		if pt.y <= 49.85:
-			tps_profile.append(Vector2(pt.x + 0.048, pt.y))
-	st_tps.set_smooth_group(0)
-	var tps_a0 := PI - 0.03
-	var tps_a1 := TAU + 0.03
-	_st_add_lathe(st_tps, tps_profile, 20, tps_a0, tps_a1, Transform3D.IDENTITY, false)
-	# Side thickness closure ribbons sealing TPS edge cleanly back to stainless hull
-	st_tps.set_smooth_group(-1)
-	for edge_idx in range(2):
-		var e_ang := tps_a0 if edge_idx == 0 else tps_a1
-		var ca := cos(e_ang); var sa := sin(e_ang)
-		for iv in range(tps_profile.size() - 1):
-			var r_out0 := tps_profile[iv].x; var y0 := tps_profile[iv].y
-			var r_out1 := tps_profile[iv + 1].x; var y1 := tps_profile[iv + 1].y
-			var r_in0 := r_out0 - 0.055; var r_in1 := r_out1 - 0.055
-			var a := Vector3(ca * r_out0, y0, sa * r_out0)
-			var b := Vector3(ca * r_in0, y0, sa * r_in0)
-			var c := Vector3(ca * r_in1, y1, sa * r_in1)
-			var d := Vector3(ca * r_out1, y1, sa * r_out1)
-			if edge_idx == 0:
-				_add_quad_cw(st_tps, a, d, c, b)
-			else:
-				_add_quad_cw(st_tps, a, b, c, d)
-
-	# --- C. 6 DEPLOYED TELESCOPING MARS LANDING LEGS + WIDE CRUSH-CORE FOOTPADS ---
-	# 60° spacing (30°, 90°, 150°, 210°, 270°, 330°) leaves clear walkable bays on +Z/+X/-X!
-	st_steel.set_smooth_group(-1)
-	st_amber.set_smooth_group(-1)
+	# 6 Deployed Landing Leg footpad & strut colliders (azimuths 30, 90, 150, 210, 270, 330 deg from +Z)
+	# Leaves +Z leeward front archway & arrival spawn completely open and walkable under the skirt!
 	for li in range(6):
-		var lang := deg_to_rad(30.0 + float(li) * 60.0)
-		var ca := cos(lang); var sa := sin(lang)
-		var r_dir := Vector3(ca, 0.0, sa)
-		var t_dir := Vector3(-sa, 0.0, ca)
-		var leg_basis := Basis(r_dir, Vector3.UP, t_dir)
-
-		# Aerodynamic upper leg fairing housing bolted to aft skirt (y = 2.6..5.4 m)
-		_st_add_box(st_steel, Vector3(0.72, 2.85, 0.96), Transform3D(leg_basis, r_dir * 4.58 + Vector3(0.0, 4.05, 0.0)))
-		# Main telescoping stainless/titanium oleo strut (hull -> wide footpad at r = 6.35 m)
-		var p_top := r_dir * 4.55 + Vector3(0.0, 4.75, 0.0)
-		var p_foot := r_dir * 6.35 + Vector3(0.0, 0.24, 0.0)
-		_st_add_strut(st_steel, p_top, p_foot, 0.23, 12)
-		# Lower telescoping inner piston sleeve + safety-amber crush-core indicator ring
-		var p_mid := p_top.lerp(p_foot, 0.56)
-		_st_add_strut(st_steel, p_mid, p_foot, 0.17, 10)
-		_st_add_strut(st_amber, p_mid - (p_foot - p_top).normalized() * 0.14, p_mid + (p_foot - p_top).normalized() * 0.14, 0.255, 10)
-		# Twin A-frame lateral drag braces anchoring back into aft skirt ring
-		for sgn: float in [-1.0, 1.0]:
-			var p_anchor := r_dir * 4.35 + t_dir * (sgn * 0.88) + Vector3(0.0, 2.58, 0.0)
-			_st_add_strut(st_steel, p_anchor, p_foot + Vector3(0.0, 0.28, 0.0), 0.10, 8)
-		# Wide circular self-leveling crush-core footpad resting solidly at y = 0.0 on sintered pad!
-		_st_add_cyl(st_steel, 0.78, 0.96, 0.24, 14, Transform3D(Basis.IDENTITY, Vector3(p_foot.x, 0.12, p_foot.z)))
-		_st_add_cyl(st_rap, 0.42, 0.48, 0.20, 12, Transform3D(Basis.IDENTITY, Vector3(p_foot.x, 0.30, p_foot.z)))
-
-		# Solid layer-1 colliders on footpad and leg strut (keeping archways between legs walkable!)
+		var az := deg_to_rad(30.0 + float(li) * 60.0)
+		var r_dir := Vector3(sin(az), 0.0, cos(az))
+		var p_foot := r_dir * 6.35
 		_add_col_box(root, Vector3(1.9, 0.55, 1.9), Vector3(p_foot.x, 0.27, p_foot.z))
-		_add_col_box(root, Vector3(1.4, 3.6, 1.1), r_dir * 5.25 + Vector3(0.0, 2.2, 0.0), Vector3(0.0, -lang, 0.0))
+		_add_col_box(root, Vector3(1.1, 3.6, 1.4), r_dir * 5.25 + Vector3(0.0, 2.2, 0.0), Vector3(0.0, az, 0.0))
 
-	# Main hull cylinder collider starting above y = 2.65 m so player can walk right under the skirt!
+	# Main hull cylinder collider starting above y = 2.65 m so EVA crew can walk right under the Raptor bells!
 	var hull_body := StaticBody3D.new()
 	hull_body.name = "StarshipHullCollider"
 	hull_body.collision_layer = 1
@@ -3192,100 +2885,8 @@ static func _build_starship_ship4(
 	hull_body.add_child(hull_cs)
 	root.add_child(hull_body)
 
-	# --- D. 6 RAPTOR ENGINES UNDER THE SKIRT (3 CENTER SEA-LEVEL + 3 OUTER RVAC) ---
-	# 3 Center Sea-Level Raptors (r_ring = 1.08 m, exit r = 0.65 m, exit lip y = 2.15 m)
-	for ri in range(3):
-		var ang := deg_to_rad(30.0 + float(ri) * 120.0)
-		var r_pos := Vector3(cos(ang) * 1.08, 2.15, sin(ang) * 1.08)
-		_st_add_raptor_bell(st_rap, r_pos, 0.65, 0.24, 1.55, 18)
-		_st_add_cyl(st_steel, 0.34, 0.34, 0.55, 10, Transform3D(Basis.IDENTITY, r_pos + Vector3(0.0, 1.78, 0.0)))
-	# 3 Outer Large Raptor Vacuum (RVac) Engines (r_ring = 2.74 m, exit r = 1.15 m, exit lip y = 1.65 m)
-	for ri in range(3):
-		var ang := deg_to_rad(90.0 + float(ri) * 120.0)
-		var r_pos := Vector3(cos(ang) * 2.74, 1.65, sin(ang) * 2.74)
-		_st_add_raptor_bell(st_rap, r_pos, 1.15, 0.30, 2.25, 22)
-		_st_add_cyl(st_steel, 0.42, 0.42, 0.52, 10, Transform3D(Basis.IDENTITY, r_pos + Vector3(0.0, 2.42, 0.0)))
-
-	# --- E. 4 ARTICULATED AERO FLAPS (2 LARGE AFT + 2 FORWARD CANARDS) ---
-	# Symmetrical on ±X, canted slightly leeward (+Z) at parked landed attitude
-	for side: float in [-1.0, 1.0]:
-		# Large Aft Flap (y = 3.2 .. 14.8 m, span out to x = ±8.65 m)
-		_st_add_starship_flap(st_steel, st_tps, side, 4.42, 3.20, 14.80, 8.65, 3.85, 10.60, 0.60, 0.24, 1.05)
-		# Aft flap cylindrical root hinge pod fairing
-		st_steel.set_smooth_group(0)
-		_st_add_cyl(st_steel, 0.44, 0.44, 11.4, 12, Transform3D(Basis.IDENTITY, Vector3(side * 4.48, 9.0, 0.05)))
-
-		# Forward Canard Flap (y = 37.4 .. 44.6 m, following ogive taper out to x = ±6.55 m)
-		var r_f0 := _ogive_radius_at(37.4, ogive_y0, hull_r, rho)
-		var r_f1 := _ogive_radius_at(44.6, ogive_y0, hull_r, rho)
-		_st_add_starship_flap_tapered(st_steel, st_tps, side, r_f0 - 0.12, r_f1 - 0.12, 37.4, 44.6, 6.55, 38.0, 42.1, 0.42, 0.18, 0.78)
-		# Forward hinge pod along tapered ogive root
-		_st_add_strut(st_steel, Vector3(side * r_f0, 37.4, 0.04), Vector3(side * r_f1, 44.6, 0.04), 0.28, 10)
-
-	# --- F. CREW VIEWPORTS, LEEWARD CARGO BAY HATCH, WINCH DAVIT & CREW ACCESS TRUSS ---
-	# 1. Forward Crew Deck Panoramic UV Gold-Tinted Viewport Band (leeward +Z, y = 32.0..34.4 m)
-	st_visor.set_smooth_group(-1)
-	for vi in range(-1, 2):
-		var vang := float(vi) * 0.34
-		var vx := sin(vang) * (hull_r + 0.04)
-		var vz := cos(vang) * (hull_r + 0.04)
-		var v_xf := Transform3D(Basis(Vector3.UP, vang), Vector3(vx, 32.95, vz))
-		_st_add_box(st_visor, Vector3(1.26, 1.55, 0.14), v_xf)
-		_st_add_box(st_rap, Vector3(1.42, 1.72, 0.09), v_xf * Transform3D(Basis.IDENTITY, Vector3(0.0, 0.0, -0.02)))
-
-	# 2. Recessed Leeward Cargo Bay Payload Hatch (y = 22.0 .. 27.6 m, w = 3.2 m) + Overhead Winch Davit
-	st_steel.set_smooth_group(-1)
-	st_rap.set_smooth_group(-1)
-	_st_add_box(st_rap, Vector3(3.45, 5.75, 0.18), Transform3D(Basis.IDENTITY, Vector3(0.0, 24.8, hull_r - 0.04)))
-	for sx: float in [-0.78, 0.78]:
-		_st_add_box(st_steel, Vector3(1.48, 5.42, 0.12), Transform3D(Basis.IDENTITY, Vector3(sx, 24.8, hull_r + 0.04)))
-	# Overhead cargo winch davit boom protruding +2.5 m from upper cargo bay + twin hoist cables + spreader bar
-	_st_add_box(st_steel, Vector3(0.42, 0.38, 2.75), Transform3D(Basis.IDENTITY, Vector3(0.0, 27.95, hull_r + 1.25)))
-	_st_add_strut(st_steel, Vector3(0.0, 29.55, hull_r - 0.05), Vector3(0.0, 28.05, hull_r + 2.45), 0.075, 8)
-	# Twin steel hoist cables descending to parked cargo spreader bar near the pad
-	for cx: float in [-0.55, 0.55]:
-		_st_add_strut(st_steel, Vector3(cx, 27.85, hull_r + 2.25), Vector3(cx, 1.95, hull_r + 2.25), 0.022, 6)
-	_st_add_box(st_amber, Vector3(1.65, 0.22, 0.42), Transform3D(Basis.IDENTITY, Vector3(0.0, 1.85, hull_r + 2.25)))
-	_st_add_box(st_steel, Vector3(1.35, 0.14, 0.28), Transform3D(Basis.IDENTITY, Vector3(0.0, 1.66, hull_r + 2.25)))
-
-	# 3. Deployed External Crew Access Ladder / Lift Truss (leeward +Z right flank, y = 0 .. 20.4 m)
-	var lx := 1.48
-	var lz := hull_r + 0.62
-	var truss_h := 20.4
-	# Base boarding platform & handrails on sintered pad
-	_st_add_box(st_steel, Vector3(1.55, 0.22, 1.65), Transform3D(Basis.IDENTITY, Vector3(lx, 0.11, lz)))
-	# 4 vertical lattice rails + horizontal ladder rungs + safety hoops
-	for dx: float in [-0.46, 0.46]:
-		for dz: float in [-0.38, 0.38]:
-			_st_add_strut(st_steel, Vector3(lx + dx, 0.20, lz + dz), Vector3(lx + dx, truss_h, lz + dz), 0.042, 6)
-	for ri in range(18):
-		var ry := 1.15 + float(ri) * 1.10
-		_st_add_strut(st_steel, Vector3(lx - 0.46, ry, lz - 0.38), Vector3(lx + 0.46, ry, lz - 0.38), 0.024, 6)
-		_st_add_strut(st_steel, Vector3(lx - 0.46, ry, lz + 0.38), Vector3(lx + 0.46, ry, lz + 0.38), 0.024, 6)
-		if ri % 3 == 0:
-			_st_add_strut(st_steel, Vector3(lx - 0.46, ry, lz - 0.38), Vector3(lx - 0.46, ry, lz + 0.38), 0.028, 6)
-			_st_add_strut(st_steel, Vector3(lx + 0.46, ry, lz - 0.38), Vector3(lx + 0.46, ry, lz + 0.38), 0.028, 6)
-	# Mid-hull crew airlock landing platform (y = 19.6 m) & parked personnel lift basket (y = 0.6..2.6 m)
-	_st_add_box(st_steel, Vector3(1.75, 0.18, 1.45), Transform3D(Basis.IDENTITY, Vector3(lx, 19.65, lz - 0.20)))
-	_st_add_box(st_rap, Vector3(1.25, 2.05, 0.14), Transform3D(Basis.IDENTITY, Vector3(lx, 20.68, hull_r - 0.02)))
-	# Suspended yellow/amber crew lift basket parked near the base for EVA boarding
-	_st_add_box(st_amber, Vector3(1.18, 0.14, 1.05), Transform3D(Basis.IDENTITY, Vector3(lx, 0.42, lz)))
-	_st_add_box(st_amber, Vector3(1.18, 0.10, 1.05), Transform3D(Basis.IDENTITY, Vector3(lx, 1.52, lz)))
-	_add_col_box(root, Vector3(1.6, 20.4, 1.6), Vector3(lx, 10.2, lz))
-
-	# 4. Red Aviation Obstruction Beacon on Nosecone Tip (y = 50.15 m) & Airlock Marker
-	st_red.set_smooth_group(-1)
-	_st_add_cyl(st_steel, 0.06, 0.10, 0.32, 8, Transform3D(Basis.IDENTITY, Vector3(0.0, 50.08, 0.0)))
-	_st_add_cyl(st_red, 0.14, 0.14, 0.24, 10, Transform3D(Basis.IDENTITY, Vector3(0.0, 50.32, 0.0)))
-	_st_add_box(st_red, Vector3(0.18, 0.12, 0.10), Transform3D(Basis.IDENTITY, Vector3(lx, 21.82, hull_r + 0.08)))
-
-	# --- COMMIT 6 BATCHED MATERIAL MESHES (6 DRAW CALLS FOR ENTIRE STARSHIP SHIP 4!) ---
-	_commit_st_mesh(root, "Ship4_Stainless304L", st_steel, mats["starship_steel"], true, false)
-	_commit_st_mesh(root, "Ship4_CeramicTPS", st_tps, mats["starship_tps"], true, false)
-	_commit_st_mesh(root, "Ship4_RaptorInconel", st_rap, mats["raptor_inconel"], true, false)
-	_commit_st_mesh(root, "Ship4_GoldViewports", st_visor, mats["gold_visor"], false, false)
-	_commit_st_mesh(root, "Ship4_SafetyAccents", st_amber, mats["safety_amber"], false, false)
-	_commit_st_mesh(root, "Ship4_NoseBeacon", st_red, mats["emissive_red"], false, true)
+	# Low walkable step collider on pad-flush CrewElevator_Platform deck (0.0, 0.0, 6.10)
+	_add_col_box(root, Vector3(1.85, 0.14, 1.55), Vector3(0.0, 0.07, 6.10))
 	return root
 
 

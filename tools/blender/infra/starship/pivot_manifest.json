@@ -1,0 +1,259 @@
+{
+  "asset": "LAND-STARSHIP-01",
+  "sku": "VEH-SS-04",
+  "display_name": "MERIDIAN // SHIP-04 \u2014 SpaceX Mars Cargo/Crew Starship V3 Lander",
+  "glb_file": "land_starship_01.glb",
+  "total_tris": 32433,
+  "tri_budget": 48000,
+  "material_count": 7,
+  "material_budget": 8,
+  "materials": [
+    "Mat_304L_Stainless_4K",
+    "Mat_Aviation_Emissive",
+    "Mat_Cryo_MLI_2K",
+    "Mat_Gunmetal_Hardware_2K",
+    "Mat_HexTPS_Ceramic_4K",
+    "Mat_Raptor_Inconel_2K",
+    "Mat_SafetyOchre_2K"
+  ],
+  "per_node_tris": {
+    "AeroFlap_Aft_Port": 212,
+    "AeroFlap_Aft_Stbd": 212,
+    "AeroFlap_Fwd_Port": 212,
+    "AeroFlap_Fwd_Stbd": 212,
+    "Aft_Cryo_QD_Panel": 886,
+    "AviationBeacons_Group": 120,
+    "CrewElevator_Platform": 1274,
+    "Hull_304L_Static": 10665,
+    "LandingLegs_Group": 6648,
+    "PayloadDoor_Port": 560,
+    "PayloadDoor_Stbd": 560,
+    "Raptor_Engine_Cluster": 9108,
+    "TPS_HeatShield_Static": 1320,
+    "WinchCable_Scalable": 32,
+    "WinchDavit_Arm": 412
+  },
+  "overall_bounds_godot": {
+    "min": [
+      -8.73,
+      0.0,
+      -6.4593
+    ],
+    "max": [
+      8.73,
+      50.26,
+      7.128
+    ],
+    "size": [
+      17.46,
+      50.26,
+      13.5873
+    ]
+  },
+  "hull_bounds_godot": {
+    "min": [
+      -4.5277,
+      2.4,
+      -4.5
+    ],
+    "max": [
+      4.5277,
+      50.0,
+      4.53
+    ],
+    "size": [
+      9.0554,
+      47.6,
+      9.03
+    ]
+  },
+  "landing_legs_bounds_godot": {
+    "min": [
+      -7.31,
+      0.0,
+      -6.4593
+    ],
+    "max": [
+      7.31,
+      4.8113,
+      6.4593
+    ],
+    "outer_pad_stance_od_m": 14.62,
+    "leg_azimuths_deg_from_plus_z": [
+      30.0,
+      90.0,
+      150.0,
+      210.0,
+      270.0,
+      330.0
+    ]
+  },
+  "aft_cryo_qd_mate_point_godot": {
+    "panel_pivot": [
+      1.15,
+      4.45,
+      4.46
+    ],
+    "lox_port": [
+      0.894,
+      4.45,
+      4.46
+    ],
+    "lch4_port": [
+      1.406,
+      4.45,
+      4.46
+    ]
+  },
+  "articulation": {
+    "PayloadDoor_Port": {
+      "pivot_godot": [
+        -1.8303,
+        27.799999999999997,
+        4.111
+      ],
+      "axis": "Y",
+      "closed_deg": 0.0,
+      "open_deg": -102.0,
+      "exported_deg": -102.0
+    },
+    "PayloadDoor_Stbd": {
+      "pivot_godot": [
+        1.8303,
+        27.799999999999997,
+        4.111
+      ],
+      "axis": "Y",
+      "closed_deg": 0.0,
+      "open_deg": 102.0,
+      "exported_deg": 102.0
+    },
+    "WinchDavit_Arm": {
+      "pivot_godot": [
+        0.0,
+        30.55,
+        4.1
+      ],
+      "stowed_z": 2.05,
+      "deployed_z": 4.1,
+      "hoist_cable_world_anchor": [
+        0.0,
+        30.2,
+        6.1
+      ]
+    },
+    "CrewElevator_Platform": {
+      "pivot_godot_default": [
+        0.0,
+        16.4,
+        6.1
+      ],
+      "travel_y_min_pad_flush": 0.0,
+      "travel_y_max_cargo_deck_flush": 24.3,
+      "cargo_bay_floor_y": 24.4,
+      "cable_scale_formula": "WinchCable_Scalable.scale.y = 30.200 - (CrewElevator_Platform.position.y + 2.350)"
+    },
+    "AeroFlap_Aft_Port": {
+      "pivot_godot": [
+        -4.48,
+        10.65,
+        0.05
+      ],
+      "axis": "Y",
+      "range_deg": [
+        0.0,
+        -65.0
+      ]
+    },
+    "AeroFlap_Aft_Stbd": {
+      "pivot_godot": [
+        4.48,
+        10.65,
+        0.05
+      ],
+      "axis": "Y",
+      "range_deg": [
+        0.0,
+        65.0
+      ]
+    },
+    "AeroFlap_Fwd_Port": {
+      "pivot_godot": [
+        -3.4498,
+        41.0,
+        0.04
+      ],
+      "axis": "Y",
+      "range_deg": [
+        0.0,
+        -65.0
+      ]
+    },
+    "AeroFlap_Fwd_Stbd": {
+      "pivot_godot": [
+        3.4498,
+        41.0,
+        0.04
+      ],
+      "axis": "Y",
+      "range_deg": [
+        0.0,
+        65.0
+      ]
+    }
+  },
+  "olympus_printed_baffles": {
+    "glb_file": "olympus_printed_baffles.glb",
+    "design_type": "Continuous 360 deg Zero-Gap Counter-Slanted Herringbone (\\ +34 deg inner -> / -34 deg outer) Low Vertical 3D-Printed Lavacrete Acoustic Splitter Baffles",
+    "total_tris": 10208,
+    "tri_budget": 12000,
+    "material_count": 1,
+    "materials": [
+      "Mat_Olympus_Lavacrete_4K"
+    ],
+    "draw_calls": 2,
+    "ring_nodes": [
+      "OlympusAcousticBaffles_InnerRing",
+      "OlympusAcousticBaffles_OuterRing"
+    ],
+    "total_vanes": 88,
+    "inner_ring_slant_deg": 34.0,
+    "outer_ring_slant_deg": -34.0,
+    "inner_ring_r_m": [
+      15.5,
+      17.8
+    ],
+    "inner_ring_height_m": 0.9,
+    "outer_ring_r_m": [
+      18.15,
+      20.55
+    ],
+    "outer_ring_height_m": 1.06,
+    "coverage_deg": 360.0,
+    "gaps_count": 0,
+    "recommended_outer_regolith_berm_r_m": [
+      22.0,
+      25.5,
+      31.5
+    ],
+    "bounds_godot": {
+      "min": [
+        -20.4943,
+        0.0,
+        -20.4943
+      ],
+      "max": [
+        20.4943,
+        1.06,
+        20.4943
+      ],
+      "size": [
+        40.9886,
+        1.06,
+        40.9886
+      ]
+    }
+  },
+  "combined_tris_starship_plus_baffles": 42641,
+  "combined_materials_starship_plus_baffles": 8
+}
