@@ -1,0 +1,329 @@
+{
+  "asset": "HAB-EVA-AIRLOCK-01",
+  "glb_filename": "hab_eva_airlock_01.glb",
+  "display_name": "Pressurized Habitat EVA Airlock Module (Shared H1..H6)",
+  "coordinate_origin": "Matches site_builder.gd H2_Living / AirlockStatic origin (0,0,0) directly; zero placement offset needed.",
+  "total_tris": 20204,
+  "tri_budget": [
+    14000,
+    22000
+  ],
+  "tri_budget_pass": true,
+  "material_count": 6,
+  "material_budget_max": 6,
+  "materials": [
+    "Mat_Airlock_BorosilicateGlass",
+    "Mat_Airlock_CeramicCOPV_2K",
+    "Mat_Airlock_GratingSteel_2K",
+    "Mat_Airlock_PlacardsEmissive_2K",
+    "Mat_Airlock_SafetyYellow_2K",
+    "Mat_Airlock_TitaniumHull_2K"
+  ],
+  "overall_bounds_godot": {
+    "min": [
+      -2.32,
+      -0.02,
+      5.412
+    ],
+    "max": [
+      2.258,
+      2.8111,
+      11.26
+    ],
+    "size": [
+      4.578,
+      2.8311,
+      5.848
+    ]
+  },
+  "site_builder_alignment": {
+    "hab_north_lavacrete_wall_z": [
+      5.5,
+      5.8
+    ],
+    "floor_top_y": 0.19,
+    "mars_grade_y": -0.02,
+    "inner_clear_opening_godot": {
+      "min": [
+        -0.7,
+        0.19,
+        5.5
+      ],
+      "max": [
+        0.7,
+        2.3299999999999996,
+        5.8
+      ]
+    },
+    "outer_clear_opening_godot": {
+      "min": [
+        -0.7,
+        0.19,
+        8.4
+      ],
+      "max": [
+        0.7,
+        2.3299999999999996,
+        8.66
+      ]
+    },
+    "vaulted_roof_walkable_crown_y": 2.68,
+    "porch_deck_bounds_godot": {
+      "min": [
+        -1.45,
+        -0.02,
+        8.66
+      ],
+      "max": [
+        1.45,
+        0.19,
+        9.72
+      ]
+    },
+    "ramp_bounds_godot": {
+      "min": [
+        -1.275,
+        -0.02,
+        9.72
+      ],
+      "max": [
+        1.275,
+        0.19,
+        11.16
+      ],
+      "slope_deg": 8.2971
+    },
+    "handrail_west_centerline_x": -1.24,
+    "handrail_east_centerline_x": 1.24,
+    "handrail_porch_top_surface_y": 1.31,
+    "handrail_ramp_midpoint_top_y": 1.205,
+    "inner_door_closed_pivot": [
+      0.0,
+      1.26,
+      5.88
+    ],
+    "outer_door_closed_pivot": [
+      0.0,
+      1.26,
+      8.32
+    ],
+    "door_slide_open_travel": [
+      -1.42,
+      0.0,
+      0.0
+    ],
+    "west_door_pocket_clearance_x": [
+      -2.22,
+      -1.65
+    ],
+    "outer_status_beacon_pivot": [
+      0.0,
+      2.51,
+      8.716
+    ],
+    "inner_status_beacon_pivot": [
+      0.0,
+      2.51,
+      5.44
+    ],
+    "glass_nodes_disable_shadows": [
+      "Airlock_GaugeGlass",
+      "InnerDoorGlass",
+      "OuterDoorGlass"
+    ]
+  },
+  "subnodes": {
+    "Airlock_GaugeGlass": {
+      "tris": 60,
+      "local_pivot_godot": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "aabb_min_godot": [
+        1.59,
+        1.5264,
+        6.6995
+      ],
+      "aabb_max_godot": [
+        2.0541,
+        2.0944,
+        8.2994
+      ],
+      "aabb_size_godot": [
+        0.4641,
+        0.568,
+        1.5999
+      ],
+      "cast_shadow_recommended": "OFF"
+    },
+    "Airlock_Shell_Static": {
+      "tris": 17632,
+      "local_pivot_godot": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "aabb_min_godot": [
+        -2.32,
+        -0.02,
+        5.412
+      ],
+      "aabb_max_godot": [
+        2.258,
+        2.8111,
+        11.26
+      ],
+      "aabb_size_godot": [
+        4.578,
+        2.8311,
+        5.848
+      ],
+      "cast_shadow_recommended": "DOUBLE_SIDED"
+    },
+    "InnerDoorGlass": {
+      "tris": 12,
+      "local_pivot_godot": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "aabb_min_godot": [
+        -0.234,
+        1.536,
+        5.87
+      ],
+      "aabb_max_godot": [
+        0.234,
+        1.864,
+        5.89
+      ],
+      "aabb_size_godot": [
+        0.468,
+        0.328,
+        0.02
+      ],
+      "cast_shadow_recommended": "OFF"
+    },
+    "InnerDoorLeaf": {
+      "tris": 1200,
+      "local_pivot_godot": [
+        0.0,
+        1.26,
+        5.88
+      ],
+      "aabb_min_godot": [
+        -0.729,
+        0.181,
+        5.802
+      ],
+      "aabb_max_godot": [
+        0.729,
+        2.339,
+        5.958
+      ],
+      "aabb_size_godot": [
+        1.458,
+        2.158,
+        0.156
+      ],
+      "cast_shadow_recommended": "DOUBLE_SIDED"
+    },
+    "InnerStatusBeacon": {
+      "tris": 44,
+      "local_pivot_godot": [
+        0.0,
+        2.51,
+        5.44
+      ],
+      "aabb_min_godot": [
+        -0.26,
+        2.488,
+        5.428
+      ],
+      "aabb_max_godot": [
+        0.26,
+        2.532,
+        5.452
+      ],
+      "aabb_size_godot": [
+        0.52,
+        0.044,
+        0.024
+      ],
+      "cast_shadow_recommended": "OFF"
+    },
+    "OuterDoorGlass": {
+      "tris": 12,
+      "local_pivot_godot": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "aabb_min_godot": [
+        -0.234,
+        1.536,
+        8.31
+      ],
+      "aabb_max_godot": [
+        0.234,
+        1.864,
+        8.33
+      ],
+      "aabb_size_godot": [
+        0.468,
+        0.328,
+        0.02
+      ],
+      "cast_shadow_recommended": "OFF"
+    },
+    "OuterDoorLeaf": {
+      "tris": 1200,
+      "local_pivot_godot": [
+        0.0,
+        1.26,
+        8.32
+      ],
+      "aabb_min_godot": [
+        -0.729,
+        0.181,
+        8.242
+      ],
+      "aabb_max_godot": [
+        0.729,
+        2.339,
+        8.398
+      ],
+      "aabb_size_godot": [
+        1.458,
+        2.158,
+        0.156
+      ],
+      "cast_shadow_recommended": "DOUBLE_SIDED"
+    },
+    "OuterStatusBeacon": {
+      "tris": 44,
+      "local_pivot_godot": [
+        0.0,
+        2.51,
+        8.716
+      ],
+      "aabb_min_godot": [
+        -0.26,
+        2.484,
+        8.699
+      ],
+      "aabb_max_godot": [
+        0.26,
+        2.536,
+        8.733
+      ],
+      "aabb_size_godot": [
+        0.52,
+        0.052,
+        0.034
+      ],
+      "cast_shadow_recommended": "OFF"
+    }
+  }
+}
