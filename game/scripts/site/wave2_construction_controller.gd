@@ -60,15 +60,16 @@ const FURNITURE_ROOMS_PER_HAB: int = 8
 const SHIP5_ARRIVAL_SOL: float = 864.0
 const BINDER_TOTAL_KG: float = 16000.0
 
-# Exact D-033 6-stage milestone boundaries (aligned with Options Construction Scrubber!)
-const SOL_STAGE1A_START: float = 5.0
-const SOL_STAGE1B_START: float = 100.0
-const SOL_STAGE2_START: float = 165.0
+# Exact D-035 refined civil/ISRU 6-stage milestone boundaries (aligned with Options Construction Scrubber!)
+const SOL_STAGE1A_START: float = 5.0   # Topsoil Stripping (0 -> -0.80 m) -> Topsoil Stockpile (-49, +59)
+const SOL_STAGE1B_START: float = 25.0  # Permafrost Dig (-0.80 -> -3.85 m) -> ISRU-ICE-01 + Crane Ramp/Exc Hoist!
+const SOL_STAGE1C_START: float = 115.0 # Rampless Dry-Topsoil Thermal Bed (-3.85 -> -2.82 m) from Stockpile
+const SOL_STAGE2_START: float = 165.0  # Basements, Bored Tunnels (0 surface marks), Crane Hardware & 1.60m Collar
 const SOL_STAGE2_BACKFILL_START: float = 220.0
-const SOL_STAGE3_START: float = 295.0
-const SOL_STAGE4_START: float = 435.0
-const SOL_STAGE5_START: float = 555.0 # All exterior heavy robots park cleanly in West Yard!
-const SOL_STAGE6_START: float = 645.0
+const SOL_STAGE3_START: float = 295.0  # Living-Level Shell Print & Crane South Titanium Airlock Picks
+const SOL_STAGE4_START: float = 435.0  # 1:1 Curved CHAPEA Vaulted Roof Panel Hoisting
+const SOL_STAGE5_START: float = 555.0  # Human Crew Dust Cleanout (ZERO robots inside!)
+const SOL_STAGE6_START: float = 645.0  # Human Crew Hand Furniture Fitout
 const SOL_COMPLETE: float = 720.0
 const WAVE2_STANDBY_SOL: float = SOL_STAGE5_START
 
@@ -78,24 +79,49 @@ const HAB_CENTERS_XZ: Array[Vector2] = [
 	Vector2(0.0, BLOCK2_CENTER_Z),
 	Vector2(30.0, BLOCK2_CENTER_Z),
 ]
+# Conflict-free D-035 West Yard & Quarry coordinates (0.00 m overlap with Stowed CON-PRT-01 (-52.5,+41.1) & Casting Apron (-52,+30)!)
 const CASTING_APRON_XZ: Vector2 = Vector2(-52.0, 30.0)
-const QUARRY_CENTER_XZ: Vector2 = Vector2(-104.0, 68.0)
-const QUARRY_LOAD_DOCK_XZ: Vector2 = Vector2(-86.0, 64.0)
-const QUARRY_EXC_POUR_XZ: Vector2 = Vector2(-86.0, 66.65)
-const STAGE1A_SPOIL_DOCK_XZ: Vector2 = Vector2(-60.0, 26.0)
+const CASTING_BIN_DOCK_XZ: Vector2 = Vector2(-52.0, 21.5) # South feed bin off West Boulevard!
+const QUARRY_CENTER_XZ: Vector2 = Vector2(-105.0, 68.0)
+const QUARRY_LOAD_DOCK_XZ: Vector2 = Vector2(-84.0, 64.0)
+const QUARRY_EXC_POUR_XZ: Vector2 = Vector2(-84.0, 66.65)
+const TOPSOIL_STOCKPILE_XZ: Vector2 = Vector2(-49.0, 59.0)
+const TOPSOIL_TIP_DOCK_XZ: Vector2 = Vector2(-52.0, 55.5)
+const ISRU_ICE_XZ: Vector2 = Vector2(-84.0, 21.5)
+const ISRU_ICE_HOPPER_DOCK_XZ: Vector2 = Vector2(-76.0, 21.5)
+const ISRU_COLD_BUFFER_XZ: Vector2 = Vector2(-98.0, 21.5)
+const ISRU_TAILINGS_XZ: Vector2 = Vector2(-84.0, 31.5)
+const ISRU_BLADDERS_XZ: Vector2 = Vector2(-84.0, 13.0)
+const HW_STAGING_PAD_XZ: Vector2 = Vector2(-86.0, 45.5)
+const HW_STAGING_DOCK_XZ: Vector2 = Vector2(-77.5, 45.5)
+const FSP3_WORLD_XZ: Vector2 = Vector2(-147.0, 10.0)
+const RODWELL_WORLD_XZ: Vector2 = Vector2(-72.0, 8.0)
+
+# Conflict-free Arterial & Bypass centerlines (>= +4.3 m clear of Stowed CON-PRT-01, >= +2.1 m clear of Casting Apron!)
+const WEST_ARTERIAL_X: float = -70.5
+const WEST_BLVD_Z: float = 19.5
+const NORTH_STREET_HAUL_Z: float = 20.85
+const NORTH_BYPASS_Z: float = 46.8
 
 const HAULER_BARREL_LEN: float = 0.460
 const HAULER_BELLOWS_REST_LEN: float = 0.120295
 const HAULER_WHEEL_RADIUS: float = 0.420
 const EXCAVATOR_WHEEL_RADIUS: float = 0.460
 const CRANE_WHEEL_RADIUS: float = 0.350
-const CRANE_STOWED_XZ: Vector2 = Vector2(-45.5, 31.5)
-const EXC_B_STANDBY_XZ: Vector2 = Vector2(-54.8, 18.0)
-const HAULER_STANDBY_XZ: Vector2 = Vector2(-49.5, 15.0)
-const CASTING_BIN_DOCK_XZ: Vector2 = Vector2(-44.8, 27.6)
 
-# Synchronized deterministic cycle frequencies (pure O(1) from continuous sol;
-# calibrated for realistic ~0.4-0.9 m/s autonomous Mars ground speeds along the ~100 m quarry haul road!)
+# Solar daytime work shift (LMST hours) & Rotated E-W West Yard Inductive Charging Rail (-55.25, +12.5)
+const SOLAR_SHIFT_START_HOUR: float = 7.0
+const SOLAR_SHIFT_END_HOUR: float = 17.5
+const CHARGING_RAIL_CENTER_XZ: Vector2 = Vector2(-55.25, 12.5)
+const CHARGE_BAY_CRANE_XZ: Vector2 = Vector2(-60.3, 12.5)
+const CHARGE_BAY_EXC_A_XZ: Vector2 = Vector2(-56.8, 12.5)
+const CHARGE_BAY_EXC_B_XZ: Vector2 = Vector2(-53.3, 12.5)
+const CHARGE_BAY_HAULER_XZ: Vector2 = Vector2(-49.8, 12.5)
+const CRANE_STOWED_XZ: Vector2 = CHARGE_BAY_CRANE_XZ
+const EXC_B_STANDBY_XZ: Vector2 = CHARGE_BAY_EXC_B_XZ
+const HAULER_STANDBY_XZ: Vector2 = CHARGE_BAY_HAULER_XZ
+
+# Synchronized deterministic cycle frequencies (pure O(1) from continuous sol)
 const HAUL_CYCLE_FREQ: float = 80.0
 const SINTER_CYCLE_FREQ: float = 72.0
 const PRINT_CYCLE_FREQ: float = 96.0
@@ -107,15 +133,6 @@ const GANTRY_SUPPORT_WHEEL_RADIUS: float = 0.340
 const GANTRY_PRINT_NOZZLE_BASE_Y: float = 1.590
 const GANTRY_SINTER_HEAD_BASE_Y: float = 1.535
 const PBR_DIR: String = "res://assets/terrain/pbr/"
-
-# Solar daytime work shift (LMST hours) & West Yard Inductive Charging Rail bays
-const SOLAR_SHIFT_START_HOUR: float = 7.0
-const SOLAR_SHIFT_END_HOUR: float = 17.5
-const CHARGING_RAIL_X: float = -54.0
-const CHARGE_BAY_HAULER_XZ: Vector2 = Vector2(-54.0, 9.5)
-const CHARGE_BAY_EXC_B_XZ: Vector2 = Vector2(-54.0, 13.0)
-const CHARGE_BAY_EXC_A_XZ: Vector2 = Vector2(-54.0, 16.5)
-const CHARGE_BAY_CRANE_XZ: Vector2 = Vector2(-54.0, 20.0)
 
 const FURNITURE_ROOM_ORDER: Array[String] = [
 	"berth1", "berth2", "berth3", "berth4",
@@ -129,6 +146,8 @@ var _height_fn: Callable = Callable()
 var _infra_root: Node3D = null
 var _mars_clock: Node = null
 var _site_builder: Node = null
+var _graded_pad_mat: Material = null
+var _pad_mat_synced: bool = false
 var _mats: Dictionary = {}
 
 var _telemetry_accum: float = 0.0
@@ -140,13 +159,21 @@ var last_crew_state: Dictionary = {}
 var last_noc_text: String = ""
 var last_countdown_text: String = ""
 
-# Dynamic visual node references
+# Dynamic visual node references (ZERO _tunnel_trenches -> 100% untouched Mars ground over bored tunnels!)
 var _hab_nodes: Array[Dictionary] = []
-var _tunnel_trenches: Array[Node3D] = []
 var _quarry_root: Node3D = null
-var _quarry_strips: Array[MeshInstance3D] = []
-var _quarry_road_mat: StandardMaterial3D = null
+var _quarry_bench_mat: ShaderMaterial = null
+var _quarry_road_mat: ShaderMaterial = null
 var _quarry_windrow: Node3D = null
+var _stockpile_root: Node3D = null
+var _stockpile_mound: Node3D = null
+var _isru_ice_root: Node3D = null
+var _isru_cold_buffer_mound: Node3D = null
+var _isru_tailings_mound: Node3D = null
+var _isru_steam_particles: GPUParticles3D = null
+var _isru_status_beacon: MeshInstance3D = null
+var _hw_staging_root: Node3D = null
+var _hw_staging_items: Array[Dictionary] = []
 var _survey_root: Node3D = null
 var _interior_crew_root: Node3D = null
 var _interior_workers: Array[Dictionary] = []
@@ -155,7 +182,7 @@ var _interior_workers: Array[Dictionary] = []
 var _curved_roof_meshes: Array[ArrayMesh] = []
 var _curved_roof_mat: Material = null
 
-# West Yard Inductive Charging Rail + 4 Portable Solar/LED Work-Light Tripods (shadow_enabled = false!)
+# West Yard E-W Inductive Charging Rail + 4 Portable Solar/LED Work-Light Tripods (shadow_enabled = false!)
 var _charging_rail_root: Node3D = null
 var _charge_leds: Array[MeshInstance3D] = []
 var _charge_yard_lights: Array[Dictionary] = []
@@ -210,6 +237,10 @@ var _crane_slewing: Node3D = null
 var _crane_spreader: Node3D = null
 var _crane_payload: Node3D = null
 var _crane_payload_mi: MeshInstance3D = null
+var _crane_payload_sock: Node3D = null
+var _crane_spoil_skip: Node3D = null
+var _crane_hw_payloads: Dictionary = {} # "borer", "mep", "stairs", "airlock"
+var _crane_exc_bridle: Node3D = null
 var _crane_staging_panel: Node3D = null
 var _crane_staging_mi: MeshInstance3D = null
 var _crane_last_panel_idx: int = -1
@@ -390,10 +421,12 @@ static func compute_state(sol_raw: float) -> Dictionary:
 	var casting_panels_cured: int = 0
 	var binder_used_frac: float = 0.0
 
-	# Staggered pit dig windows (Sol 5..100; all 3 deep by Sol 60!)
-	var dig_windows := [[5.0, 55.0], [18.0, 72.0], [32.0, 95.0]]
-	# Staggered dry-topsoil thermal liner windows (Sol 100..165; H4 100%, H5 ~43%, H6 0% at Sol 130!)
-	var liner_windows := [[100.0, 124.0], [118.0, 146.0], [138.0, 165.0]]
+	# Staggered topsoil strip (Sol 5..25 -> 0..-0.80 m = 0.21 depth_frac) & permafrost dig (Sol 25..115 -> -0.80..-3.85 m)
+	# H4 finishes Sol 55 (crane ramp removal & exc hoist Sol 50..55!), H5 finishes Sol 85 (hoist 80..85), H6 finishes Sol 115 (hoist 110..115)
+	var strip_windows := [[5.0, 12.0], [11.0, 19.0], [18.0, 25.0]]
+	var dig_windows := [[25.0, 55.0], [50.0, 85.0], [80.0, 115.0]]
+	# Staggered Stage 1C dry-topsoil thermal bed windows (Sol 115..165; H4 100%, H5 active at Sol 130!)
+	var liner_windows := [[115.0, 128.0], [124.0, 146.0], [142.0, 165.0]]
 	# Staggered basement reveal windows (Sol 165..225) & annular backfill windows (Sol 220..295)
 	var bsmt_windows := [[165.0, 185.0], [185.0, 205.0], [205.0, 225.0]]
 	var backfill_windows := [[220.0, 248.0], [242.0, 272.0], [265.0, 295.0]]
@@ -406,9 +439,23 @@ static func compute_state(sol_raw: float) -> Dictionary:
 	# Stage 6 Human crew furniture hand-install windows (Sol 645..720; H4 8/8, H5 ~4-5/8 at Sol 685!)
 	var fitout_windows := [[645.0, 670.0], [670.0, 695.0], [695.0, 720.0]]
 
+	var pit_ramp_remaining: Array[float] = [0.0, 0.0, 0.0] # 1.0 full ramp during dig -> 0.0 during final 5 sols (rampless!)
 	for i in range(3):
+		var sw: Array = strip_windows[i]
+		var strip_f: float = clampf((sol - float(sw[0])) / (float(sw[1]) - float(sw[0])), 0.0, 1.0)
 		var dw: Array = dig_windows[i]
-		pit_depth_frac[i] = clampf((sol - float(dw[0])) / (float(dw[1]) - float(dw[0])), 0.0, 1.0)
+		var dig_f: float = clampf((sol - float(dw[0])) / (float(dw[1]) - float(dw[0])), 0.0, 1.0)
+		# Topsoil overburden = 0.80 m / 3.83 m = 0.21; permafrost dig = remaining 0.79 -> full -3.85 m!
+		pit_depth_frac[i] = clampf(strip_f * 0.21 + dig_f * 0.79, 0.0, 1.0)
+		# Ramp present during excavation until final 5 sols of each pit's Stage 1B dig, then cut back -> 0.0 (rampless!)
+		var dw_end: float = float(dw[1])
+		if pit_depth_frac[i] > 0.06 and sol < dw_end - 2.0:
+			if sol < dw_end - 5.0:
+				pit_ramp_remaining[i] = 1.0
+			else:
+				pit_ramp_remaining[i] = clampf((dw_end - 2.0 - sol) / 3.0, 0.0, 1.0)
+		else:
+			pit_ramp_remaining[i] = 0.0
 		var lw: Array = liner_windows[i]
 		thermal_liner_frac[i] = clampf((sol - float(lw[0])) / (float(lw[1]) - float(lw[0])), 0.0, 1.0)
 		var bw: Array = bsmt_windows[i]
@@ -452,42 +499,72 @@ static func compute_state(sol_raw: float) -> Dictionary:
 	ew_tunnels_visible = (sol >= SOL_STAGE2_START + 25.0)
 	ns_tiein_open = (sol >= SOL_STAGE5_START)
 
+	# Detect Stage 1B final-5-sol ramp removal & crane excavator extraction window on any pit!
+	var crane_extract_hab: int = -1
+	var crane_extract_phase: String = "NONE" # "SPOIL_SKIP" (last 5..2 sols) | "EXCAVATOR_HOIST" (last 2..0 sols)
+	var crane_extract_u: float = 0.0
+	for hi in range(3):
+		var dw_e: float = float((dig_windows[hi] as Array)[1])
+		if sol >= dw_e - 5.0 and sol < dw_e:
+			crane_extract_hab = hi
+			if sol < dw_e - 2.0:
+				crane_extract_phase = "SPOIL_SKIP"
+				crane_extract_u = clampf((sol - (dw_e - 5.0)) / 3.0, 0.0, 1.0)
+			else:
+				crane_extract_phase = "EXCAVATOR_HOIST"
+				crane_extract_u = clampf((sol - (dw_e - 2.0)) / 2.0, 0.0, 1.0)
+			break
+
 	if sol < SOL_STAGE1A_START:
 		stage = 0
 		stage_code = "STAGE_0_SURVEY"
 		phase = 0
 		phase_name = "STAGE 0: SURVEY & BORROW PREP"
 		active_hab_idx = 0
-		print_status = "SURVEYING BLOCK 2 PAD & BORROW CUT"
+		print_status = "SURVEYING BLOCK 2 PAD & QUARRY ENTRY"
 	elif sol < SOL_STAGE1B_START:
 		stage = 1
-		stage_code = "STAGE_1A_PERMAFROST_PIT"
+		stage_code = "STAGE_1A_TOPSOIL_STRIP"
 		phase = 1
-		phase_name = "STAGE 1A: OVERSIZED PERMAFROST PIT DIG"
-		active_hab_idx = 0 if sol < 45.0 else (1 if sol < 72.0 else 2)
-		var depth_m: float = pit_depth_frac[active_hab_idx] * PIT_MAX_DEPTH_M
-		print_status = "EXCAVATING %s OVERSIZED PIT (%.2f m / %.2f m)" % [HAB_NAMES[active_hab_idx], depth_m, PIT_MAX_DEPTH_M]
+		phase_name = "STAGE 1A: TOPSOIL STRIPPING -> STOCKPILE"
+		active_hab_idx = 0 if sol < 12.0 else (1 if sol < 19.0 else 2)
+		print_status = "STRIPPING %s DRY TOPSOIL (0 -> 0.80 m) TO STOCKPILE" % HAB_NAMES[active_hab_idx]
+	elif sol < SOL_STAGE1C_START:
+		stage = 1
+		stage_code = "STAGE_1B_PERMAFROST_DIG"
+		phase = 1
+		phase_name = "STAGE 1B: PERMAFROST DIG -> ISRU-ICE-01"
+		active_hab_idx = 0 if sol < 55.0 else (1 if sol < 85.0 else 2)
+		if crane_extract_hab >= 0:
+			active_hab_idx = crane_extract_hab
+			if crane_extract_phase == "EXCAVATOR_HOIST":
+				print_status = "CON-ROOF-01 HOISTING CON-EXC-01B FROM RAMPLESS %s PIT" % HAB_NAMES[active_hab_idx]
+			else:
+				print_status = "CON-ROOF-01 CLEARING %s RAMP STUB (1.1 m3 SKIP)" % HAB_NAMES[active_hab_idx]
+		else:
+			var depth_m: float = pit_depth_frac[active_hab_idx] * PIT_MAX_DEPTH_M
+			print_status = "EXCAVATING %s PERMAFROST (%.2f m) -> ISRU-ICE-01 MELTER" % [HAB_NAMES[active_hab_idx], depth_m]
 	elif sol < SOL_STAGE2_START:
 		stage = 2
-		stage_code = "STAGE_1B_DRY_TOPSOIL_LINER"
+		stage_code = "STAGE_1C_DRY_THERMAL_BED"
 		phase = 1
-		phase_name = "STAGE 1B: DRY-TOPSOIL THERMAL LINER"
-		active_hab_idx = 0 if sol < 122.0 else (1 if sol < 145.0 else 2)
-		casting_panels_cured = clampi(int(floor(((sol - SOL_STAGE1B_START) / 65.0) * 6.0)), 0, 6)
-		print_status = "COMPACTING %s DRY-TOPSOIL THERMAL BED (%d%%)" % [
+		phase_name = "STAGE 1C: RAMPLESS DRY THERMAL BED"
+		active_hab_idx = 0 if sol < 128.0 else (1 if sol < 146.0 else 2)
+		casting_panels_cured = clampi(int(floor(((sol - SOL_STAGE1C_START) / 50.0) * 6.0)), 0, 6)
+		print_status = "COMPACTING %s DRY THERMAL BED FROM STOCKPILE (%d%%)" % [
 			HAB_NAMES[active_hab_idx], int(round(thermal_liner_frac[active_hab_idx] * 100.0))
 		]
 	elif sol < SOL_STAGE3_START:
 		stage = 3
 		stage_code = "STAGE_2_BASEMENT_AND_BACKFILL"
 		phase = 2
-		phase_name = "STAGE 2: BASEMENT WALLS & 1.60m BACKFILL"
+		phase_name = "STAGE 2: BASEMENTS, BORED TUNNELS & CRANE FITOUT"
 		if sol < SOL_STAGE2_BACKFILL_START:
 			active_hab_idx = 0 if sol < 185.0 else (1 if sol < 205.0 else 2)
-			print_status = "PRINTING %s BASEMENT INSIDE LINED PIT" % HAB_NAMES[active_hab_idx]
+			print_status = "CRANE LOWERING %s BORER/FRAMES + PRINTING BASEMENT" % HAB_NAMES[active_hab_idx]
 		else:
 			active_hab_idx = 0 if sol < 246.0 else (1 if sol < 271.0 else 2)
-			print_status = "PACKING %s 1.60m THERMAL COLLAR (%d%%)" % [
+			print_status = "CRANE LOWERING %s MEP/STAIRS + 1.60m COLLAR (%d%%)" % [
 				HAB_NAMES[active_hab_idx], int(round(annular_backfill[active_hab_idx] * 100.0))
 			]
 		binder_used_frac = clampf((sol - SOL_STAGE2_START) / 270.0, 0.0, 0.48)
@@ -496,7 +573,7 @@ static func compute_state(sol_raw: float) -> Dictionary:
 		stage = 4
 		stage_code = "STAGE_3_LIVING_SHELL_PRINT"
 		phase = 2
-		phase_name = "STAGE 3: LIVING SHELL & SOUTH AIRLOCKS"
+		phase_name = "STAGE 3: LIVING SHELL & CRANE SOUTH AIRLOCKS"
 		active_hab_idx = 0 if sol < 342.0 else (1 if sol < 388.0 else 2)
 		binder_used_frac = clampf(0.48 + ((sol - SOL_STAGE3_START) / 140.0) * 0.52, 0.48, 1.0)
 		casting_panels_cured = clampi(20 + int(floor(((sol - SOL_STAGE3_START) / 140.0) * 16.0)), 0, 36)
@@ -507,7 +584,7 @@ static func compute_state(sol_raw: float) -> Dictionary:
 		stage = 5
 		stage_code = "STAGE_4_ROOF_HOISTING"
 		phase = 3
-		phase_name = "STAGE 4: VAULTED ROOF HOISTING"
+		phase_name = "STAGE 4: 1:1 CURVED VAULTED ROOF HOISTING"
 		active_hab_idx = 0 if sol < 475.0 else (1 if sol < 515.0 else 2)
 		binder_used_frac = 1.0
 		casting_panels_cured = 36
@@ -549,6 +626,26 @@ static func compute_state(sol_raw: float) -> Dictionary:
 	var binder_rem: float = maxf(400.0, BINDER_TOTAL_KG - binder_used_frac * (BINDER_TOTAL_KG - 400.0))
 	var sols_to_ship5: float = maxf(0.0, SHIP5_ARRIVAL_SOL - sol)
 	var quarry_progress: float = clampf(0.08 + ((sol - 1.0) / 480.0) * 0.92, 0.08, 1.0)
+	var stockpile_fill: float = 0.10
+	if sol < SOL_STAGE1A_START:
+		stockpile_fill = 0.10
+	elif sol < SOL_STAGE1B_START:
+		stockpile_fill = lerpf(0.10, 1.0, (sol - SOL_STAGE1A_START) / (SOL_STAGE1B_START - SOL_STAGE1A_START))
+	elif sol < SOL_STAGE1C_START:
+		stockpile_fill = 1.0
+	elif sol < SOL_STAGE2_START:
+		stockpile_fill = lerpf(1.0, 0.28, (sol - SOL_STAGE1C_START) / (SOL_STAGE2_START - SOL_STAGE1C_START))
+	else:
+		stockpile_fill = lerpf(0.28, 0.72, clampf((sol - SOL_STAGE2_START) / 360.0, 0.0, 1.0))
+	var cold_buffer_fill: float = 0.0
+	if sol >= SOL_STAGE1B_START and sol < SOL_STAGE1C_START:
+		cold_buffer_fill = clampf((sol - SOL_STAGE1B_START) / 70.0, 0.0, 1.0)
+	elif sol >= SOL_STAGE1C_START and sol < 200.0:
+		cold_buffer_fill = clampf(1.0 - (sol - SOL_STAGE1C_START) / 85.0, 0.0, 1.0)
+	elif sol >= 200.0:
+		cold_buffer_fill = 0.22
+	var tailings_fill: float = clampf((sol - 28.0) / 460.0, 0.04, 1.0) if sol >= 28.0 else 0.04
+
 	return {
 		"sol": sol,
 		"stage": stage,
@@ -558,6 +655,10 @@ static func compute_state(sol_raw: float) -> Dictionary:
 		"active_hab_idx": active_hab_idx,
 		"active_hab_name": HAB_NAMES[active_hab_idx],
 		"pit_depth_frac": pit_depth_frac,
+		"pit_ramp_remaining": pit_ramp_remaining,
+		"crane_extract_hab": crane_extract_hab,
+		"crane_extract_phase": crane_extract_phase,
+		"crane_extract_u": crane_extract_u,
 		"thermal_liner_frac": thermal_liner_frac,
 		"annular_backfill": annular_backfill,
 		"slab_progress": slab_progress,
@@ -578,6 +679,9 @@ static func compute_state(sol_raw: float) -> Dictionary:
 		"binder_remaining_kg": binder_rem,
 		"sols_to_ship5": sols_to_ship5,
 		"quarry_progress": quarry_progress,
+		"stockpile_fill": stockpile_fill,
+		"cold_buffer_fill": cold_buffer_fill,
+		"tailings_fill": tailings_fill,
 		"print_status": print_status,
 	}
 
@@ -599,11 +703,14 @@ func _apply_visuals(sol: float) -> void:
 	last_state = st
 
 	_ensure_curved_roof_assets()
+	_sync_graded_pad_material_on_caps_and_collars()
 
 	var stage: int = int(st["stage"])
+	var stage_code: String = str(st["stage_code"])
 	var phase: int = int(st["phase"])
 	var active_idx: int = int(st["active_hab_idx"])
 	var pit_depths: Array = st["pit_depth_frac"]
+	var pit_ramps: Array = st["pit_ramp_remaining"]
 	var liners: Array = st["thermal_liner_frac"]
 	var backfills: Array = st["annular_backfill"]
 	var wall_heights: Array = st["hab_wall_heights"]
@@ -620,37 +727,59 @@ func _apply_visuals(sol: float) -> void:
 	var ns_tiein: bool = bool(st["ns_tiein_open"])
 	var cured_count: int = int(st["casting_panels_cured"])
 	var quarry_prog: float = float(st["quarry_progress"])
+	var stockpile_fill: float = float(st["stockpile_fill"])
+	var cold_buffer_fill: float = float(st["cold_buffer_fill"])
+	var tailings_fill: float = float(st["tailings_fill"])
 
 	# 1. Sync static stowed yard equipment & SiteBuilder real walkable Block 2 habs/tunnels (with 1:1 curved roof panel counts!)
 	_sync_static_fleet_visibility(sol, stage, is_work_shift)
 	_sync_site_builder_block2(bsmt_built, liv_built, roof_panels, roof_built, lights_on, furn_counts, ew_tunnels, ns_tiein)
 
-	# 2. Survey stakes visible during Stage 0 & Stage 1A excavation
+	# 2. Survey stakes visible during Stage 0 & early Stage 1A excavation
 	if _survey_root != null:
-		_survey_root.visible = (stage <= 1)
+		_survey_root.visible = (stage == 0 or stage_code == "STAGE_1A_TOPSOIL_STRIP")
 
-	# 3. Progressive West Topsoil Quarry: 10 X-strips expand East -> West & haul road ruts deepen with sol!
-	if not _quarry_strips.is_empty():
-		var active_strips: int = clampi(int(ceil(quarry_prog * float(_quarry_strips.size()))), 1, _quarry_strips.size())
-		for si in range(_quarry_strips.size()):
-			_quarry_strips[si].visible = (si < active_strips)
+	# 3. Smooth Organic Dual-Bench West Quarry SDF + Matte Feathered Haul Tracks + Civil/ISRU Yard Mounds!
+	if _quarry_bench_mat != null:
+		_quarry_bench_mat.set_shader_parameter("quarry_progress", quarry_prog)
+		_quarry_bench_mat.set_shader_parameter("lower_bench_active", clampf((sol - 180.0) / 60.0, 0.0, 1.0))
 	if _quarry_road_mat != null:
-		var rut_alpha: float = lerpf(0.28, 1.0, clampf((quarry_prog - 0.08) / 0.72, 0.0, 1.0))
-		_quarry_road_mat.albedo_color = Color(1.0, 1.0, 1.0, rut_alpha)
+		var rut_alpha: float = lerpf(0.32, 0.92, clampf((quarry_prog - 0.08) / 0.65, 0.0, 1.0))
+		_quarry_road_mat.set_shader_parameter("rut_opacity", rut_alpha)
 	if _quarry_windrow != null:
-		var wr_s: float = lerpf(0.45, 1.12, clampf(quarry_prog / 0.50, 0.0, 1.0))
+		var wr_s: float = lerpf(0.38, 1.08, clampf(quarry_prog / 0.50, 0.0, 1.0))
 		if stage >= 4:
-			wr_s = maxf(0.58, wr_s - clampf((sol - SOL_STAGE3_START) / 260.0, 0.0, 0.42))
+			wr_s = maxf(0.54, wr_s - clampf((sol - SOL_STAGE3_START) / 260.0, 0.0, 0.40))
 		_quarry_windrow.scale = Vector3(1.0, wr_s, 1.0)
 
-	# 4. Surface tunnel trenches visible during Stage 1B & early Stage 2 before backfill covers them
-	for t_node in _tunnel_trenches:
-		t_node.visible = (stage == 2 or (stage == 3 and sol < 255.0))
+	# Dynamic Topsoil Stockpile (-49, +59), ISRU-ICE-01 Cold Buffer (-98, +21.5), Tailings (-84, +31.5) & Steam!
+	if _stockpile_mound != null:
+		_stockpile_mound.scale = Vector3(1.0, maxf(0.08, stockpile_fill), 1.0)
+	if _isru_cold_buffer_mound != null:
+		_isru_cold_buffer_mound.visible = (cold_buffer_fill > 0.02)
+		if _isru_cold_buffer_mound.visible:
+			_isru_cold_buffer_mound.scale = Vector3(1.0, maxf(0.12, cold_buffer_fill), 1.0)
+	if _isru_tailings_mound != null:
+		_isru_tailings_mound.scale = Vector3(1.0, maxf(0.08, tailings_fill), 1.0)
+	var isru_melting: bool = (sol >= SOL_STAGE1B_START and sol < SOL_COMPLETE)
+	if _isru_steam_particles != null:
+		_isru_steam_particles.emitting = isru_melting
+	if _isru_status_beacon != null:
+		_isru_status_beacon.material_override = _mats["beacon_green"] if isru_melting else _mats["beacon_amber"]
+
+	# Stage 2/3 Hardware Staging Pad (-86, +45.5): visibly depletes onto H4/H5/H6 as CON-ROOF-01 lowers hardware!
+	for hw_rec in _hw_staging_items:
+		var hw_node: Node3D = hw_rec["node"] as Node3D
+		var deplete_sol: float = float(hw_rec["deplete_sol"])
+		hw_node.visible = (sol < deplete_sol)
+
+	# 4. ZERO surface tunnel trenches above Tunnel_H4_H5, Tunnel_H5_H6, or Tunnel_NS_45 (bored underground!)
 
 	# 5. Per-hab 6-stage geometry, pit collision, annular collar collision, dust drifts, crates & South airlock staging pallet
 	for i in range(3):
 		var hd: Dictionary = _hab_nodes[i]
 		var d_frac: float = float(pit_depths[i])
+		var r_rem: float = float(pit_ramps[i])
 		var l_frac: float = float(liners[i])
 		var bf_frac: float = float(backfills[i])
 		var has_bsmt: bool = bool(bsmt_built[i])
@@ -661,7 +790,7 @@ func _apply_visuals(sol: float) -> void:
 		var d_clean: float = float(dust_clean[i])
 		var f_cnt: int = int(furn_counts[i])
 
-		_update_hab_pit_and_collar(hd, d_frac, l_frac, bf_frac, has_bsmt)
+		_update_hab_pit_and_collar(hd, d_frac, r_rem, l_frac, bf_frac, has_bsmt)
 
 		# Proxy South-facing airlock & door bucks + growing ribbed lavacrete walls ONLY while printing Stage 3!
 		# Hidden the instant SiteBuilder's real LivingShell reveals -> ZERO Z-fighting!
@@ -741,9 +870,9 @@ func _apply_visuals(sol: float) -> void:
 	_update_interior_human_crew(sol, stage, active_idx, dust_clean, furn_counts)
 
 
-func _update_hab_pit_and_collar(hd: Dictionary, d_frac: float, l_frac: float, bf_frac: float, has_bsmt: bool) -> void:
-	## Updates walkable surface cap, descending permafrost pit floor + battered walls + haul ramp,
-	## bright dry-topsoil thermal bed/wall liner, and 1.60 m annular backfill collar + Layer-1 colliders!
+func _update_hab_pit_and_collar(hd: Dictionary, d_frac: float, ramp_rem: float, l_frac: float, bf_frac: float, has_bsmt: bool) -> void:
+	## Updates walkable surface cap, descending permafrost pit floor + battered walls + removable 14.5 m haul ramp,
+	## matte dry-topsoil thermal bed/wall liner, and zero-overlap 1.60 m annular backfill collar + Layer-1 colliders!
 	var cap_node: Node3D = hd["surface_cap"] as Node3D
 	var cap_col: CollisionShape3D = hd["surface_cap_col"] as CollisionShape3D
 	var pit_node: Node3D = hd["pit"] as Node3D
@@ -761,7 +890,7 @@ func _update_hab_pit_and_collar(hd: Dictionary, d_frac: float, l_frac: float, bf
 	var collar_strips: Array = hd["collar_strips"]
 	var collar_cols: Array = hd["collar_cols"]
 
-	# Stage 0 (pre-dig): flush surface cap seamlessly covers the 25.5 x 14.1 m MarsLandscapeBuilder cutout!
+	# Stage 0 (pre-dig): flush surface cap seamlessly covers the exact 25.50 x 14.10 m MarsLandscapeBuilder cutout!
 	var is_undug: bool = (d_frac < 0.015)
 	cap_node.visible = is_undug
 	if cap_col != null:
@@ -773,44 +902,45 @@ func _update_hab_pit_and_collar(hd: Dictionary, d_frac: float, l_frac: float, bf
 
 	var dig_depth_m: float = d_frac * PIT_MAX_DEPTH_M # 0 .. 3.83 m
 	var raw_floor_y: float = -dig_depth_m
-	# Stage 1B dry-topsoil thermal bed raises the pit floor from -3.83 m up to -2.80 m (world -2.82 m)
+	# Stage 1C dry-topsoil thermal bed raises the pit floor from -3.83 m up to -2.80 m (world -2.82 m)
 	var bed_top_y: float = lerpf(-PIT_MAX_DEPTH_M, THERMAL_BED_LOCAL_Y, l_frac)
 	var active_floor_y: float = raw_floor_y if l_frac <= 0.001 else bed_top_y
 
 	pit_floor.position.y = active_floor_y
 	if pit_floor.get_child_count() > 0 and pit_floor.get_child(0) is MeshInstance3D:
 		(pit_floor.get_child(0) as MeshInstance3D).visible = (l_frac < 0.01)
-	permafrost_mi.visible = (d_frac > 0.30 and l_frac < 0.02)
+	permafrost_mi.visible = (d_frac > 0.24 and l_frac < 0.02)
 
 	# Inner pit floor collider active while pit is open and BEFORE SiteBuilder's real basement slab takes over!
 	if pit_floor_col != null:
 		pit_floor_col.disabled = (is_undug or has_bsmt)
 
-	# Battered pit walls scale down cleanly from grade (y = 0) to current pit depth
+	# Battered pit walls scale down cleanly from grade (y = -0.004) to current pit depth
 	pit_walls.visible = (not is_undug and not fully_sealed_collar)
 	pit_walls.scale = Vector3(1.0, maxf(0.04, dig_depth_m / PIT_MAX_DEPTH_M), 1.0)
 
-	# Walkable excavator haul ramp seated flush along South-West pit wall (x = -12.75 rim -> -1.55 pit floor!)
-	var show_ramp: bool = (not is_undug and not has_bsmt and dig_depth_m > 0.20)
+	# Removable 14.5 m (14.8 deg) SW excavator haul ramp: shrinks cleanly as CON-EXC-01B cuts it back,
+	# then vanishes 100% (rampless pit!) before CON-ROOF-01 hoists CON-EXC-01B out & throughout Stage 1C!
+	var show_ramp: bool = (not is_undug and not has_bsmt and dig_depth_m > 0.20 and ramp_rem > 0.04 and l_frac <= 0.001)
 	pit_ramp.visible = show_ramp
 	if show_ramp:
-		var ramp_drop: float = maxf(0.20, -active_floor_y)
-		var ramp_run: float = 11.2
+		var ramp_drop: float = maxf(0.20, -active_floor_y) * ramp_rem
+		var ramp_run: float = 14.0 * ramp_rem
 		var ramp_len: float = sqrt(ramp_run * ramp_run + ramp_drop * ramp_drop)
-		var slope_rad: float = atan2(ramp_drop, ramp_run)
-		pit_ramp.position = Vector3(-7.15, -ramp_drop * 0.5, B2_PIT_Z0 - BLOCK2_CENTER_Z + 1.95)
+		var slope_rad: float = atan2(ramp_drop, maxf(0.5, ramp_run))
+		pit_ramp.position = Vector3(-B2_PIT_HALF_X + ramp_run * 0.5, -ramp_drop * 0.5, B2_PIT_Z0 - BLOCK2_CENTER_Z + 1.95)
 		pit_ramp.rotation = Vector3(0.0, 0.0, -slope_rad)
-		pit_ramp.scale = Vector3(ramp_len / 11.84, 1.0, 1.0)
+		pit_ramp.scale = Vector3(maxf(0.12, ramp_len / 14.52), 1.0, 1.0)
 	if pit_ramp_col != null:
 		pit_ramp_col.disabled = not show_ramp
 
-	# Perimeter excavated permafrost spoil rim grows during Stage 1A, cleared once annular backfill finishes
-	spoil_rim.visible = (d_frac > 0.08 and bf_frac < 0.90)
+	# Subtle perimeter safety windrow along North/West pit rims during open-pit stages
+	spoil_rim.visible = (d_frac > 0.12 and bf_frac < 0.88)
 	if spoil_rim.visible:
-		var rim_s: float = clampf(d_frac, 0.15, 1.0) * (1.0 - bf_frac * 0.7)
-		spoil_rim.scale = Vector3(1.0, maxf(0.12, rim_s), 1.0)
+		var rim_s: float = clampf(d_frac * 0.65, 0.12, 0.65) * (1.0 - bf_frac * 0.85)
+		spoil_rim.scale = Vector3(1.0, maxf(0.08, rim_s), 1.0)
 
-	# Stage 1B Dusty Warm-Ochre Dry-Topsoil Thermal Bed & Wall Liner rising UP from pit floor (-2.80 m -> 0.00 m)!
+	# Stage 1C Matte Dry-Topsoil Thermal Bed & Wall Liner rising UP from pit floor (-2.80 m -> -0.06 m)!
 	liner_root.visible = (l_frac > 0.01 and not fully_sealed_collar)
 	if liner_root.visible:
 		var bed_thick: float = maxf(0.08, l_frac * (PIT_MAX_DEPTH_M + THERMAL_BED_LOCAL_Y)) # 0 -> 1.03 m
@@ -821,8 +951,7 @@ func _update_hab_pit_and_collar(hd: Dictionary, d_frac: float, l_frac: float, bf
 		liner_walls.position.y = THERMAL_BED_LOCAL_Y
 		liner_walls.scale = Vector3(1.0, clampf((l_frac - 0.20) / 0.80, 0.05, 1.0), 1.0)
 
-	# Stage 2+ 1.60 m Annular Dry-Topsoil Thermal Insulation Backfill Collar (all 4 strips around basement!)
-	# Once bf_frac >= 0.01 (and permanently once complete!), fills -2.80 m -> 0.00 m flush with PAD_Y!
+	# Stage 2+ Exact-Cutout 1.60 m Annular Thermal Backfill Collar (0.000 m^2 overlap with GradedOutpostPad!)
 	var show_collar: bool = (has_bsmt and bf_frac > 0.005)
 	collar_root.visible = show_collar
 	var collar_top_y: float = lerpf(THERMAL_BED_LOCAL_Y, 0.0, bf_frac)
@@ -831,13 +960,50 @@ func _update_hab_pit_and_collar(hd: Dictionary, d_frac: float, l_frac: float, bf
 		var smi: Node3D = collar_strips[si] as Node3D
 		smi.scale = Vector3(1.0, collar_h / 2.80, 1.0)
 		smi.position.y = THERMAL_BED_LOCAL_Y + collar_h * 0.5
-	# Enable solid Layer-1 collar colliders whenever basement is present (sitting at top of backfill or thermal bed!)
 	for ci in range(collar_cols.size()):
 		var ccol: CollisionShape3D = collar_cols[ci] as CollisionShape3D
 		if ccol != null:
 			ccol.disabled = not has_bsmt
 			if has_bsmt:
 				ccol.position.y = collar_top_y - 0.25
+
+
+func _resolve_graded_pad_material() -> Material:
+	if _graded_pad_mat != null:
+		return _graded_pad_mat
+	var root_search: Node = null
+	if is_inside_tree():
+		root_search = get_tree().current_scene
+	if root_search == null:
+		var p: Node = self
+		while p.get_parent() != null:
+			p = p.get_parent()
+		root_search = p
+	if root_search != null:
+		var pad_mi: MeshInstance3D = root_search.find_child("PadSlabBatched", true, false) as MeshInstance3D
+		if pad_mi != null and pad_mi.material_override != null:
+			_graded_pad_mat = pad_mi.material_override
+			return _graded_pad_mat
+	return null
+
+
+func _sync_graded_pad_material_on_caps_and_collars() -> void:
+	## Reuses GradedOutpostPad's EXACT matte mars_regolith.gdshader on PitSurfaceCap & AnnularThermalBackfillCollar
+	## (100% seamless ground match, ZERO cracked mud, 0.0 MB extra VRAM!).
+	if _pad_mat_synced:
+		return
+	var pad_mat: Material = _resolve_graded_pad_material()
+	if pad_mat == null:
+		return
+	_pad_mat_synced = true
+	for hd in _hab_nodes:
+		var cap_mi: MeshInstance3D = hd.get("surface_cap_mi") as MeshInstance3D
+		if cap_mi != null:
+			cap_mi.material_override = pad_mat
+		var strips: Array = hd.get("collar_strips", [])
+		for smi in strips:
+			if smi is MeshInstance3D:
+				(smi as MeshInstance3D).material_override = pad_mat
 
 
 func _sync_static_fleet_visibility(sol: float, stage: int, _is_work_shift: bool = true) -> void:
@@ -1449,10 +1615,15 @@ func _update_machinery(
 
 	# -----------------------------------------------------------------------
 	# 3. AUTONOMOUS MODULAR EV SKATEBOARD HAULER (CON-HAUL-01 GLB)
-	# Active in Stage 1A (spoil out of pit), Stage 1B (dry topsoil down into pit),
-	# Stage 2 (1.60 m annular backfill), Stage 3 (gantry silo), Stage 4 (casting bin).
-	# STRICTLY parked in NW Yard standby for Stage 0 and Stage 5+ (sol >= 555)!
+	# Conflict-free D-035 routing: West Arterial (x=-70.5), West Blvd (z=19.5),
+	# North Street (z=20.85), North Service Bypass (z=46.8) & Inter-Hab Avenues (x=+/-15.0)!
+	# ZERO clipping with Stowed CON-PRT-01 (-52.5,+41.1) or WestRoofCastingApron (-52,+30)!
 	# -----------------------------------------------------------------------
+	var stage_code: String = str(last_state.get("stage_code", ""))
+	var crane_ext_hab: int = int(last_state.get("crane_extract_hab", -1))
+	var crane_ext_phase: String = str(last_state.get("crane_extract_phase", "NONE"))
+	var crane_ext_u: float = float(last_state.get("crane_extract_u", 0.0))
+
 	var hauler_state: Dictionary = {"visible": false, "state": "PARKED"}
 	var hauler_active: bool = (stage >= 1 and stage <= 5 and not night_recharge)
 	if _hauler_rig != null:
@@ -1462,7 +1633,7 @@ func _update_machinery(
 		if night_recharge:
 			var py_c: float = _sample_ground(CHARGE_BAY_HAULER_XZ.x, CHARGE_BAY_HAULER_XZ.y)
 			_hauler_rig.position = Vector3(CHARGE_BAY_HAULER_XZ.x, py_c, CHARGE_BAY_HAULER_XZ.y)
-			_hauler_rig.basis = _terrain_basis_with_yaw(CHARGE_BAY_HAULER_XZ, PI * 0.5, false)
+			_hauler_rig.basis = _terrain_basis_with_yaw(CHARGE_BAY_HAULER_XZ, 0.0, false)
 			_set_hauler_load_visual(0.0, 0.0, false)
 			_set_hauler_dump_angle(0.0)
 			if _haul_strobe != null:
@@ -1470,25 +1641,26 @@ func _update_machinery(
 				_haul_strobe.scale = Vector3.ONE * lerpf(0.75, 1.12, 0.5 + 0.5 * sin(sol * 1400.0))
 			hauler_state = {
 				"visible": true, "state": "CHARGING_RAIL", "fill_frac": 0.0,
-				"dump_deg": 0.0, "yaw": PI * 0.5, "wheel_rot": 0.0,
+				"dump_deg": 0.0, "yaw": 0.0, "wheel_rot": 0.0,
 				"pos": _hauler_rig.position,
 			}
 		elif not hauler_active:
 			var py: float = _sample_ground(HAULER_STANDBY_XZ.x, HAULER_STANDBY_XZ.y)
 			_hauler_rig.position = Vector3(HAULER_STANDBY_XZ.x, py, HAULER_STANDBY_XZ.y)
-			_hauler_rig.rotation.y = PI * 0.5
+			_hauler_rig.basis = _terrain_basis_with_yaw(HAULER_STANDBY_XZ, 0.0, false)
 			_set_hauler_load_visual(0.0, 0.0, false)
 			_set_hauler_dump_angle(0.0)
 			if _haul_strobe != null:
 				_haul_strobe.visible = false
 			hauler_state = {
 				"visible": true, "state": "STANDBY_PARKED", "fill_frac": 0.0,
-				"dump_deg": 0.0, "yaw": PI * 0.5, "wheel_rot": 0.0,
+				"dump_deg": 0.0, "yaw": 0.0, "wheel_rot": 0.0,
 				"pos": _hauler_rig.position,
 			}
 		else:
 			var h_state_name: String = "WAIT_LOAD"
-			var load_dock_xz: Vector2 = STAGE1A_SPOIL_DOCK_XZ if stage == 1 else QUARRY_LOAD_DOCK_XZ
+			var load_dock_xz: Vector2 = QUARRY_LOAD_DOCK_XZ
+			var load_yaw: float = PI * 0.5
 			var cur_xz: Vector2 = load_dock_xz
 			var cur_y: float = PAD_Y
 			var yaw_rad: float = PI * 0.5
@@ -1496,6 +1668,7 @@ func _update_machinery(
 			var dump_deg: float = 0.0
 			var fill_frac: float = 0.0
 			var dumping_stream: bool = false
+			var route_tag: String = "QUARRY_HAUL"
 
 			var haul_pts: Array[Vector2] = []
 			var return_pts: Array[Vector2] = []
@@ -1504,106 +1677,239 @@ func _update_machinery(
 			var dock_yaw: float = -PI * 0.5
 			var ramp_start_x: float = active_xz.x - 12.2
 			var ramp_end_x: float = active_xz.x - 1.5
-			var down_into_pit: bool = (stage == 1 or stage == 2)
+			var down_into_pit: bool = false
 
-			if stage == 1:
-				# Stage 1A: Haul excavated permafrost spoil between active pit ramp & West spoil dump (-60, +26)
-				dock_xz = Vector2(active_xz.x + 1.2, 26.2)
-				dock_approach_xz = Vector2(active_xz.x - 1.5, 25.4)
-				dock_yaw = -PI * 0.5
+			if stage_code == "STAGE_1A_TOPSOIL_STRIP":
+				# Stage 1A (Sol 5..25): Strip dry topsoil from active pit -> Dedicated Topsoil Stockpile (-49, +59)!
+				route_tag = "PIT_TO_TOPSOIL_STOCKPILE"
+				load_dock_xz = Vector2(active_xz.x - 1.5, 25.4)
+				load_yaw = -PI * 0.5
+				down_into_pit = true
+				dock_xz = TOPSOIL_TIP_DOCK_XZ
+				dock_approach_xz = Vector2(-56.0, 55.5)
+				dock_yaw = 0.0
 				haul_pts = [
-					STAGE1A_SPOIL_DOCK_XZ,
-					Vector2(-48.0, 20.4),
-					Vector2(ramp_start_x, 20.4),
+					load_dock_xz,
 					Vector2(ramp_start_x, 25.2),
+					Vector2(ramp_start_x, NORTH_STREET_HAUL_Z),
+					Vector2(-48.0, WEST_BLVD_Z),
+					Vector2(WEST_ARTERIAL_X, WEST_BLVD_Z),
+					Vector2(WEST_ARTERIAL_X, 55.5),
 					dock_approach_xz,
 				]
 				return_pts = [
 					dock_xz,
+					Vector2(WEST_ARTERIAL_X, 55.5),
+					Vector2(WEST_ARTERIAL_X, WEST_BLVD_Z),
+					Vector2(-48.0, WEST_BLVD_Z),
+					Vector2(ramp_start_x, NORTH_STREET_HAUL_Z),
 					Vector2(ramp_start_x, 25.2),
-					Vector2(ramp_start_x, 20.4),
-					Vector2(-48.0, 20.4),
-					STAGE1A_SPOIL_DOCK_XZ,
+					load_dock_xz,
 				]
+			elif stage_code == "STAGE_1B_PERMAFROST_DIG":
+				# Stage 1B (Sol 25..115): Excavated permafrost -> West Arterial -> ISRU-ICE-01 Hopper (-76, +21.5)!
+				route_tag = "PIT_TO_ISRU_ICE_MELTER"
+				var pit_has_ramp: bool = (crane_ext_hab < 0)
+				load_dock_xz = Vector2(active_xz.x - 1.5, 25.4) if pit_has_ramp else Vector2(active_xz.x - 8.5, NORTH_STREET_HAUL_Z)
+				load_yaw = -PI * 0.5
+				down_into_pit = pit_has_ramp
+				dock_xz = ISRU_ICE_HOPPER_DOCK_XZ
+				dock_approach_xz = Vector2(WEST_ARTERIAL_X, 21.5)
+				dock_yaw = PI * 0.5 # rear skip backed cleanly onto East grizzly chute!
+				if pit_has_ramp:
+					haul_pts = [
+						load_dock_xz,
+						Vector2(ramp_start_x, 25.2),
+						Vector2(ramp_start_x, NORTH_STREET_HAUL_Z),
+						Vector2(-48.0, WEST_BLVD_Z),
+						Vector2(WEST_ARTERIAL_X, WEST_BLVD_Z),
+						dock_approach_xz,
+					]
+					return_pts = [
+						dock_xz,
+						Vector2(WEST_ARTERIAL_X, WEST_BLVD_Z),
+						Vector2(-48.0, WEST_BLVD_Z),
+						Vector2(ramp_start_x, NORTH_STREET_HAUL_Z),
+						Vector2(ramp_start_x, 25.2),
+						load_dock_xz,
+					]
+				else:
+					haul_pts = [
+						load_dock_xz,
+						Vector2(-48.0, WEST_BLVD_Z),
+						Vector2(WEST_ARTERIAL_X, WEST_BLVD_Z),
+						dock_approach_xz,
+					]
+					return_pts = [
+						dock_xz,
+						Vector2(WEST_ARTERIAL_X, WEST_BLVD_Z),
+						Vector2(-48.0, WEST_BLVD_Z),
+						load_dock_xz,
+					]
 			elif stage == 2:
-				# Stage 1B: Haul bright dry topsoil down full ~100 m Quarry Haul Road (-86,+64) -> active pit thermal liner!
-				dock_xz = Vector2(active_xz.x + 1.2, 26.2)
-				dock_approach_xz = Vector2(active_xz.x - 1.5, 25.4)
-				dock_yaw = -PI * 0.5
+				# Stage 1C (Sol 115..165): Haul dry topsoil BACK from Topsoil Stockpile -> active rampless pit rim chute!
+				route_tag = "STOCKPILE_TO_RAMPLESS_PIT_CHUTE"
+				load_dock_xz = TOPSOIL_TIP_DOCK_XZ
+				load_yaw = -PI * 0.5
+				dock_xz = Vector2(active_xz.x - 9.5, 21.6)
+				dock_approach_xz = Vector2(active_xz.x - 11.8, NORTH_STREET_HAUL_Z)
+				dock_yaw = PI # rear chute facing North into rampless pit!
 				haul_pts = [
-					QUARRY_LOAD_DOCK_XZ,
-					Vector2(-74.0, 53.0),
-					Vector2(-62.0, 41.0),
-					Vector2(-54.0, 32.0),
-					Vector2(-48.0, 20.4),
-					Vector2(ramp_start_x, 20.4),
-					Vector2(ramp_start_x, 25.2),
+					load_dock_xz,
+					Vector2(WEST_ARTERIAL_X, 55.5),
+					Vector2(WEST_ARTERIAL_X, WEST_BLVD_Z),
+					Vector2(-48.0, WEST_BLVD_Z),
 					dock_approach_xz,
 				]
 				return_pts = [
 					dock_xz,
-					Vector2(ramp_start_x, 25.2),
-					Vector2(ramp_start_x, 20.4),
-					Vector2(-48.0, 20.4),
-					Vector2(-54.0, 32.0),
-					Vector2(-62.0, 41.0),
-					Vector2(-74.0, 53.0),
-					QUARRY_LOAD_DOCK_XZ,
+					Vector2(-48.0, WEST_BLVD_Z),
+					Vector2(WEST_ARTERIAL_X, WEST_BLVD_Z),
+					Vector2(WEST_ARTERIAL_X, 55.5),
+					load_dock_xz,
 				]
 			elif stage == 5:
-				# Stage 4 (Roof Hoisting): Haul dry aggregate from West Quarry (-86,+64) -> West Roof Casting Apron bin
-				dock_xz = CASTING_BIN_DOCK_XZ
-				dock_approach_xz = Vector2(-42.4, 27.6)
-				dock_yaw = PI * 0.5
-				haul_pts = [
-					QUARRY_LOAD_DOCK_XZ,
-					Vector2(-74.0, 53.0),
-					Vector2(-62.0, 41.0),
-					Vector2(-54.0, 32.0),
-					Vector2(-48.0, 21.0),
-					Vector2(-41.8, 21.0),
-					Vector2(-41.8, 25.2),
-					dock_approach_xz,
-				]
-				return_pts = [
-					dock_approach_xz,
-					Vector2(-41.8, 25.2),
-					Vector2(-41.8, 21.0),
-					Vector2(-48.0, 21.0),
-					Vector2(-54.0, 32.0),
-					Vector2(-62.0, 41.0),
-					Vector2(-74.0, 53.0),
-					QUARRY_LOAD_DOCK_XZ,
-				]
+				# Stage 4 (Roof Hoisting): Dual-Bench Quarry (-84,+64) -> West Arterial -> Casting Apron South Bin (-52, +21.5) or ISRU-ICE-01!
+				var to_isru: bool = (haul_cyc_idx % 3 == 2)
+				if to_isru:
+					route_tag = "QUARRY_ICE_TO_ISRU"
+					dock_xz = ISRU_ICE_HOPPER_DOCK_XZ
+					dock_approach_xz = Vector2(WEST_ARTERIAL_X, 21.5)
+					dock_yaw = PI * 0.5
+					haul_pts = [
+						QUARRY_LOAD_DOCK_XZ,
+						Vector2(WEST_ARTERIAL_X, 58.0),
+						Vector2(WEST_ARTERIAL_X, 34.0),
+						dock_approach_xz,
+					]
+					return_pts = [
+						dock_xz,
+						Vector2(WEST_ARTERIAL_X, 34.0),
+						Vector2(WEST_ARTERIAL_X, 58.0),
+						QUARRY_LOAD_DOCK_XZ,
+					]
+				else:
+					route_tag = "QUARRY_TO_CASTING_BIN"
+					dock_xz = CASTING_BIN_DOCK_XZ
+					dock_approach_xz = Vector2(-56.5, WEST_BLVD_Z)
+					dock_yaw = PI
+					haul_pts = [
+						QUARRY_LOAD_DOCK_XZ,
+						Vector2(WEST_ARTERIAL_X, 58.0),
+						Vector2(WEST_ARTERIAL_X, WEST_BLVD_Z),
+						dock_approach_xz,
+					]
+					return_pts = [
+						dock_xz,
+						Vector2(WEST_ARTERIAL_X, WEST_BLVD_Z),
+						Vector2(WEST_ARTERIAL_X, 58.0),
+						QUARRY_LOAD_DOCK_XZ,
+					]
+			elif stage == 4:
+				# Stage 3 (Living Shell Print): Quarry -> West Arterial -> North Service Bypass (z=46.8) & Inter-Hab Avenues (x=+/-15) -> Printer Silo!
+				var to_isru_3: bool = (haul_cyc_idx % 4 == 3)
+				if to_isru_3:
+					route_tag = "QUARRY_ICE_TO_ISRU"
+					dock_xz = ISRU_ICE_HOPPER_DOCK_XZ
+					dock_approach_xz = Vector2(WEST_ARTERIAL_X, 21.5)
+					dock_yaw = PI * 0.5
+					haul_pts = [
+						QUARRY_LOAD_DOCK_XZ,
+						Vector2(WEST_ARTERIAL_X, 58.0),
+						Vector2(WEST_ARTERIAL_X, 34.0),
+						dock_approach_xz,
+					]
+					return_pts = [
+						dock_xz,
+						Vector2(WEST_ARTERIAL_X, 34.0),
+						Vector2(WEST_ARTERIAL_X, 58.0),
+						QUARRY_LOAD_DOCK_XZ,
+					]
+				else:
+					route_tag = "QUARRY_NORTH_BYPASS_TO_SILO"
+					var silo_x: float = maxf(-40.5, gantry_world_x - 3.60)
+					dock_xz = Vector2(silo_x, 20.6)
+					var ave_x: float = -15.0 if active_idx == 1 else (15.0 if active_idx == 2 else -43.5)
+					dock_approach_xz = Vector2(dock_xz.x - 1.8, WEST_BLVD_Z)
+					dock_yaw = -PI * 0.5
+					haul_pts = [
+						QUARRY_LOAD_DOCK_XZ,
+						Vector2(WEST_ARTERIAL_X, 58.0),
+						Vector2(WEST_ARTERIAL_X, NORTH_BYPASS_Z),
+						Vector2(ave_x, NORTH_BYPASS_Z),
+						Vector2(ave_x, WEST_BLVD_Z),
+						dock_approach_xz,
+					]
+					return_pts = [
+						dock_xz,
+						Vector2(-48.0, WEST_BLVD_Z),
+						Vector2(WEST_ARTERIAL_X, WEST_BLVD_Z),
+						Vector2(WEST_ARTERIAL_X, 58.0),
+						QUARRY_LOAD_DOCK_XZ,
+					]
 			else:
-				# Stage 2 (1.60 m Annular Backfill) & Stage 3 (Living Shell Print):
-				# Drive full ~100-130 m Quarry Haul Road -> North Street (z=17.8 clear of South airlocks!) -> silo/collar!
-				var silo_x: float = maxf(-40.5, gantry_world_x - 3.60)
-				dock_xz = Vector2(silo_x, 20.2) if stage == 4 else Vector2(active_xz.x - 11.8, 22.0)
-				dock_approach_xz = Vector2(dock_xz.x - 1.8, 18.2)
-				dock_yaw = -PI * 0.5
-				var lane_z: float = 17.8 if stage == 4 else 19.2
-				haul_pts = [
-					QUARRY_LOAD_DOCK_XZ,
-					Vector2(-74.0, 53.0),
-					Vector2(-62.0, 41.0),
-					Vector2(-54.0, 32.0),
-					Vector2(-48.0, lane_z),
-					Vector2(dock_approach_xz.x - 1.4, lane_z),
-					dock_approach_xz,
-				]
-				return_pts = [
-					dock_xz,
-					Vector2(dock_approach_xz.x - 1.4, lane_z + 0.4),
-					Vector2(-48.0, lane_z + 0.4),
-					Vector2(-54.0, 32.0),
-					Vector2(-62.0, 41.0),
-					Vector2(-74.0, 53.0),
-					QUARRY_LOAD_DOCK_XZ,
-				]
+				# Stage 2 (Basements & 1.60m Backfill): Alternating Quarry Dry Backfill, Quarry Permafrost -> ISRU-ICE-01, and Hardware Staging Pad -> Pit!
+				var mode_s2: int = haul_cyc_idx % 3
+				if mode_s2 == 1:
+					route_tag = "QUARRY_ICE_TO_ISRU"
+					dock_xz = ISRU_ICE_HOPPER_DOCK_XZ
+					dock_approach_xz = Vector2(WEST_ARTERIAL_X, 21.5)
+					dock_yaw = PI * 0.5
+					haul_pts = [
+						QUARRY_LOAD_DOCK_XZ,
+						Vector2(WEST_ARTERIAL_X, 58.0),
+						Vector2(WEST_ARTERIAL_X, 34.0),
+						dock_approach_xz,
+					]
+					return_pts = [
+						dock_xz,
+						Vector2(WEST_ARTERIAL_X, 34.0),
+						Vector2(WEST_ARTERIAL_X, 58.0),
+						QUARRY_LOAD_DOCK_XZ,
+					]
+				elif mode_s2 == 2:
+					route_tag = "HW_STAGING_TO_CRANE"
+					load_dock_xz = HW_STAGING_DOCK_XZ
+					load_yaw = PI * 0.5
+					dock_xz = Vector2(active_xz.x - 6.5, NORTH_STREET_HAUL_Z)
+					dock_approach_xz = Vector2(active_xz.x - 9.0, WEST_BLVD_Z)
+					dock_yaw = -PI * 0.5
+					haul_pts = [
+						load_dock_xz,
+						Vector2(WEST_ARTERIAL_X, 45.5),
+						Vector2(WEST_ARTERIAL_X, WEST_BLVD_Z),
+						Vector2(-48.0, WEST_BLVD_Z),
+						dock_approach_xz,
+					]
+					return_pts = [
+						dock_xz,
+						Vector2(-48.0, WEST_BLVD_Z),
+						Vector2(WEST_ARTERIAL_X, WEST_BLVD_Z),
+						Vector2(WEST_ARTERIAL_X, 45.5),
+						load_dock_xz,
+					]
+				else:
+					route_tag = "QUARRY_TO_BACKFILL_COLLAR"
+					dock_xz = Vector2(active_xz.x - 11.8, 21.6)
+					dock_approach_xz = Vector2(dock_xz.x - 1.8, WEST_BLVD_Z)
+					dock_yaw = -PI * 0.5
+					haul_pts = [
+						QUARRY_LOAD_DOCK_XZ,
+						Vector2(WEST_ARTERIAL_X, 58.0),
+						Vector2(WEST_ARTERIAL_X, WEST_BLVD_Z),
+						Vector2(-48.0, WEST_BLVD_Z),
+						dock_approach_xz,
+					]
+					return_pts = [
+						dock_xz,
+						Vector2(-48.0, WEST_BLVD_Z),
+						Vector2(WEST_ARTERIAL_X, WEST_BLVD_Z),
+						Vector2(WEST_ARTERIAL_X, 58.0),
+						QUARRY_LOAD_DOCK_XZ,
+					]
 
-			var out_info: Dictionary = _eval_smooth_path(haul_pts, 3.2, 1.0)
-			var ret_info: Dictionary = _eval_smooth_path(return_pts, 3.2, 1.0)
+			var out_info: Dictionary = _eval_smooth_path(haul_pts, 3.0, 1.0)
+			var ret_info: Dictionary = _eval_smooth_path(return_pts, 3.0, 1.0)
 			var out_len: float = float(out_info["total_len"])
 			var ret_len: float = float(ret_info["total_len"])
 			var cyc_base_dist: float = float(haul_cyc_idx) * (out_len + ret_len + 4.0)
@@ -1611,13 +1917,13 @@ func _update_machinery(
 			if cyc_u < 0.22:
 				h_state_name = "WAIT_LOAD"
 				cur_xz = load_dock_xz
-				yaw_rad = PI * 0.5
+				yaw_rad = load_yaw
 				travel_m = cyc_base_dist
 				fill_frac = _smoothstep01((cyc_u - 0.05) / 0.13)
 			elif cyc_u < 0.54:
 				h_state_name = "HAUL_LOADED"
 				var f: float = _smoothstep01((cyc_u - 0.22) / 0.32)
-				var ev: Dictionary = _eval_smooth_path(haul_pts, 3.2, f)
+				var ev: Dictionary = _eval_smooth_path(haul_pts, 3.0, f)
 				cur_xz = ev["pos"] as Vector2
 				yaw_rad = float(ev["yaw"])
 				travel_m = cyc_base_dist + float(ev["dist_m"])
@@ -1646,7 +1952,7 @@ func _update_machinery(
 			elif cyc_u < 0.96:
 				h_state_name = "RETURN_EMPTY"
 				var f: float = _smoothstep01((cyc_u - 0.70) / 0.26)
-				var ev: Dictionary = _eval_smooth_path(return_pts, 3.2, f)
+				var ev: Dictionary = _eval_smooth_path(return_pts, 3.0, f)
 				cur_xz = ev["pos"] as Vector2
 				yaw_rad = float(ev["yaw"])
 				travel_m = cyc_base_dist + out_len + 1.8 + float(ev["dist_m"])
@@ -1654,10 +1960,9 @@ func _update_machinery(
 				h_state_name = "ALIGN_BORROW"
 				var f: float = _smoothstep01((cyc_u - 0.96) / 0.04)
 				cur_xz = load_dock_xz
-				yaw_rad = _lerp_angle_shortest(float(ret_info["yaw"]), PI * 0.5, f)
+				yaw_rad = _lerp_angle_shortest(float(ret_info["yaw"]), load_yaw, f)
 				travel_m = cyc_base_dist + out_len + ret_len + 2.2 + f * 1.8
 
-			# Compute smooth terrain elevation (and ramp descent inside active pit in Stage 1A/1B!)
 			cur_y = _sample_ground(cur_xz.x, cur_xz.y)
 			var on_pit_ramp: bool = false
 			if down_into_pit and cur_xz.y > 22.8 and cur_xz.y < 36.5 and absf(cur_xz.x - active_xz.x) < B2_PIT_HALF_X:
@@ -1677,30 +1982,26 @@ func _update_machinery(
 				_haul_strobe.scale = Vector3.ONE * lerpf(0.70, 1.30, 0.5 + 0.5 * sin(sol * 3400.0))
 
 			hauler_state = {
-				"visible": true, "state": h_state_name, "fill_frac": fill_frac,
+				"visible": true, "state": h_state_name, "route": route_tag, "fill_frac": fill_frac,
 				"dump_deg": dump_deg, "yaw": yaw_rad, "wheel_rot": wheel_rot,
 				"pos": _hauler_rig.position,
 			}
 
 	# -----------------------------------------------------------------------
 	# 4. REDUNDANT MATCHED IPEx EXCAVATOR PAIR (CON-EXC-01A & CON-EXC-01B)
-	# Strictly parked in West Yard standby for Stage 5+ (sol >= 555 -> ZERO robots in habs!)
-	# Nighttime (17:30-07:00 LMST): docked cleanly at West Yard Charging Rail Bays 1 & 2!
+	# Strictly parked in E-W Charging Rail / H1 Yard for Stage 5+ & Night Recharge!
 	# -----------------------------------------------------------------------
 	var exc_a_state: Dictionary = {}
 	var exc_b_state: Dictionary = {}
 
 	if stage >= 6:
-		# Stage 5, Stage 6 & Complete: Unit A returned to H1 West Yard; Unit B neatly parked in NW Yard!
 		exc_a_state = _apply_excavator_pose(_exc_a, false, Vector2.ZERO, 0.0, 9.2, -9.2, 0.0, 0.0, 0.0, 0.0, true, false, sol, "RETURNED_H1_YARD")
-		exc_b_state = _apply_excavator_pose(_exc_b, true, EXC_B_STANDBY_XZ, 0.25, 9.2, -9.2, 0.0, 0.0, 0.0, 0.0, false, false, sol, "STANDBY_PARKED")
+		exc_b_state = _apply_excavator_pose(_exc_b, true, EXC_B_STANDBY_XZ, 0.0, 9.2, -9.2, 0.0, 0.0, 0.0, 0.0, false, false, sol, "STANDBY_PARKED")
 	elif night_recharge:
-		exc_a_state = _apply_excavator_pose(_exc_a, true, CHARGE_BAY_EXC_A_XZ, PI * 0.5, 9.2, -9.2, 0.0, 0.0, 0.0, 0.0, true, false, sol, "CHARGING_RAIL")
-		exc_b_state = _apply_excavator_pose(_exc_b, true, CHARGE_BAY_EXC_B_XZ, PI * 0.5, 9.2, -9.2, 0.0, 0.0, 0.0, 0.0, false, false, sol, "CHARGING_RAIL")
+		exc_a_state = _apply_excavator_pose(_exc_a, true, CHARGE_BAY_EXC_A_XZ, 0.0, 9.2, -9.2, 0.0, 0.0, 0.0, 0.0, true, false, sol, "CHARGING_RAIL")
+		exc_b_state = _apply_excavator_pose(_exc_b, true, CHARGE_BAY_EXC_B_XZ, 0.0, 9.2, -9.2, 0.0, 0.0, 0.0, 0.0, false, false, sol, "CHARGING_RAIL")
 	elif stage == 0:
-		# Stage 0: Unit A grades Block 2 pad apron (long dead-straight E-W passes);
-		# Unit B works out at Dedicated West Topsoil Quarry (-104, +68) scraping 24 m straight parallel lanes
-		# and pouring onto the quarry collection windrow!
+		# Stage 0: Unit A grades Block 2 pad apron (0.0000 rad straight wheels!); Unit B starts West Quarry Upper Dry Bench!
 		var grade_pts_0: Array[Vector2] = [
 			Vector2(-36.0, 20.5), Vector2(36.0, 20.5),
 			Vector2(36.0, 22.0), Vector2(-36.0, 22.0), Vector2(-36.0, 20.5),
@@ -1714,46 +2015,75 @@ func _update_machinery(
 			true, false, sol, "GRADE_BLOCK2_APRON"
 		)
 		var q_lane: int = int(floor(sol * EXC_QUARRY_FREQ)) % 3
-		var qz: float = 63.0 + float(q_lane) * 5.0 # 63.0, 68.0, 73.0 -> 24 m straight parallel scrape strips!
+		var qz: float = 63.0 + float(q_lane) * 5.0
 		var dp0: Array[Vector2] = [
-			Vector2(-116.0, qz),
-			Vector2(-92.0, qz),
-			Vector2(-90.8, 68.0),
+			Vector2(-104.0, qz),
+			Vector2(-89.5, qz),
+			Vector2(-88.5, 68.0),
 		]
-		exc_b_state = _update_excavator_dig_pour_loop(_exc_b, sol, EXC_QUARRY_FREQ, dp0, Vector2(-90.8, 68.0), PI * 0.5, false, "QUARRY_TOPSOIL_SCRAPE")
+		exc_b_state = _update_excavator_dig_pour_loop(_exc_b, sol, EXC_QUARRY_FREQ, dp0, Vector2(-88.5, 68.0), PI * 0.5, false, "QUARRY_TOPSOIL_SCRAPE")
 	elif stage == 1:
-		# Stage 1A (Oversized Permafrost Pit Dig):
-		# Unit B physically descends down into the active oversized pit spinning dual drums on permafrost floor!
-		# Unit A (LANCE blade) grades & pushes excavated spoil rim along the pit North/West apron!
-		var pit_pts: Array[Vector2] = [
-			Vector2(active_xz.x - 5.8, 30.8), Vector2(active_xz.x + 7.2, 30.8),
-			Vector2(active_xz.x + 7.2, 34.0), Vector2(active_xz.x - 5.8, 34.0),
-			Vector2(active_xz.x - 5.8, 30.8),
-		]
-		var pu: float = fposmod(sol * 110.0, 1.0)
-		var p_ev: Dictionary = _eval_smooth_path(pit_pts, 1.2, pu)
-		var p_dist: float = floor(sol * 110.0) * float(p_ev["total_len"]) + float(p_ev["dist_m"])
-		exc_b_state = _apply_excavator_pose(
-			_exc_b, true, p_ev["pos"] as Vector2, float(p_ev["yaw"]),
-			30.0, -30.0, sol * 260.0, -sol * 260.0, p_dist / EXCAVATOR_WHEEL_RADIUS, float(p_ev["steer_rad"]),
-			false, false, sol, "EXCAVATE_PERMAFROST_PIT", act_pit_y
-		)
-		var rim_pts: Array[Vector2] = [
-			Vector2(active_xz.x - 10.5, 40.4), Vector2(active_xz.x + 10.5, 40.4),
-			Vector2(active_xz.x + 10.5, 41.8), Vector2(active_xz.x - 10.5, 41.8),
-			Vector2(active_xz.x - 10.5, 40.4),
-		]
-		var ru1: float = fposmod(sol * 95.0, 1.0)
-		var r1_ev: Dictionary = _eval_smooth_path(rim_pts, 0.7, ru1)
-		var r1_dist: float = floor(sol * 95.0) * float(r1_ev["total_len"]) + float(r1_ev["dist_m"])
-		exc_a_state = _apply_excavator_pose(
-			_exc_a, true, r1_ev["pos"] as Vector2, float(r1_ev["yaw"]),
-			9.2, -14.0, 0.0, 0.0, r1_dist / EXCAVATOR_WHEEL_RADIUS, float(r1_ev["steer_rad"]),
-			true, false, sol, "GRADE_PIT_SPOIL_RIM"
-		)
+		if crane_ext_hab >= 0 and crane_ext_phase == "EXCAVATOR_HOIST":
+			# Stage 1B Final 2 Sols: Unit A safely up on North Street grade; Unit B hoisted UP out of rampless pit by CON-ROOF-01!
+			var ext_xz: Vector2 = HAB_CENTERS_XZ[crane_ext_hab]
+			exc_a_state = _apply_excavator_pose(
+				_exc_a, true, Vector2(ext_xz.x + 8.5, NORTH_STREET_HAUL_Z), -PI * 0.5,
+				9.2, -9.2, 0.0, 0.0, 0.0, 0.0, true, false, sol, "RIM_STANDBY_EXTRACT"
+			)
+			var lift_u: float = clampf(crane_ext_u, 0.0, 1.0)
+			var hoist_pos_xz: Vector2 = Vector2(ext_xz.x - 4.8, 25.4)
+			var hoist_y: float = lerpf(PIT_FLOOR_MAX_WORLD_Y + 0.05, 1.65, _smoothstep01(minf(1.0, lift_u * 1.45)))
+			if lift_u > 0.72:
+				var slew_f: float = _smoothstep01((lift_u - 0.72) / 0.28)
+				hoist_pos_xz = Vector2(ext_xz.x - 4.8, 25.4).lerp(Vector2(ext_xz.x - 10.2, 19.65), slew_f)
+				hoist_y = lerpf(1.65, PAD_Y, _smoothstep01((slew_f - 0.55) / 0.45))
+			exc_b_state = _apply_excavator_pose(
+				_exc_b, true, hoist_pos_xz, 0.0,
+				9.2, -9.2, 0.0, 0.0, 0.0, 0.0, false, false, sol, "CRANE_HOIST_EXTRACTION", hoist_y
+			)
+		elif crane_ext_hab >= 0:
+			# Stage 1B Sols -5..-2: Unit A safely on grade; Unit B cutting last ramp stub at bottom of pit!
+			var ext_xz2: Vector2 = HAB_CENTERS_XZ[crane_ext_hab]
+			exc_a_state = _apply_excavator_pose(
+				_exc_a, true, Vector2(ext_xz2.x + 8.5, NORTH_STREET_HAUL_Z), -PI * 0.5,
+				9.2, -9.2, 0.0, 0.0, 0.0, 0.0, true, false, sol, "RIM_STANDBY_EXTRACT"
+			)
+			exc_b_state = _apply_excavator_pose(
+				_exc_b, true, Vector2(ext_xz2.x - 4.8, 25.4), -PI * 0.5,
+				28.0, -28.0, sol * 240.0, -sol * 240.0, 0.0, 0.0, false, false, sol, "CUT_RAMP_STUB", PIT_FLOOR_MAX_WORLD_Y
+			)
+		else:
+			# Stage 1A (Topsoil Strip) & Stage 1B (Permafrost Dig): Unit B inside pit digging; Unit A grading/supporting!
+			var pit_pts: Array[Vector2] = [
+				Vector2(active_xz.x - 5.8, 30.8), Vector2(active_xz.x + 7.2, 30.8),
+				Vector2(active_xz.x + 7.2, 34.0), Vector2(active_xz.x - 5.8, 34.0),
+				Vector2(active_xz.x - 5.8, 30.8),
+			]
+			var pu: float = fposmod(sol * 110.0, 1.0)
+			var p_ev: Dictionary = _eval_smooth_path(pit_pts, 1.2, pu)
+			var p_dist: float = floor(sol * 110.0) * float(p_ev["total_len"]) + float(p_ev["dist_m"])
+			var st_tag_b: String = "STRIP_PIT_TOPSOIL" if stage_code == "STAGE_1A_TOPSOIL_STRIP" else "EXCAVATE_PERMAFROST_PIT"
+			exc_b_state = _apply_excavator_pose(
+				_exc_b, true, p_ev["pos"] as Vector2, float(p_ev["yaw"]),
+				30.0, -30.0, sol * 260.0, -sol * 260.0, p_dist / EXCAVATOR_WHEEL_RADIUS, float(p_ev["steer_rad"]),
+				false, false, sol, st_tag_b, act_pit_y
+			)
+			var rim_pts: Array[Vector2] = [
+				Vector2(active_xz.x - 10.5, 40.4), Vector2(active_xz.x + 10.5, 40.4),
+				Vector2(active_xz.x + 10.5, 41.8), Vector2(active_xz.x - 10.5, 41.8),
+				Vector2(active_xz.x - 10.5, 40.4),
+			]
+			var ru1: float = fposmod(sol * 95.0, 1.0)
+			var r1_ev: Dictionary = _eval_smooth_path(rim_pts, 0.7, ru1)
+			var r1_dist: float = floor(sol * 95.0) * float(r1_ev["total_len"]) + float(r1_ev["dist_m"])
+			exc_a_state = _apply_excavator_pose(
+				_exc_a, true, r1_ev["pos"] as Vector2, float(r1_ev["yaw"]),
+				9.2, -14.0, 0.0, 0.0, r1_dist / EXCAVATOR_WHEEL_RADIUS, float(r1_ev["steer_rad"]),
+				true, false, sol, "GRADE_PIT_SPOIL_RIM"
+			)
 	elif stage == 2:
-		# Stage 1B (Scraped Dry-Topsoil Thermal Liner):
-		# Unit A (LANCE blade) spreads & compacts pale-ochre dry topsoil down inside the active pit (clear of South ramp!)
+		# Stage 1C (Rampless Dry Thermal Bed): Unit A lowered by crane to level/compact -2.82 m bed;
+		# Unit B starts working Dual-Bench West Quarry Upper Dry Bench!
 		var spread_pts: Array[Vector2] = [
 			Vector2(active_xz.x - 5.5, 30.8), Vector2(active_xz.x + 6.8, 30.8),
 			Vector2(active_xz.x + 6.8, 33.8), Vector2(active_xz.x - 5.5, 33.8),
@@ -1768,33 +2098,25 @@ func _update_machinery(
 			true, false, sol, "COMPACT_DRY_TOPSOIL_BED", act_pit_y
 		)
 		exc_b_state = _update_excavator_synchronized_loader(_exc_b, sol, haul_cyc_idx, cyc_u, true, false)
-	elif stage == 3 or stage == 4:
-		# Stage 2 (Basement & 1.60m Annular Backfill) & Stage 3 (Living Shell Print):
-		# Alternating tandem high-pour loading into CON-HAUL-01!
+	else:
+		# Stages 2, 3 & 4 (Sol 165..555): BOTH excavators work the Dual-Bench West Quarry (-105, +68)!
+		# Unit A scrapes Upper Dry Bench (x in [-106..-86]); Unit B scrapes Lower Permafrost Bench (x in [-124..-106])!
 		var a_is_loader: bool = (haul_cyc_idx % 2 == 0)
 		exc_a_state = _update_excavator_synchronized_loader(_exc_a, sol, haul_cyc_idx, cyc_u, a_is_loader, true)
 		exc_b_state = _update_excavator_synchronized_loader(_exc_b, sol, haul_cyc_idx, cyc_u, not a_is_loader, false)
-	else:
-		# Stage 4 (Roof Hoisting): Unit A dresses North thermal backfill collars; Unit B feeds casting apron hauler
-		var bf_pts: Array[Vector2] = [
-			Vector2(-38.0, 37.8), Vector2(38.0, 37.8),
-			Vector2(38.0, 39.2), Vector2(-38.0, 39.2), Vector2(-38.0, 37.8),
-		]
-		var bfu: float = fposmod(sol * 80.0, 1.0)
-		var bf_ev: Dictionary = _eval_smooth_path(bf_pts, 0.6, bfu)
-		var bf_dist: float = floor(sol * 80.0) * float(bf_ev["total_len"]) + float(bf_ev["dist_m"])
-		exc_a_state = _apply_excavator_pose(
-			_exc_a, true, bf_ev["pos"] as Vector2, float(bf_ev["yaw"]),
-			9.2, -12.0, 0.0, 0.0, bf_dist / EXCAVATOR_WHEEL_RADIUS, float(bf_ev["steer_rad"]),
-			true, false, sol, "BACKFILL_COLLAR_GRADING"
-		)
-		exc_b_state = _update_excavator_synchronized_loader(_exc_b, sol, haul_cyc_idx, cyc_u, true, false)
 
 	# -----------------------------------------------------------------------
-	# 5. NASA LaRC LSMS FOLDING ARTICULATED TRUSS CRANE (CON-ROOF-01 GLB)
-	# Active ONLY in Stage 4 (Sol 435..555); folded flat Mode A parked in West Yard otherwise!
+	# 5. NASA LaRC LSMS FOLDING ARTICULATED TRUSS CRANE (CON-ROOF-01 + CON-ROOF-02!)
+	# Multi-stage duty:
+	#   - Stage 1B (last 5 sols/pit): Short-Radius Heavy-Lift Ramp Skip & CON-EXC-01B Hoist Extraction!
+	#   - Stage 1C: Rampless Pit Support (lowering/hoisting CON-EXC-01A)
+	#   - Stage 2 (Sol 165..295): Lowering CON-BOR-01, Steel Doorframes, MEP/UPS Skids & Ship Stairs!
+	#   - Stage 3 (opening 10 sols/hab): Heavy-Lift South Titanium Airlock Shell Picks!
+	#   - Stage 4 (Sol 435..555): 1:1 Curved CHAPEA Vaulted Roof Panel Hoisting!
+	#   - Night & Standby: Folded flat Mode A in Rotated E-W Charging Rail Bay 0 (-60.3, +12.5)!
 	# -----------------------------------------------------------------------
 	var crane_state: Dictionary = {"visible": false, "mode": "STOWED", "state": "PARKED", "deployed": false}
+	_hide_crane_aux_payloads()
 	if _crane_rig != null:
 		_crane_rig.visible = true
 		var in_s4_transit: bool = false
@@ -1805,24 +2127,34 @@ func _update_machinery(
 			if sol < 436.5:
 				in_s4_transit = true
 				transit_u = _smoothstep01((sol - 435.0) / 1.5)
-				transit_pts = [CRANE_STOWED_XZ, Vector2(-43.5, 17.5), Vector2(HAB_CENTERS_XZ[0].x - 9.5, 17.5)]
+				transit_pts = [CRANE_STOWED_XZ, Vector2(-48.0, WEST_BLVD_Z), Vector2(HAB_CENTERS_XZ[0].x - 9.5, WEST_BLVD_Z)]
 			elif sol >= 475.0 and sol < 476.5:
 				in_s4_transit = true
 				transit_u = _smoothstep01((sol - 475.0) / 1.5)
-				transit_pts = [Vector2(HAB_CENTERS_XZ[0].x + 9.5, 17.5), Vector2(HAB_CENTERS_XZ[1].x - 9.5, 17.5)]
+				transit_pts = [Vector2(HAB_CENTERS_XZ[0].x + 9.5, WEST_BLVD_Z), Vector2(HAB_CENTERS_XZ[1].x - 9.5, WEST_BLVD_Z)]
 			elif sol >= 515.0 and sol < 516.5:
 				in_s4_transit = true
 				transit_u = _smoothstep01((sol - 515.0) / 1.5)
-				transit_pts = [Vector2(HAB_CENTERS_XZ[1].x + 9.5, 17.5), Vector2(HAB_CENTERS_XZ[2].x - 9.5, 17.5)]
+				transit_pts = [Vector2(HAB_CENTERS_XZ[1].x + 9.5, WEST_BLVD_Z), Vector2(HAB_CENTERS_XZ[2].x - 9.5, WEST_BLVD_Z)]
 			elif sol >= 550.5:
 				in_s4_transit = true
 				transit_u = _smoothstep01((sol - 550.5) / 4.5)
-				transit_pts = [Vector2(HAB_CENTERS_XZ[2].x + 9.5, 17.5), Vector2(-43.5, 17.5), CRANE_STOWED_XZ]
+				transit_pts = [Vector2(HAB_CENTERS_XZ[2].x + 9.5, WEST_BLVD_Z), Vector2(-48.0, WEST_BLVD_Z), CRANE_STOWED_XZ]
+
+		# Detect Stage 3 Airlock Pick Window (opening 10 sols of each hab's Stage 3 living print!)
+		var s3_airlock_hab: int = -1
+		if stage == 4:
+			if sol < 305.0:
+				s3_airlock_hab = 0
+			elif sol >= 342.0 and sol < 352.0:
+				s3_airlock_hab = 1
+			elif sol >= 388.0 and sol < 398.0:
+				s3_airlock_hab = 2
 
 		if night_recharge:
 			_set_crane_mode(false)
 			_crane_rig.position = Vector3(CHARGE_BAY_CRANE_XZ.x, _sample_ground(CHARGE_BAY_CRANE_XZ.x, CHARGE_BAY_CRANE_XZ.y), CHARGE_BAY_CRANE_XZ.y)
-			_crane_rig.rotation.y = PI * 0.5
+			_crane_rig.rotation.y = 0.0
 			if _crane_slewing != null:
 				_crane_slewing.rotation.y = 0.0
 			if _crane_payload != null:
@@ -1836,6 +2168,112 @@ func _update_machinery(
 				"visible": true, "mode": "MODE_A_STOWED_CHARGING", "state": "CHARGING_RAIL",
 				"deployed": false, "slewing_yaw": 0.0, "payload_visible": false,
 				"wheel_rot": 0.0, "pos": _crane_rig.position,
+			}
+		elif stage == 1 and crane_ext_hab >= 0:
+			# Stage 1B Final 5 Sols: Short-Radius Heavy-Lift Mode on SW Pit Rim!
+			_set_crane_mode(true)
+			var ext_c: Vector2 = HAB_CENTERS_XZ[crane_ext_hab]
+			var rim_xz := Vector2(ext_c.x - 4.8, 19.65)
+			_crane_rig.position = Vector3(rim_xz.x, _sample_ground(rim_xz.x, rim_xz.y), rim_xz.y)
+			_crane_rig.rotation.y = 0.0
+			if _crane_payload != null:
+				_crane_payload.visible = false
+			if _crane_staging_panel != null:
+				_crane_staging_panel.visible = false
+			var slew_y: float = 0.0
+			var sp_off_y: float = 0.0
+			var c_mode_s: String = "HEAVY_LIFT_SPOIL_SKIP"
+			if crane_ext_phase == "EXCAVATOR_HOIST":
+				c_mode_s = "HOIST_CON_EXC_01B"
+				var lu_e: float = clampf(crane_ext_u, 0.0, 1.0)
+				slew_y = 0.0 if lu_e <= 0.65 else lerpf(0.0, -1.35, _smoothstep01((lu_e - 0.65) / 0.35))
+				sp_off_y = lerpf(-3.8, 1.4, _smoothstep01(minf(1.0, lu_e * 1.6)))
+				if lu_e > 0.82:
+					sp_off_y = lerpf(1.4, -1.1, _smoothstep01((lu_e - 0.82) / 0.18))
+				if _crane_exc_bridle != null:
+					_crane_exc_bridle.visible = true
+			else:
+				var skip_u: float = fposmod(sol * CRANE_HOIST_FREQ, 1.0)
+				slew_y = 0.0 if skip_u < 0.45 else lerpf(0.0, -1.25, _smoothstep01((skip_u - 0.45) / 0.30))
+				if skip_u > 0.75:
+					slew_y = lerpf(-1.25, 0.0, _smoothstep01((skip_u - 0.75) / 0.25))
+				sp_off_y = lerpf(-4.2, 1.4, sin(skip_u * PI))
+				if _crane_spoil_skip != null:
+					_crane_spoil_skip.visible = true
+			if _crane_slewing != null:
+				_crane_slewing.rotation.y = slew_y
+			if _crane_spreader != null and _crane_deployed_defaults.has("HookSpreader"):
+				var base_sp_e: Vector3 = (_crane_deployed_defaults["HookSpreader"] as Dictionary)["pos"] as Vector3
+				_crane_spreader.position = base_sp_e + Vector3(0.0, sp_off_y, 0.0)
+			# Lock CON-EXC-01B millimeter-perfect directly beneath the 4-leg hoist bridle during extraction!
+			if crane_ext_phase == "EXCAVATOR_HOIST" and _crane_payload_sock != null:
+				var sock_gp: Vector3 = _crane_payload_sock.global_position if _crane_rig.is_inside_tree() else (_crane_rig.position + Vector3(sin(slew_y) * 9.0, 5.2 + sp_off_y, cos(slew_y) * 9.0))
+				if _crane_rig.is_inside_tree():
+					_crane_rig.force_update_transform()
+					if _crane_slewing != null:
+						_crane_slewing.force_update_transform()
+					if _crane_spreader != null:
+						_crane_spreader.force_update_transform()
+					_crane_payload_sock.force_update_transform()
+					sock_gp = _crane_payload_sock.global_position
+				var hooked_y: float = maxf(PIT_FLOOR_MAX_WORLD_Y + 0.05, sock_gp.y - 2.38)
+				exc_b_state = _apply_excavator_pose(
+					_exc_b, true, Vector2(sock_gp.x, sock_gp.z), slew_y,
+					9.2, -9.2, 0.0, 0.0, 0.0, 0.0, false, false, sol, "CRANE_HOIST_EXTRACTION", hooked_y
+				)
+			if _crane_strobe != null:
+				_crane_strobe.visible = true
+				_crane_strobe.scale = Vector3.ONE * lerpf(0.72, 1.28, 0.5 + 0.5 * sin(sol * 3000.0))
+			crane_state = {
+				"visible": true, "mode": "MODE_B_HEAVY_LIFT", "state": c_mode_s,
+				"deployed": true, "slewing_yaw": slew_y, "payload_visible": true,
+				"wheel_rot": 0.0, "pos": _crane_rig.position,
+			}
+		elif stage == 3 or s3_airlock_hab >= 0:
+			# Stage 2 (Sol 165..295): Lowering CON-BOR-01, Steel Doorframes, MEP/UPS Skids & Ship Stairs into Block 2 Pits!
+			# Stage 3 (Opening 10 sols/hab): Heavy-Lift South Titanium Airlock Shell Picks!
+			_set_crane_mode(true)
+			var hw_hab: int = s3_airlock_hab if s3_airlock_hab >= 0 else active_idx
+			var hw_xz := Vector2(HAB_CENTERS_XZ[hw_hab].x, 19.65)
+			_crane_rig.position = Vector3(hw_xz.x, _sample_ground(hw_xz.x, hw_xz.y), hw_xz.y)
+			_crane_rig.rotation.y = 0.0
+			if _crane_payload != null:
+				_crane_payload.visible = false
+			if _crane_staging_panel != null:
+				_crane_staging_panel.visible = false
+			var hw_key: String = "airlock"
+			var hw_step_tag: String = "LOWER_SOUTH_AIRLOCK"
+			if stage == 3:
+				if sol < 220.0:
+					hw_key = "borer"
+					hw_step_tag = "LOWER_BORER_AND_FRAMES"
+				elif sol < 260.0:
+					hw_key = "mep"
+					hw_step_tag = "LOWER_MEP_UPS_SKID"
+				else:
+					hw_key = "stairs"
+					hw_step_tag = "LOWER_SHIP_STAIRS_DECK"
+			var hw_u: float = fposmod(sol * CRANE_HOIST_FREQ * 0.75, 1.0)
+			var hw_slew: float = lerpf(-1.35, 0.0, _smoothstep01(clampf(hw_u / 0.45, 0.0, 1.0)))
+			var hw_y_off: float = lerpf(1.4, -2.6 if stage == 3 else -0.4, _smoothstep01(clampf((hw_u - 0.45) / 0.35, 0.0, 1.0)))
+			if hw_u > 0.80:
+				hw_slew = lerpf(0.0, -1.35, _smoothstep01((hw_u - 0.80) / 0.20))
+				hw_y_off = 1.4
+			var show_hw: bool = (hw_u < 0.80)
+			if _crane_hw_payloads.has(hw_key):
+				(_crane_hw_payloads[hw_key] as Node3D).visible = show_hw
+			if _crane_slewing != null:
+				_crane_slewing.rotation.y = hw_slew
+			if _crane_spreader != null and _crane_deployed_defaults.has("HookSpreader"):
+				var base_sp_h: Vector3 = (_crane_deployed_defaults["HookSpreader"] as Dictionary)["pos"] as Vector3
+				_crane_spreader.position = base_sp_h + Vector3(0.0, hw_y_off, 0.0)
+			if _crane_strobe != null:
+				_crane_strobe.visible = true
+				_crane_strobe.scale = Vector3.ONE * lerpf(0.72, 1.28, 0.5 + 0.5 * sin(sol * 3000.0))
+			crane_state = {
+				"visible": true, "mode": "MODE_B_HARDWARE_LOWER", "state": hw_step_tag,
+				"hardware_key": hw_key, "deployed": true, "slewing_yaw": hw_slew,
+				"payload_visible": show_hw, "wheel_rot": 0.0, "pos": _crane_rig.position,
 			}
 		elif stage == 5 and in_s4_transit:
 			_set_crane_mode(false)
@@ -1865,7 +2303,6 @@ func _update_machinery(
 			var installed_on_active: int = int(roof_panels[active_idx])
 			var target_panel_idx: int = clampi(installed_on_active, 0, ROOF_PANELS_PER_HAB - 1)
 			_apply_crane_curved_panel_mesh(target_panel_idx)
-			# Use exact SiteBuilder world X for target RoofPanel_<target_panel_idx> so curved arch drops 1:1 flush!
 			var sb_ref: Node = _resolve_site_builder()
 			var crane_x: float = active_xz.x
 			if sb_ref != null and sb_ref.has_method("get_block2_roof_panel_world_x"):
@@ -1874,7 +2311,6 @@ func _update_machinery(
 				var panel_w: float = (BLOCK2_HALF_W * 2.0) / float(ROOF_PANELS_PER_HAB)
 				crane_x = active_xz.x - BLOCK2_HALF_W + (float(target_panel_idx) + 0.5) * panel_w
 			var panel_local_x: float = crane_x - active_xz.x
-			# Keep crane & X-outriggers well clear of the centered South-facing EVA airlock vestibule (x in [-2.6..+2.6], z=18.6..24.3)!
 			var crane_z: float = 20.6
 			if absf(panel_local_x) < 4.9:
 				crane_z = 17.4
@@ -1966,6 +2402,17 @@ func _update_machinery(
 		"gantry": gantry_state,
 		"crane": crane_state,
 	}
+
+
+func _hide_crane_aux_payloads() -> void:
+	if _crane_spoil_skip != null:
+		_crane_spoil_skip.visible = false
+	if _crane_exc_bridle != null:
+		_crane_exc_bridle.visible = false
+	for k in _crane_hw_payloads.keys():
+		var nd: Node3D = _crane_hw_payloads[k] as Node3D
+		if nd != null:
+			nd.visible = false
 
 
 func _update_work_lights_and_charging_rail(
@@ -2331,13 +2778,16 @@ func _update_excavator_synchronized_loader(
 	is_active_loader: bool,
 	is_unit_a: bool
 ) -> Dictionary:
-	# Dedicated West Topsoil Quarry (-104, +68) 22 m straight parallel scraping lanes!
-	# Unit A works North quarry lanes (z = 71.5..74.5); Unit B works South quarry lanes (z = 61.5..64.5) -> ZERO overlap!
+	# Dual-Bench West Quarry (-105, +68):
+	#  - Unit A scrapes Upper Dry Topsoil Bench East (x in [-105..-87], z = 72.8)
+	#  - Unit B scrapes South Upper Dry Bench early, then advances onto Lower Permafrost Bench West (x in [-122..-106], z = 63.0) for Sol >= 200!
 	var dig_pts: Array[Vector2] = []
 	if is_unit_a:
-		dig_pts = [Vector2(-116.0, 73.2), Vector2(-93.0, 73.2), Vector2(-88.5, 69.2)]
+		dig_pts = [Vector2(-105.0, 72.8), Vector2(-89.0, 72.8), Vector2(-86.5, 69.2)]
+	elif sol >= 200.0:
+		dig_pts = [Vector2(-122.0, 63.0), Vector2(-105.0, 63.0), Vector2(-89.0, 63.6), Vector2(-86.5, 65.5)]
 	else:
-		dig_pts = [Vector2(-116.0, 62.6), Vector2(-93.0, 62.6), Vector2(-88.5, 66.2)]
+		dig_pts = [Vector2(-105.0, 63.0), Vector2(-89.0, 63.0), Vector2(-86.5, 65.5)]
 	var stage_xz: Vector2 = dig_pts[dig_pts.size() - 1]
 	var out_len: float = float(_eval_smooth_path(dig_pts, 2.0, 1.0)["total_len"])
 	var base_dist: float = float(haul_cyc_idx) * (out_len * 2.0 + 6.0)
@@ -2484,22 +2934,13 @@ func _build_site_geometry() -> void:
 				_add_box(_survey_root, Vector3(0.05, 0.90, 0.05), Vector3(wx, gy + 0.42, wz), _mats["steel_slate"], false)
 				_add_box(_survey_root, Vector3(0.28, 0.16, 0.02), Vector3(wx + 0.14, gy + 0.78, wz), _mats["amber_paint"], false)
 
-	# 2. Dedicated West Dry-Topsoil Quarry (-104.0, +68.0) + Sculpted Windrow + Quarry Haul Track!
-	# (Replaced old ugly CylinderMesh WestBorrowMound cone at (-48.0, +22.5)!)
+	# 2. Smooth Organic Dual-Bench West Quarry (-105, +68) + Matte Feathered Conflict-Free Haul Tracks!
 	_build_west_topsoil_quarry()
 
-	# 3. Inter-hab Brick Tunnel Trenches (H4-H5 at x=-15, H5-H6 at x=+15)
-	_tunnel_trenches.clear()
-	for tx in [-15.0, 15.0]:
-		var tr := Node3D.new()
-		tr.name = "TunnelTrench_%d" % int(tx)
-		var tgy: float = _sample_ground(tx, BLOCK2_CENTER_Z)
-		tr.position = Vector3(tx, tgy, BLOCK2_CENTER_Z)
-		add_child(tr)
-		_add_box(tr, Vector3(4.5, 0.10, 2.8), Vector3(0.0, 0.02, 0.0), _mats["sintered_basalt"], false)
-		_add_box(tr, Vector3(4.5, 0.28, 0.35), Vector3(0.0, 0.14, -1.45), _mats["dry_topsoil"], false)
-		_add_box(tr, Vector3(4.5, 0.28, 0.35), Vector3(0.0, 0.14, 1.45), _mats["dry_topsoil"], false)
-		_tunnel_trenches.append(tr)
+	# 3. Dedicated Civil/ISRU Yard Facilities (0.0 MB extra VRAM; ZERO tunnel surface trenches above bored tunnels!)
+	_build_topsoil_stockpile()
+	_build_isru_ice_processor()
+	_build_stage23_hardware_staging_pad()
 
 	# 4. Block 2 Hab Sites: H4 (-30, +30), H5 (0, +30), H6 (+30, +30)
 	_hab_nodes.clear()
@@ -2528,56 +2969,58 @@ func _build_site_geometry() -> void:
 
 
 func _build_west_yard_charging_rail() -> void:
-	## Grounded West Yard Inductive Charging Rail (x = -54.0, z in [13.0..26.5]) with 4 autonomous
-	## charging bays (CON-HAUL-01, CON-EXC-01B, CON-EXC-01A, CON-ROOF-01) & emissive status LEDs.
+	## Rotated E-W West Yard Inductive Charging Rail at (-55.25, +12.5) (14.4 m E-W x 3.6 m N-S),
+	## 8.5 m clear South of WestRoofCastingApron, with 4 North-facing (yaw = 0.0) autonomous bays!
 	_charging_rail_root = Node3D.new()
 	_charging_rail_root.name = "WestYardChargingRail"
 	add_child(_charging_rail_root)
 	_charge_leds.clear()
 
-	var rail_cz: float = 14.75
-	var rail_gy: float = _sample_ground(CHARGING_RAIL_X, rail_cz)
-	_add_box(_charging_rail_root, Vector3(3.60, 0.14, 14.4), Vector3(CHARGING_RAIL_X, rail_gy + 0.04, rail_cz), _mats["sintered_basalt"], false)
-	# Continuous rear HVDC charging busbar trunk along West edge of pad (x = -55.85)
-	_add_box(_charging_rail_root, Vector3(0.32, 0.36, 13.8), Vector3(CHARGING_RAIL_X - 1.85, rail_gy + 0.18, rail_cz), _mats["steel_slate"], true)
-	_add_box(_charging_rail_root, Vector3(0.14, 0.12, 13.6), Vector3(CHARGING_RAIL_X - 1.85, rail_gy + 0.40, rail_cz), _mats["amber_paint"], false)
+	var rail_cx: float = CHARGING_RAIL_CENTER_XZ.x
+	var rail_cz: float = CHARGING_RAIL_CENTER_XZ.y
+	var rail_gy: float = _sample_ground(rail_cx, rail_cz)
+	_add_box(_charging_rail_root, Vector3(14.4, 0.14, 3.60), Vector3(rail_cx, rail_gy + 0.04, rail_cz), _mats["sintered_basalt"], false)
+	# Continuous rear HVDC charging busbar trunk along South edge of pad (z = +10.65)
+	var bus_z: float = rail_cz - 1.85
+	_add_box(_charging_rail_root, Vector3(13.8, 0.36, 0.32), Vector3(rail_cx, rail_gy + 0.18, bus_z), _mats["steel_slate"], true)
+	_add_box(_charging_rail_root, Vector3(13.6, 0.12, 0.14), Vector3(rail_cx, rail_gy + 0.40, bus_z), _mats["amber_paint"], false)
 
-	var bay_zs: Array[float] = [
-		CHARGE_BAY_HAULER_XZ.y,
-		CHARGE_BAY_EXC_B_XZ.y,
-		CHARGE_BAY_EXC_A_XZ.y,
-		CHARGE_BAY_CRANE_XZ.y,
+	var bay_xs: Array[float] = [
+		CHARGE_BAY_CRANE_XZ.x,
+		CHARGE_BAY_EXC_A_XZ.x,
+		CHARGE_BAY_EXC_B_XZ.x,
+		CHARGE_BAY_HAULER_XZ.x,
 	]
-	for bi in range(bay_zs.size()):
-		var bz: float = bay_zs[bi]
-		var gy: float = _sample_ground(CHARGING_RAIL_X, bz)
-		# Flush inductive charging pad plate + wheel-stop steel bumper curb
-		_add_box(_charging_rail_root, Vector3(1.75, 0.06, 2.25), Vector3(CHARGING_RAIL_X, gy + 0.12, bz), _mats["steel_slate"], false)
-		_add_box(_charging_rail_root, Vector3(1.30, 0.07, 1.75), Vector3(CHARGING_RAIL_X, gy + 0.135, bz), _mats["epdm_black"], false)
-		_add_box(_charging_rail_root, Vector3(0.16, 0.18, 2.35), Vector3(CHARGING_RAIL_X - 1.45, gy + 0.18, bz), _mats["amber_paint"], false)
-		# Charging docking bollard post + emissive status LED cube
-		var bx: float = CHARGING_RAIL_X - 1.85
-		_add_box(_charging_rail_root, Vector3(0.24, 1.42, 0.24), Vector3(bx, gy + 0.71, bz), _mats["steel_slate"], true)
-		_add_box(_charging_rail_root, Vector3(0.28, 0.16, 0.28), Vector3(bx, gy + 1.24, bz), _mats["amber_paint"], false)
-		var led: MeshInstance3D = _add_box(_charging_rail_root, Vector3(0.22, 0.22, 0.22), Vector3(bx, gy + 1.54, bz), _mats["beacon_green"], false)
+	for bi in range(bay_xs.size()):
+		var bx: float = bay_xs[bi]
+		var gy: float = _sample_ground(bx, rail_cz)
+		# Flush inductive charging pad plate + South wheel-stop bumper curb (vehicles face North!)
+		_add_box(_charging_rail_root, Vector3(2.25, 0.06, 1.75), Vector3(bx, gy + 0.12, rail_cz), _mats["steel_slate"], false)
+		_add_box(_charging_rail_root, Vector3(1.75, 0.07, 1.30), Vector3(bx, gy + 0.135, rail_cz), _mats["epdm_black"], false)
+		_add_box(_charging_rail_root, Vector3(2.35, 0.18, 0.16), Vector3(bx, gy + 0.18, rail_cz - 1.45), _mats["amber_paint"], false)
+		# Charging docking bollard post + emissive status LED cube along South busbar
+		_add_box(_charging_rail_root, Vector3(0.24, 1.42, 0.24), Vector3(bx, gy + 0.71, bus_z), _mats["steel_slate"], true)
+		_add_box(_charging_rail_root, Vector3(0.28, 0.16, 0.28), Vector3(bx, gy + 1.24, bus_z), _mats["amber_paint"], false)
+		var led: MeshInstance3D = _add_box(_charging_rail_root, Vector3(0.22, 0.22, 0.22), Vector3(bx, gy + 1.54, bus_z), _mats["beacon_green"], false)
 		led.name = "ChargeBayLED_%d" % bi
 		_charge_leds.append(led)
 
-	# 2 compact non-shadow overhead LED yard flood poles illuminating all 4 docked vehicles at night!
+	# 2 compact non-shadow overhead LED yard flood poles along South edge illuminating all 4 North-facing bays!
 	_charge_yard_lights.clear()
-	for lz_idx in range(2):
-		var lz: float = 11.2 if lz_idx == 0 else 18.4
-		var lgy: float = _sample_ground(CHARGING_RAIL_X - 1.85, lz)
+	for lx_idx in range(2):
+		var lx: float = -58.5 if lx_idx == 0 else -52.0
+		var lz: float = rail_cz - 1.95
+		var lgy: float = _sample_ground(lx, lz)
 		var lpole := Node3D.new()
-		lpole.name = "ChargeYardLightPole_%d" % lz_idx
-		lpole.position = Vector3(CHARGING_RAIL_X - 1.95, lgy, lz)
+		lpole.name = "ChargeYardLightPole_%d" % lx_idx
+		lpole.position = Vector3(lx, lgy, lz)
 		_charging_rail_root.add_child(lpole)
 		_add_box(lpole, Vector3(0.11, 3.85, 0.11), Vector3(0.0, 1.92, 0.0), _mats["titanium"], false)
-		_add_box(lpole, Vector3(0.95, 0.10, 0.12), Vector3(0.42, 3.82, 0.0), _mats["steel_slate"], false)
-		var y_lens: MeshInstance3D = _add_box(lpole, Vector3(0.62, 0.06, 0.26), Vector3(0.72, 3.74, 0.0), _mats["work_light_off"], false)
+		_add_box(lpole, Vector3(0.12, 0.10, 0.95), Vector3(0.0, 3.82, 0.42), _mats["steel_slate"], false)
+		var y_lens: MeshInstance3D = _add_box(lpole, Vector3(0.26, 0.06, 0.62), Vector3(0.0, 3.74, 0.72), _mats["work_light_off"], false)
 		var y_omni := OmniLight3D.new()
-		y_omni.name = "ChargeYardOmni_%d" % lz_idx
-		y_omni.position = Vector3(1.15, 3.55, 0.0)
+		y_omni.name = "ChargeYardOmni_%d" % lx_idx
+		y_omni.position = Vector3(0.0, 3.55, 1.15)
 		y_omni.light_color = Color(1.0, 0.93, 0.80)
 		y_omni.light_energy = 4.6
 		y_omni.omni_range = 19.0
@@ -2641,113 +3084,218 @@ func _build_work_light_tripods() -> void:
 		})
 
 
+func _append_feathered_track_ribbon(
+	st: SurfaceTool,
+	pts: Array[Vector2],
+	corner_r: float,
+	steps: int,
+	half_w: float,
+	end_feather_m: float,
+	y_lift: float
+) -> void:
+	## Appends a terrain-conformal dual-wheel haul track ribbon with smooth per-vertex alpha feathering
+	## along BOTH lateral edges (a = 0) AND both longitudinal ends (first/last end_feather_m -> a = 0),
+	## strictly >= +0.015 m over _sample_ground (ZERO glossy sheen, ZERO guillotine cutoffs!).
+	var total_len: float = float(_eval_smooth_path(pts, corner_r, 1.0)["total_len"])
+	if total_len < 0.25:
+		return
+	var lat_u: Array[float] = [-1.0, -0.68, -0.34, 0.0, 0.34, 0.68, 1.0]
+	var lat_alpha: Array[float] = [0.0, 0.52, 0.92, 0.42, 0.92, 0.52, 0.0]
+	var lat_rgb: Array[Color] = [
+		Color(0.46, 0.30, 0.21),
+		Color(0.38, 0.24, 0.17),
+		Color(0.27, 0.17, 0.13), # compacted left wheel rut
+		Color(0.44, 0.29, 0.20), # matte dusty center crown
+		Color(0.27, 0.17, 0.13), # compacted right wheel rut
+		Color(0.38, 0.24, 0.17),
+		Color(0.46, 0.30, 0.21),
+	]
+	var rows_v: Array = []
+	var rows_c: Array = []
+	for si in range(steps + 1):
+		var ev: Dictionary = _eval_smooth_path(pts, corner_r, float(si) / float(steps))
+		var p_c: Vector2 = ev["pos"] as Vector2
+		var dir_v: Vector2 = ev["dir"] as Vector2
+		var d_m: float = float(ev["dist_m"])
+		var long_a: float = _smoothstep01(minf(d_m, total_len - d_m) / maxf(0.5, end_feather_m))
+		var right_2d := Vector2(dir_v.y, -dir_v.x).normalized()
+		var rv: Array[Vector3] = []
+		var rc: Array[Color] = []
+		for li in range(lat_u.size()):
+			var wp: Vector2 = p_c + right_2d * (lat_u[li] * half_w)
+			# Always >= +0.015 m over terrain (never dips negative into dunes!)
+			var lift: float = y_lift + (0.014 if absf(lat_u[li]) < 0.05 else (0.008 if absf(lat_u[li]) > 0.6 else 0.002))
+			rv.append(Vector3(wp.x, _sample_ground(wp.x, wp.y) + lift, wp.y))
+			var lin_c: Color = lat_rgb[li].srgb_to_linear()
+			rc.append(Color(lin_c.r, lin_c.g, lin_c.b, lat_alpha[li] * long_a))
+		rows_v.append(rv)
+		rows_c.append(rc)
+
+	for si in range(steps):
+		var r0: Array = rows_v[si]
+		var r1: Array = rows_v[si + 1]
+		var c0: Array = rows_c[si]
+		var c1: Array = rows_c[si + 1]
+		for li in range(lat_u.size() - 1):
+			var a0: Vector3 = r0[li]
+			var a1: Vector3 = r0[li + 1]
+			var b1: Vector3 = r1[li + 1]
+			var b0: Vector3 = r1[li]
+			var ca0: Color = c0[li]
+			var ca1: Color = c0[li + 1]
+			var cb1: Color = c1[li + 1]
+			var cb0: Color = c1[li]
+			var n_chk: Vector3 = (b1 - a0).cross(a1 - a0)
+			if n_chk.y >= 0.0:
+				st.set_color(ca0); st.add_vertex(a0)
+				st.set_color(ca1); st.add_vertex(a1)
+				st.set_color(cb1); st.add_vertex(b1)
+				st.set_color(ca0); st.add_vertex(a0)
+				st.set_color(cb1); st.add_vertex(b1)
+				st.set_color(cb0); st.add_vertex(b0)
+			else:
+				st.set_color(ca0); st.add_vertex(a0)
+				st.set_color(cb1); st.add_vertex(b1)
+				st.set_color(ca1); st.add_vertex(a1)
+				st.set_color(ca0); st.add_vertex(a0)
+				st.set_color(cb0); st.add_vertex(b0)
+				st.set_color(cb1); st.add_vertex(b1)
+
+
 func _build_west_topsoil_quarry() -> void:
-	## Dedicated West Dry-Topsoil Quarry centered at QUARRY_CENTER_XZ (-104.0, +68.0) (40 m x 30 m):
-	##  - 10 progressive longitudinal X-strips revealed East -> West as excavation grows (Sol 1 -> Sol 480+)!
-	##  - Photographed Mars sand_ripples normal/roughness detail (0 MB extra VRAM via GlbAssetCache!)
-	##  - Organic sculpted dry-topsoil collection windrow along the East loading bay (x ~ -88.5, z in [62..74])
-	##  - Deepening dual-wheel quarry haul track (alpha 0.28 fresh -> 1.00 worn industrial ruts!)
-	##  - 6 grounded yellow/black boundary bollards + weathered metal quarry site placard!
+	## D-035 Smooth Organic Dual-Bench West Quarry (-105, +68) + Matte Soft-Feathered Conflict-Free Haul Tracks:
+	##  - ONE continuous terrain-conformal mesh (X in [-128..-82], Z in [51..85], strictly >= +0.018 m over terrain!)
+	##  - Matte ShaderMaterial (ROUGHNESS=0.96, SPECULAR=0.04) with noise-warped organic SDF advancing smoothly West
+	##    with quarry_progress & 4.0 m soft alpha feather on ALL 4 sides (ZERO rectangular steps or cliffs!)
+	##  - Upper Dry Bench East (x in [-106..-86]) + paler frost/ice-flecked Lower Permafrost Bench West ([-124..-106])!
+	##  - Batched conflict-free matte vertex-alpha feathered Haul Track Network (West Arterial x=-70.5, West Blvd,
+	##    North Street, North Bypass z=+46.8, Inter-Hab Avenues x=+-15, Stockpile/ISRU/Staging Spurs) — >= +4.3 m clear
+	##    of Stowed_CON_PRT_01 (-52.5, +41.1) and >= +2.1 m clear of WestRoofCastingApron (-52, +30)!
 	_quarry_root = Node3D.new()
 	_quarry_root.name = "WestTopsoilQuarry"
 	add_child(_quarry_root)
-	_quarry_strips.clear()
 
-	var sand_nrm: Texture2D = GlbAssetCacheScript.load_compressed_texture(PBR_DIR + "sand_ripples_normal.png", 4096, false, false)
-	var sand_roh: Texture2D = GlbAssetCacheScript.load_compressed_texture(PBR_DIR + "sand_ripples_rough_ao_height.png", 4096, false, false)
+	var gravel_nrm: Texture2D = GlbAssetCacheScript.load_compressed_texture(PBR_DIR + "gravel_regolith_normal.png", 4096, false, false)
 
-	var vcol_mat := StandardMaterial3D.new()
-	vcol_mat.vertex_color_use_as_albedo = true
-	vcol_mat.vertex_color_is_srgb = true
-	vcol_mat.roughness = 0.96
-	vcol_mat.metallic = 0.0
-	if sand_nrm != null:
-		vcol_mat.uv1_triplanar = true
-		vcol_mat.uv1_world_triplanar = true
-		vcol_mat.uv1_scale = Vector3(0.22, 0.22, 0.22)
-		vcol_mat.normal_enabled = true
-		vcol_mat.normal_texture = sand_nrm
-		vcol_mat.normal_scale = 0.85
-	if sand_roh != null:
-		vcol_mat.roughness_texture = sand_roh
-		vcol_mat.roughness_texture_channel = BaseMaterial3D.TEXTURE_CHANNEL_RED
+	# --- A. CONTINUOUS TERRAIN-CONFORMAL ORGANIC DUAL-BENCH QUARRY MESH + MATTE SDF SHADER ---
+	var bench_sh := Shader.new()
+	bench_sh.code = """
+shader_type spatial;
+render_mode blend_mix, depth_draw_never, cull_back, diffuse_burley;
 
-	_quarry_road_mat = vcol_mat.duplicate() as StandardMaterial3D
-	_quarry_road_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	_quarry_road_mat.albedo_color = Color(1.0, 1.0, 1.0, 0.28)
+uniform float quarry_progress : hint_range(0.0, 1.0) = 0.08;
+uniform float lower_bench_active : hint_range(0.0, 1.0) = 0.0;
+uniform sampler2D gravel_nrm : hint_normal, repeat_enable;
 
-	# --- A. 10 PROGRESSIVE TERRAIN-DRAPED SCRAPED DRY-TOPSOIL X-STRIPS (EAST -> WEST!) ---
-	var bench_root := Node3D.new()
-	bench_root.name = "QuarryScrapedBench"
-	_quarry_root.add_child(bench_root)
+varying vec3 v_world_pos;
 
-	var cx: float = QUARRY_CENTER_XZ.x
-	var cz: float = QUARRY_CENTER_XZ.y
-	const N_STRIPS: int = 10
-	const SUB_X: int = 4
-	const NZ: int = 24
-	const W_X: float = 36.0
-	const W_Z: float = 24.0
-	var strip_w: float = W_X / float(N_STRIPS)
-	var x_east_max: float = cx + W_X * 0.5 # -86.0
-	var col_outer := Color(0.52, 0.33, 0.21)
-	var col_trough := Color(0.31, 0.20, 0.14)
-	var col_ridge := Color(0.61, 0.41, 0.26)
+float h21(vec2 p) {
+	p = fract(p * vec2(123.34, 456.21));
+	p += dot(p, p + 45.32);
+	return fract(p.x * p.y);
+}
 
-	for s_idx in range(N_STRIPS):
-		# Strip 0 = East entry cut [-89.6 .. -86.0] -> Strip 9 = Far West [-122.0 .. -118.4]
-		var sx1: float = x_east_max - float(s_idx) * strip_w
-		var sx0: float = sx1 - strip_w
-		var grid_p: Array = []
-		var grid_c: Array = []
-		for iz in range(NZ + 1):
-			var row_p: Array[Vector3] = []
-			var row_c: Array[Color] = []
-			var vz: float = (float(iz) / float(NZ) - 0.5) * W_Z
-			var wz: float = cz + vz
-			var edge_z: float = clampf((W_Z * 0.5 - absf(vz)) / 3.2, 0.0, 1.0)
-			for ix in range(SUB_X + 1):
-				var wx: float = lerpf(sx0, sx1, float(ix) / float(SUB_X))
-				var vx: float = wx - cx
-				var edge_x: float = clampf((W_X * 0.5 - absf(vx)) / 3.2, 0.0, 1.0)
-				# Soft taper on the strip's West advancing face so partial quarry has no hard cliff edge!
-				var west_local_t: float = clampf((wx - sx0) / 0.85, 0.0, 1.0)
-				var mask: float = _smoothstep01(minf(minf(edge_x, edge_z), west_local_t if s_idx > 0 else 1.0))
-				var furrow: float = 0.5 + 0.5 * sin(vz * TAU / 2.45)
-				var micro: float = 0.5 + 0.5 * sin(wx * 0.65 + vz * 1.15)
-				var dy: float = lerpf(-0.08, lerpf(0.02, 0.15, furrow) + micro * 0.02, mask)
-				var gy: float = _sample_ground(wx, wz)
-				row_p.append(Vector3(wx, gy + dy, wz))
-				var inner_col: Color = col_trough.lerp(col_ridge, furrow * 0.85 + micro * 0.15)
-				row_c.append(col_outer.lerp(inner_col, mask))
-			grid_p.append(row_p)
-			grid_c.append(row_c)
+float vnoise(vec2 p) {
+	vec2 i = floor(p);
+	vec2 f = fract(p);
+	vec2 u = f * f * (3.0 - 2.0 * f);
+	return mix(
+		mix(h21(i), h21(i + vec2(1.0, 0.0)), u.x),
+		mix(h21(i + vec2(0.0, 1.0)), h21(i + vec2(1.0, 1.0)), u.x),
+		u.y
+	);
+}
 
-		var st_strip := SurfaceTool.new()
-		st_strip.begin(Mesh.PRIMITIVE_TRIANGLES)
-		st_strip.set_smooth_group(0)
-		for iz in range(NZ):
-			var rp0: Array = grid_p[iz]
-			var rp1: Array = grid_p[iz + 1]
-			var rc0: Array = grid_c[iz]
-			var rc1: Array = grid_c[iz + 1]
-			for ix in range(SUB_X):
-				st_strip.set_color(rc0[ix]); st_strip.add_vertex(rp0[ix])
-				st_strip.set_color(rc0[ix + 1]); st_strip.add_vertex(rp0[ix + 1])
-				st_strip.set_color(rc1[ix + 1]); st_strip.add_vertex(rp1[ix + 1])
-				st_strip.set_color(rc0[ix]); st_strip.add_vertex(rp0[ix])
-				st_strip.set_color(rc1[ix + 1]); st_strip.add_vertex(rp1[ix + 1])
-				st_strip.set_color(rc1[ix]); st_strip.add_vertex(rp1[ix])
-		st_strip.generate_normals()
-		var smi := MeshInstance3D.new()
-		smi.name = "QuarryStrip_%02d" % s_idx
-		smi.mesh = st_strip.commit()
-		smi.material_override = vcol_mat
-		smi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-		bench_root.add_child(smi)
-		_quarry_strips.append(smi)
+float fbm(vec2 p) {
+	float v = 0.0;
+	float a = 0.5;
+	for (int i = 0; i < 3; i++) {
+		v += a * vnoise(p);
+		p *= 2.07;
+		a *= 0.5;
+	}
+	return v;
+}
 
-	# --- B. ORGANIC SCULPTED DRY-TOPSOIL COLLECTION WINDROW ALONG EAST LOADING BAY (x ~ -88.5, z in [62..74]) ---
+void vertex() {
+	v_world_pos = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
+}
+
+void fragment() {
+	vec2 wp = v_world_pos.xz;
+	float n_edge = (fbm(wp * 0.14) - 0.5) * 3.8 + (fbm(wp * 0.36 + 7.1) - 0.5) * 1.4;
+	float x_east = -85.5 + n_edge * 0.65;
+	float x_west = mix(-91.0, -124.5, clamp(quarry_progress, 0.0, 1.0)) + n_edge;
+	float z_south = 55.2 + n_edge * 0.72;
+	float z_north = 80.8 + n_edge * 0.72;
+
+	float d_east = x_east - wp.x;
+	float d_west = wp.x - x_west;
+	float d_south = wp.y - z_south;
+	float d_north = z_north - wp.y;
+	float d_in = min(min(d_east, d_west), min(d_south, d_north));
+	float mask = smoothstep(0.0, 4.0, d_in);
+
+	// Subtle RASSOR drum scrape furrows along E-W quarry lanes + organic gravel grit variation (Mars-matched palette!)
+	float furrow = 0.5 + 0.5 * sin(wp.y * 2.55 + fbm(wp * 0.25) * 1.8);
+	float grit = fbm(wp * 0.85);
+	vec3 upper_dry = mix(vec3(0.20, 0.095, 0.052), vec3(0.30, 0.145, 0.082), furrow * 0.42 + grit * 0.58);
+
+	// Lower Permafrost Bench West (x < -106): exposed darker ice-cemented umber/slate with subtle pale frost flecks!
+	float lower_x = smoothstep(-104.5, -109.5, wp.x + n_edge * 0.45) * lower_bench_active;
+	float frost_fleck = smoothstep(0.66, 0.85, fbm(wp * 1.85 + 3.4));
+	vec3 lower_ice = mix(vec3(0.14, 0.105, 0.095), vec3(0.21, 0.165, 0.155), furrow * 0.38 + grit * 0.62);
+	lower_ice = mix(lower_ice, vec3(0.38, 0.40, 0.44), frost_fleck * 0.36);
+
+	ALBEDO = mix(upper_dry, lower_ice, lower_x);
+	ALPHA = mask * 0.88;
+	ROUGHNESS = 0.96;
+	SPECULAR = 0.04;
+	METALLIC = 0.0;
+	NORMAL_MAP = texture(gravel_nrm, wp * 0.38).rgb;
+	NORMAL_MAP_DEPTH = 0.24;
+}
+"""
+	_quarry_bench_mat = ShaderMaterial.new()
+	_quarry_bench_mat.shader = bench_sh
+	_quarry_bench_mat.set_shader_parameter("quarry_progress", 0.08)
+	_quarry_bench_mat.set_shader_parameter("lower_bench_active", 0.0)
+	if gravel_nrm != null:
+		_quarry_bench_mat.set_shader_parameter("gravel_nrm", gravel_nrm)
+
+	const Q_NX: int = 64
+	const Q_NZ: int = 48
+	const Q_X0: float = -128.0
+	const Q_X1: float = -82.0
+	const Q_Z0: float = 51.0
+	const Q_Z1: float = 85.0
+	var q_grid: Array = []
+	for iz in range(Q_NZ + 1):
+		var row_q: Array[Vector3] = []
+		var wz: float = lerpf(Q_Z0, Q_Z1, float(iz) / float(Q_NZ))
+		for ix in range(Q_NX + 1):
+			var wx: float = lerpf(Q_X0, Q_X1, float(ix) / float(Q_NX))
+			# Raised +0.085 m over terrain (with 4 m alpha feather!) -> ZERO curved dune triangle poke-through!
+			row_q.append(Vector3(wx, _sample_ground(wx, wz) + 0.085, wz))
+		q_grid.append(row_q)
+
+	var st_q := SurfaceTool.new()
+	st_q.begin(Mesh.PRIMITIVE_TRIANGLES)
+	st_q.set_smooth_group(0)
+	for iz in range(Q_NZ):
+		var r0: Array = q_grid[iz]
+		var r1: Array = q_grid[iz + 1]
+		for ix in range(Q_NX):
+			_append_oriented_quad(st_q, r0[ix] as Vector3, r0[ix + 1] as Vector3, r1[ix + 1] as Vector3, r1[ix] as Vector3, Vector3.UP)
+	st_q.generate_normals()
+	var bench_mi := MeshInstance3D.new()
+	bench_mi.name = "QuarryScrapedBench"
+	bench_mi.mesh = st_q.commit()
+	bench_mi.material_override = _quarry_bench_mat
+	bench_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_quarry_root.add_child(bench_mi)
+
+	# --- B. ORGANIC MATTE DRY-TOPSOIL COLLECTION WINDROW ALONG EAST LOADING BAY (x ~ -88.5, z in [62..74]) ---
 	_quarry_windrow = Node3D.new()
 	_quarry_windrow.name = "QuarryCollectionWindrow"
 	var wr_cx: float = -88.5
@@ -2761,11 +3309,9 @@ func _build_west_topsoil_quarry() -> void:
 	const WR_W: float = 4.2
 	const WR_L: float = 13.0
 	var wr_p: Array = []
-	var wr_c: Array = []
 	for iz in range(W_SEGS_Z + 1):
 		var row_p: Array[Vector3] = []
-		var row_c: Array[Color] = []
-		var tz: float = (float(iz) / float(W_SEGS_Z)) * 2.0 - 1.0 # -1 .. +1
+		var tz: float = (float(iz) / float(W_SEGS_Z)) * 2.0 - 1.0
 		var lz: float = tz * (WR_L * 0.5)
 		var env_z: float = _smoothstep01(1.0 - absf(tz))
 		for ix in range(W_SEGS_X + 1):
@@ -2777,9 +3323,7 @@ func _build_west_topsoil_quarry() -> void:
 			var h_local: float = lerpf(-0.14, 0.86 * undul, profile)
 			var terrain_rel: float = _sample_ground(wr_cx + lx, wr_cz + lz) - wr_base_y
 			row_p.append(Vector3(lx, terrain_rel + h_local, lz))
-			row_c.append(col_outer.lerp(col_ridge, clampf(profile * 1.4, 0.0, 1.0)))
 		wr_p.append(row_p)
-		wr_c.append(row_c)
 
 	var st_wr := SurfaceTool.new()
 	st_wr.begin(Mesh.PRIMITIVE_TRIANGLES)
@@ -2787,81 +3331,87 @@ func _build_west_topsoil_quarry() -> void:
 	for iz in range(W_SEGS_Z):
 		var rp0: Array = wr_p[iz]
 		var rp1: Array = wr_p[iz + 1]
-		var rc0: Array = wr_c[iz]
-		var rc1: Array = wr_c[iz + 1]
 		for ix in range(W_SEGS_X):
-			st_wr.set_color(rc0[ix]); st_wr.add_vertex(rp0[ix])
-			st_wr.set_color(rc0[ix + 1]); st_wr.add_vertex(rp0[ix + 1])
-			st_wr.set_color(rc1[ix + 1]); st_wr.add_vertex(rp1[ix + 1])
-			st_wr.set_color(rc0[ix]); st_wr.add_vertex(rp0[ix])
-			st_wr.set_color(rc1[ix + 1]); st_wr.add_vertex(rp1[ix + 1])
-			st_wr.set_color(rc1[ix]); st_wr.add_vertex(rp1[ix])
+			_append_oriented_quad(st_wr, rp0[ix] as Vector3, rp0[ix + 1] as Vector3, rp1[ix + 1] as Vector3, rp1[ix] as Vector3, Vector3.UP)
 	st_wr.generate_normals()
 	var wr_mi := MeshInstance3D.new()
 	wr_mi.name = "SculptedWindrowMesh"
 	wr_mi.mesh = st_wr.commit()
-	wr_mi.material_override = vcol_mat
+	wr_mi.material_override = _mats["regolith"]
 	wr_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
 	_quarry_windrow.add_child(wr_mi)
 
-	# --- C. TERRAIN-DRAPED COMPACTED DUAL-WHEEL QUARRY HAUL TRACK (-86,+64 -> -48,+21) ---
-	var road_pts: Array[Vector2] = [
-		Vector2(-86.0, 64.0),
-		Vector2(-74.0, 53.0),
-		Vector2(-62.0, 41.0),
-		Vector2(-54.0, 32.0),
-		Vector2(-48.0, 21.0),
-	]
-	const ROAD_STEPS: int = 34
+	# --- C. CONFLICT-FREE 100% MATTE VERTEX-ALPHA FEATHERED HAUL TRACK NETWORK ---
+	var road_sh := Shader.new()
+	road_sh.code = """
+shader_type spatial;
+render_mode blend_mix, depth_draw_never, cull_back, diffuse_burley;
+
+uniform float rut_opacity : hint_range(0.0, 1.0) = 0.35;
+uniform sampler2D gravel_nrm : hint_normal, repeat_enable;
+
+varying vec3 v_world_pos;
+
+void vertex() {
+	v_world_pos = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
+}
+
+void fragment() {
+	ALBEDO = COLOR.rgb;
+	ALPHA = COLOR.a * rut_opacity;
+	ROUGHNESS = 0.97;
+	SPECULAR = 0.04;
+	METALLIC = 0.0;
+	NORMAL_MAP = texture(gravel_nrm, v_world_pos.xz * 0.42).rgb;
+	NORMAL_MAP_DEPTH = 0.18;
+}
+"""
+	_quarry_road_mat = ShaderMaterial.new()
+	_quarry_road_mat.shader = road_sh
+	_quarry_road_mat.set_shader_parameter("rut_opacity", 0.35)
+	if gravel_nrm != null:
+		_quarry_road_mat.set_shader_parameter("gravel_nrm", gravel_nrm)
+
 	var st_road := SurfaceTool.new()
 	st_road.begin(Mesh.PRIMITIVE_TRIANGLES)
 	st_road.set_smooth_group(0)
-	var lat_offsets: Array[float] = [-2.35, -1.55, -0.75, 0.0, 0.75, 1.55, 2.35]
-	var lat_lifts: Array[float] = [-0.10, 0.04, 0.015, 0.055, 0.015, 0.04, -0.10]
-	var lat_cols: Array[Color] = [
-		col_outer,
-		Color(0.45, 0.28, 0.19),
-		Color(0.31, 0.19, 0.14), # compacted left wheel rut
-		Color(0.51, 0.33, 0.22), # center crown
-		Color(0.31, 0.19, 0.14), # compacted right wheel rut
-		Color(0.45, 0.28, 0.19),
-		col_outer,
-	]
-	var road_rows: Array = []
-	for si in range(ROAD_STEPS + 1):
-		var ev: Dictionary = _eval_smooth_path(road_pts, 4.0, float(si) / float(ROAD_STEPS))
-		var p_c: Vector2 = ev["pos"] as Vector2
-		var dir_v: Vector2 = ev["dir"] as Vector2
-		var right_2d := Vector2(dir_v.y, -dir_v.x).normalized()
-		var row_v: Array[Vector3] = []
-		for li in range(lat_offsets.size()):
-			var wp: Vector2 = p_c + right_2d * lat_offsets[li]
-			row_v.append(Vector3(wp.x, _sample_ground(wp.x, wp.y) + lat_lifts[li], wp.y))
-		road_rows.append(row_v)
-	for si in range(ROAD_STEPS):
-		var r0: Array = road_rows[si]
-		var r1: Array = road_rows[si + 1]
-		for li in range(lat_offsets.size() - 1):
-			# Note: right_2d points right of travel -> verify +Y normal by checking orientation
-			var a0: Vector3 = r0[li]
-			var a1: Vector3 = r0[li + 1]
-			var b1: Vector3 = r1[li + 1]
-			var b0: Vector3 = r1[li]
-			var n_chk: Vector3 = (b1 - a0).cross(a1 - a0)
-			if n_chk.y >= 0.0:
-				st_road.set_color(lat_cols[li]); st_road.add_vertex(a0)
-				st_road.set_color(lat_cols[li + 1]); st_road.add_vertex(a1)
-				st_road.set_color(lat_cols[li + 1]); st_road.add_vertex(b1)
-				st_road.set_color(lat_cols[li]); st_road.add_vertex(a0)
-				st_road.set_color(lat_cols[li + 1]); st_road.add_vertex(b1)
-				st_road.set_color(lat_cols[li]); st_road.add_vertex(b0)
-			else:
-				st_road.set_color(lat_cols[li]); st_road.add_vertex(a0)
-				st_road.set_color(lat_cols[li + 1]); st_road.add_vertex(b1)
-				st_road.set_color(lat_cols[li + 1]); st_road.add_vertex(a1)
-				st_road.set_color(lat_cols[li]); st_road.add_vertex(a0)
-				st_road.set_color(lat_cols[li]); st_road.add_vertex(b0)
-				st_road.set_color(lat_cols[li + 1]); st_road.add_vertex(b1)
+
+	# 1. Main West Arterial (x = -70.5) -> West Blvd (z = +19.5) -> North Street (z = +20.85)
+	_append_feathered_track_ribbon(st_road, [
+		Vector2(-84.0, 64.0),
+		Vector2(WEST_ARTERIAL_X, 58.0),
+		Vector2(WEST_ARTERIAL_X, WEST_BLVD_Z),
+		Vector2(-48.0, WEST_BLVD_Z),
+		Vector2(-34.0, NORTH_STREET_HAUL_Z),
+		Vector2(32.0, NORTH_STREET_HAUL_Z),
+	], 4.2, 68, 2.25, 6.0, 0.018)
+	# 2. Topsoil Stockpile Spur (-70.5, 55.5) -> (-52.0, 55.5)
+	_append_feathered_track_ribbon(st_road, [
+		Vector2(WEST_ARTERIAL_X, 55.5),
+		TOPSOIL_TIP_DOCK_XZ,
+	], 2.0, 14, 1.95, 5.5, 0.020)
+	# 3. ISRU-ICE-01 Hopper Spur (-70.5, 21.5) -> (-76.0, 21.5)
+	_append_feathered_track_ribbon(st_road, [
+		Vector2(WEST_ARTERIAL_X, 21.5),
+		ISRU_ICE_HOPPER_DOCK_XZ,
+	], 1.5, 10, 1.90, 2.4, 0.020)
+	# 4. Stage 2/3 Hardware Staging Spur (-70.5, 45.5) -> (-77.5, 45.5)
+	_append_feathered_track_ribbon(st_road, [
+		Vector2(WEST_ARTERIAL_X, 45.5),
+		HW_STAGING_DOCK_XZ,
+	], 1.5, 10, 1.90, 2.8, 0.020)
+	# 5. North Service Bypass (-70.5, 46.8) -> (+30.0, 46.8) — >= +3.0 m North of Stowed CON-PRT-01!
+	_append_feathered_track_ribbon(st_road, [
+		Vector2(WEST_ARTERIAL_X, NORTH_BYPASS_Z),
+		Vector2(30.0, NORTH_BYPASS_Z),
+	], 2.5, 44, 2.00, 6.0, 0.018)
+	# 6. Inter-Hab Service Avenues (x = -15.0 and x = +15.0, z = 20.85 -> 46.8)
+	for ave_x: float in [-15.0, 15.0]:
+		_append_feathered_track_ribbon(st_road, [
+			Vector2(ave_x, NORTH_STREET_HAUL_Z),
+			Vector2(ave_x, NORTH_BYPASS_Z),
+		], 1.5, 18, 1.75, 5.5, 0.020)
+
 	st_road.generate_normals()
 	var road_mi := MeshInstance3D.new()
 	road_mi.name = "QuarryHaulTrack"
@@ -2871,13 +3421,15 @@ func _build_west_topsoil_quarry() -> void:
 	_quarry_root.add_child(road_mi)
 
 	# --- D. 6 GROUNDED YELLOW/BLACK QUARRY BOUNDARY BOLLARDS + WEATHERED SITE PLACARD ---
+	var cx: float = QUARRY_CENTER_XZ.x
+	var cz: float = QUARRY_CENTER_XZ.y
 	var bollard_pts: Array[Vector2] = [
-		Vector2(cx - 18.5, cz - 12.5),
-		Vector2(cx,        cz - 12.5),
-		Vector2(cx + 19.5, cz - 11.5),
-		Vector2(cx - 18.5, cz + 12.5),
-		Vector2(cx,        cz + 12.5),
-		Vector2(cx + 19.5, cz + 11.5),
+		Vector2(cx - 19.5, cz - 13.0),
+		Vector2(cx,        cz - 13.0),
+		Vector2(cx + 20.0, cz - 12.0),
+		Vector2(cx - 19.5, cz + 13.0),
+		Vector2(cx,        cz + 13.0),
+		Vector2(cx + 20.0, cz + 12.0),
 	]
 	for bp in bollard_pts:
 		var b_gy: float = _sample_ground(bp.x, bp.y)
@@ -2885,26 +3437,395 @@ func _build_west_topsoil_quarry() -> void:
 		_add_box(_quarry_root, Vector3(0.16, 0.24, 0.16), Vector3(bp.x, b_gy + 0.86, bp.y), _mats["amber_paint"], false)
 		_add_box(_quarry_root, Vector3(0.16, 0.12, 0.16), Vector3(bp.x, b_gy + 0.62, bp.y), _mats["epdm_black"], false)
 
-	# Site sign set cleanly beside East Quarry Entrance (offset clear of haul road!)
-	var sign_xz := Vector2(-78.5, 64.5)
+	var sign_xz := Vector2(-78.5, 65.5)
 	var s_gy: float = _sample_ground(sign_xz.x, sign_xz.y)
 	var sign_holder := Node3D.new()
 	sign_holder.name = "QuarrySiteSign"
 	sign_holder.position = Vector3(sign_xz.x, s_gy, sign_xz.y)
-	sign_holder.rotation.y = 2.35 # facing SE toward approaching rover / Block 2!
+	sign_holder.rotation.y = 2.35
 	_quarry_root.add_child(sign_holder)
-	_add_box(sign_holder, Vector3(0.09, 1.55, 0.09), Vector3(-1.35, 0.55, 0.0), _mats["steel_slate"], false)
-	_add_box(sign_holder, Vector3(0.09, 1.55, 0.09), Vector3(1.35, 0.55, 0.0), _mats["steel_slate"], false)
-	_add_box(sign_holder, Vector3(3.20, 0.84, 0.08), Vector3(0.0, 1.25, 0.0), _mats["steel_slate"], false)
-	_add_box(sign_holder, Vector3(3.26, 0.08, 0.10), Vector3(0.0, 1.70, 0.0), _mats["amber_paint"], false)
+	_add_box(sign_holder, Vector3(0.09, 1.55, 0.09), Vector3(-1.45, 0.55, 0.0), _mats["steel_slate"], false)
+	_add_box(sign_holder, Vector3(0.09, 1.55, 0.09), Vector3(1.45, 0.55, 0.0), _mats["steel_slate"], false)
+	_add_box(sign_holder, Vector3(3.40, 0.86, 0.08), Vector3(0.0, 1.25, 0.0), _mats["steel_slate"], false)
+	_add_box(sign_holder, Vector3(3.46, 0.08, 0.10), Vector3(0.0, 1.70, 0.0), _mats["amber_paint"], false)
 	var qlbl := Label3D.new()
-	qlbl.text = "ARCADIA WEST QUARRY\nDRY TOPSOIL BORROW"
-	qlbl.font_size = 36
-	qlbl.pixel_size = 0.0065
+	qlbl.text = "ARCADIA WEST QUARRY\nUPPER DRY & LOWER PERMAFROST"
+	qlbl.font_size = 32
+	qlbl.pixel_size = 0.0062
 	qlbl.outline_size = 8
 	qlbl.modulate = Color(0.96, 0.85, 0.48)
 	qlbl.position = Vector3(0.0, 1.25, 0.055)
 	sign_holder.add_child(qlbl)
+
+
+func _build_organic_mound_mesh(size_x: float, size_z: float, peak_h: float, world_cx: float, world_cz: float, base_y: float, seed_ph: float) -> ArrayMesh:
+	## Terrain-conformal organically undulating matte stockpile/tailings/cold-buffer mound tapering smoothly below terrain.
+	const NX: int = 18
+	const NZ: int = 14
+	var grid: Array = []
+	for iz in range(NZ + 1):
+		var row: Array[Vector3] = []
+		var tz: float = (float(iz) / float(NZ)) * 2.0 - 1.0
+		var lz: float = tz * (size_z * 0.5)
+		for ix in range(NX + 1):
+			var tx: float = (float(ix) / float(NX)) * 2.0 - 1.0
+			var lx: float = tx * (size_x * 0.5)
+			var r2: float = tx * tx + tz * tz
+			var env: float = pow(maxf(0.0, 1.0 - r2), 1.35)
+			var undul: float = 0.86 + 0.12 * sin(tx * 5.2 + seed_ph) + 0.09 * cos(tz * 4.7 - tx * 2.1 + seed_ph)
+			var h_local: float = lerpf(-0.16, peak_h * undul, env)
+			var terrain_rel: float = _sample_ground(world_cx + lx, world_cz + lz) - base_y
+			row.append(Vector3(lx, terrain_rel + h_local, lz))
+		grid.append(row)
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	st.set_smooth_group(0)
+	for iz in range(NZ):
+		var r0: Array = grid[iz]
+		var r1: Array = grid[iz + 1]
+		for ix in range(NX):
+			_append_oriented_quad(st, r0[ix] as Vector3, r0[ix + 1] as Vector3, r1[ix + 1] as Vector3, r1[ix] as Vector3, Vector3.UP)
+	st.generate_normals()
+	return st.commit()
+
+
+func _build_topsoil_stockpile() -> void:
+	## Dedicated Dry Topsoil Stockpile (-49.0, +59.0): stores 864 m^3 Stage 1A stripped dry topsoil
+	## so it is reclaimed back into pits for Stage 1C dry thermal bed & Stage 2 annular backfill!
+	_stockpile_root = Node3D.new()
+	_stockpile_root.name = "DedicatedTopsoilStockpile"
+	var cx: float = TOPSOIL_STOCKPILE_XZ.x
+	var cz: float = TOPSOIL_STOCKPILE_XZ.y
+	var by: float = _sample_ground(cx, cz)
+	_stockpile_root.position = Vector3(cx, by, cz)
+	add_child(_stockpile_root)
+
+	_stockpile_mound = Node3D.new()
+	_stockpile_mound.name = "TopsoilStockpileMound"
+	_stockpile_root.add_child(_stockpile_mound)
+	var m_mi := MeshInstance3D.new()
+	m_mi.name = "TopsoilMoundMesh"
+	m_mi.mesh = _build_organic_mound_mesh(30.0, 16.5, 2.75, cx, cz, by, 1.2)
+	m_mi.material_override = _mats["dry_topsoil"]
+	m_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
+	_stockpile_mound.add_child(m_mi)
+
+	# 4 corner boundary bollards + weathered industrial placard at South approach edge
+	for bp in [Vector2(-15.5, -8.8), Vector2(15.5, -8.8), Vector2(-15.5, 8.8), Vector2(15.5, 8.8)]:
+		var rel_y: float = _sample_ground(cx + bp.x, cz + bp.y) - by
+		_add_box(_stockpile_root, Vector3(0.14, 1.35, 0.14), Vector3(bp.x, rel_y + 0.45, bp.y), _mats["steel_slate"], false)
+		_add_box(_stockpile_root, Vector3(0.16, 0.22, 0.16), Vector3(bp.x, rel_y + 0.96, bp.y), _mats["amber_paint"], false)
+
+	var sign_y: float = _sample_ground(cx - 6.0, cz - 9.4) - by
+	var sh := Node3D.new()
+	sh.name = "StockpilePlacard"
+	sh.position = Vector3(-6.0, sign_y, -9.4)
+	sh.rotation.y = PI
+	_stockpile_root.add_child(sh)
+	_add_box(sh, Vector3(0.08, 1.45, 0.08), Vector3(-1.35, 0.55, 0.0), _mats["steel_slate"], false)
+	_add_box(sh, Vector3(0.08, 1.45, 0.08), Vector3(1.35, 0.55, 0.0), _mats["steel_slate"], false)
+	_add_box(sh, Vector3(3.25, 0.80, 0.08), Vector3(0.0, 1.22, 0.0), _mats["steel_slate"], false)
+	_add_box(sh, Vector3(3.30, 0.08, 0.10), Vector3(0.0, 1.64, 0.0), _mats["amber_paint"], false)
+	var lbl := Label3D.new()
+	lbl.text = "DRY TOPSOIL STOCKPILE\nTHERMAL BED & BACKFILL RESERVE"
+	lbl.font_size = 30
+	lbl.pixel_size = 0.0062
+	lbl.outline_size = 8
+	lbl.modulate = Color(0.96, 0.85, 0.48)
+	lbl.position = Vector3(0.0, 1.22, 0.055)
+	sh.add_child(lbl)
+
+
+func _build_isru_ice_processor() -> void:
+	## ISRU-ICE-01 Permafrost Melter & Water Recovery Plant (-84.0, +21.5):
+	##  - 9.6 x 6.4 x 3.8 m industrial skid w/ East grizzly dump hopper (-76.0, +21.5) & double-flap pressure lock
+	##  - Gold-MLI/Pyrogel rotary melt drum, hydrocyclone & dewatering tower w/ steam condenser plume
+	##  - Insulated 65 kWth Syltherm-XLT thermal loop piped from FSP-3 (-147, +10)
+	##  - 2 x 25 m^3 Gold-MLI Meltwater Surge Bladders (-84, +13) piped 18 m to WTR-ROD-01 (-72, +8)
+	##  - Permafrost Cold-Buffer Pad (-98, +21.5) w/ white sublimation tarp & Dry Basalt Tailings Pad (-84, +31.5)
+	_isru_ice_root = Node3D.new()
+	_isru_ice_root.name = "ISRU_ICE_01_PermafrostProcessor"
+	var cx: float = ISRU_ICE_XZ.x
+	var cz: float = ISRU_ICE_XZ.y
+	var by: float = _sample_ground(cx, cz)
+	_isru_ice_root.position = Vector3(cx, by, cz)
+	add_child(_isru_ice_root)
+
+	# 1. Compacted sintered equipment pad & heavy skid base + Layer-1 collider
+	_add_box(_isru_ice_root, Vector3(11.4, 0.18, 7.6), Vector3(0.0, 0.04, 0.0), _mats["sintered_basalt"], false)
+	_add_box(_isru_ice_root, Vector3(9.6, 0.42, 6.2), Vector3(-0.3, 0.34, 0.0), _mats["steel_slate"], true)
+	_add_solid_collider(_isru_ice_root, Vector3(9.8, 3.6, 6.4), Vector3(-0.2, 1.8, 0.0))
+
+	# 2. Gold-MLI / Pyrogel Horizontal Rotary Melt Drum (L = 4.8 m, R = 1.15 m) + Steel Cradle Rings
+	var drum_c := CylinderMesh.new()
+	drum_c.top_radius = 1.15
+	drum_c.bottom_radius = 1.15
+	drum_c.height = 4.80
+	drum_c.radial_segments = 18
+	var drum_mi := MeshInstance3D.new()
+	drum_mi.name = "RotaryMeltDrum_MLI"
+	drum_mi.mesh = drum_c
+	drum_mi.position = Vector3(-0.6, 1.95, 0.0)
+	drum_mi.rotation_degrees = Vector3(0.0, 0.0, 90.0)
+	drum_mi.material_override = _mats["gold_mli"]
+	drum_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
+	_isru_ice_root.add_child(drum_mi)
+	for rx: float in [-2.3, -0.6, 1.1]:
+		_add_box(_isru_ice_root, Vector3(0.24, 2.48, 2.55), Vector3(rx, 1.70, 0.0), _mats["steel_slate"], true)
+	# Overhead gantry frame & amber safety trim
+	_add_box(_isru_ice_root, Vector3(9.2, 0.16, 0.16), Vector3(-0.3, 3.72, -2.85), _mats["amber_paint"], false)
+	_add_box(_isru_ice_root, Vector3(9.2, 0.16, 0.16), Vector3(-0.3, 3.72, 2.85), _mats["amber_paint"], false)
+	for px: float in [-4.8, 0.2, 4.2]:
+		for pz: float in [-2.85, 2.85]:
+			_add_box(_isru_ice_root, Vector3(0.18, 3.30, 0.18), Vector3(px, 2.10, pz), _mats["steel_slate"], false)
+
+	# 3. Hydrocyclone & Dewatering Tower (West side of skid, H = 4.8 m) + Steam Condenser Plume + Status Beacon
+	var twr_c := CylinderMesh.new()
+	twr_c.top_radius = 0.68
+	twr_c.bottom_radius = 0.78
+	twr_c.height = 3.90
+	twr_c.radial_segments = 16
+	var twr_mi := MeshInstance3D.new()
+	twr_mi.name = "HydrocycloneDewateringTower"
+	twr_mi.mesh = twr_c
+	twr_mi.position = Vector3(-3.65, 2.45, -1.25)
+	twr_mi.material_override = _mats["titanium"]
+	twr_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
+	_isru_ice_root.add_child(twr_mi)
+	_add_box(_isru_ice_root, Vector3(1.65, 2.60, 1.55), Vector3(-3.65, 1.85, 1.35), _mats["white_z93"], true) # Condenser radiator fin cabinet
+	_isru_status_beacon = _add_box(_isru_ice_root, Vector3(0.24, 0.24, 0.24), Vector3(-3.65, 4.62, -1.25), _mats["beacon_amber"], false)
+	_isru_status_beacon.name = "ISRU_StatusBeacon"
+	_isru_steam_particles = _make_grit_particles(
+		"ISRU_CondenserSteamPlume", 18, 1.35, 0.55, 1.25, 22.0,
+		Vector3(0.0, 1.0, 0.0), Vector3(0.22, 0.06, 0.22),
+		Vector3(0.18, 0.35, 0.0), _mats["steam_vapor"], 0.14, 0.34
+	)
+	_isru_steam_particles.position = Vector3(-3.65, 4.48, -1.25)
+	_isru_ice_root.add_child(_isru_steam_particles)
+
+	# 4. East Grizzly Dump Hopper (world (-76.0, +21.5) -> local (+8.0, 0, 0) backed up to by CON-HAUL-01!)
+	var hop := Node3D.new()
+	hop.name = "EastGrizzlyDumpHopper"
+	var hop_rel_y: float = _sample_ground(cx + 5.8, cz) - by
+	hop.position = Vector3(5.8, hop_rel_y, 0.0)
+	_isru_ice_root.add_child(hop)
+	_add_box(hop, Vector3(2.8, 1.45, 3.2), Vector3(0.0, 0.72, 0.0), _mats["steel_slate"], true)
+	_add_box(hop, Vector3(2.4, 0.18, 2.8), Vector3(0.0, 1.52, 0.0), _mats["amber_paint"], false)
+	# Grizzly steel screen bars
+	for gi in range(-4, 5):
+		_add_box(hop, Vector3(2.3, 0.06, 0.06), Vector3(0.0, 1.62, float(gi) * 0.30), _mats["titanium"], false)
+	# Double-flap pressure-lock feed chute connecting hopper into rotary melt drum
+	_add_box(hop, Vector3(3.2, 0.95, 1.15), Vector3(-2.6, 1.55, 0.0), _mats["steel_slate"], true)
+	_add_box(hop, Vector3(0.28, 1.12, 1.28), Vector3(-1.8, 1.55, 0.0), _mats["amber_paint"], false)
+	_add_box(hop, Vector3(0.28, 1.12, 1.28), Vector3(-3.4, 1.55, 0.0), _mats["amber_paint"], false)
+	# Hauler wheel-stop bumper rail at East apron edge
+	_add_box(hop, Vector3(0.22, 0.24, 3.2), Vector3(1.65, 0.14, 0.0), _mats["amber_paint"], false)
+
+	# 5. Insulated 65 kWth Syltherm-XLT Thermal Pipe Loop West to FSP-3 (-147, +10)
+	var fsp_rel := Vector2(FSP3_WORLD_XZ.x - cx, FSP3_WORLD_XZ.y - cz)
+	var fsp_dist: float = fsp_rel.length()
+	var fsp_dir: Vector2 = fsp_rel.normalized()
+	var fsp_yaw: float = atan2(fsp_dir.x, fsp_dir.y)
+	var pipe_segs: int = 8
+	var seg_l: float = fsp_dist / float(pipe_segs)
+	for pi in range(pipe_segs):
+		var mid_d: float = (float(pi) + 0.5) * seg_l
+		var mp: Vector2 = fsp_dir * mid_d
+		var my: float = _sample_ground(cx + mp.x, cz + mp.y) - by
+		var p_seg := Node3D.new()
+		p_seg.position = Vector3(mp.x, my, mp.y)
+		p_seg.rotation.y = fsp_yaw
+		_isru_ice_root.add_child(p_seg)
+		# Supply & Return insulated pipes on grounded steel A-stanchions
+		_add_box(p_seg, Vector3(0.16, 0.16, seg_l + 0.05), Vector3(-0.22, 0.44, 0.0), _mats["glycol_return"], false)
+		_add_box(p_seg, Vector3(0.16, 0.16, seg_l + 0.05), Vector3(0.22, 0.44, 0.0), _mats["glycol_supply"], false)
+		_add_box(p_seg, Vector3(0.76, 0.72, 0.14), Vector3(0.0, 0.16, 0.0), _mats["steel_slate"], false)
+
+	# 6. 2 x 25 m^3 Gold-MLI Meltwater Surge Bladders at (-84.0, +13.0) + 18 m Pipe to WTR-ROD-01 (-72, +8)
+	var bl_root := Node3D.new()
+	bl_root.name = "ISRU_MeltwaterSurgeBladders"
+	var bl_rel_z: float = ISRU_BLADDERS_XZ.y - cz
+	var bl_y: float = _sample_ground(cx, ISRU_BLADDERS_XZ.y) - by
+	bl_root.position = Vector3(0.0, bl_y, bl_rel_z)
+	_isru_ice_root.add_child(bl_root)
+	_add_box(bl_root, Vector3(9.4, 0.14, 5.2), Vector3(0.0, 0.05, 0.0), _mats["sintered_basalt"], false)
+	var bl_c := CylinderMesh.new()
+	bl_c.top_radius = 1.25
+	bl_c.bottom_radius = 1.25
+	bl_c.height = 4.20
+	bl_c.radial_segments = 16
+	for bx_off: float in [-2.35, 2.35]:
+		var bmi := MeshInstance3D.new()
+		bmi.mesh = bl_c
+		bmi.position = Vector3(bx_off, 1.32, 0.0)
+		bmi.rotation_degrees = Vector3(90.0, 0.0, 0.0)
+		bmi.material_override = _mats["gold_mli"]
+		bmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
+		bl_root.add_child(bmi)
+		_add_box(bl_root, Vector3(2.65, 0.24, 0.22), Vector3(bx_off, 0.22, -1.2), _mats["steel_slate"], false)
+		_add_box(bl_root, Vector3(2.65, 0.24, 0.22), Vector3(bx_off, 0.22, 1.2), _mats["steel_slate"], false)
+	# Insulated meltwater transfer line from Surge Bladders -> WTR-ROD-01 (-72, +8)
+	var rod_v := Vector2(RODWELL_WORLD_XZ.x - cx, RODWELL_WORLD_XZ.y - ISRU_BLADDERS_XZ.y)
+	var rod_len: float = rod_v.length()
+	var rod_mid := rod_v * 0.5
+	var r_pipe := Node3D.new()
+	r_pipe.position = Vector3(rod_mid.x, _sample_ground(cx + rod_mid.x, ISRU_BLADDERS_XZ.y + rod_mid.y) - (by + bl_y), rod_mid.y)
+	r_pipe.rotation.y = atan2(rod_v.x, rod_v.y)
+	bl_root.add_child(r_pipe)
+	_add_box(r_pipe, Vector3(0.18, 0.18, rod_len), Vector3(0.0, 0.34, 0.0), _mats["white_z93"], false)
+	for st_z: float in [-rod_len * 0.33, 0.0, rod_len * 0.33]:
+		_add_box(r_pipe, Vector3(0.36, 0.52, 0.12), Vector3(0.0, 0.14, st_z), _mats["steel_slate"], false)
+
+	# 7. Permafrost Cold-Buffer Pad (-98.0, +21.5) w/ Reflective White Sublimation Tarp
+	var cb_root := Node3D.new()
+	cb_root.name = "PermafrostColdBufferPad"
+	var cb_dx: float = ISRU_COLD_BUFFER_XZ.x - cx
+	var cb_y: float = _sample_ground(ISRU_COLD_BUFFER_XZ.x, ISRU_COLD_BUFFER_XZ.y) - by
+	cb_root.position = Vector3(cb_dx, cb_y, 0.0)
+	_isru_ice_root.add_child(cb_root)
+	_isru_cold_buffer_mound = Node3D.new()
+	_isru_cold_buffer_mound.name = "ColdBufferSublimationTarpMound"
+	cb_root.add_child(_isru_cold_buffer_mound)
+	var cb_mi := MeshInstance3D.new()
+	cb_mi.mesh = _build_organic_mound_mesh(11.0, 9.0, 1.95, ISRU_COLD_BUFFER_XZ.x, ISRU_COLD_BUFFER_XZ.y, by + cb_y, 2.7)
+	cb_mi.material_override = _mats["white_tarp"]
+	cb_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
+	_isru_cold_buffer_mound.add_child(cb_mi)
+
+	# 8. Dry Basalt Tailings Pad (-84.0, +31.5)
+	var tl_root := Node3D.new()
+	tl_root.name = "DryBasaltTailingsPad"
+	var tl_dz: float = ISRU_TAILINGS_XZ.y - cz
+	var tl_y: float = _sample_ground(ISRU_TAILINGS_XZ.x, ISRU_TAILINGS_XZ.y) - by
+	tl_root.position = Vector3(0.0, tl_y, tl_dz)
+	_isru_ice_root.add_child(tl_root)
+	_isru_tailings_mound = Node3D.new()
+	_isru_tailings_mound.name = "DryBasaltTailingsMound"
+	tl_root.add_child(_isru_tailings_mound)
+	var tl_mi := MeshInstance3D.new()
+	tl_mi.mesh = _build_organic_mound_mesh(10.5, 8.2, 1.65, ISRU_TAILINGS_XZ.x, ISRU_TAILINGS_XZ.y, by + tl_y, 4.1)
+	tl_mi.material_override = _mats["sintered_basalt"]
+	tl_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
+	_isru_tailings_mound.add_child(tl_mi)
+
+	# 9. Industrial Plant Placard facing West Arterial
+	var pl := Node3D.new()
+	pl.name = "ISRU_PlantPlacard"
+	pl.position = Vector3(6.8, _sample_ground(cx + 6.8, cz - 3.6) - by, -3.6)
+	pl.rotation.y = PI * 0.5
+	_isru_ice_root.add_child(pl)
+	_add_box(pl, Vector3(0.08, 1.45, 0.08), Vector3(-1.35, 0.55, 0.0), _mats["steel_slate"], false)
+	_add_box(pl, Vector3(0.08, 1.45, 0.08), Vector3(1.35, 0.55, 0.0), _mats["steel_slate"], false)
+	_add_box(pl, Vector3(3.30, 0.82, 0.08), Vector3(0.0, 1.24, 0.0), _mats["steel_slate"], false)
+	_add_box(pl, Vector3(3.36, 0.08, 0.10), Vector3(0.0, 1.66, 0.0), _mats["amber_paint"], false)
+	var ilbl := Label3D.new()
+	ilbl.text = "ISRU-ICE-01\nPERMAFROST MELTER & WATER PLANT"
+	ilbl.font_size = 30
+	ilbl.pixel_size = 0.0062
+	ilbl.outline_size = 8
+	ilbl.modulate = Color(0.96, 0.85, 0.48)
+	ilbl.position = Vector3(0.0, 1.24, 0.055)
+	pl.add_child(ilbl)
+
+
+func _build_stage23_hardware_staging_pad() -> void:
+	## Stage 2/3 Hardware Staging Pad (-86.0, +45.5): visibly stages CON-BOR-01 micro-borer, basement
+	## steel doorframes, MEP/UPS skids, ship-stair flights & South Titanium Airlock shells, depleting onto H4-H6!
+	_hw_staging_root = Node3D.new()
+	_hw_staging_root.name = "Stage23HardwareStagingPad"
+	var cx: float = HW_STAGING_PAD_XZ.x
+	var cz: float = HW_STAGING_PAD_XZ.y
+	var by: float = _sample_ground(cx, cz)
+	_hw_staging_root.position = Vector3(cx, by, cz)
+	add_child(_hw_staging_root)
+	_hw_staging_items.clear()
+
+	_add_box(_hw_staging_root, Vector3(12.2, 0.14, 9.6), Vector3(0.0, 0.04, 0.0), _mats["sintered_basalt"], false)
+	for bp in [Vector2(-6.0, -4.7), Vector2(6.0, -4.7), Vector2(-6.0, 4.7), Vector2(6.0, 4.7)]:
+		_add_box(_hw_staging_root, Vector3(0.14, 1.25, 0.14), Vector3(bp.x, 0.62, bp.y), _mats["steel_slate"], false)
+		_add_box(_hw_staging_root, Vector3(0.16, 0.20, 0.16), Vector3(bp.x, 1.05, bp.y), _mats["amber_paint"], false)
+
+	# 1. CON-BOR-01 Micro-Tunneling Shield (cylindrical cutterhead on transport cradle; depletes Sol 200)
+	var borer := Node3D.new()
+	borer.name = "Staged_CON_BOR_01"
+	borer.position = Vector3(-3.8, 0.12, -2.5)
+	_hw_staging_root.add_child(borer)
+	var bc := CylinderMesh.new()
+	bc.top_radius = 0.85
+	bc.bottom_radius = 0.85
+	bc.height = 2.60
+	bc.radial_segments = 16
+	var bmi := MeshInstance3D.new()
+	bmi.mesh = bc
+	bmi.position = Vector3(0.0, 1.02, 0.0)
+	bmi.rotation_degrees = Vector3(0.0, 0.0, 90.0)
+	bmi.material_override = _mats["amber_paint"]
+	bmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
+	borer.add_child(bmi)
+	_add_box(borer, Vector3(2.8, 0.22, 1.8), Vector3(0.0, 0.11, 0.0), _mats["steel_slate"], false)
+	_hw_staging_items.append({"node": borer, "deplete_sol": 200.0})
+
+	# 2. Steel Doorframes & Bulkhead Collars Stack (depletes Sol 230)
+	var frames := Node3D.new()
+	frames.name = "Staged_BasementDoorFrames"
+	frames.position = Vector3(-0.2, 0.12, -2.5)
+	_hw_staging_root.add_child(frames)
+	for fi in range(3):
+		_add_box(frames, Vector3(2.2, 0.18, 1.5), Vector3(0.0, 0.18 + float(fi) * 0.24, 0.0), _mats["titanium"], false)
+	_hw_staging_items.append({"node": frames, "deplete_sol": 230.0})
+
+	# 3. 3 x MEP / UPS & ECLSS Skids (deplete across H4/H5/H6 Stage 2)
+	var mep_sols: Array[float] = [225.0, 248.0, 270.0]
+	for mi in range(3):
+		var skid := Node3D.new()
+		skid.name = "Staged_MEP_UPS_Skid_%d" % (mi + 1)
+		skid.position = Vector3(2.8 + float(mi % 2) * 2.0, 0.12, -2.9 + float(mi / 2) * 1.9)
+		_hw_staging_root.add_child(skid)
+		_add_box(skid, Vector3(1.55, 1.35, 1.15), Vector3(0.0, 0.68, 0.0), _mats["white_z93"], true)
+		_add_box(skid, Vector3(1.62, 0.14, 1.22), Vector3(0.0, 0.08, 0.0), _mats["amber_paint"], false)
+		_hw_staging_items.append({"node": skid, "deplete_sol": mep_sols[mi]})
+
+	# 4. 3 x Ship-Stair Flights & Living-Deck Floor Cassettes (deplete Sol 265..290)
+	var stair_sols: Array[float] = [265.0, 278.0, 290.0]
+	for si in range(3):
+		var st_n := Node3D.new()
+		st_n.name = "Staged_ShipStairFlight_%d" % (si + 1)
+		st_n.position = Vector3(-3.6 + float(si) * 2.4, 0.12, 0.4)
+		_hw_staging_root.add_child(st_n)
+		_add_box(st_n, Vector3(1.95, 0.55, 1.10), Vector3(0.0, 0.28, 0.0), _mats["steel_slate"], true)
+		_add_box(st_n, Vector3(1.90, 0.08, 1.05), Vector3(0.0, 0.58, 0.0), _mats["titanium"], false)
+		_hw_staging_items.append({"node": st_n, "deplete_sol": stair_sols[si]})
+
+	# 5. 3 x Pre-Assembled South Titanium Airlock Shells (H4 Sol 305, H5 Sol 352, H6 Sol 398)
+	var al_sols: Array[float] = [305.0, 352.0, 398.0]
+	for ai in range(3):
+		var al := Node3D.new()
+		al.name = "Staged_SouthAirlock_%s" % HAB_NAMES[ai]
+		al.position = Vector3(-3.6 + float(ai) * 3.6, 0.12, 2.95)
+		_hw_staging_root.add_child(al)
+		_add_box(al, Vector3(3.05, 2.40, 2.20), Vector3(0.0, 1.20, 0.0), _mats["titanium"], true)
+		_add_box(al, Vector3(1.05, 1.85, 0.12), Vector3(0.0, 0.98, 1.12), _mats["steel_slate"], false)
+		_add_box(al, Vector3(0.42, 0.32, 0.08), Vector3(0.0, 1.42, 1.16), _mats["visor_dark"], false)
+		_hw_staging_items.append({"node": al, "deplete_sol": al_sols[ai]})
+
+	# Staging Pad Placard
+	var spl := Node3D.new()
+	spl.name = "HardwareStagingPlacard"
+	spl.position = Vector3(6.4, 0.0, -3.5)
+	spl.rotation.y = PI * 0.5
+	_hw_staging_root.add_child(spl)
+	_add_box(spl, Vector3(0.08, 1.40, 0.08), Vector3(-1.25, 0.55, 0.0), _mats["steel_slate"], false)
+	_add_box(spl, Vector3(0.08, 1.40, 0.08), Vector3(1.25, 0.55, 0.0), _mats["steel_slate"], false)
+	_add_box(spl, Vector3(3.05, 0.78, 0.08), Vector3(0.0, 1.20, 0.0), _mats["steel_slate"], false)
+	_add_box(spl, Vector3(3.10, 0.08, 0.10), Vector3(0.0, 1.60, 0.0), _mats["amber_paint"], false)
+	var slbl := Label3D.new()
+	slbl.text = "HARDWARE STAGING PAD\nBORER · MEP · STAIRS · AIRLOCKS"
+	slbl.font_size = 28
+	slbl.pixel_size = 0.0060
+	slbl.outline_size = 8
+	slbl.modulate = Color(0.96, 0.85, 0.48)
+	slbl.position = Vector3(0.0, 1.20, 0.055)
+	spl.add_child(slbl)
 
 
 func _build_hab_site(idx: int, hab_name: String, center_xz: Vector2) -> Dictionary:
@@ -2913,18 +3834,19 @@ func _build_hab_site(idx: int, hab_name: String, center_xz: Vector2) -> Dictiona
 	h_root.position = Vector3(center_xz.x, PAD_Y, center_xz.y)
 	add_child(h_root)
 
-	# --- A. STAGE 0 FLUSH SURFACE CAP (Covers the 25.50 x 14.10 m MarsLandscapeBuilder cutout seamlessly!) ---
+	# --- A. STAGE 0 FLUSH SURFACE CAP (Exact 25.50 x 14.10 m MarsLandscapeBuilder cutout -> 0.000 m^2 Z-fight!) ---
 	var surface_cap := Node3D.new()
 	surface_cap.name = "PitSurfaceCap"
 	h_root.add_child(surface_cap)
-	_add_box(surface_cap, Vector3(B2_PIT_WIDTH_X + 0.20, 0.24, B2_PIT_DEPTH_Z + 0.20), Vector3(0.0, -0.12, B2_PIT_LOCAL_Z_CENTER), _mats["pad_regolith"], false)
+	var surface_cap_mi: MeshInstance3D = _add_box(surface_cap, Vector3(B2_PIT_WIDTH_X, 0.24, B2_PIT_DEPTH_Z), Vector3(0.0, -0.12, B2_PIT_LOCAL_Z_CENTER), _mats["pad_regolith"], false)
+	surface_cap_mi.name = "PitSurfaceCapMesh"
 	var surface_cap_col: CollisionShape3D = _add_solid_collider(
 		surface_cap,
-		Vector3(B2_PIT_WIDTH_X + 0.20, 0.40, B2_PIT_DEPTH_Z + 0.20),
+		Vector3(B2_PIT_WIDTH_X, 0.40, B2_PIT_DEPTH_Z),
 		Vector3(0.0, -0.20, B2_PIT_LOCAL_Z_CENTER)
 	)
 
-	# --- B. STAGE 1A OVERSIZED PERMAFROST EXCAVATION PIT (25.50 x 14.10 m, depth -> 3.83 m!) ---
+	# --- B. STAGE 1A/1B OVERSIZED PERMAFROST EXCAVATION PIT (25.50 x 14.10 m, depth -> 3.83 m!) ---
 	var pit := Node3D.new()
 	pit.name = "ExcavationPit"
 	h_root.add_child(pit)
@@ -2932,7 +3854,7 @@ func _build_hab_site(idx: int, hab_name: String, center_xz: Vector2) -> Dictiona
 	var pit_floor := Node3D.new()
 	pit_floor.name = "PitFloor"
 	pit.add_child(pit_floor)
-	_add_box(pit_floor, Vector3(B2_PIT_WIDTH_X + 0.10, 0.24, B2_PIT_DEPTH_Z + 0.10), Vector3(0.0, -0.12, B2_PIT_LOCAL_Z_CENTER), _mats["regolith"], false)
+	_add_box(pit_floor, Vector3(B2_PIT_WIDTH_X - 0.02, 0.24, B2_PIT_DEPTH_Z - 0.02), Vector3(0.0, -0.12, B2_PIT_LOCAL_Z_CENTER), _mats["regolith"], false)
 	var permafrost_mi: MeshInstance3D = _add_box(
 		pit_floor,
 		Vector3(B2_PIT_WIDTH_X - 0.60, 0.08, B2_PIT_DEPTH_Z - 0.60),
@@ -2943,7 +3865,7 @@ func _build_hab_site(idx: int, hab_name: String, center_xz: Vector2) -> Dictiona
 	permafrost_mi.name = "PermafrostIceFloor"
 	var pit_floor_col: CollisionShape3D = _add_solid_collider(
 		pit_floor,
-		Vector3(B2_PIT_WIDTH_X + 0.10, 0.40, B2_PIT_DEPTH_Z + 0.10),
+		Vector3(B2_PIT_WIDTH_X - 0.02, 0.40, B2_PIT_DEPTH_Z - 0.02),
 		Vector3(0.0, -0.20, B2_PIT_LOCAL_Z_CENTER)
 	)
 
@@ -2953,13 +3875,13 @@ func _build_hab_site(idx: int, hab_name: String, center_xz: Vector2) -> Dictiona
 	pit.add_child(pit_walls)
 	_build_battered_pit_walls(pit_walls, idx)
 
-	# Walkable compacted excavator haul ramp descending from SW rim down to pit bottom
+	# Walkable removable 14.52 m (14.8 deg) SW excavator haul ramp (cuts back cleanly before rampless crane extraction!)
 	var pit_ramp := Node3D.new()
 	pit_ramp.name = "PitHaulRamp"
 	pit.add_child(pit_ramp)
-	_add_box(pit_ramp, Vector3(11.84, 0.36, 3.60), Vector3(0.0, -0.18, 0.0), _mats["regolith"], false)
-	_add_box(pit_ramp, Vector3(11.84, 0.20, 0.24), Vector3(0.0, 0.06, 1.72), _mats["amber_paint"], false)
-	var pit_ramp_col: CollisionShape3D = _add_solid_collider(pit_ramp, Vector3(11.84, 0.42, 3.60), Vector3(0.0, -0.21, 0.0))
+	_add_box(pit_ramp, Vector3(14.52, 0.36, 3.60), Vector3(0.0, -0.18, 0.0), _mats["regolith"], false)
+	_add_box(pit_ramp, Vector3(14.52, 0.20, 0.24), Vector3(0.0, 0.06, 1.72), _mats["amber_paint"], false)
+	var pit_ramp_col: CollisionShape3D = _add_solid_collider(pit_ramp, Vector3(14.52, 0.42, 3.60), Vector3(0.0, -0.21, 0.0))
 
 	# Organic sloped regolith spoil berms along North & West edges of pit (ZERO rectangular prism blocks!)
 	var spoil_rim := Node3D.new()
@@ -3001,16 +3923,16 @@ func _build_hab_site(idx: int, hab_name: String, center_xz: Vector2) -> Dictiona
 		var sgn_x: float = -1.0 if sx_edge < 0.0 else 1.0
 		_add_box(liner_walls, Vector3(0.36, 2.72, B2_PIT_DEPTH_Z - 1.10), Vector3(sx_edge - sgn_x * 0.62, 1.36, B2_PIT_LOCAL_Z_CENTER), _mats["dry_topsoil"], false)
 
-	# --- D. STAGE 2+ 1.60 m ANNULAR DRY-TOPSOIL BACKFILL COLLAR (4 strips + solid Layer-1 colliders!) ---
+	# --- D. STAGE 2+ EXACT-CUTOUT 1.60 m ANNULAR DRY-TOPSOIL BACKFILL COLLAR (0.000 m^2 overlap w/ GradedOutpostPad!) ---
 	var annular_collar := Node3D.new()
 	annular_collar.name = "AnnularThermalBackfillCollar"
 	h_root.add_child(annular_collar)
 	var collar_specs: Array = [
-		# [name, size_x, size_z, cx, cz]
-		["WestCollar", 1.70, B2_PIT_DEPTH_Z + 0.20, -12.00, B2_PIT_LOCAL_Z_CENTER],
-		["EastCollar", 1.70, B2_PIT_DEPTH_Z + 0.20, 12.00, B2_PIT_LOCAL_Z_CENTER],
-		["SouthCollar", B2_HAB_HALF_X * 2.0, 1.70, 0.0, -6.50], # directly supports South EVA airlock & ramp!
-		["NorthCollar", B2_HAB_HALF_X * 2.0, 1.70, 0.0, 6.10],
+		# [name, size_x, size_z, cx, cz] — strictly flush inside [-12.75..+12.75] x [-7.25..+6.85], ZERO corner overlap!
+		["WestCollar", B2_THERMAL_LINER_M, B2_PIT_DEPTH_Z, -(B2_HAB_HALF_X + B2_THERMAL_LINER_M * 0.5), B2_PIT_LOCAL_Z_CENTER],
+		["EastCollar", B2_THERMAL_LINER_M, B2_PIT_DEPTH_Z, (B2_HAB_HALF_X + B2_THERMAL_LINER_M * 0.5), B2_PIT_LOCAL_Z_CENTER],
+		["SouthCollar", B2_HAB_HALF_X * 2.0, B2_THERMAL_LINER_M, 0.0, -6.45], # directly supports South EVA airlock & ramp!
+		["NorthCollar", B2_HAB_HALF_X * 2.0, B2_THERMAL_LINER_M, 0.0, 6.05],
 	]
 	var collar_strips: Array = []
 	var collar_cols: Array = []
@@ -3250,6 +4172,7 @@ func _build_hab_site(idx: int, hab_name: String, center_xz: Vector2) -> Dictiona
 		"name": hab_name,
 		"root": h_root,
 		"surface_cap": surface_cap,
+		"surface_cap_mi": surface_cap_mi,
 		"surface_cap_col": surface_cap_col,
 		"pit": pit,
 		"pit_floor": pit_floor,
@@ -3292,11 +4215,11 @@ func _append_oriented_quad(st: SurfaceTool, p00: Vector3, p10: Vector3, p11: Vec
 
 func _build_battered_pit_walls(parent: Node3D, seed_idx: int) -> void:
 	## Sculpted battered pit perimeter (~68-74 deg inward slope, zero artificial 90-deg box cliffs!)
-	## split into Upper Dusty Regolith strata (y = 0 .. -1.25 m) and Lower Icy Permafrost strata (-1.25 .. -3.83 m).
-	var x_out: float = B2_PIT_HALF_X + 0.06
-	var z_s_out: float = B2_PIT_Z0 - BLOCK2_CENTER_Z - 0.06
-	var z_n_out: float = B2_PIT_Z1 - BLOCK2_CENTER_Z + 0.06
-	var y_top: float = 0.04
+	## Strictly aligned to exact cutout edges (±12.75, -7.25..+6.85) with y_top = -0.004 (-0.024 world) -> 0 Z-fight!
+	var x_out: float = B2_PIT_HALF_X
+	var z_s_out: float = B2_PIT_Z0 - BLOCK2_CENTER_Z
+	var z_n_out: float = B2_PIT_Z1 - BLOCK2_CENTER_Z
+	var y_top: float = -0.004
 	var y_mid: float = -1.25
 	var y_bot: float = -PIT_MAX_DEPTH_M - 0.08
 	var batter_mid: float = 0.24
@@ -3985,10 +4908,8 @@ func _build_crane_rig() -> void:
 
 		_crane_payload = Node3D.new()
 		_crane_payload.name = "SuspendedRoofPanel"
-		if payload_sock != null:
-			payload_sock.add_child(_crane_payload)
-		else:
-			_crane_rig.add_child(_crane_payload)
+		_crane_payload_sock = payload_sock if payload_sock != null else _crane_rig
+		_crane_payload_sock.add_child(_crane_payload)
 		_crane_payload_mi = MeshInstance3D.new()
 		_crane_payload_mi.name = "CurvedPayloadMesh"
 		var fb_p := BoxMesh.new()
@@ -3999,6 +4920,79 @@ func _build_crane_rig() -> void:
 		_crane_payload_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
 		_crane_payload.add_child(_crane_payload_mi)
 		_crane_payload.visible = false
+
+		# D-035 Stage 1B Auxiliary Payloads: 1.1 m^3 Bottom-Dump Spoil Skip & 4-Leg Excavator Hoist Bridle!
+		_crane_spoil_skip = Node3D.new()
+		_crane_spoil_skip.name = "CraneSpoilSkip_1p1m3"
+		_crane_spoil_skip.visible = false
+		_crane_payload_sock.add_child(_crane_spoil_skip)
+		_add_box(_crane_spoil_skip, Vector3(1.35, 0.95, 1.35), Vector3(0.0, -0.92, 0.0), _mats["amber_paint"], true)
+		_add_box(_crane_spoil_skip, Vector3(1.18, 0.16, 1.18), Vector3(0.0, -0.46, 0.0), _mats["regolith"], false)
+		for cx_s: float in [-0.55, 0.55]:
+			_add_box(_crane_spoil_skip, Vector3(0.05, 0.65, 0.05), Vector3(cx_s, -0.24, 0.0), _mats["steel_slate"], false)
+
+		_crane_exc_bridle = Node3D.new()
+		_crane_exc_bridle.name = "CraneExcavatorHoistBridle"
+		_crane_exc_bridle.visible = false
+		_crane_payload_sock.add_child(_crane_exc_bridle)
+		_add_box(_crane_exc_bridle, Vector3(2.40, 0.16, 0.18), Vector3(0.0, -0.18, 0.0), _mats["amber_paint"], true)
+		for sx_b: float in [-1.05, 1.05]:
+			for sz_b: float in [-1.15, 1.15]:
+				var sl := _add_box(_crane_exc_bridle, Vector3(0.045, 2.35, 0.045), Vector3(sx_b * 0.9, -1.25, sz_b * 0.5), _mats["steel_slate"], false)
+				sl.rotation = Vector3(-sz_b * 0.36, 0.0, sx_b * 0.08)
+
+		# D-035 Stage 2 & Stage 3 Hardware Lowering Payloads ("borer", "mep", "stairs", "airlock")
+		_crane_hw_payloads.clear()
+		var hw_borer := Node3D.new()
+		hw_borer.name = "CranePayload_CON_BOR_01"
+		hw_borer.visible = false
+		_crane_payload_sock.add_child(hw_borer)
+		var hbc := CylinderMesh.new()
+		hbc.top_radius = 0.78
+		hbc.bottom_radius = 0.78
+		hbc.height = 2.45
+		hbc.radial_segments = 16
+		var hbmi := MeshInstance3D.new()
+		hbmi.mesh = hbc
+		hbmi.position = Vector3(0.0, -1.15, 0.0)
+		hbmi.rotation_degrees = Vector3(0.0, 0.0, 90.0)
+		hbmi.material_override = _mats["amber_paint"]
+		hbmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
+		hw_borer.add_child(hbmi)
+		_add_box(hw_borer, Vector3(0.06, 0.75, 0.06), Vector3(-0.75, -0.38, 0.0), _mats["steel_slate"], false)
+		_add_box(hw_borer, Vector3(0.06, 0.75, 0.06), Vector3(0.75, -0.38, 0.0), _mats["steel_slate"], false)
+		_crane_hw_payloads["borer"] = hw_borer
+
+		var hw_mep := Node3D.new()
+		hw_mep.name = "CranePayload_MEP_UPS_Skid"
+		hw_mep.visible = false
+		_crane_payload_sock.add_child(hw_mep)
+		_add_box(hw_mep, Vector3(1.65, 1.38, 1.22), Vector3(0.0, -1.12, 0.0), _mats["white_z93"], true)
+		_add_box(hw_mep, Vector3(1.72, 0.16, 1.28), Vector3(0.0, -1.78, 0.0), _mats["amber_paint"], false)
+		_add_box(hw_mep, Vector3(0.05, 0.62, 0.05), Vector3(-0.68, -0.30, 0.0), _mats["steel_slate"], false)
+		_add_box(hw_mep, Vector3(0.05, 0.62, 0.05), Vector3(0.68, -0.30, 0.0), _mats["steel_slate"], false)
+		_crane_hw_payloads["mep"] = hw_mep
+
+		var hw_stairs := Node3D.new()
+		hw_stairs.name = "CranePayload_ShipStairFlight"
+		hw_stairs.visible = false
+		_crane_payload_sock.add_child(hw_stairs)
+		_add_box(hw_stairs, Vector3(2.10, 0.56, 1.15), Vector3(0.0, -0.95, 0.0), _mats["steel_slate"], true)
+		_add_box(hw_stairs, Vector3(2.04, 0.08, 1.08), Vector3(0.0, -0.64, 0.0), _mats["titanium"], false)
+		_add_box(hw_stairs, Vector3(0.05, 0.65, 0.05), Vector3(-0.85, -0.32, 0.0), _mats["steel_slate"], false)
+		_add_box(hw_stairs, Vector3(0.05, 0.65, 0.05), Vector3(0.85, -0.32, 0.0), _mats["steel_slate"], false)
+		_crane_hw_payloads["stairs"] = hw_stairs
+
+		var hw_airlock := Node3D.new()
+		hw_airlock.name = "CranePayload_SouthTitaniumAirlock"
+		hw_airlock.visible = false
+		_crane_payload_sock.add_child(hw_airlock)
+		_add_box(hw_airlock, Vector3(3.10, 2.40, 2.20), Vector3(0.0, -1.65, 0.0), _mats["titanium"], true)
+		_add_box(hw_airlock, Vector3(1.08, 1.85, 0.12), Vector3(0.0, -1.80, 1.12), _mats["steel_slate"], false)
+		_add_box(hw_airlock, Vector3(0.42, 0.32, 0.08), Vector3(0.0, -1.35, 1.16), _mats["visor_dark"], false)
+		_add_box(hw_airlock, Vector3(0.06, 0.62, 0.06), Vector3(-1.20, -0.32, 0.0), _mats["steel_slate"], false)
+		_add_box(hw_airlock, Vector3(0.06, 0.62, 0.06), Vector3(1.20, -0.32, 0.0), _mats["steel_slate"], false)
+		_crane_hw_payloads["airlock"] = hw_airlock
 	else:
 		_add_box(_crane_rig, Vector3(2.70, 1.40, 4.60), Vector3(0.0, 0.70, 0.0), _mats["amber_paint"], true)
 
@@ -4139,30 +5133,33 @@ func _make_mars_pbr_mat(
 	stem: String,
 	tint: Color,
 	uv_scale: Vector3,
-	rough_val: float = 0.94,
-	normal_scale: float = 1.0,
+	rough_val: float = 0.96,
+	normal_scale: float = 0.85,
 	metallic_val: float = 0.0
 ) -> StandardMaterial3D:
-	## Reuses already-cached MarsLandscapeBuilder PBR textures via GlbAssetCache (0.0 MB extra GPU VRAM!)
+	## Reuses already-cached MarsLandscapeBuilder PBR textures via GlbAssetCache (0.0 MB extra GPU VRAM!).
+	## D-035 Matte Enforcement: DIFFUSE_BURLEY, metallic_specular = 0.05, metallic = 0.0, NO roughness_texture
+	## (prevents bright glossy grazing specular sheen on pits/berms/stockpiles!), ZERO silt_crust!
+	var safe_stem: String = "gravel_regolith" if stem == "silt_crust" else stem
 	var mat := StandardMaterial3D.new()
+	mat.diffuse_mode = BaseMaterial3D.DIFFUSE_BURLEY
 	mat.albedo_color = tint
-	mat.roughness = rough_val
-	mat.metallic = metallic_val
+	mat.roughness = clampf(rough_val, 0.94, 0.99)
+	mat.metallic = 0.0 if metallic_val < 0.05 else minf(metallic_val, 0.08)
+	mat.metallic_specular = 0.05
 	mat.uv1_triplanar = true
 	mat.uv1_world_triplanar = true
 	mat.uv1_scale = uv_scale
-	var alb: Texture2D = GlbAssetCacheScript.load_compressed_texture(PBR_DIR + stem + "_albedo.jpg", 4096, false, false)
+	var alb: Texture2D = GlbAssetCacheScript.load_compressed_texture(PBR_DIR + safe_stem + "_albedo.jpg", 4096, false, false)
 	if alb != null:
 		mat.albedo_texture = alb
-	var nrm: Texture2D = GlbAssetCacheScript.load_compressed_texture(PBR_DIR + stem + "_normal.png", 4096, false, false)
+	var nrm: Texture2D = GlbAssetCacheScript.load_compressed_texture(PBR_DIR + safe_stem + "_normal.png", 4096, false, false)
 	if nrm != null:
 		mat.normal_enabled = true
 		mat.normal_texture = nrm
 		mat.normal_scale = normal_scale
-	var roh: Texture2D = GlbAssetCacheScript.load_compressed_texture(PBR_DIR + stem + "_rough_ao_height.png", 4096, false, false)
+	var roh: Texture2D = GlbAssetCacheScript.load_compressed_texture(PBR_DIR + safe_stem + "_rough_ao_height.png", 4096, false, false)
 	if roh != null:
-		mat.roughness_texture = roh
-		mat.roughness_texture_channel = BaseMaterial3D.TEXTURE_CHANNEL_RED
 		mat.ao_enabled = true
 		mat.ao_texture = roh
 		mat.ao_texture_channel = BaseMaterial3D.TEXTURE_CHANNEL_GREEN
@@ -4214,16 +5211,37 @@ func _create_materials() -> Dictionary:
 	lav_pre.roughness = 0.88
 	out["lavacrete_precast"] = lav_pre
 
-	# Zero-VRAM photographed CC0 Mars PBR materials (reusing cached MarsLandscapeBuilder textures!)
-	out["sintered_basalt"] = _make_mars_pbr_mat("basalt_rock", Color(0.34, 0.32, 0.32), Vector3(0.30, 0.30, 0.30), 0.74, 0.90, 0.12)
-	out["pad_regolith"] = _make_mars_pbr_mat("silt_crust", Color(0.84, 0.60, 0.43), Vector3(0.18, 0.18, 0.18), 0.96, 0.85, 0.0)
-	out["regolith"] = _make_mars_pbr_mat("gravel_regolith", Color(0.76, 0.50, 0.34), Vector3(0.22, 0.22, 0.22), 0.96, 1.15, 0.0)
-	# Dark blue-grey/umber shallow Arcadia icy permafrost exposed at pit bottom (-1.2 .. -3.85 m)
-	out["permafrost_ice"] = _make_mars_pbr_mat("basalt_rock", Color(0.50, 0.54, 0.64), Vector3(0.24, 0.24, 0.24), 0.72, 1.25, 0.05)
-	out["permafrost_wall"] = _make_mars_pbr_mat("basalt_rock", Color(0.66, 0.55, 0.50), Vector3(0.24, 0.46, 0.24), 0.92, 1.30, 0.0)
-	# Realistic dusty warm rusty-ochre fine dry scraped Martian topsoil thermal insulation blanket (NOT vanilla-pudding yellow!)
-	out["dry_topsoil"] = _make_mars_pbr_mat("sand_ripples", Color(0.76, 0.55, 0.40), Vector3(0.22, 0.22, 0.22), 0.96, 0.95, 0.0)
-	out["dry_topsoil_compacted"] = _make_mars_pbr_mat("silt_crust", Color(0.82, 0.58, 0.41), Vector3(0.20, 0.20, 0.20), 0.95, 0.85, 0.0)
+	# Zero-VRAM photographed CC0 Mars PBR materials (D-035: ZERO cracked mud, 100% matte DIFFUSE_BURLEY!)
+	out["sintered_basalt"] = _make_mars_pbr_mat("basalt_rock", Color(0.78, 0.74, 0.72), Vector3(0.30, 0.30, 0.30), 0.94, 0.72, 0.0)
+	out["pad_regolith"] = _make_mars_pbr_mat("gravel_regolith", Color(1.0, 0.76, 0.58), Vector3(0.22, 0.22, 0.22), 0.97, 0.52, 0.0)
+	out["regolith"] = _make_mars_pbr_mat("gravel_regolith", Color(1.0, 0.74, 0.56), Vector3(0.24, 0.24, 0.24), 0.97, 0.68, 0.0)
+	# Dark slate-umber shallow Arcadia icy permafrost exposed at pit bottom (-1.2 .. -3.85 m)
+	out["permafrost_ice"] = _make_mars_pbr_mat("basalt_rock", Color(0.88, 0.92, 0.98), Vector3(0.26, 0.26, 0.26), 0.95, 0.82, 0.0)
+	out["permafrost_wall"] = _make_mars_pbr_mat("basalt_rock", Color(0.86, 0.72, 0.64), Vector3(0.26, 0.46, 0.26), 0.96, 0.88, 0.0)
+	# Realistic matte dusty warm rusty-ochre fine dry scraped Martian topsoil thermal blanket (ZERO cracked mud!)
+	out["dry_topsoil"] = _make_mars_pbr_mat("gravel_regolith", Color(1.0, 0.82, 0.64), Vector3(0.26, 0.26, 0.26), 0.98, 0.52, 0.0)
+	out["dry_topsoil_compacted"] = _make_mars_pbr_mat("gravel_regolith", Color(0.98, 0.76, 0.58), Vector3(0.22, 0.22, 0.22), 0.97, 0.48, 0.0)
+
+	# ISRU-ICE-01 Gold Kapton MLI foil, Reflective White Sublimation Tarp & Steam Condenser Plume
+	var gold_mli := StandardMaterial3D.new()
+	gold_mli.albedo_color = Color(0.84, 0.64, 0.20)
+	gold_mli.metallic = 0.84
+	gold_mli.roughness = 0.34
+	out["gold_mli"] = gold_mli
+
+	var white_tarp := StandardMaterial3D.new()
+	white_tarp.diffuse_mode = BaseMaterial3D.DIFFUSE_BURLEY
+	white_tarp.albedo_color = Color(0.76, 0.73, 0.69)
+	white_tarp.roughness = 0.94
+	white_tarp.metallic = 0.0
+	white_tarp.metallic_specular = 0.06
+	out["white_tarp"] = white_tarp
+
+	var steam_m := StandardMaterial3D.new()
+	steam_m.albedo_color = Color(0.88, 0.92, 0.95, 0.42)
+	steam_m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	steam_m.roughness = 0.98
+	out["steam_vapor"] = steam_m
 
 	# Stage 5 radial-feathered speckled lavacrete printing dust drifts & dried mortar crumbs
 	var p_dust := StandardMaterial3D.new()

@@ -113,29 +113,70 @@ func _run() -> void:
 	# Deliverable 0: Zero flat proxy roof boxes anywhere on Block 2!
 	_assert(h4_node.get_node_or_null("PrefabRoofPanels") == null and h5_node.get_node_or_null("PrefabRoofPanels") == null and h6_node.get_node_or_null("PrefabRoofPanels") == null,
 		"Deliverable 0: Old flat PrefabRoofPanels proxy boxes completely deleted")
-	# Deliverable 1: Photographed Mars PBR textures & sculpted organic spoil berms + battered pit walls!
+	# Deliverable 1 & D-035: ZERO silt_crust cracked mud, 100% matte DIFFUSE_BURLEY (metallic_specular<=0.06, no roughness_texture),
+	# exact GradedOutpostPad ShaderMaterial reuse on PitSurfaceCap & AnnularThermalBackfillCollar, ZERO tunnel trenches!
 	var dry_mat: StandardMaterial3D = wave2._mats["dry_topsoil"] as StandardMaterial3D
 	var perm_mat: StandardMaterial3D = wave2._mats["permafrost_ice"] as StandardMaterial3D
 	var dust_mat: StandardMaterial3D = wave2._mats["printing_dust"] as StandardMaterial3D
 	_assert(dry_mat.albedo_texture != null and dry_mat.normal_texture != null and perm_mat.albedo_texture != null and perm_mat.normal_texture != null,
 		"Deliverable 1: Excavation pit & dry-topsoil thermal liner use cached Mars PBR albedo + normal maps (0 MB extra VRAM)")
+	var any_silt_crust: bool = false
+	var any_glossy_soil: bool = false
+	for mk in ["sintered_basalt", "pad_regolith", "regolith", "permafrost_ice", "permafrost_wall", "dry_topsoil", "dry_topsoil_compacted"]:
+		var sm: StandardMaterial3D = wave2._mats[mk] as StandardMaterial3D
+		if sm.albedo_texture != null and sm.albedo_texture.resource_path.contains("silt_crust"):
+			any_silt_crust = true
+		if sm.normal_texture != null and sm.normal_texture.resource_path.contains("silt_crust"):
+			any_silt_crust = true
+		if sm.metallic_specular > 0.06 or sm.roughness < 0.93 or sm.roughness_texture != null or sm.diffuse_mode != BaseMaterial3D.DIFFUSE_BURLEY:
+			any_glossy_soil = true
+	_assert(not any_silt_crust and not any_glossy_soil,
+		"D-035 Bug #3: ZERO silt_crust cracked mud & ALL soil/pit/berm PBR mats strictly matte (Burley, spec<=0.06, rough>=0.94, no rough_tex)")
+
+	var pad_slab_mi: MeshInstance3D = main_inst.find_child("PadSlabBatched", true, false) as MeshInstance3D
+	var h4_cap_mi: MeshInstance3D = h4_node.get_node_or_null("PitSurfaceCap/PitSurfaceCapMesh") as MeshInstance3D
+	var h4_wcollar: MeshInstance3D = h4_node.get_node_or_null("AnnularThermalBackfillCollar/WestCollar") as MeshInstance3D
+	_assert(pad_slab_mi != null and h4_cap_mi != null and h4_wcollar != null
+		and h4_cap_mi.material_override == pad_slab_mi.material_override
+		and h4_wcollar.material_override == pad_slab_mi.material_override,
+		"D-035 Bug #3: PitSurfaceCap & AnnularThermalBackfillCollar reuse GradedOutpostPad's EXACT matte mars_regolith ShaderMaterial")
+	var cap_box: BoxMesh = h4_cap_mi.mesh as BoxMesh if h4_cap_mi != null else null
+	var wc_box: BoxMesh = h4_wcollar.mesh as BoxMesh if h4_wcollar != null else null
+	_assert(cap_box != null and absf(cap_box.size.x - 25.50) < 0.01 and absf(cap_box.size.z - 14.10) < 0.01
+		and wc_box != null and absf(wc_box.size.x - 1.60) < 0.01 and absf(wc_box.size.z - 14.10) < 0.01,
+		"D-035 Bug #4: PitSurfaceCap (25.50x14.10) & AnnularCollar (1.60x14.10) match cutout strictly -> 0.000 m^2 Z-fight overlap")
+	_assert(wave2.get_node_or_null("TunnelTrench_-15") == null and wave2.get_node_or_null("TunnelTrench_15") == null,
+		"D-035 Bug #5: Between-hab tunnel surface trenches completely DELETED (100%% untouched virgin ground over bored tunnels)")
+
+	# D-035 Yard Facilities & Conflict-Free Clearances!
+	_assert(Wave2Ctrl.WEST_ARTERIAL_X <= -70.4 and absf(Wave2Ctrl.CHARGING_RAIL_CENTER_XZ.x - (-55.25)) < 0.05 and absf(Wave2Ctrl.CHARGING_RAIL_CENTER_XZ.y - 12.5) < 0.05,
+		"D-035 Bug #1: West Arterial (-70.5) >= +4.5 m clear of Stowed CON-PRT-01 & E-W Charging Rail (-55.25,+12.5) >= 8.5 m clear of Casting Apron")
+	var sp_root: Node3D = wave2.get_node_or_null("DedicatedTopsoilStockpile") as Node3D
+	var isru_root: Node3D = wave2.get_node_or_null("ISRU_ICE_01_PermafrostProcessor") as Node3D
+	var hw_root: Node3D = wave2.get_node_or_null("Stage23HardwareStagingPad") as Node3D
+	_assert(sp_root != null and isru_root != null and hw_root != null
+		and isru_root.get_node_or_null("EastGrizzlyDumpHopper") != null
+		and isru_root.get_node_or_null("RotaryMeltDrum_MLI") != null
+		and isru_root.get_node_or_null("ISRU_MeltwaterSurgeBladders") != null
+		and isru_root.get_node_or_null("PermafrostColdBufferPad") != null
+		and isru_root.get_node_or_null("DryBasaltTailingsPad") != null,
+		"D-035 Part B: DedicatedTopsoilStockpile, ISRU-ICE-01 Permafrost Processor & Stage23HardwareStagingPad built cleanly")
+
 	var n_berm: MeshInstance3D = h4_node.get_node_or_null("ExcavationPit/ExcavatedSpoilRim/NorthSpoilBerm") as MeshInstance3D
 	var pit_u_wall: MeshInstance3D = h4_node.get_node_or_null("ExcavationPit/PitWalls/PitWallUpperRegolith") as MeshInstance3D
 	_assert(n_berm != null and n_berm.mesh is ArrayMesh and pit_u_wall != null and pit_u_wall.mesh is ArrayMesh,
 		"Deliverable 1: Sculpted organic ArrayMesh spoil berms & battered stratified pit walls built")
 	_assert(dust_mat.albedo_texture != null and dust_mat.transparency == BaseMaterial3D.TRANSPARENCY_ALPHA,
 		"Deliverable 3: Stage 5 interior dust uses radial-feathered procedural speckled alpha texture")
-	# Deliverable 4: Progressive West Topsoil Quarry (< 30% East cut at Sol 1, shallow alpha haul ruts)
+	# D-035 Bugs #1 & #2: Smooth Organic Dual-Bench SDF Quarry & Matte Vertex-Alpha Feathered Haul Track ShaderMaterials!
 	var q_prog_s1: float = float(wave2.last_state.get("quarry_progress", 1.0))
-	var q_bench_n: Node3D = wave2.get_node_or_null("WestTopsoilQuarry/QuarryScrapedBench") as Node3D
-	var q_vis_s1: int = 0
-	if q_bench_n != null:
-		for ch in q_bench_n.get_children():
-			if ch is MeshInstance3D and (ch as MeshInstance3D).visible:
-				q_vis_s1 += 1
-	var q_road_alpha_s1: float = wave2._quarry_road_mat.albedo_color.a if wave2._quarry_road_mat != null else 1.0
-	_assert(q_prog_s1 < 0.30 and q_vis_s1 <= 2 and q_road_alpha_s1 < 0.35,
-		"Deliverable 4: Sol 1 progressive quarry starts small (prog=%.2f, strips=%d/10, rut_alpha=%.2f)" % [q_prog_s1, q_vis_s1, q_road_alpha_s1])
+	var q_bench_mi: MeshInstance3D = wave2.get_node_or_null("WestTopsoilQuarry/QuarryScrapedBench") as MeshInstance3D
+	var q_road_mi: MeshInstance3D = wave2.get_node_or_null("WestTopsoilQuarry/QuarryHaulTrack") as MeshInstance3D
+	var q_road_op_s1: float = float(wave2._quarry_road_mat.get_shader_parameter("rut_opacity")) if wave2._quarry_road_mat != null else 1.0
+	_assert(q_bench_mi != null and q_bench_mi.material_override is ShaderMaterial
+		and q_road_mi != null and q_road_mi.material_override is ShaderMaterial
+		and q_prog_s1 < 0.30 and q_road_op_s1 < 0.40,
+		"D-035 Bugs #1/#2: Continuous organic Dual-Bench SDF Quarry & matte feathered Haul Track ShaderMaterials (prog=%.2f, rut_op=%.2f)" % [q_prog_s1, q_road_op_s1])
 
 	# --- Steering Regression Check: Straightaways MUST have steer_rad == 0.0; Corners MUST turn w/ right physical sign! ---
 	var rect_lap: Array[Vector2] = [
@@ -187,21 +228,41 @@ func _run() -> void:
 	_assert(max_q_wheel_y < 0.001,
 		"Sol 1 Quarry straight lane: CON-EXC-01B all 4 WheelSteer nodes dead straight (max |rot.y|=%.5f rad)" % max_q_wheel_y)
 
-	# --- Checkpoint 2: Sol 60 (Stage 1A Oversized 3.85 m Permafrost Pit + CON-EXC-01B inside!) ---
+	# --- Checkpoint 1B: Sol 15 (Stage 1A Topsoil Stripping 0 -> -0.80 m -> Dedicated Topsoil Stockpile!) ---
+	wave2.set_sol_override(15.0)
+	var st15: Dictionary = wave2.last_state
+	_assert(int(st15["stage"]) == 1 and str(st15["stage_code"]) == "STAGE_1A_TOPSOIL_STRIP" and float(st15["stockpile_fill"]) > 0.20,
+		"D-035 Sol 15 -> Stage 1A Topsoil Stripping filling Topsoil Stockpile (fill=%.2f)" % float(st15["stockpile_fill"]))
+
+	# --- Checkpoint 1C: Sol 54 (Stage 1B Rampless H4 Pit + CON-ROOF-01 Hoisting CON-EXC-01B Out on 4-Leg Bridle!) ---
+	wave2.set_sol_override(54.0)
+	var st54: Dictionary = wave2.last_state
+	var ms54: Dictionary = wave2.last_machinery_state
+	var h4_ramp54: Node3D = h4_node.get_node("ExcavationPit/PitHaulRamp") as Node3D
+	var exc_bridle54: Node3D = wave2._crane_exc_bridle
+	_assert(str(st54["stage_code"]) == "STAGE_1B_PERMAFROST_DIG" and not h4_ramp54.visible
+		and str((ms54["crane"] as Dictionary)["state"]) == "HOIST_CON_EXC_01B"
+		and str((ms54["exc_b"] as Dictionary)["state"]) == "CRANE_HOIST_EXTRACTION"
+		and exc_bridle54 != null and exc_bridle54.visible,
+		"D-035 Sol 54: H4 ramp cut back to rampless pit & CON-ROOF-01 visibly hoists CON-EXC-01B out on 4-leg bridle!")
+
+	# --- Checkpoint 2: Sol 60 (Stage 1B Deep Permafrost Dig + ISRU-ICE-01 Active + CON-EXC-01B inside H5!) ---
 	wave2.set_sol_override(60.0)
 	var st60: Dictionary = wave2.last_state
 	var ms60: Dictionary = wave2.last_machinery_state
 	var h4_pf60: Node3D = h4_node.get_node("ExcavationPit/PitFloor") as Node3D
 	var h5_pf60: Node3D = h5_node.get_node("ExcavationPit/PitFloor") as Node3D
-	_assert(int(st60["stage"]) == 1 and str(st60["stage_code"]) == "STAGE_1A_PERMAFROST_PIT",
-		"Sol 60 -> Stage 1A (%s)" % str(st60["phase_name"]))
-	_assert(h4_pf60.position.y < -3.70 and h5_pf60.position.y < -2.40,
+	_assert(int(st60["stage"]) == 1 and str(st60["stage_code"]) == "STAGE_1B_PERMAFROST_DIG",
+		"Sol 60 -> Stage 1B (%s)" % str(st60["phase_name"]))
+	_assert(h4_pf60.position.y < -3.70 and h5_pf60.position.y < -1.20,
 		"Sol 60: Oversized permafrost pits deeply excavated (H4 y=%.2f, H5 y=%.2f)" % [h4_pf60.position.y, h5_pf60.position.y])
 	_assert((h4_node.get_node("ExcavationPit/PitFloor/PermafrostIceFloor") as Node3D).visible == true,
-		"Sol 60: Dark blue-grey shallow Arcadia permafrost floor exposed at H4 pit bottom")
-	_assert(str((ms60["exc_b"] as Dictionary)["state"]) == "EXCAVATE_PERMAFROST_PIT" and ((ms60["exc_b"] as Dictionary)["pos"] as Vector3).y < -2.0,
-		"Sol 60: CON-EXC-01B physically down inside active permafrost pit (y=%.2f m)" % ((ms60["exc_b"] as Dictionary)["pos"] as Vector3).y)
+		"Sol 60: Dark slate-umber shallow Arcadia permafrost floor exposed at H4 pit bottom")
+	_assert(str((ms60["exc_b"] as Dictionary)["state"]) == "EXCAVATE_PERMAFROST_PIT" and ((ms60["exc_b"] as Dictionary)["pos"] as Vector3).y < -1.0,
+		"Sol 60: CON-EXC-01B physically down inside active H5 permafrost pit (y=%.2f m)" % ((ms60["exc_b"] as Dictionary)["pos"] as Vector3).y)
 	_assert(bool((ms60["exc_a"] as Dictionary)["lance_visible"]), "Sol 60: CON-EXC-01A grading spoil rim with LANCE blade")
+	_assert(wave2._isru_steam_particles != null and wave2._isru_steam_particles.emitting,
+		"D-035 Sol 60: ISRU-ICE-01 Permafrost Processor actively melting ice (steam plume ON)")
 	# Deliverable 2: Ballistic 0.38 g Martian grit plumes on digging CON-EXC-01B!
 	var exc_b_grit: GPUParticles3D = exc_b_node.get_node_or_null("GritPlume_Front") as GPUParticles3D
 	var exc_b_gmat: ParticleProcessMaterial = exc_b_grit.process_material as ParticleProcessMaterial if exc_b_grit != null else null
@@ -209,16 +270,17 @@ func _run() -> void:
 		and exc_b_gmat != null and absf(exc_b_gmat.gravity.y - (-3.72)) < 0.05,
 		"Deliverable 2: Ballistic 0.38 g Martian grit plumes active on digging CON-EXC-01B (shadow=OFF)")
 
-	# --- Checkpoint 3: Sol 130 (Stage 1B Scraped Dry-Topsoil Thermal Liner + Microwave Sintering) ---
+	# --- Checkpoint 3: Sol 130 (Stage 1C Rampless Dry-Topsoil Thermal Bed from Stockpile + Microwave Sintering) ---
 	wave2.set_sol_override(130.0)
 	var st130: Dictionary = wave2.last_state
 	var h4_liner: Node3D = h4_node.get_node("DryTopsoilThermalLiner") as Node3D
 	var h5_liner: Node3D = h5_node.get_node("DryTopsoilThermalLiner") as Node3D
 	var h4_pf130: Node3D = h4_node.get_node("ExcavationPit/PitFloor") as Node3D
-	_assert(int(st130["stage"]) == 2 and str(st130["stage_code"]) == "STAGE_1B_DRY_TOPSOIL_LINER",
-		"Sol 130 -> Stage 1B (%s)" % str(st130["phase_name"]))
-	_assert(h4_liner.visible and h5_liner.visible and absf(h4_pf130.position.y - Wave2Ctrl.THERMAL_BED_LOCAL_Y) < 0.08,
-		"Sol 130: Bright pale-ochre dry-topsoil thermal bed raised H4 floor to -2.82 m world (local y=%.2f)" % h4_pf130.position.y)
+	_assert(int(st130["stage"]) == 2 and str(st130["stage_code"]) == "STAGE_1C_DRY_THERMAL_BED",
+		"Sol 130 -> Stage 1C (%s)" % str(st130["phase_name"]))
+	_assert(h4_liner.visible and h5_liner.visible and absf(h4_pf130.position.y - Wave2Ctrl.THERMAL_BED_LOCAL_Y) < 0.08
+		and not (h4_node.get_node("ExcavationPit/PitHaulRamp") as Node3D).visible,
+		"Sol 130: Rampless matte dry-topsoil thermal bed raised H4 floor to -2.82 m world (local y=%.2f)" % h4_pf130.position.y)
 	_assert(active_gantry.visible and p_sinter_head != null and p_sinter_head.visible and p_print_head != null and not p_print_head.visible,
 		"Sol 130: Rail-less Crawler Gantry active with MicrowaveSinter_Head ON & PrintNozzle_Head OFF")
 	var hop_r1: float = hop_wheel.rotation.z if hop_wheel != null else 0.0
@@ -226,22 +288,23 @@ func _run() -> void:
 	var hop_r2: float = hop_wheel.rotation.z if hop_wheel != null else 0.0
 	_assert(absf(hop_r2 - hop_r1) > 0.1, "Sol 130: Hopper_SupportWheel_Roll rolls cleanly with GantryBridge_X")
 
-	# Verify Stage 1B (Sol 130) CON-EXC-01B scrapes/loads at WestTopsoilQuarry & CON-HAUL-01 hauls full Quarry -> Block 2 run!
+	# Verify Stage 1C (Sol 130) CON-EXC-01B works WestTopsoilQuarry & CON-HAUL-01 hauls dry topsoil Stockpile -> Block 2!
 	var q_cyc_len: float = 1.0 / Wave2Ctrl.HAUL_CYCLE_FREQ
 	var q_base: float = floor(130.0 * Wave2Ctrl.HAUL_CYCLE_FREQ) * q_cyc_len
-	wave2.set_sol_override(q_base + 0.12 * q_cyc_len) # WAIT_LOAD at Quarry Loading Bay (-86, +64)
-	var h_at_quarry: Vector3 = (wave2.last_machinery_state["hauler"] as Dictionary)["pos"] as Vector3
+	wave2.set_sol_override(q_base + 0.12 * q_cyc_len) # WAIT_LOAD at Topsoil Stockpile (-52, +55.5)
+	var h_at_load: Vector3 = (wave2.last_machinery_state["hauler"] as Dictionary)["pos"] as Vector3
 	var eb_at_quarry: Vector3 = (wave2.last_machinery_state["exc_b"] as Dictionary)["pos"] as Vector3
 	wave2.set_sol_override(q_base + 0.65 * q_cyc_len) # DUMP_52DEG at Block 2 active pit!
 	var h_at_b2: Vector3 = (wave2.last_machinery_state["hauler"] as Dictionary)["pos"] as Vector3
 	_assert(eb_at_quarry.x < -80.0 and eb_at_quarry.z > 58.0,
-		"Sol 130: CON-EXC-01B loads dry topsoil at WestTopsoilQuarry (pos=(%.1f, %.1f))" % [eb_at_quarry.x, eb_at_quarry.z])
-	_assert(h_at_quarry.x < -80.0 and h_at_b2.x > -45.0,
-		"Sol 130: CON-HAUL-01 travels full Quarry (x=%.1f) -> Block 2 (x=%.1f) haul road" % [h_at_quarry.x, h_at_b2.x])
+		"Sol 130: CON-EXC-01B works WestTopsoilQuarry Upper Dry Bench (pos=(%.1f, %.1f))" % [eb_at_quarry.x, eb_at_quarry.z])
+	_assert(h_at_load.z > 50.0 and h_at_b2.x > -45.0,
+		"Sol 130: CON-HAUL-01 reclaims dry topsoil from Stockpile (z=%.1f) -> Block 2 pit rim (x=%.1f)" % [h_at_load.z, h_at_b2.x])
 
-	# --- Checkpoint 4: Sol 230 (Stage 2 Real BasementShells inside lined pit + 1.60 m Annular Backfill + E-W Tunnels) ---
+	# --- Checkpoint 4: Sol 230 (Stage 2 Real BasementShells + Crane Hardware Lowering + 1.60 m Annular Backfill + E-W Tunnels) ---
 	wave2.set_sol_override(230.0)
 	var st230: Dictionary = wave2.last_state
+	var ms230_c: Dictionary = wave2.last_machinery_state["crane"] as Dictionary
 	var h4_real: Node3D = main_inst.get_node_or_null("H4") as Node3D
 	var h5_real: Node3D = main_inst.get_node_or_null("H5") as Node3D
 	var h6_real: Node3D = main_inst.get_node_or_null("H6") as Node3D
@@ -253,6 +316,17 @@ func _run() -> void:
 		"Sol 230: H4 1.60 m annular dry-topsoil backfill collar actively rising around basement walls")
 	_assert(bool(st230["ew_tunnels_visible"]) and not bool(st230["ns_tiein_open"]),
 		"Sol 230: Block 2 E-W circular brick tunnels visible while Tunnel_NS_45 tie-in stays sealed")
+	_assert(bool(ms230_c["deployed"]) and str(ms230_c["state"]) == "LOWER_MEP_UPS_SKID"
+		and not (hw_root.get_node("Staged_CON_BOR_01") as Node3D).visible
+		and (hw_root.get_node("Staged_SouthAirlock_H4") as Node3D).visible,
+		"D-035 Sol 230: CON-ROOF-01 lowers MEP/UPS skids & Staging Pad depletes CON-BOR-01 while Airlocks await Stage 3")
+
+	# --- Checkpoint 4B: Sol 346 (Stage 3 Opening 10 Sols on H5 -> CON-ROOF-01 Lowers South Titanium Airlock!) ---
+	wave2.set_sol_override(346.0)
+	var ms346_c: Dictionary = wave2.last_machinery_state["crane"] as Dictionary
+	_assert(bool(ms346_c["deployed"]) and str(ms346_c["state"]) == "LOWER_SOUTH_AIRLOCK"
+		and not (hw_root.get_node("Staged_SouthAirlock_H4") as Node3D).visible,
+		"D-035 Sol 346: CON-ROOF-01 lowers H5 South Titanium Airlock & H4 staged airlock depleted")
 
 	# --- Checkpoint 5: Sol 360 (Stage 3 Living Shell Print + South-Facing Airlocks + Tandem Hauler/Excavators) ---
 	wave2.set_sol_override(360.0)
@@ -321,16 +395,13 @@ func _run() -> void:
 		"Deliverable 0: West Casting Apron panels are 1:1 curved CHAPEA ArrayMeshes")
 	_assert(h5_vis_panels >= 1 and h5_vis_panels <= 11,
 		"Deliverable 0: Real SiteBuilder H5 RoofShell actively installing curved panels one-by-one (%d/12 seated)" % h5_vis_panels)
-	# Deliverable 4: Full 100% West Topsoil Quarry & deeply worn haul track by Sol 490!
+	# D-035 Bug #2: Full 100% Organic Dual-Bench West Quarry & deeply worn matte haul track by Sol 490!
 	var q_prog_490: float = float(st490.get("quarry_progress", 0.0))
-	var q_vis_490: int = 0
-	if q_bench_n != null:
-		for ch in q_bench_n.get_children():
-			if ch is MeshInstance3D and (ch as MeshInstance3D).visible:
-				q_vis_490 += 1
-	var q_road_alpha_490: float = wave2._quarry_road_mat.albedo_color.a if wave2._quarry_road_mat != null else 0.0
-	_assert(q_prog_490 >= 0.99 and q_vis_490 == 10 and q_road_alpha_490 >= 0.95,
-		"Deliverable 4: Sol 490 quarry expanded to 100%% (prog=%.2f, strips=%d/10, rut_alpha=%.2f)" % [q_prog_490, q_vis_490, q_road_alpha_490])
+	var q_sh_prog: float = float(wave2._quarry_bench_mat.get_shader_parameter("quarry_progress")) if wave2._quarry_bench_mat != null else 0.0
+	var q_sh_low: float = float(wave2._quarry_bench_mat.get_shader_parameter("lower_bench_active")) if wave2._quarry_bench_mat != null else 0.0
+	var q_road_op_490: float = float(wave2._quarry_road_mat.get_shader_parameter("rut_opacity")) if wave2._quarry_road_mat != null else 0.0
+	_assert(q_prog_490 >= 0.99 and q_sh_prog >= 0.99 and q_sh_low >= 0.99 and q_road_op_490 >= 0.90,
+		"D-035 Bug #2: Sol 490 Dual-Bench SDF Quarry expanded 100%% (prog=%.2f, lower=%.2f, rut_op=%.2f)" % [q_sh_prog, q_sh_low, q_road_op_490])
 
 	# --- Deliverable 5: Solar Night Recharge Shift + West Yard Charging Rail + 4 Work-Light Tripods ---
 	wave2.set_sol_override(130.0)

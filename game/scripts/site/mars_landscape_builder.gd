@@ -130,6 +130,7 @@ static var _sculpted_rock_attempted: bool = false
 static var _rock_shader: Shader = null
 static var _crater_ejecta_zones: Array = [] # [[cx, cz, radius], ...] parsed from arcadia_hirise_meta.json
 static var _dust_puff_tex: Texture2D = null
+static var _graded_pad_mat: Material = null
 
 
 ## Returns true if the genuine NASA MRO HiRISE Arcadia Planitia DTM loaded cleanly.
@@ -148,6 +149,13 @@ static func get_nasa_dtm_meta() -> Dictionary:
 static func get_nasa_world_size() -> float:
 	_ensure_nasa_dtm_loaded()
 	return _dtm_world_size
+
+
+## Returns the matte mars_regolith.gdshader ShaderMaterial bound to GradedOutpostPad
+## (PadSlabBatched), allowing PitSurfaceCap & AnnularThermalBackfillCollar to share
+## the exact same live ShaderMaterial with 0.0 MB extra VRAM.
+static func get_graded_pad_material() -> Material:
+	return _graded_pad_mat
 
 
 ## Lazy-loads arcadia_hirise_meta.json and arcadia_hirise_height_rg8.png once into memory.
@@ -523,6 +531,7 @@ static func sample_terrain_normal(x: float, z: float, eps: float = 0.5) -> Vecto
 ##  - 1,580 curated outpost-area fractured basalt rocks across 3 MultiMeshInstance3D tiers
 static func build_landscape(parent: Node3D, regolith_mat: ShaderMaterial) -> Dictionary:
 	_ensure_nasa_dtm_loaded()
+	_graded_pad_mat = regolith_mat
 
 	var albedo_tex := _load_nasa_albedo_texture()
 	var sfs_normal_tex := _load_nasa_sfs_normal_texture()
@@ -639,6 +648,7 @@ static func build_landscape(parent: Node3D, regolith_mat: ShaderMaterial) -> Dic
 		"terrain_mid_mesh": terrain_info["mid_mesh"],
 		"terrain_far_mesh": terrain_info["far_mesh"],
 		"pad_root": pad_root,
+		"pad_material": regolith_mat,
 		"collision_body": terrain_info["collision_body"],
 		"rocks_root": rocks_root,
 		"streamer": streamer,
@@ -663,8 +673,11 @@ static func build_landscape(parent: Node3D, regolith_mat: ShaderMaterial) -> Dic
 # ---------------------------------------------------------------------------
 
 static func _build_graded_pad(root: Node3D, regolith_mat: ShaderMaterial) -> Node3D:
+	_graded_pad_mat = regolith_mat
 	var pad_root := Node3D.new()
 	pad_root.name = "GradedOutpostPad"
+	if regolith_mat != null:
+		pad_root.set_meta("pad_material", regolith_mat)
 	root.add_child(pad_root)
 
 	var ground_yc := PAD_Y - PAD_SLAB_THICKNESS * 0.5 # -0.08 m (top=-0.02, bottom=-0.14)
@@ -1084,6 +1097,13 @@ static func _is_rock_excluded(x: float, z: float, margin: float) -> bool:
 		return true
 	# 1B. Explicit exclusion guard for Block 2 (H4-H6) oversized thermal-liner pits + South airlock ramps (x in [-44..+44], z in [18..38])
 	if x >= -44.0 - margin and x <= 44.0 + margin and z >= 18.0 - margin and z <= 38.0 + margin:
+		return true
+	# 1C. Expanded conflict-free West Yard, Dual-Bench Quarry, Topsoil Stockpile, ISRU-ICE-01 Permafrost Processor,
+	#     Cold Surge Pad, Dry Tailings Pad, Hardware Staging Pad, and West Arterial (D-035)
+	if x >= -126.0 - margin and x <= -32.0 + margin and z >= 16.0 - margin and z <= 82.0 + margin:
+		return true
+	# 1D. Rotated E-W Charging Rail & ISRU-ICE-01 Meltwater Surge Bladders (D-035)
+	if x >= -92.0 - margin and x <= -46.0 + margin and z >= 9.5 - margin and z <= 17.0 + margin:
 		return true
 	# 2. North EVA rover & exit corridor directly north of Block 2 (H4-H6) apron
 	if absf(x) < 28.0 + margin * 0.5 and z > PAD_Z_MAX and z < PAD_Z_MAX + 22.0 + margin:

@@ -1,9 +1,10 @@
 {
   "asset": "HAB-EVA-AIRLOCK-01",
+  "revision": "Rev 2.0",
   "glb_filename": "hab_eva_airlock_01.glb",
-  "display_name": "Pressurized Habitat EVA Airlock Module (Shared H1..H6)",
+  "display_name": "Pressurized Habitat EVA Airlock Module Rev 2.0 (Shared H1..H6)",
   "coordinate_origin": "Matches site_builder.gd H2_Living / AirlockStatic origin (0,0,0) directly; zero placement offset needed.",
-  "total_tris": 20204,
+  "total_tris": 21552,
   "tri_budget": [
     14000,
     22000
@@ -19,11 +20,22 @@
     "Mat_Airlock_SafetyYellow_2K",
     "Mat_Airlock_TitaniumHull_2K"
   ],
+  "rev2_engineering_highlights": [
+    "Monolithic CNC-machined Al-Li 2195 / Ti-6Al-4V pressure hatches with seamless UV_TI_MONOLITH billet",
+    "Single-piece rounded-corner cast viewport bezels (R=45 mm corner fillets) + 10 flush countersunk perimeter bolts",
+    "Inner Hab door face: genuine 11 mm recessed CNC orthogrid stiffener pocket (R=35 mm inner corners)",
+    "Outer Mars door face: 2 integral 45-deg chamfered horizontal stiffener ribs + seamless 0.50 m lower Martian dust patina",
+    "Internalized locking-dog linkage: flush-recessed stainless D-handle + manual dogging cam lever + 4 perimeter edge status pins",
+    "Zero-overlap 45-deg mitered inverted-U doorway collars + 18 mm Hab-side EPDM expansion boot + flush y=2.330 m jamb liners",
+    "Glove-friendly NASA-STD-3001 access modules (unobstructed live OLED bay + 15-deg sloped RFID/UWB wrist tap + 2x shrouded push-paddles + red manual override; ZERO numpad, ZERO hardcoded kPa)",
+    "Guarded interior CHAMBER EQUALIZER console w/ 3D PLSS anti-bump rails + live OLED bay (ZERO hardcoded 101.3 kPa)",
+    "Large-format aerospace exterior hull skin sheets + widened 65-105 kPa HAB CHAMBER Bourdon gauge green arc"
+  ],
   "overall_bounds_godot": {
     "min": [
       -2.32,
       -0.02,
-      5.412
+      5.411
     ],
     "max": [
       2.258,
@@ -33,7 +45,7 @@
     "size": [
       4.578,
       2.8311,
-      5.848
+      5.849
     ]
   },
   "site_builder_alignment": {
@@ -51,7 +63,7 @@
       ],
       "max": [
         0.7,
-        2.3299999999999996,
+        2.33,
         5.8
       ]
     },
@@ -63,7 +75,7 @@
       ],
       "max": [
         0.7,
-        2.3299999999999996,
+        2.33,
         8.66
       ]
     },
@@ -158,7 +170,7 @@
       "cast_shadow_recommended": "OFF"
     },
     "Airlock_Shell_Static": {
-      "tris": 17632,
+      "tris": 17588,
       "local_pivot_godot": [
         0.0,
         0.0,
@@ -167,7 +179,7 @@
       "aabb_min_godot": [
         -2.32,
         -0.02,
-        5.412
+        5.411
       ],
       "aabb_max_godot": [
         2.258,
@@ -177,12 +189,12 @@
       "aabb_size_godot": [
         4.578,
         2.8311,
-        5.848
+        5.849
       ],
       "cast_shadow_recommended": "DOUBLE_SIDED"
     },
     "InnerDoorGlass": {
-      "tris": 12,
+      "tris": 36,
       "local_pivot_godot": [
         0.0,
         0.0,
@@ -206,7 +218,7 @@
       "cast_shadow_recommended": "OFF"
     },
     "InnerDoorLeaf": {
-      "tris": 1200,
+      "tris": 1986,
       "local_pivot_godot": [
         0.0,
         1.26,
@@ -215,17 +227,17 @@
       "aabb_min_godot": [
         -0.729,
         0.181,
-        5.802
+        5.8014
       ],
       "aabb_max_godot": [
         0.729,
         2.339,
-        5.958
+        5.9586
       ],
       "aabb_size_godot": [
         1.458,
         2.158,
-        0.156
+        0.1572
       ],
       "cast_shadow_recommended": "DOUBLE_SIDED"
     },
@@ -254,7 +266,7 @@
       "cast_shadow_recommended": "OFF"
     },
     "OuterDoorGlass": {
-      "tris": 12,
+      "tris": 36,
       "local_pivot_godot": [
         0.0,
         0.0,
@@ -278,7 +290,7 @@
       "cast_shadow_recommended": "OFF"
     },
     "OuterDoorLeaf": {
-      "tris": 1200,
+      "tris": 1758,
       "local_pivot_godot": [
         0.0,
         1.26,
@@ -287,17 +299,17 @@
       "aabb_min_godot": [
         -0.729,
         0.181,
-        8.242
+        8.2414
       ],
       "aabb_max_godot": [
         0.729,
         2.339,
-        8.398
+        8.3986
       ],
       "aabb_size_godot": [
         1.458,
         2.158,
-        0.156
+        0.1572
       ],
       "cast_shadow_recommended": "DOUBLE_SIDED"
     },
