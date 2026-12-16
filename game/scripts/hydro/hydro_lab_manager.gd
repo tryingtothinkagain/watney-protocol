@@ -7,6 +7,7 @@ const HydroMeshFactoryScript := preload("res://scripts/hydro/hydro_mesh_factory.
 const HydroHudScript := preload("res://scripts/hydro/hydro_hud.gd")
 const HydroInteractableScript := preload("res://scripts/hydro/hydro_interactable.gd")
 const SaveManagerScript := preload("res://scripts/core/save_manager.gd")
+const NpcDialoguePanelScript := preload("res://scripts/ui/npc_dialogue_panel.gd")
 
 const FLOOR_Y := -2.68 # H2 basement floor top (BASEMENT_Y + FLOOR_T * 0.5)
 const EARTH_FLOOR_Y := 0.0
@@ -41,7 +42,10 @@ const PC_SCREEN_ACTIVE_DIST_SQ := 12.0 * 12.0
 var sim: HydroSimScript = null
 var factory: HydroMeshFactoryScript = null
 var hud: HydroHudScript = null
+var npc_dialogue_panel: NpcDialoguePanelScript = null
 var mars_clock: Node = null
+var _crew_interactables_attached: bool = false
+var _crew_avatar_nodes: Dictionary = {} # npc_id -> Node3D
 
 var _hardware_root: Node3D = null
 var _hose_root: Node3D = null
@@ -136,9 +140,29 @@ func _ready() -> void:
 		hud.autosave_requested.connect(func(): request_autosave())
 	hud.station_viewed.connect(func(_k: String, _tid: String, _aux: int, _sop: int): _sync_pc_screen(true))
 
+	npc_dialogue_panel = NpcDialoguePanelScript.new()
+	npc_dialogue_panel.name = "NpcDialoguePanel"
+	add_child(npc_dialogue_panel)
+	npc_dialogue_panel.setup(sim)
+	npc_dialogue_panel.action_executed.connect(func(_nid: String, _aid: String, _res: Dictionary):
+		_pc_screen_dirty = true
+		_sync_pc_screen(true)
+		if hud != null:
+			hud.refresh_status()
+	)
+
+	if sim.economy != null and sim.economy.has_signal("economy_changed"):
+		sim.economy.economy_changed.connect(func():
+			_pc_screen_dirty = true
+			if _is_camera_near(PREP_BENCH_POS, PC_SCREEN_ACTIVE_DIST_SQ):
+				_sync_pc_screen(false)
+		)
+
 	_try_auto_bind_mars_clock()
 	if mars_clock == null:
 		call_deferred("_try_auto_bind_mars_clock")
+	if not earth_tutorial_mode:
+		call_deferred("attach_crew_npc_interactables")
 	_sync_pc_screen(true)
 	print("HydroLabManager ready in %s." % ("Earth TIST Training Bay" if earth_tutorial_mode else "H2 Player Lab"))
 
@@ -284,6 +308,8 @@ func apply_loaded_hydro_state(state: Dictionary) -> bool:
 		return false
 	if hud != null and hud.is_modal_open():
 		hud.close_modal()
+	if npc_dialogue_panel != null and npc_dialogue_panel.is_open():
+		npc_dialogue_panel.close()
 	if build_mode:
 		set_build_mode(false)
 	_last_rendered_sterile_plugs = -1
@@ -313,7 +339,93 @@ func _active_visual_dist_sq() -> float:
 
 
 func is_modal_open() -> bool:
-	return hud != null and hud.is_modal_open()
+	var hud_open := hud != null and hud.is_modal_open()
+	var npc_open := npc_dialogue_panel != null and npc_dialogue_panel.is_open()
+	return hud_open or npc_open
+
+
+func close_any_modal() -> void:
+	if npc_dialogue_panel != null and npc_dialogue_panel.is_open():
+		npc_dialogue_panel.close()
+	if hud != null and hud.is_modal_open():
+		hud.close_modal()
+
+
+func attach_crew_npc_interactables() -> int:
+	## Attaches raycast-only (Layer 2) HydroInteractables onto all 11 crew avatars managed by
+	## Hab1CrewRoutines without modifying hab1_crew_routines.gd!
+	if earth_tutorial_mode or not is_inside_tree():
+		return 0
+	var tree := get_tree()
+	if tree == null:
+		return 0
+	var routines := tree.get_first_node_in_group("hab1_crew_routines")
+	if routines == null or not is_instance_valid(routines):
+		return 0
+
+	var attached := 0
+	var crew_state_v: Variant = routines.get("_crew_state")
+	if crew_state_v is Dictionary and not (crew_state_v as Dictionary).is_empty():
+		var cs_dict := crew_state_v as Dictionary
+		for cid_v in cs_dict:
+			var cid := String(cid_v).strip_edges().to_lower()
+			var entry_v: Variant = cs_dict[cid_v]
+			if not (entry_v is Dictionary):
+				continue
+			var node_v: Variant = (entry_v as Dictionary).get("node", null)
+			if node_v is Node3D and is_instance_valid(node_v):
+				if _attach_single_crew_interactable(cid, node_v as Node3D):
+					attached += 1
+	else:
+		for child in routines.get_children():
+			if child is Node3D and String(child.name).begins_with("CrewTPose_"):
+				var cid := String(child.name).substr("CrewTPose_".length()).strip_edges().to_lower()
+				if _attach_single_crew_interactable(cid, child as Node3D):
+					attached += 1
+
+	if _crew_avatar_nodes.size() >= 11:
+		_crew_interactables_attached = true
+	return _crew_avatar_nodes.size()
+
+
+func _attach_single_crew_interactable(npc_id: String, avatar_root: Node3D) -> bool:
+	if npc_id == "" or avatar_root == null or not is_instance_valid(avatar_root):
+		return false
+	_crew_avatar_nodes[npc_id] = avatar_root
+	if avatar_root.get_node_or_null("CrewInteractable") != null:
+		return false
+	var inter := HydroInteractableScript.new()
+	inter.name = "CrewInteractable"
+	# solid = false -> collision_layer = 2 (raycast interact only, zero player/NPC blocking!)
+	inter.setup("crew_npc", npc_id, _get_prompt, _on_interact, -1, false)
+	var cs := CollisionShape3D.new()
+	var cap := CapsuleShape3D.new()
+	cap.radius = 0.42
+	cap.height = 1.85
+	cs.shape = cap
+	cs.position = Vector3(0.0, 0.95, 0.0)
+	inter.add_child(cs)
+	avatar_root.add_child(inter)
+	return true
+
+
+func open_npc_dialogue(npc_id: String) -> bool:
+	if npc_dialogue_panel == null or sim == null:
+		return false
+	if hud != null and hud.is_modal_open():
+		hud.close_modal()
+	var clean_id := npc_id.strip_edges().to_lower()
+	var avatar: Node3D = _crew_avatar_nodes.get(clean_id, null) as Node3D
+	# Gently turn NPC horizontally toward the player camera without touching Hab1CrewRoutines state
+	if avatar != null and is_instance_valid(avatar) and is_inside_tree():
+		var vp := get_viewport()
+		var cam := vp.get_camera_3d() if vp != null else null
+		if cam != null and is_instance_valid(cam):
+			var to_cam := cam.global_position - avatar.global_position
+			to_cam.y = 0.0
+			if to_cam.length_squared() > 0.04:
+				avatar.rotation.y = atan2(-to_cam.x, -to_cam.z)
+	return npc_dialogue_panel.open_npc(clean_id, avatar)
 
 
 func _build_fixed_lab_stations() -> void:
@@ -717,6 +829,9 @@ func _process(delta: float) -> void:
 		_sync_all_visuals(0.0)
 	elif not sim.plants.is_empty() and _is_camera_near(lab_ctr, lab_dist_sq):
 		_update_plant_breathing_visuals()
+
+	if not earth_tutorial_mode and not _crew_interactables_attached:
+		attach_crew_npc_interactables()
 
 	if build_mode:
 		_update_build_ghost()
@@ -1288,6 +1403,15 @@ func _get_prompt(kind: String, target_id: String, aux_index: int) -> String:
 		"light":
 			if sim.lights.has(target_id):
 				return String(sim.lights[target_id]["label"])
+		"crew_npc":
+			if sim != null and sim.economy != null and sim.economy.crew_state.has(target_id):
+				var c_meta: Dictionary = sim.economy.crew_state[target_id]
+				return "%s — %s · %s · [Click/F] Talk" % [
+					String(c_meta.get("name", target_id.capitalize())),
+					String(c_meta.get("hab", "")),
+					String(c_meta.get("role", "Crew")),
+				]
+			return "%s · [Click/F] Talk" % target_id.capitalize()
 		"rack":
 			if sim.racks.has(target_id):
 				return String(sim.racks[target_id]["label"])
@@ -1296,6 +1420,9 @@ func _get_prompt(kind: String, target_id: String, aux_index: int) -> String:
 
 func _on_interact(kind: String, target_id: String, aux_index: int) -> void:
 	if build_mode:
+		return
+	if kind == "crew_npc":
+		open_npc_dialogue(target_id)
 		return
 	# Unify all 3 hex NFT rows on a rack into a single rack interaction so planting, harvesting & clearing take 1 click!
 	if kind == "site" and sim.channels.has(target_id):

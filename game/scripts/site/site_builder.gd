@@ -102,6 +102,21 @@ var _h1_gym_treadmill_in_use: bool = false
 var _h1_gym_bike_in_use: bool = false
 var _block2_tiein_bulkhead: Node3D = null
 var _block2_tjunction_root: Node3D = null
+var _block2_h6_west_bulkhead: Node3D = null
+var _tunnel_brick_mats: Dictionary = {} # z_center key -> ShaderMaterial
+var _unpowered_habs: Dictionary = {} # hab_name -> true while Block 2 hab lights_powered == false
+var _cur_hab_tag: String = ""
+var _cur_empty_block2: bool = false
+var _cur_furn_groups: Dictionary = {}
+var _block2_built: bool = false
+var _block2_habs: Array[Dictionary] = []
+var _block2_ew_tunnels: Array[Node3D] = []
+var _block2_ew_tunnels_visible: bool = false
+var _block2_ns_tiein_open: bool = false
+const BLOCK2_HAB_Z := 30.0
+const BLOCK2_HAB_XS := [-30.0, 0.0, 30.0]
+const BLOCK2_HAB_NAMES := ["H4", "H5", "H6"]
+const BLOCK2_FURNITURE_ORDER := ["berth1", "berth2", "berth3", "berth4", "hygiene", "galley_dining", "lounge", "basement_benches"]
 var _occupancy_rooms: Dictionary = {} # "<hab>:<zone_id>" -> room lighting & bounds metadata
 var _npc_room_occupancy: Dictionary = {} # "<hab>:<zone_id>" -> int awake NPC count
 var _last_occ_obs_pos: Vector3 = Vector3(1e9, 1e9, 1e9)
@@ -129,45 +144,163 @@ func _ready() -> void:
 	print("SiteBuilder: done. children=", get_child_count())
 	call_deferred("_bake_static_shell")
 
-func _build_hab_instance(hab_name: String, offset_x: float, has_west_tunnel: bool, has_east_tunnel: bool) -> void:
+func _build_hab_instance(
+	hab_name: String,
+	offset_x: float,
+	has_west_tunnel: bool,
+	has_east_tunnel: bool,
+	offset_z: float = 0.0,
+	rot_y: float = 0.0,
+	empty_block2: bool = false
+) -> Dictionary:
 	var hab_root := Node3D.new()
 	hab_root.name = hab_name.replace(" ", "_")
-	hab_root.position = Vector3(offset_x, 0.0, 0.0)
+	hab_root.position = Vector3(offset_x, 0.0, offset_z)
+	hab_root.rotation.y = rot_y
 	add_child(hab_root)
 	_cove_keys.clear()
 	_bullnose_keys.clear()
 	_cur_hab_doors.clear()
+	_cur_hab_tag = hab_root.name
+	_cur_empty_block2 = empty_block2
+	_cur_furn_groups.clear()
 	_print_csg = null
-	_build_hab_shell(hab_root, hab_name, Vector3(24, 3.5, 11.5))
-	var living_root := _build_h2_living(hab_root)
-	_build_h2_roof(hab_root)
-	var basement_root := _build_h2_basement(hab_root, has_west_tunnel, has_east_tunnel)
-	if hab_root.name == "H2_PLAYER":
-		_build_player_lab_fitout(basement_root)
-		HabUtilitiesBuilder.build_h2_lab_fitouts(self, basement_root)
-	elif hab_root.name == "H1":
-		_build_h1_basement_fitout(basement_root)
-		HabUtilitiesBuilder.build_h1_specialized_utilities(self, basement_root)
-	elif hab_root.name == "H3":
-		HabUtilitiesBuilder.build_h3_lab_fitouts(self, basement_root)
-	HabUtilitiesBuilder.build_under_stair_mep(self, basement_root, _stair_dims())
-	HabUtilitiesBuilder.build_bulk_storage(self, basement_root, hab_root.name == "H1", hab_root.name)
-	if hab_root.name != "H1":
-		HabUtilitiesBuilder.build_local_cdra_ahu(self, basement_root, Vector3(9.45, BASEMENT_Y + FLOOR_T * 0.5, 5.14), PI, "LocalCDRA_AHU")
-	if hab_root.name == "H2_PLAYER":
-		HabUtilitiesBuilder.build_h2_chx_dehumidifier(self, basement_root)
-	_trim_csg_to_roof()
+
+	if not empty_block2:
+		_build_hab_shell(hab_root, hab_name, Vector3(24, 3.5, 11.5))
+		var living_root := _build_h2_living(hab_root)
+		_build_h2_roof(hab_root)
+		var basement_root := _build_h2_basement(hab_root, has_west_tunnel, has_east_tunnel)
+		if hab_root.name == "H2_PLAYER":
+			_build_player_lab_fitout(basement_root)
+			HabUtilitiesBuilder.build_h2_lab_fitouts(self, basement_root)
+		elif hab_root.name == "H1":
+			_build_h1_basement_fitout(basement_root)
+			HabUtilitiesBuilder.build_h1_specialized_utilities(self, basement_root)
+		elif hab_root.name == "H3":
+			HabUtilitiesBuilder.build_h3_lab_fitouts(self, basement_root)
+		HabUtilitiesBuilder.build_under_stair_mep(self, basement_root, _stair_dims())
+		HabUtilitiesBuilder.build_bulk_storage(self, basement_root, hab_root.name == "H1", hab_root.name)
+		if hab_root.name != "H1":
+			HabUtilitiesBuilder.build_local_cdra_ahu(self, basement_root, Vector3(9.45, BASEMENT_Y + FLOOR_T * 0.5, 5.14), PI, "LocalCDRA_AHU")
+		if hab_root.name == "H2_PLAYER":
+			HabUtilitiesBuilder.build_h2_chx_dehumidifier(self, basement_root)
+		_trim_csg_to_roof()
+		_cut_csg_tunnel_portals(has_west_tunnel, has_east_tunnel)
+		if _print_csg != null:
+			_print_csgs.append(_print_csg)
+		var stair_root := _build_stair_stack(hab_root)
+		_build_interior_lights(hab_root)
+		_batch_static_boxes(living_root)
+		_batch_static_boxes(basement_root)
+		_batch_static_boxes(stair_root)
+		var shell_root := hab_root.get_node_or_null("ShellProps") as Node3D
+		if shell_root != null:
+			_batch_static_boxes(shell_root)
+		_cur_empty_block2 = false
+		_cur_furn_groups.clear()
+		return {}
+
+	# --- BLOCK 2 STAGED EMPTY CARBON-COPY HAB (H4 / H5 / H6) ---
+	var bsmt_shell := Node3D.new()
+	bsmt_shell.name = "BasementShell"
+	hab_root.add_child(bsmt_shell)
+
+	var liv_shell := Node3D.new()
+	liv_shell.name = "LivingShell"
+	hab_root.add_child(liv_shell)
+
+	var roof_shell := Node3D.new()
+	roof_shell.name = "RoofShell"
+	hab_root.add_child(roof_shell)
+
+	var furn_root := Node3D.new()
+	furn_root.name = "FurnitureStages"
+	hab_root.add_child(furn_root)
+	var furn_nodes: Array[Node3D] = []
+	for fkey: String in BLOCK2_FURNITURE_ORDER:
+		var fn := Node3D.new()
+		fn.name = "Furn_" + fkey
+		furn_root.add_child(fn)
+		_cur_furn_groups[fkey] = fn
+		furn_nodes.append(fn)
+
+	# 1. Basement stage CSG (y = -2.85 .. -0.13) + basement floor, walls, stairs, standard MEP & tunnel portals
+	var bsmt_csg := CSGCombiner3D.new()
+	bsmt_csg.name = "PrintShellCSG_Basement"
+	bsmt_csg.use_collision = true
+	bsmt_csg.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_DOUBLE_SIDED
+	bsmt_shell.add_child(bsmt_csg)
+	_print_csg = bsmt_csg
+	var bsmt_props := Node3D.new()
+	bsmt_props.name = "ShellProps_Basement"
+	bsmt_shell.add_child(bsmt_props)
+	var bsmt_y0 := BASEMENT_Y - 0.10
+	var bsmt_h := (BASEMENT_CEIL_Y + 0.02) - bsmt_y0
+	_printed_shell(bsmt_props, H2_X0, H2_X1, H2_Z0, H2_Z1, bsmt_y0, bsmt_h, PRINT, 0.0, true)
+	_box(Vector3(26.5, 0.22, 14.0), CONCRETE_DARK, Vector3(0, -2.8, 0), bsmt_props)
+	var bsmt_root := _build_h2_basement(bsmt_shell, has_west_tunnel, has_east_tunnel, hab_root.name, true)
 	_cut_csg_tunnel_portals(has_west_tunnel, has_east_tunnel)
-	if _print_csg != null:
-		_print_csgs.append(_print_csg)
-	var stair_root := _build_stair_stack(hab_root)
-	_build_interior_lights(hab_root)
-	_batch_static_boxes(living_root)
-	_batch_static_boxes(basement_root)
-	_batch_static_boxes(stair_root)
-	var shell_root := hab_root.get_node_or_null("ShellProps") as Node3D
-	if shell_root != null:
-		_batch_static_boxes(shell_root)
+	_print_csgs.append(bsmt_csg)
+	HabUtilitiesBuilder.build_under_stair_mep(self, bsmt_root, _stair_dims())
+	HabUtilitiesBuilder.build_local_cdra_ahu(self, bsmt_root, Vector3(9.45, BASEMENT_Y + FLOOR_T * 0.5, 5.14), PI, "LocalCDRA_AHU")
+	var b2_stair_root := _build_stair_stack(bsmt_shell)
+	_build_empty_block2_basement_benches(_cur_furn_groups["basement_benches"] as Node3D)
+
+	# 2. Living stage CSG (y = -0.15 .. +4.22, roof-trimmed, South-facing EVA Airlock opening cut)
+	_cove_keys.clear()
+	_bullnose_keys.clear()
+	var liv_csg := CSGCombiner3D.new()
+	liv_csg.name = "PrintShellCSG_Living"
+	liv_csg.use_collision = true
+	liv_csg.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_DOUBLE_SIDED
+	liv_shell.add_child(liv_csg)
+	_print_csg = liv_csg
+	var liv_props := Node3D.new()
+	liv_props.name = "ShellProps_Living"
+	liv_shell.add_child(liv_props)
+	var liv_y0 := BASEMENT_CEIL_Y
+	var liv_h := (LIVING_Y + LIVING_WALL_H + ROOF_WALL_EXTRA_H) - liv_y0
+	_printed_shell(liv_props, H2_X0, H2_X1, H2_Z0, H2_Z1, liv_y0, liv_h, PRINT, 3.6, true)
+	var liv_root := _build_h2_living(liv_shell, hab_root.name, true)
+	_trim_csg_to_roof()
+	_print_csgs.append(liv_csg)
+
+	# 3. Roof stage (24-span CHAPEA vaulted roof + parapet)
+	_build_h2_roof(roof_shell)
+
+	# 4. Interior lights & Amb_* probes (default unpowered until Stage 5 pressurization!)
+	_unpowered_habs[hab_root.name] = true
+	_build_interior_lights(hab_root, liv_shell, bsmt_shell, true)
+
+	# 5. Batch static primitives per stage & per furniture group cleanly
+	_batch_static_boxes(bsmt_props)
+	_batch_static_boxes(bsmt_root)
+	_batch_static_boxes(b2_stair_root)
+	_batch_static_boxes(liv_props)
+	_batch_static_boxes(liv_root)
+	for fn: Node3D in furn_nodes:
+		_batch_static_boxes(fn)
+
+	var hab_record := {
+		"name": hab_root.name,
+		"hab_root": hab_root,
+		"basement_shell": bsmt_shell,
+		"living_shell": liv_shell,
+		"roof_shell": roof_shell,
+		"furniture_nodes": furn_nodes,
+		"airlock_ctrl": _cur_hab_doors.get("airlock", null),
+		"up_lights_root": liv_shell.get_node_or_null("InteriorLightsUpstairs"),
+		"dn_lights_root": bsmt_shell.get_node_or_null("InteriorLightsBasement"),
+		"show_basement": false,
+		"show_living": false,
+		"show_roof": false,
+		"lights_powered": false,
+		"installed_furniture_count": 0,
+	}
+	_cur_empty_block2 = false
+	_cur_furn_groups.clear()
+	return hab_record
 
 func _mat(color: Color, rough: float = 0.9) -> StandardMaterial3D:
 	var key := "%d_%d_%d_%d_%d" % [
@@ -187,15 +320,19 @@ func _mat(color: Color, rough: float = 0.9) -> StandardMaterial3D:
 	_std_mats[key] = m
 	return m
 
-func _ensure_tunnel_brick_mat() -> Material:
-	if _tunnel_brick_mat == null:
-		var sm := ShaderMaterial.new()
-		sm.shader = TunnelBrickShader
-		sm.set_shader_parameter("y_center", TUNNEL_Y_C)
-		sm.set_shader_parameter("z_center", 0.0)
-		sm.set_shader_parameter("tunnel_radius", TUNNEL_R_IN)
+func _ensure_tunnel_brick_mat(z_c: float = 0.0) -> Material:
+	var key := roundi(z_c * 100.0)
+	if _tunnel_brick_mats.has(key):
+		return _tunnel_brick_mats[key] as Material
+	var sm := ShaderMaterial.new()
+	sm.shader = TunnelBrickShader
+	sm.set_shader_parameter("y_center", TUNNEL_Y_C)
+	sm.set_shader_parameter("z_center", z_c)
+	sm.set_shader_parameter("tunnel_radius", TUNNEL_R_IN)
+	_tunnel_brick_mats[key] = sm
+	if key == 0:
 		_tunnel_brick_mat = sm
-	return _tunnel_brick_mat
+	return sm
 
 func _ensure_print_mat() -> Material:
 	if _print_mat == null:
@@ -1539,7 +1676,7 @@ func _stair_dims() -> Dictionary:
 		"width": STAIR_WIDTH,
 	}
 
-func _build_h2_living(hab_root: Node3D) -> Node3D:
+func _build_h2_living(hab_root: Node3D, hab_name_override: String = "", empty_block2: bool = false) -> Node3D:
 	var root := Node3D.new()
 	root.name = "H2_Living"
 	root.add_to_group("review_living")
@@ -1615,14 +1752,15 @@ func _build_h2_living(hab_root: Node3D) -> Node3D:
 	_csg_outer_l(2.15, 0.3, y0, wall_h) # HALL_E.NW
 	_csg_outer_l(4.6, 0.3, y0, wall_h) # HALL_E.NE
 
-	# Room interiors (floors, doors, inner coves, customized per-crew furnishings)
-	var hname := hab_root.name
-	_add_berth(root, -11.0, -4.6, -5.1, BERTH_DIV_Z, true, B1_DOOR_Z, "BERTH 1", y0, h, hname, 1)
-	_add_berth(root, -11.0, -4.6, BERTH_DIV_Z, 0.3, true, B2_DOOR_Z, "BERTH 2", y0, h, hname, 2)
-	_add_berth(root, 4.6, 11.0, -5.1, BERTH_DIV_Z, false, B1_DOOR_Z, "BERTH 3", y0, h, hname, 3)
-	_add_berth(root, 4.6, 11.0, BERTH_DIV_Z, 0.3, false, B2_DOOR_Z, "BERTH 4", y0, h, hname, 4)
-	_add_hygiene_pod(root, -2.15, 0.0, -5.1, 0.3, false, HYG_DOOR_Z, "HYGIENE W", y0, h)
-	_add_hygiene_pod(root, 0.0, 2.15, -5.1, 0.3, true, HYG_DOOR_Z, "HYGIENE E", y0, h)
+	# Room interiors (floors, doors, inner coves, furnishings)
+	var hname: String = hab_name_override if not hab_name_override.is_empty() else String(hab_root.name)
+	var hyg_furn_p: Node3D = (_cur_furn_groups.get("hygiene", null) as Node3D) if empty_block2 else null
+	_add_berth(root, -11.0, -4.6, -5.1, BERTH_DIV_Z, true, B1_DOOR_Z, "BERTH 1", y0, h, hname, 1, empty_block2)
+	_add_berth(root, -11.0, -4.6, BERTH_DIV_Z, 0.3, true, B2_DOOR_Z, "BERTH 2", y0, h, hname, 2, empty_block2)
+	_add_berth(root, 4.6, 11.0, -5.1, BERTH_DIV_Z, false, B1_DOOR_Z, "BERTH 3", y0, h, hname, 3, empty_block2)
+	_add_berth(root, 4.6, 11.0, BERTH_DIV_Z, 0.3, false, B2_DOOR_Z, "BERTH 4", y0, h, hname, 4, empty_block2)
+	_add_hygiene_pod(root, -2.15, 0.0, -5.1, 0.3, false, HYG_DOOR_Z, "HYGIENE W", y0, h, hyg_furn_p, empty_block2)
+	_add_hygiene_pod(root, 0.0, 2.15, -5.1, 0.3, true, HYG_DOOR_Z, "HYGIENE E", y0, h, hyg_furn_p, empty_block2)
 	# Physical anodized door plaques on corridor walls beside discrete enclosed living rooms
 	var up_plaque_y := y0 + FLOOR_T * 0.5 + 1.54
 	var wall_off := WALL_T * 0.5 + 0.005
@@ -1630,10 +1768,10 @@ func _build_h2_living(hab_root: Node3D) -> Node3D:
 	var hyg_acc := Color(0.32, 0.54, 0.62)
 	var is_h1 := (hname == "H1")
 	var is_h3 := (hname == "H3")
-	var b1_lbl := "B1 · NADYA" if is_h1 else ("B1 · DR. ELENA" if is_h3 else "B1 · DR. TESSA")
-	var b2_lbl := "B2 · CAL" if is_h1 else ("B2 · DR. LUKAS" if is_h3 else "B2 · DR. KEIKO")
-	var b3_lbl := "B3 · MATEO" if is_h1 else ("B3 · LIN MEI-HUA" if is_h3 else "B3 · DR. KWAME")
-	var b4_lbl := "B4 · DR. SAMIRA" if is_h1 else ("B4 · OLLIE" if is_h3 else "B4 · PLAYER")
+	var b1_lbl := "B1 · UNASSIGNED" if empty_block2 else ("B1 · NADYA" if is_h1 else ("B1 · DR. ELENA" if is_h3 else "B1 · DR. TESSA"))
+	var b2_lbl := "B2 · UNASSIGNED" if empty_block2 else ("B2 · CAL" if is_h1 else ("B2 · DR. LUKAS" if is_h3 else "B2 · DR. KEIKO"))
+	var b3_lbl := "B3 · UNASSIGNED" if empty_block2 else ("B3 · MATEO" if is_h1 else ("B3 · LIN MEI-HUA" if is_h3 else "B3 · DR. KWAME"))
+	var b4_lbl := "B4 · UNASSIGNED" if empty_block2 else ("B4 · DR. SAMIRA" if is_h1 else ("B4 · OLLIE" if is_h3 else "B4 · PLAYER"))
 	_add_wall_plaque(root, Vector3(-4.6 + wall_off, up_plaque_y, B1_DOOR_Z + 0.72), PI * 0.5, "CREW Q-01", b1_lbl, berth_acc)
 	_add_wall_plaque(root, Vector3(-4.6 + wall_off, up_plaque_y, B2_DOOR_Z - 0.72), PI * 0.5, "CREW Q-02", b2_lbl, berth_acc)
 	_add_wall_plaque(root, Vector3(4.6 - wall_off, up_plaque_y, B1_DOOR_Z + 0.72), -PI * 0.5, "CREW Q-03", b3_lbl, berth_acc)
@@ -1699,13 +1837,15 @@ func _build_h2_living(hab_root: Node3D) -> Node3D:
 	_box(Vector3(11.15, 0.09, 0.12), beam_col, Vector3(0.0, girder_y, well_z1 + 0.06), root, 1.0, false)
 
 	var ftop := y0 + FLOOR_T * 0.5
-	_build_lounge_props(root, ftop, is_h1)
+	var lounge_p: Node3D = (_cur_furn_groups.get("lounge", root) as Node3D) if empty_block2 else root
+	var galley_p: Node3D = (_cur_furn_groups.get("galley_dining", root) as Node3D) if empty_block2 else root
+	_build_lounge_props(lounge_p, ftop, is_h1)
 	# Director note: Hab 1 already has its dedicated basement NOC (B-01), so omit the common-area teleops station in H1!
 	if not is_h1:
-		_build_teleops_props(root, ftop)
-	_build_kitchen_props(root, ftop)
-	_build_dining_props(root, ftop)
-	if is_h1:
+		_build_teleops_props(lounge_p, ftop)
+	_build_kitchen_props(galley_p, ftop)
+	_build_dining_props(galley_p, ftop)
+	if is_h1 and not empty_block2:
 		_build_h1_living_fitout(root, ftop)
 
 	# Airlock entryway dark floor pad (trimmed to match beefy prefab cassette)
@@ -2509,6 +2649,7 @@ func _build_airlock_interior(root: Node3D, ftop: float) -> void:
 		"ctrl": ctrl,
 		"light": chamber_light,
 		"tube_mat": chamber_tube_mat,
+		"hab": _cur_hab_tag,
 	})
 
 	# --- 9. HAB-SIDE DUST-TRAP MAT, BOOT BENCH & SUIT-SCRUBBER LOCKER ---
@@ -2536,7 +2677,9 @@ func _add_hygiene_pod(
 	door_z: float,
 	title: String,
 	y0: float,
-	h: float
+	h: float,
+	fixtures_parent: Node3D = null,
+	is_empty: bool = false
 ) -> void:
 	_floor(parent, x0, x1, z0, z1, y0, Color(0.45, 0.48, 0.51), 1)
 	var part_z0 := absf(z0 - H2_Z0) > 0.05
@@ -2547,6 +2690,8 @@ func _add_hygiene_pod(
 	_cur_hab_doors[title.to_lower().replace(" ", "_")] = hyg_door
 	_fillet_room_corners(x0, x1, z0, z1, y0, h + ROOF_WALL_EXTRA_H, true, true, part_z0, true)
 
+	var fx_p := fixtures_parent if fixtures_parent != null else parent
+
 	# 3-zone hygiene split: South = Shower (-5.1..-3.35), Center = Sink/Mirror (-3.35..-1.25), North = Toilet (-1.25..+0.15)
 	const SHOWER_Z := -3.35
 	const TOILET_Z := -1.25
@@ -2555,8 +2700,8 @@ func _add_hygiene_pod(
 	var to_corr := 1.0 if door_on_plus_x else -1.0
 	var mid_x := (wet_wall_x + corr_wall_x) * 0.5
 
-	_add_hygiene_stall_divider(parent, wet_wall_x, corr_wall_x, to_corr, SHOWER_Z, 1.0, floor_top, true)
-	_add_hygiene_stall_divider(parent, wet_wall_x, corr_wall_x, to_corr, TOILET_Z, -1.0, floor_top, false)
+	_add_hygiene_stall_divider(fx_p, wet_wall_x, corr_wall_x, to_corr, SHOWER_Z, 1.0, floor_top, true)
+	_add_hygiene_stall_divider(fx_p, wet_wall_x, corr_wall_x, to_corr, TOILET_Z, -1.0, floor_top, false)
 
 	# Center vanity along shared wet wall (x≈0): powdercoat cabinet, ceramic counter, sculpted oval basin, tubular gooseneck faucet
 	var chrome_m := _pbr_mat("brushed_steel", Color(0.76, 0.79, 0.82))
@@ -2567,58 +2712,60 @@ func _add_hygiene_pod(
 	var towel_m := _pbr_mat("knit", Color(0.56, 0.62, 0.66))
 	var paper_m := _pbr_mat("paper_pages", Color(0.92, 0.91, 0.88))
 	var fix_x := wet_wall_x + to_corr * 0.25
-	_prop_pbr_box(Vector3(0.46, 0.46, 1.12), van_cab_m, Vector3(fix_x, floor_top + 0.60, door_z), parent, true, true)
-	_prop_pbr_box(Vector3(0.50, 0.045, 1.18), van_top_m, Vector3(fix_x, floor_top + 0.85, door_z), parent, true, true)
+	_prop_pbr_box(Vector3(0.46, 0.46, 1.12), van_cab_m, Vector3(fix_x, floor_top + 0.60, door_z), fx_p, true, true)
+	_prop_pbr_box(Vector3(0.50, 0.045, 1.18), van_top_m, Vector3(fix_x, floor_top + 0.85, door_z), fx_p, true, true)
 	# Oval sculpted ceramic basin + tubular gooseneck faucet
 	var basin_mesh := _mesh_superellipsoid(Vector3(0.34, 0.016, 0.48), 0.55, 0.55, false, 14, 6)
-	_prop_mesh(basin_mesh, basin_in_m, Vector3(fix_x + to_corr * 0.02, floor_top + 0.870, door_z), parent, Vector3.ZERO, false)
-	_prop_cyl(0.020, 0.024, 0.016, chrome_m, Vector3(wet_wall_x + to_corr * 0.07, floor_top + 0.882, door_z), parent, Vector3.ZERO, false, 12)
-	_prop_cyl(0.012, 0.013, 0.21, chrome_m, Vector3(wet_wall_x + to_corr * 0.07, floor_top + 0.985, door_z), parent, Vector3.ZERO, false, 12)
-	_prop_cyl(0.011, 0.011, 0.14, chrome_m, Vector3(wet_wall_x + to_corr * 0.135, floor_top + 1.085, door_z), parent, Vector3(0.0, 0.0, PI * 0.5), false, 12)
-	_prop_cyl(0.011, 0.013, 0.055, chrome_m, Vector3(wet_wall_x + to_corr * 0.20, floor_top + 1.055, door_z), parent, Vector3.ZERO, false, 12)
-	# Real-time planar reflection vanity mirror in beveled anodized aluminum frame + cylindrical towel bar & draped bath towel
+	_prop_mesh(basin_mesh, basin_in_m, Vector3(fix_x + to_corr * 0.02, floor_top + 0.870, door_z), fx_p, Vector3.ZERO, false)
+	_prop_cyl(0.020, 0.024, 0.016, chrome_m, Vector3(wet_wall_x + to_corr * 0.07, floor_top + 0.882, door_z), fx_p, Vector3.ZERO, false, 12)
+	_prop_cyl(0.012, 0.013, 0.21, chrome_m, Vector3(wet_wall_x + to_corr * 0.07, floor_top + 0.985, door_z), fx_p, Vector3.ZERO, false, 12)
+	_prop_cyl(0.011, 0.011, 0.14, chrome_m, Vector3(wet_wall_x + to_corr * 0.135, floor_top + 1.085, door_z), fx_p, Vector3(0.0, 0.0, PI * 0.5), false, 12)
+	_prop_cyl(0.011, 0.013, 0.055, chrome_m, Vector3(wet_wall_x + to_corr * 0.20, floor_top + 1.055, door_z), fx_p, Vector3.ZERO, false, 12)
+	# Polished aerospace stainless vanity mirror in beveled anodized aluminum frame
 	var mir_w := 0.92
 	var mir_h := 0.72
 	var mir_yc := floor_top + 1.52
 	var frame_t := 0.032
-	# Solid dark backing plate behind glass + 4 proud beveled aluminum frame rails (zero z-fighting)
-	_prop_pbr_box(Vector3(0.020, mir_h + frame_t * 2.0, mir_w + frame_t * 2.0), van_cab_m, Vector3(wet_wall_x + to_corr * 0.014, mir_yc, door_z), parent, false, false)
-	_prop_pbr_box(Vector3(0.036, frame_t, mir_w + frame_t * 2.0), chrome_m, Vector3(wet_wall_x + to_corr * 0.024, mir_yc + (mir_h + frame_t) * 0.5, door_z), parent, false, false)
-	_prop_pbr_box(Vector3(0.036, frame_t, mir_w + frame_t * 2.0), chrome_m, Vector3(wet_wall_x + to_corr * 0.024, mir_yc - (mir_h + frame_t) * 0.5, door_z), parent, false, false)
-	_prop_pbr_box(Vector3(0.036, mir_h, frame_t), chrome_m, Vector3(wet_wall_x + to_corr * 0.024, mir_yc, door_z - (mir_w + frame_t) * 0.5), parent, false, false)
-	_prop_pbr_box(Vector3(0.036, mir_h, frame_t), chrome_m, Vector3(wet_wall_x + to_corr * 0.024, mir_yc, door_z + (mir_w + frame_t) * 0.5), parent, false, false)
+	_prop_pbr_box(Vector3(0.020, mir_h + frame_t * 2.0, mir_w + frame_t * 2.0), van_cab_m, Vector3(wet_wall_x + to_corr * 0.014, mir_yc, door_z), fx_p, false, false)
+	_prop_pbr_box(Vector3(0.036, frame_t, mir_w + frame_t * 2.0), chrome_m, Vector3(wet_wall_x + to_corr * 0.024, mir_yc + (mir_h + frame_t) * 0.5, door_z), fx_p, false, false)
+	_prop_pbr_box(Vector3(0.036, frame_t, mir_w + frame_t * 2.0), chrome_m, Vector3(wet_wall_x + to_corr * 0.024, mir_yc - (mir_h + frame_t) * 0.5, door_z), fx_p, false, false)
+	_prop_pbr_box(Vector3(0.036, mir_h, frame_t), chrome_m, Vector3(wet_wall_x + to_corr * 0.024, mir_yc, door_z - (mir_w + frame_t) * 0.5), fx_p, false, false)
+	_prop_pbr_box(Vector3(0.036, mir_h, frame_t), chrome_m, Vector3(wet_wall_x + to_corr * 0.024, mir_yc, door_z + (mir_w + frame_t) * 0.5), fx_p, false, false)
 	var mirror_node: Node3D = PlanarMirrorScript.new()
 	mirror_node.name = "VanityMirror_" + ("E" if to_corr > 0.0 else "W")
 	mirror_node.position = Vector3(wet_wall_x + to_corr * 0.032, mir_yc, door_z)
 	mirror_node.rotation.y = (PI * 0.5) if to_corr > 0.0 else (-PI * 0.5)
 	mirror_node.call("setup", Vector2(mir_w, mir_h), 400, 5.5)
-	parent.add_child(mirror_node)
-	_add_bar_handle(parent, Vector3(wet_wall_x + to_corr * 0.012, floor_top + 0.96, door_z - 0.74), 0.44, "z", Vector3(to_corr, 0.0, 0.0), chrome_m, 0.010)
-	var towel_mesh := _mesh_superellipsoid(Vector3(0.048, 0.34, 0.28), 0.45, 0.38, false, 12, 8)
-	_prop_mesh(towel_mesh, towel_m, Vector3(wet_wall_x + to_corr * 0.065, floor_top + 0.80, door_z - 0.74), parent, Vector3.ZERO, false)
+	fx_p.add_child(mirror_node)
+	_add_bar_handle(fx_p, Vector3(wet_wall_x + to_corr * 0.012, floor_top + 0.96, door_z - 0.74), 0.44, "z", Vector3(to_corr, 0.0, 0.0), chrome_m, 0.010)
+	if not is_empty:
+		var towel_mesh := _mesh_superellipsoid(Vector3(0.048, 0.34, 0.28), 0.45, 0.38, false, 12, 8)
+		_prop_mesh(towel_mesh, towel_m, Vector3(wet_wall_x + to_corr * 0.065, floor_top + 0.80, door_z - 0.74), fx_p, Vector3.ZERO, false)
 
 	# South enclosed shower fixtures: brushed steel column, round mixer dial, tubular arm, circular rainhead, drain
-	_prop_pbr_box(Vector3(0.060, 1.72, 0.16), chrome_m, Vector3(wet_wall_x + to_corr * 0.036, floor_top + 1.12, -4.25), parent, false, false)
-	_prop_cyl(0.034, 0.036, 0.042, chrome_m, Vector3(wet_wall_x + to_corr * 0.085, floor_top + 1.10, -4.25), parent, Vector3(0.0, 0.0, PI * 0.5), false, 14)
-	_prop_cyl(0.013, 0.013, 0.34, chrome_m, Vector3(wet_wall_x + to_corr * 0.20, floor_top + 1.98, -4.25), parent, Vector3(0.0, 0.0, PI * 0.5), false, 12)
-	_prop_cyl(0.095, 0.105, 0.022, chrome_m, Vector3(wet_wall_x + to_corr * 0.35, floor_top + 1.95, -4.25), parent, Vector3.ZERO, false, 18)
-	_prop_pbr_box(Vector3(0.14, 0.024, 0.34), van_cab_m, Vector3(wet_wall_x + to_corr * 0.08, floor_top + 1.18, -3.72), parent, false, false)
-	_prop_cyl(0.026, 0.028, 0.13, porcelain_m, Vector3(wet_wall_x + to_corr * 0.08, floor_top + 1.26, -3.65), parent, Vector3.ZERO, false, 12)
-	_prop_cyl(0.022, 0.024, 0.10, towel_m, Vector3(wet_wall_x + to_corr * 0.08, floor_top + 1.24, -3.79), parent, Vector3.ZERO, false, 12)
-	_prop_pbr_box(Vector3(0.46, 0.012, 0.46), van_cab_m, Vector3(mid_x, floor_top + 0.006, -4.25), parent, false, false)
+	_prop_pbr_box(Vector3(0.060, 1.72, 0.16), chrome_m, Vector3(wet_wall_x + to_corr * 0.036, floor_top + 1.12, -4.25), fx_p, false, false)
+	_prop_cyl(0.034, 0.036, 0.042, chrome_m, Vector3(wet_wall_x + to_corr * 0.085, floor_top + 1.10, -4.25), fx_p, Vector3(0.0, 0.0, PI * 0.5), false, 14)
+	_prop_cyl(0.013, 0.013, 0.34, chrome_m, Vector3(wet_wall_x + to_corr * 0.20, floor_top + 1.98, -4.25), fx_p, Vector3(0.0, 0.0, PI * 0.5), false, 12)
+	_prop_cyl(0.095, 0.105, 0.022, chrome_m, Vector3(wet_wall_x + to_corr * 0.35, floor_top + 1.95, -4.25), fx_p, Vector3.ZERO, false, 18)
+	_prop_pbr_box(Vector3(0.14, 0.024, 0.34), van_cab_m, Vector3(wet_wall_x + to_corr * 0.08, floor_top + 1.18, -3.72), fx_p, false, false)
+	if not is_empty:
+		_prop_cyl(0.026, 0.028, 0.13, porcelain_m, Vector3(wet_wall_x + to_corr * 0.08, floor_top + 1.26, -3.65), fx_p, Vector3.ZERO, false, 12)
+		_prop_cyl(0.022, 0.024, 0.10, towel_m, Vector3(wet_wall_x + to_corr * 0.08, floor_top + 1.24, -3.79), fx_p, Vector3.ZERO, false, 12)
+	_prop_pbr_box(Vector3(0.46, 0.012, 0.46), van_cab_m, Vector3(mid_x, floor_top + 0.006, -4.25), fx_p, false, false)
 	for di in range(4):
-		_prop_pbr_box(Vector3(0.38, 0.015, 0.03), chrome_m, Vector3(mid_x, floor_top + 0.009, -4.40 + float(di) * 0.10), parent, false, false)
+		_prop_pbr_box(Vector3(0.38, 0.015, 0.03), chrome_m, Vector3(mid_x, floor_top + 0.009, -4.40 + float(di) * 0.10), fx_p, false, false)
 
-	# North enclosed toilet cubicle: sculpted porcelain vacuum toilet bowl, oval rim/lid, tubular grab bar, cylindrical TP roll
-	_prop_pbr_box(Vector3(0.22, 0.82, 0.42), van_cab_m, Vector3(wet_wall_x + to_corr * 0.12, floor_top + 0.41, -0.55), parent, true, true)
-	_prop_pbr_box(Vector3(0.024, 0.08, 0.14), chrome_m, Vector3(wet_wall_x + to_corr * 0.23, floor_top + 0.74, -0.55), parent, false, false)
-	_prop_cyl(0.145, 0.175, 0.34, porcelain_m, Vector3(wet_wall_x + to_corr * 0.38, floor_top + 0.17, -0.55), parent, Vector3.ZERO, false, 18)
+	# North enclosed toilet cubicle: sculpted porcelain vacuum toilet bowl, oval rim/lid, tubular grab bar
+	_prop_pbr_box(Vector3(0.22, 0.82, 0.42), van_cab_m, Vector3(wet_wall_x + to_corr * 0.12, floor_top + 0.41, -0.55), fx_p, true, true)
+	_prop_pbr_box(Vector3(0.024, 0.08, 0.14), chrome_m, Vector3(wet_wall_x + to_corr * 0.23, floor_top + 0.74, -0.55), fx_p, false, false)
+	_prop_cyl(0.145, 0.175, 0.34, porcelain_m, Vector3(wet_wall_x + to_corr * 0.38, floor_top + 0.17, -0.55), fx_p, Vector3.ZERO, false, 18)
 	var rim_mesh := _mesh_superellipsoid(Vector3(0.46, 0.095, 0.39), 0.65, 0.65, false, 16, 8)
 	var lid_mesh := _mesh_superellipsoid(Vector3(0.42, 0.036, 0.35), 0.55, 0.60, false, 16, 8)
-	_prop_mesh(rim_mesh, porcelain_m, Vector3(wet_wall_x + to_corr * 0.40, floor_top + 0.365, -0.55), parent, Vector3.ZERO, false, Vector3(0.42, 0.42, 0.38))
-	_prop_mesh(lid_mesh, porcelain_m, Vector3(wet_wall_x + to_corr * 0.39, floor_top + 0.425, -0.55), parent, Vector3.ZERO, false)
-	_add_bar_handle(parent, Vector3(wet_wall_x + to_corr * 0.015, floor_top + 0.84, -0.55), 0.66, "z", Vector3(to_corr, 0.0, 0.0), chrome_m, 0.016)
-	_prop_cyl(0.056, 0.056, 0.11, paper_m, Vector3(wet_wall_x + to_corr * 0.075, floor_top + 0.66, -0.14), parent, Vector3(PI * 0.5, 0.0, 0.0), false, 14)
+	_prop_mesh(rim_mesh, porcelain_m, Vector3(wet_wall_x + to_corr * 0.40, floor_top + 0.365, -0.55), fx_p, Vector3.ZERO, false, Vector3(0.42, 0.42, 0.38))
+	_prop_mesh(lid_mesh, porcelain_m, Vector3(wet_wall_x + to_corr * 0.39, floor_top + 0.425, -0.55), fx_p, Vector3.ZERO, false)
+	_add_bar_handle(fx_p, Vector3(wet_wall_x + to_corr * 0.015, floor_top + 0.84, -0.55), 0.66, "z", Vector3(to_corr, 0.0, 0.0), chrome_m, 0.016)
+	if not is_empty:
+		_prop_cyl(0.056, 0.056, 0.11, paper_m, Vector3(wet_wall_x + to_corr * 0.075, floor_top + 0.66, -0.14), fx_p, Vector3(PI * 0.5, 0.0, 0.0), false, 14)
 
 func _add_hygiene_stall_divider(
 	parent: Node3D,
@@ -2945,7 +3092,8 @@ func _build_berth_bookcase(
 	wood_m: Material,
 	steel_m: Material,
 	seed_idx: int,
-	is_outer: bool
+	is_outer: bool,
+	populate_books: bool = true
 ) -> void:
 	## Tall powder-coated steel & walnut-wood crew bookcase against the South wall (facing +Z)
 	var zc := z_back + depth_z * 0.5
@@ -2987,6 +3135,8 @@ func _build_berth_bookcase(
 	for si in range(shelf_ys.size()):
 		var sy: float = shelf_ys[si]
 		_prop_pbr_box(Vector3(inner_w, shelf_t, depth_z - 0.026), wood_m, Vector3(x_center, ftop + sy, zc + 0.012), parent, false, false)
+		if not populate_books:
+			continue
 		var top_y := ftop + sy + shelf_t * 0.5
 		if si == 0:
 			# Bottom shelf: twin softly-rounded woven cloth stowage baskets with leather trim & cylindrical pull
@@ -3039,6 +3189,7 @@ func _add_berth_soft_ambient_fill(parent_light: Light3D, berth_center: Vector3, 
 			"base_energy": 0.48,
 			"diffusers": [],
 			"parent_gated": true,
+			"hab": _cur_hab_tag,
 		})
 
 func _get_berth_profile(hab_name: String, berth_idx: int) -> Dictionary:
@@ -3394,7 +3545,8 @@ func _add_berth(
 	y0: float,
 	h: float,
 	hab_name: String = "H2_PLAYER",
-	berth_idx: int = 4
+	berth_idx: int = 4,
+	empty_block2: bool = false
 ) -> void:
 	_floor(parent, x0, x1, z0, z1, y0, Color(0.52, 0.46, 0.40), 4)
 	var part_z0 := absf(z0 - H2_Z0) > 0.05
@@ -3414,13 +3566,24 @@ func _add_berth(
 	var in_z0 := z0 + (WALL_T * 0.5 if part_z0 else 0.0)
 	var in_z1 := z1 - WALL_T * 0.5
 
-	# Room-scoped prop container so static batching creates tight per-berth AABBs (100% frustum & shadow culled when outside)
+	# Room-scoped prop container (for Block 2 empty habs, parent directly into FurnitureStages["berthN"]!)
 	var berth_root := Node3D.new()
 	berth_root.name = title.replace(" ", "_") + "_Props"
-	parent.add_child(berth_root)
+	var berth_parent := parent
+	if empty_block2:
+		var bkey := "berth%d" % berth_idx
+		if _cur_furn_groups.has(bkey):
+			berth_parent = _cur_furn_groups[bkey] as Node3D
+	berth_parent.add_child(berth_root)
 
-	# Per-crew textile, rug & Kelvin lighting profile
-	var prof := _get_berth_profile(hab_name, berth_idx)
+	# Per-crew textile, rug & Kelvin lighting profile (strictly neutral factory issue for empty Block 2 habs!)
+	var prof := _get_berth_profile(hab_name, berth_idx) if not empty_block2 else {
+		"duvet": Color(0.54, 0.56, 0.58),
+		"throw": Color(0.45, 0.47, 0.50),
+		"rug_field": Color(0.40, 0.41, 0.43),
+		"rug_stripe": Color(0.52, 0.53, 0.55),
+		"lamp_col": Color(1.0, 0.93, 0.84),
+	}
 	var frame_m := _pbr_mat("powdercoat", Color(0.26, 0.28, 0.32))
 	var frame_lt_m := _pbr_mat("powdercoat", Color(0.32, 0.35, 0.39))
 	var frame_dk_m := _pbr_mat("powdercoat", Color(0.18, 0.20, 0.23))
@@ -3518,13 +3681,14 @@ func _add_berth(
 		_emissive_mats[shade_key] = sm
 	_prop_cyl(0.068, 0.092, 0.155, _emissive_mats[shade_key], Vector3(lamp_x, ftop + ns_h + 0.242, lamp_z), berth_root, Vector3.ZERO, false, 20)
 	_prop_cyl(0.010, 0.012, 0.018, brass_m, Vector3(lamp_x, ftop + ns_h + 0.326, lamp_z), berth_root, Vector3.ZERO, false, 10)
-	var clk_x := out_x + in_dir * 0.94
-	var clk_mesh := _mesh_superellipsoid(Vector3(0.115, 0.056, 0.046), 0.34, 0.34, false, 12, 8)
-	_prop_mesh(clk_mesh, frame_dk_m, Vector3(clk_x, ftop + ns_h + 0.028, corner_zc + 0.09), berth_root, Vector3(-0.14, 0.0, 0.0), false)
-	_emissive_box(Vector3(0.080, 0.022, 0.004), Color(0.14, 0.34, 0.22), Color(0.28, 0.86, 0.48), 1.20, Vector3(clk_x, ftop + ns_h + 0.030, corner_zc + 0.066), berth_root)
-	var ns_book_yaw := PI * 0.5 if in_dir > 0.0 else -PI * 0.5
-	_add_flat_classic_book(berth_root, Vector3(out_x + in_dir * 1.08, ftop + ns_h, corner_zc - 0.03), Vector2(0.155, 0.215), 0.028, ns_book_yaw - in_dir * 0.12, Color(0.30, 0.38, 0.30), gold_c, "MEDITATIONS", "M. AURELIUS")
-	_add_ceramic_mug(berth_root, Vector3(out_x + in_dir * 0.92, ftop + ns_h, corner_zc - 0.085), Color(0.84, 0.82, 0.77), in_dir, false)
+	if not empty_block2:
+		var clk_x := out_x + in_dir * 0.94
+		var clk_mesh := _mesh_superellipsoid(Vector3(0.115, 0.056, 0.046), 0.34, 0.34, false, 12, 8)
+		_prop_mesh(clk_mesh, frame_dk_m, Vector3(clk_x, ftop + ns_h + 0.028, corner_zc + 0.09), berth_root, Vector3(-0.14, 0.0, 0.0), false)
+		_emissive_box(Vector3(0.080, 0.022, 0.004), Color(0.14, 0.34, 0.22), Color(0.28, 0.86, 0.48), 1.20, Vector3(clk_x, ftop + ns_h + 0.030, corner_zc + 0.066), berth_root)
+		var ns_book_yaw := PI * 0.5 if in_dir > 0.0 else -PI * 0.5
+		_add_flat_classic_book(berth_root, Vector3(out_x + in_dir * 1.08, ftop + ns_h, corner_zc - 0.03), Vector2(0.155, 0.215), 0.028, ns_book_yaw - in_dir * 0.12, Color(0.30, 0.38, 0.30), gold_c, "MEDITATIONS", "M. AURELIUS")
+		_add_ceramic_mug(berth_root, Vector3(out_x + in_dir * 0.92, ftop + ns_h, corner_zc - 0.085), Color(0.84, 0.82, 0.77), in_dir, false)
 
 	# --- 3. SOUTH WALL BUILT-IN STORAGE & STUDY RUN (Trimmed: Wardrobe + ONE Sleek Left Bookcase + Open Desk + Entry Caddy!) ---
 	var unit_h := 1.90
@@ -3562,7 +3726,7 @@ func _add_berth(
 	var shelf_d := 0.34
 	var b1_cx := out_x + in_dir * (2.36 + shelf_w * 0.5)
 	var desk_cx := out_x + in_dir * 3.92
-	_build_berth_bookcase(berth_root, b1_cx, shelf_w, shelf_d, unit_h, ftop, in_z0 + 0.02, frame_m, frame_dk_m, wood_m, steel_m, 11 + berth_idx * 7, true)
+	_build_berth_bookcase(berth_root, b1_cx, shelf_w, shelf_d, unit_h, ftop, in_z0 + 0.02, frame_m, frame_dk_m, wood_m, steel_m, 11 + berth_idx * 7, true, not empty_block2)
 
 	# Compact Entry Storage Caddy / Boot Cubby beside bedroom door (NO coat rack above it!)
 	var caddy_root := Node3D.new()
@@ -3608,81 +3772,82 @@ func _add_berth(
 		_prop_pbr_box(Vector3(0.34, 0.175, 0.02), frame_lt_m, Vector3(ped_cx, py, in_z0 + desk_d - 0.04), berth_root, false, false)
 		_add_bar_handle(berth_root, Vector3(ped_cx, py + 0.015, in_z0 + desk_d - 0.03), 0.10, "x", Vector3(0.0, 0.0, 1.0), steel_m, 0.006)
 	var mon_cx := desk_cx + in_dir * 0.12
-	var mat_mesh := _mesh_superellipsoid(Vector3(0.84, 0.006, 0.34), 0.18, 0.18, false, 16, 6)
-	_prop_mesh(mat_mesh, leather_m, Vector3(mon_cx + in_dir * 0.04, desk_top_y + 0.003, in_z0 + 0.43), berth_root, Vector3.ZERO, false)
-	var wrist_mesh := _mesh_superellipsoid(Vector3(0.37, 0.016, 0.064), 0.55, 0.38, true, 14, 8)
-	_prop_mesh(wrist_mesh, leather_m, Vector3(mon_cx, desk_top_y + 0.008, in_z0 + 0.538), berth_root, Vector3.ZERO, false)
-	var mon_z := in_z0 + 0.17
-	var mon_cy := desk_top_y + 0.27
-	_prop_pbr_box(Vector3(0.62, 0.36, 0.024), frame_dk_m, Vector3(mon_cx, mon_cy, mon_z), berth_root, false, false)
-	_emissive_box(Vector3(0.576, 0.314, 0.006), Color(0.08, 0.11, 0.15), Color(0.08, 0.14, 0.21), 0.72, Vector3(mon_cx, mon_cy + 0.004, mon_z + 0.013), berth_root)
-	_emissive_box(Vector3(0.562, 0.028, 0.004), Color(0.14, 0.22, 0.30), Color(0.18, 0.36, 0.52), 0.95, Vector3(mon_cx, mon_cy + 0.140, mon_z + 0.016), berth_root)
-	_emissive_box(Vector3(0.145, 0.256, 0.004), Color(0.10, 0.16, 0.22), Color(0.12, 0.24, 0.36), 0.85, Vector3(mon_cx - 0.206, mon_cy - 0.012, mon_z + 0.016), berth_root)
-	_emissive_box(Vector3(0.390, 0.128, 0.004), Color(0.11, 0.19, 0.25), Color(0.16, 0.34, 0.46), 0.90, Vector3(mon_cx + 0.080, mon_cy + 0.048, mon_z + 0.016), berth_root)
-	_emissive_box(Vector3(0.390, 0.108, 0.004), Color(0.10, 0.15, 0.20), Color(0.14, 0.26, 0.36), 0.80, Vector3(mon_cx + 0.080, mon_cy - 0.082, mon_z + 0.016), berth_root)
-	_emissive_box(Vector3(0.075, 0.012, 0.004), Color(0.75, 0.48, 0.22), Color(0.92, 0.58, 0.22), 1.35, Vector3(mon_cx + 0.220, mon_cy + 0.140, mon_z + 0.018), berth_root)
-	_emissive_box(Vector3(0.010, 0.006, 0.004), Color(0.20, 0.85, 0.40), Color(0.24, 0.95, 0.46), 1.60, Vector3(mon_cx + 0.275, mon_cy - 0.168, mon_z + 0.013), berth_root)
-	_prop_cyl(0.018, 0.024, 0.175, steel_m, Vector3(mon_cx, desk_top_y + 0.088, mon_z - 0.016), berth_root, Vector3.ZERO, false, 12)
-	var base_mesh := _mesh_superellipsoid(Vector3(0.24, 0.016, 0.165), 0.28, 0.30, true, 14, 6)
-	_prop_mesh(base_mesh, frame_dk_m, Vector3(mon_cx, desk_top_y + 0.008, mon_z), berth_root, Vector3.ZERO, false)
-	_prop_pbr_box(Vector3(0.37, 0.015, 0.135), frame_dk_m, Vector3(mon_cx, desk_top_y + 0.011, in_z0 + 0.43), berth_root, false, false, Vector3(0.05, 0.0, 0.0))
-	_prop_pbr_box(Vector3(0.34, 0.008, 0.110), frame_lt_m, Vector3(mon_cx, desk_top_y + 0.021, in_z0 + 0.425), berth_root, false, false, Vector3(0.05, 0.0, 0.0))
-	var mouse_mesh := _mesh_superellipsoid(Vector3(0.064, 0.036, 0.108), 0.78, 0.70, true, 14, 8)
-	_prop_mesh(mouse_mesh, frame_dk_m, Vector3(mon_cx + in_dir * 0.275, desk_top_y + 0.016, in_z0 + 0.45), berth_root, Vector3.ZERO, false)
-	_prop_cyl(0.007, 0.007, 0.006, steel_m, Vector3(mon_cx + in_dir * 0.275, desk_top_y + 0.030, in_z0 + 0.422), berth_root, Vector3(0.0, 0.0, PI * 0.5), false, 10)
-	# Articulated tubular desk lamp (per-crew Kelvin shade!)
-	var dl_x := desk_cx - in_dir * 0.58
-	var dl_z := in_z0 + 0.15
-	_prop_cyl(0.060, 0.066, 0.018, frame_dk_m, Vector3(dl_x, desk_top_y + 0.009, dl_z), berth_root, Vector3.ZERO, false, 16)
-	_prop_cyl(0.009, 0.011, 0.24, frame_m, Vector3(dl_x, desk_top_y + 0.128, dl_z), berth_root, Vector3.ZERO, false, 10)
-	_prop_cyl(0.014, 0.014, 0.022, brass_m, Vector3(dl_x, desk_top_y + 0.248, dl_z), berth_root, Vector3(PI * 0.5, 0.0, 0.0), false, 10)
-	_prop_cyl(0.008, 0.008, 0.19, frame_m, Vector3(dl_x + in_dir * 0.082, desk_top_y + 0.262, dl_z + 0.036), berth_root, Vector3(0.0, -in_dir * 0.35, PI * 0.5 - in_dir * 0.14), false, 10)
-	var hood_pos := Vector3(dl_x + in_dir * 0.165, desk_top_y + 0.242, dl_z + 0.072)
-	var hood_rot := Vector3(0.18, 0.0, -in_dir * 0.22)
-	_prop_cyl(0.026, 0.062, 0.086, frame_dk_m, hood_pos, berth_root, hood_rot, false, 16)
-	var hood_down := Basis.from_euler(hood_rot) * Vector3(0.0, -0.036, 0.0)
-	_prop_cyl(0.048, 0.048, 0.006, _emissive_mat(Color(0.96, 0.90, 0.78), lamp_warm, 1.35), hood_pos + hood_down, berth_root, hood_rot, false, 14)
-	_add_pen_cup(berth_root, Vector3(desk_cx - in_dir * 0.38, desk_top_y, in_z0 + 0.16))
-	_add_ceramic_mug(berth_root, Vector3(desk_cx + in_dir * 0.55, desk_top_y, in_z0 + 0.25), Color(0.72, 0.36, 0.24), in_dir, true)
-	# Zero-conflict modular per-berth polish hook (falls back cleanly to _add_berth_personal_props if script not yet created)
-	var berth_ctx := {
-		"out_x": out_x,
-		"door_x": door_x,
-		"door_wall_x": door_wall_x,
-		"in_dir": in_dir,
-		"door_z": door_z,
-		"in_z0": in_z0,
-		"in_z1": in_z1,
-		"ftop": ftop,
-		"wall_s_z": in_z0 + 0.022,
-		"wall_n_z": in_z1 - 0.022,
-		"desk_cx": desk_cx,
-		"desk_top_y": desk_top_y,
-		"mon_cx": mon_cx,
-		"ns_cx": ns_cx,
-		"ns_top_y": ftop + ns_h,
-		"ns_cz": corner_zc,
-		"shelf_cx": b1_cx,
-		"caddy_cx": cd_cx,
-		"caddy_top_y": ftop + 0.472,
-		"caddy_shelf_y": ftop + 0.974,
-		"bed_cx": bed_cx,
-		"bed_cz": bed_cz,
-		"wall_t": WALL_T,
-		"hab_name": hab_name,
-		"berth_idx": berth_idx,
-		"sb": self,
-		"load_glb": Callable(self, "_load_berth_glb"),
-	}
-	var mod_path := _get_berth_mod_script_path(hab_name, berth_idx)
-	if not mod_path.is_empty() and ResourceLoader.exists(mod_path):
-		var mod_script: Variant = load(mod_path)
-		if mod_script != null and mod_script.has_method("populate"):
-			mod_script.call("populate", berth_root, berth_ctx)
+	if not empty_block2:
+		var mat_mesh := _mesh_superellipsoid(Vector3(0.84, 0.006, 0.34), 0.18, 0.18, false, 16, 6)
+		_prop_mesh(mat_mesh, leather_m, Vector3(mon_cx + in_dir * 0.04, desk_top_y + 0.003, in_z0 + 0.43), berth_root, Vector3.ZERO, false)
+		var wrist_mesh := _mesh_superellipsoid(Vector3(0.37, 0.016, 0.064), 0.55, 0.38, true, 14, 8)
+		_prop_mesh(wrist_mesh, leather_m, Vector3(mon_cx, desk_top_y + 0.008, in_z0 + 0.538), berth_root, Vector3.ZERO, false)
+		var mon_z := in_z0 + 0.17
+		var mon_cy := desk_top_y + 0.27
+		_prop_pbr_box(Vector3(0.62, 0.36, 0.024), frame_dk_m, Vector3(mon_cx, mon_cy, mon_z), berth_root, false, false)
+		_emissive_box(Vector3(0.576, 0.314, 0.006), Color(0.08, 0.11, 0.15), Color(0.08, 0.14, 0.21), 0.72, Vector3(mon_cx, mon_cy + 0.004, mon_z + 0.013), berth_root)
+		_emissive_box(Vector3(0.562, 0.028, 0.004), Color(0.14, 0.22, 0.30), Color(0.18, 0.36, 0.52), 0.95, Vector3(mon_cx, mon_cy + 0.140, mon_z + 0.016), berth_root)
+		_emissive_box(Vector3(0.145, 0.256, 0.004), Color(0.10, 0.16, 0.22), Color(0.12, 0.24, 0.36), 0.85, Vector3(mon_cx - 0.206, mon_cy - 0.012, mon_z + 0.016), berth_root)
+		_emissive_box(Vector3(0.390, 0.128, 0.004), Color(0.11, 0.19, 0.25), Color(0.16, 0.34, 0.46), 0.90, Vector3(mon_cx + 0.080, mon_cy + 0.048, mon_z + 0.016), berth_root)
+		_emissive_box(Vector3(0.390, 0.108, 0.004), Color(0.10, 0.15, 0.20), Color(0.14, 0.26, 0.36), 0.80, Vector3(mon_cx + 0.080, mon_cy - 0.082, mon_z + 0.016), berth_root)
+		_emissive_box(Vector3(0.075, 0.012, 0.004), Color(0.75, 0.48, 0.22), Color(0.92, 0.58, 0.22), 1.35, Vector3(mon_cx + 0.220, mon_cy + 0.140, mon_z + 0.018), berth_root)
+		_emissive_box(Vector3(0.010, 0.006, 0.004), Color(0.20, 0.85, 0.40), Color(0.24, 0.95, 0.46), 1.60, Vector3(mon_cx + 0.275, mon_cy - 0.168, mon_z + 0.013), berth_root)
+		_prop_cyl(0.018, 0.024, 0.175, steel_m, Vector3(mon_cx, desk_top_y + 0.088, mon_z - 0.016), berth_root, Vector3.ZERO, false, 12)
+		var base_mesh := _mesh_superellipsoid(Vector3(0.24, 0.016, 0.165), 0.28, 0.30, true, 14, 6)
+		_prop_mesh(base_mesh, frame_dk_m, Vector3(mon_cx, desk_top_y + 0.008, mon_z), berth_root, Vector3.ZERO, false)
+		_prop_pbr_box(Vector3(0.37, 0.015, 0.135), frame_dk_m, Vector3(mon_cx, desk_top_y + 0.011, in_z0 + 0.43), berth_root, false, false, Vector3(0.05, 0.0, 0.0))
+		_prop_pbr_box(Vector3(0.34, 0.008, 0.110), frame_lt_m, Vector3(mon_cx, desk_top_y + 0.021, in_z0 + 0.425), berth_root, false, false, Vector3(0.05, 0.0, 0.0))
+		var mouse_mesh := _mesh_superellipsoid(Vector3(0.064, 0.036, 0.108), 0.78, 0.70, true, 14, 8)
+		_prop_mesh(mouse_mesh, frame_dk_m, Vector3(mon_cx + in_dir * 0.275, desk_top_y + 0.016, in_z0 + 0.45), berth_root, Vector3.ZERO, false)
+		_prop_cyl(0.007, 0.007, 0.006, steel_m, Vector3(mon_cx + in_dir * 0.275, desk_top_y + 0.030, in_z0 + 0.422), berth_root, Vector3(0.0, 0.0, PI * 0.5), false, 10)
+		# Articulated tubular desk lamp (per-crew Kelvin shade!)
+		var dl_x := desk_cx - in_dir * 0.58
+		var dl_z := in_z0 + 0.15
+		_prop_cyl(0.060, 0.066, 0.018, frame_dk_m, Vector3(dl_x, desk_top_y + 0.009, dl_z), berth_root, Vector3.ZERO, false, 16)
+		_prop_cyl(0.009, 0.011, 0.24, frame_m, Vector3(dl_x, desk_top_y + 0.128, dl_z), berth_root, Vector3.ZERO, false, 10)
+		_prop_cyl(0.014, 0.014, 0.022, brass_m, Vector3(dl_x, desk_top_y + 0.248, dl_z), berth_root, Vector3(PI * 0.5, 0.0, 0.0), false, 10)
+		_prop_cyl(0.008, 0.008, 0.19, frame_m, Vector3(dl_x + in_dir * 0.082, desk_top_y + 0.262, dl_z + 0.036), berth_root, Vector3(0.0, -in_dir * 0.35, PI * 0.5 - in_dir * 0.14), false, 10)
+		var hood_pos := Vector3(dl_x + in_dir * 0.165, desk_top_y + 0.242, dl_z + 0.072)
+		var hood_rot := Vector3(0.18, 0.0, -in_dir * 0.22)
+		_prop_cyl(0.026, 0.062, 0.086, frame_dk_m, hood_pos, berth_root, hood_rot, false, 16)
+		var hood_down := Basis.from_euler(hood_rot) * Vector3(0.0, -0.036, 0.0)
+		_prop_cyl(0.048, 0.048, 0.006, _emissive_mat(Color(0.96, 0.90, 0.78), lamp_warm, 1.35), hood_pos + hood_down, berth_root, hood_rot, false, 14)
+		_add_pen_cup(berth_root, Vector3(desk_cx - in_dir * 0.38, desk_top_y, in_z0 + 0.16))
+		_add_ceramic_mug(berth_root, Vector3(desk_cx + in_dir * 0.55, desk_top_y, in_z0 + 0.25), Color(0.72, 0.36, 0.24), in_dir, true)
+		# Zero-conflict modular per-berth polish hook (strictly skipped for empty Block 2 habs -> 0 MB extra GLB VRAM!)
+		var berth_ctx := {
+			"out_x": out_x,
+			"door_x": door_x,
+			"door_wall_x": door_wall_x,
+			"in_dir": in_dir,
+			"door_z": door_z,
+			"in_z0": in_z0,
+			"in_z1": in_z1,
+			"ftop": ftop,
+			"wall_s_z": in_z0 + 0.022,
+			"wall_n_z": in_z1 - 0.022,
+			"desk_cx": desk_cx,
+			"desk_top_y": desk_top_y,
+			"mon_cx": mon_cx,
+			"ns_cx": ns_cx,
+			"ns_top_y": ftop + ns_h,
+			"ns_cz": corner_zc,
+			"shelf_cx": b1_cx,
+			"caddy_cx": cd_cx,
+			"caddy_top_y": ftop + 0.472,
+			"caddy_shelf_y": ftop + 0.974,
+			"bed_cx": bed_cx,
+			"bed_cz": bed_cz,
+			"wall_t": WALL_T,
+			"hab_name": hab_name,
+			"berth_idx": berth_idx,
+			"sb": self,
+			"load_glb": Callable(self, "_load_berth_glb"),
+		}
+		var mod_path := _get_berth_mod_script_path(hab_name, berth_idx)
+		if not mod_path.is_empty() and ResourceLoader.exists(mod_path):
+			var mod_script: Variant = load(mod_path)
+			if mod_script != null and mod_script.has_method("populate"):
+				mod_script.call("populate", berth_root, berth_ctx)
+			else:
+				_add_berth_personal_props(berth_root, hab_name, berth_idx, out_x, in_dir, in_z0, in_z1, ftop, desk_cx, desk_top_y)
 		else:
 			_add_berth_personal_props(berth_root, hab_name, berth_idx, out_x, in_dir, in_z0, in_z1, ftop, desk_cx, desk_top_y)
-	else:
-		_add_berth_personal_props(berth_root, hab_name, berth_idx, out_x, in_dir, in_z0, in_z1, ftop, desk_cx, desk_top_y)
 	# Sculpted ergonomic swivel task chair facing South (-Z)
 	_build_task_chair(berth_root, Vector3(mon_cx, ftop, in_z0 + 0.90), PI + in_dir * 0.12)
 
@@ -3697,11 +3862,18 @@ func _add_berth(
 	# Batch all static props inside this berth into tight room-scoped meshes
 	_batch_static_boxes(berth_root)
 
-func _build_h2_basement(hab_root: Node3D, has_west_tunnel: bool, has_east_tunnel: bool) -> Node3D:
+func _build_h2_basement(
+	hab_root: Node3D,
+	has_west_tunnel: bool,
+	has_east_tunnel: bool,
+	hab_name_override: String = "",
+	empty_block2: bool = false
+) -> Node3D:
 	var root := Node3D.new()
 	root.name = "H2_Basement"
 	root.add_to_group("review_basement")
 	hab_root.add_child(root)
+	var hname_b: String = hab_name_override if not hab_name_override.is_empty() else String(hab_root.name)
 	var y0 := BASEMENT_Y
 	var h := LIVING_Y - y0 # floor-to-ceiling: meets underside of living floor slab seamlessly
 	var basement_top := BASEMENT_Y + FLOOR_T * 0.5
@@ -3749,10 +3921,10 @@ func _build_h2_basement(hab_root: Node3D, has_west_tunnel: bool, has_east_tunnel
 	_wall_z(root, LAB_Z, seg_start, wx1, y0, h)
 
 	# Lab dividers (floor-to-ceiling; embed into SHELL_S and LAB_N centerlines)
-	# D-032 Unified Executive-Suite Floorplan: ALL 3 habs (H1, H2_PLAYER, H3) omit the x = +5.575
+	# D-032 Unified Executive-Suite Floorplan: ALL habs (H1-H6) omit the x = +5.575
 	# divider so B-03 + B-04 form one standardized 10.85 m x 4.22 m (~46 m2) double-width suite.
-	var is_h1 := (hab_root.name == "H1")
-	var is_h3 := (hab_root.name == "H3")
+	var is_h1 := (hname_b == "H1")
+	var is_h3 := (hname_b == "H3")
 	for div_x: float in LAB_DIVS:
 		if is_equal_approx(div_x, 5.575):
 			continue
@@ -3762,18 +3934,26 @@ func _build_h2_basement(hab_root: Node3D, has_west_tunnel: bool, has_east_tunnel
 	_csg_t_into_x(LAB_Z, wx0, y0, h, false) # T:SHELL_W|LAB_N (/LAB_A + /SPINE)
 	_csg_t_into_x(LAB_Z, wx1, y0, h, true) # T:SHELL_E|LAB_N (/PLAYER_LAB + /SPINE)
 
-	# South labs: B-01, B-02, and unified double-width B-03+B-04 Executive Suite across all 3 habs
+	# South labs: B-01, B-02, and unified double-width B-03+B-04 Executive Suite across all habs
 	_lab_bay(root, -11.0, LAB_DIVS[0], -5.1, LAB_Z, y0, h, Color(0.41, 0.44, 0.47), "CREW LAB A")
 	_lab_bay(root, LAB_DIVS[0], LAB_DIVS[1], -5.1, LAB_Z, y0, h, Color(0.43, 0.42, 0.46), "CREW LAB B")
-	var suite_floor_col := Color(0.39, 0.41, 0.45) if is_h1 else (Color(0.46, 0.41, 0.38) if is_h3 else Color(0.38, 0.45, 0.41))
-	var suite_title := "MACHINE SHOP" if is_h1 else ("BASALT CERAMICS" if is_h3 else "AGRONOMY SUITE")
+	var suite_floor_col := Color(0.42, 0.44, 0.45) if empty_block2 else (Color(0.39, 0.41, 0.45) if is_h1 else (Color(0.46, 0.41, 0.38) if is_h3 else Color(0.38, 0.45, 0.41)))
+	var suite_title := "EXEC SUITE" if empty_block2 else ("MACHINE SHOP" if is_h1 else ("BASALT CERAMICS" if is_h3 else "AGRONOMY SUITE"))
 	_lab_bay(root, LAB_DIVS[1], 11.0, -5.1, LAB_Z, y0, h, suite_floor_col, suite_title)
 
 	# Physical anodized door plaques on basement spine walls beside discrete enclosed rooms
 	var b_plaque_y := basement_top + 1.54
 	var b_wall_off := WALL_T * 0.5 + 0.005
 	var lab_specs: Array
-	if is_h1:
+	if empty_block2:
+		var gen_acc := Color(0.44, 0.50, 0.54)
+		lab_specs = [
+			[lab_doors[0], "LAB B-01", "UNASSIGNED", gen_acc],
+			[lab_doors[1], "LAB B-02", "UNASSIGNED", gen_acc],
+			[lab_doors[2], "LAB B-03", "UNASSIGNED", gen_acc],
+			[lab_doors[3], "LAB B-04", "UNASSIGNED", gen_acc],
+		]
+	elif is_h1:
 		lab_specs = [
 			[lab_doors[0], "NOC B-01", "NOC / TELEOPS", Color(0.82, 0.56, 0.18)],
 			[lab_doors[1], "BAY B-02", "UTILITIES: WATER & POWER", Color(0.26, 0.54, 0.72)],
@@ -3864,8 +4044,8 @@ func _build_h2_basement(hab_root: Node3D, has_west_tunnel: bool, has_east_tunnel
 		_wall_z(root, NORTH_Z, med_door_x + med_jamb, MED_EAST_X, y0, h)
 	_add_wall_plaque(root, Vector3(storm_door_x + 0.76, b_plaque_y, NORTH_Z - b_wall_off), PI, "SHL S-01", "STORM HAVEN", Color(0.76, 0.56, 0.24))
 	var n01_code := "MED M-01" if is_h1 else "LAB N-01"
-	var n01_title := "MEDBAY M-01" if is_h1 else ("HUMAN FACTORS" if is_h3 else "PETROLOGY & CORES")
-	var n01_col := Color(0.70, 0.30, 0.28) if is_h1 else (Color(0.58, 0.40, 0.66) if is_h3 else Color(0.62, 0.44, 0.28))
+	var n01_title := "UNASSIGNED" if empty_block2 else ("MEDBAY M-01" if is_h1 else ("HUMAN FACTORS" if is_h3 else "PETROLOGY & CORES"))
+	var n01_col := Color(0.44, 0.50, 0.54) if empty_block2 else (Color(0.70, 0.30, 0.28) if is_h1 else (Color(0.58, 0.40, 0.66) if is_h3 else Color(0.62, 0.44, 0.28)))
 	_add_wall_plaque(root, Vector3(med_door_x - 0.76, b_plaque_y, NORTH_Z - b_wall_off), PI, n01_code, n01_title, n01_col)
 
 	# North-room vertical partitions (embed into NORTH_Z and SHELL_N)
@@ -3988,6 +4168,52 @@ func _build_player_lab_fitout(parent: Node3D) -> void:
 		var nl := nx1 - nx0
 		_prop_pbr_box(Vector3(nl, wall_h, p_t), panel_m, Vector3(ncx, wall_yc, z1 - p_t * 0.5), lab_root, false, false)
 		_prop_pbr_box(Vector3(nl, 0.085, 0.022), base_m, Vector3(ncx, ftop + 0.043, z1 - 0.011), lab_root, false, false)
+
+func _build_empty_block2_basement_benches(parent: Node3D) -> void:
+	## Bare factory-standard steel workbenches & empty industrial storage racks for unoccupied
+	## Block 2 (H4 / H5 / H6) basements. Zero personal effects, zero custom NPC equipment!
+	if parent == null:
+		return
+	var root := Node3D.new()
+	root.name = "EmptyBasementBenches"
+	parent.add_child(root)
+	var ftop := BASEMENT_Y + FLOOR_T * 0.5 # -2.68 m
+	var frame_m := _pbr_mat("powdercoat", Color(0.24, 0.27, 0.30))
+	var top_m := _pbr_mat("brushed_steel", Color(0.66, 0.69, 0.72))
+	var shelf_m := _pbr_mat("powdercoat", Color(0.32, 0.35, 0.39))
+
+	# Standard bare steel lab workbenches (N-01, B-01, B-02, and twin benches along unified B-03+B-04 South wall)
+	for b_cfg: Array in [
+		[Vector3(-4.55, ftop, 4.55), 2.20, 0.78], # N-01 North wall
+		[Vector3(-8.35, ftop, -4.52), 2.40, 0.78], # B-01 South wall
+		[Vector3(-2.78, ftop, -4.52), 2.40, 0.78], # B-02 South wall
+		[Vector3(2.85, ftop, -4.52), 2.50, 0.78], # B-03+B-04 West bench
+		[Vector3(8.25, ftop, -4.52), 2.50, 0.78], # B-03+B-04 East bench
+	]:
+		var bp: Vector3 = b_cfg[0] as Vector3
+		var bw: float = float(b_cfg[1])
+		var bd: float = float(b_cfg[2])
+		var bh := 0.88
+		_prop_pbr_box(Vector3(bw, 0.045, bd), top_m, Vector3(bp.x, bp.y + bh, bp.z), root, true, true)
+		_prop_pbr_box(Vector3(bw - 0.14, 0.028, bd - 0.14), shelf_m, Vector3(bp.x, bp.y + 0.24, bp.z), root, false, true)
+		for lx: float in [bp.x - bw * 0.45, bp.x + bw * 0.45]:
+			for lz: float in [bp.z - bd * 0.40, bp.z + bd * 0.40]:
+				_prop_pbr_box(Vector3(0.055, bh - 0.02, 0.055), frame_m, Vector3(lx, bp.y + (bh - 0.02) * 0.5, lz), root, false, true)
+
+	# Two bare empty 4-tier industrial steel shelving units in North-East bulk storage (zero crates/supplies)
+	for sx: float in [3.50, 6.20]:
+		var sz := 4.92
+		var rw := 2.10
+		var rd := 0.62
+		var rh := 1.96
+		for lx: float in [sx - rw * 0.48, sx + rw * 0.48]:
+			for lz: float in [sz - rd * 0.46, sz + rd * 0.46]:
+				_prop_pbr_box(Vector3(0.045, rh, 0.045), frame_m, Vector3(lx, ftop + rh * 0.5, lz), root, false, true)
+		for sy: float in [0.16, 0.72, 1.28, 1.84]:
+			_prop_pbr_box(Vector3(rw, 0.032, rd), shelf_m, Vector3(sx, ftop + sy, sz), root, sy < 0.25, true)
+		# Single clean bounding collider for empty rack footprint
+		var rcol := _box(Vector3(rw, rh, rd), Color(0.2, 0.2, 0.2), Vector3(sx, ftop + rh * 0.5, sz), root, 1.0, true)
+		rcol.mesh = null
 
 func _mark_subtree_no_batch(node: Node) -> void:
 	if node is MeshInstance3D:
@@ -5389,12 +5615,24 @@ func _cut_csg_tunnel_portals(has_west_tunnel: bool, has_east_tunnel: bool) -> vo
 		cut_e.material = mat
 		_print_csg.add_child(cut_e)
 
-func _build_tunnel(x0: float, x1: float, tunnel_name: String, label_text: String, west_hab: String = "", east_hab: String = "") -> void:
+func _build_tunnel(
+	x0: float,
+	x1: float,
+	tunnel_name: String,
+	label_text: String,
+	west_hab: String = "",
+	east_hab: String = "",
+	z_center: float = 0.0,
+	west_door_key: String = "tunnel_e",
+	east_door_key: String = "tunnel_w",
+	parent_node: Node3D = null
+) -> Node3D:
 	## Subterranean circular tunnel with a flat concrete floor and prefabbed Martian concrete brick walls
 	var root := Node3D.new()
 	root.name = tunnel_name
+	root.position = Vector3(0.0, 0.0, z_center)
 	root.add_to_group("review_basement")
-	add_child(root)
+	(parent_node if parent_node != null else self).add_child(root)
 
 	var yc := TUNNEL_Y_C
 	var r_in := TUNNEL_R_IN
@@ -5447,7 +5685,7 @@ func _build_tunnel(x0: float, x1: float, tunnel_name: String, label_text: String
 	var mi_barrel := MeshInstance3D.new()
 	mi_barrel.name = "TunnelBrickBarrel"
 	mi_barrel.mesh = st.commit()
-	mi_barrel.material_override = _ensure_tunnel_brick_mat()
+	mi_barrel.material_override = _ensure_tunnel_brick_mat(z_center)
 	mi_barrel.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_DOUBLE_SIDED
 	root.add_child(mi_barrel)
 	mi_barrel.create_trimesh_collision()
@@ -5523,10 +5761,12 @@ func _build_tunnel(x0: float, x1: float, tunnel_name: String, label_text: String
 			_prop_mesh(wheel_torus, valve_red_m if vi < 2 else gly_sup_m, Vector3(vx, vy, vz - 0.085), root, Vector3(PI * 0.5, 0.0, 0.0), false)
 
 	# Overhead crown industrial LED strip fixtures + switchless motion-activated controller (default OFF)
+	# Block 2 tunnels (|z_center| > 0.5) use non-shadow fixtures to preserve <= 24 shadow omnis budget.
 	var crown_y := yc + r_in - 0.045
 	var tunnel_warm := Color(1.0, 0.92, 0.80)
-	var fx_tw := _ceiling_panel_fixture(root, Vector3(lerpf(x0, x1, 0.30), crown_y, 0.0), Vector2(1.05, 0.24), 1.05, 7.5, tunnel_warm)
-	var fx_te := _ceiling_panel_fixture(root, Vector3(lerpf(x0, x1, 0.70), crown_y, 0.0), Vector2(1.05, 0.24), 1.05, 7.5, tunnel_warm)
+	var use_nonshadow := absf(z_center) > 0.5
+	var fx_tw := _make_tunnel_nonshadow_fixture(root, Vector3(lerpf(x0, x1, 0.30), crown_y, 0.0), Vector2(1.05, 0.24), tunnel_warm) if use_nonshadow else _ceiling_panel_fixture(root, Vector3(lerpf(x0, x1, 0.30), crown_y, 0.0), Vector2(1.05, 0.24), 1.05, 7.5, tunnel_warm)
+	var fx_te := _make_tunnel_nonshadow_fixture(root, Vector3(lerpf(x0, x1, 0.70), crown_y, 0.0), Vector2(1.05, 0.24), tunnel_warm) if use_nonshadow else _ceiling_panel_fixture(root, Vector3(lerpf(x0, x1, 0.70), crown_y, 0.0), Vector2(1.05, 0.24), 1.05, 7.5, tunnel_warm)
 	var base_tw_e: float = (fx_tw["light"] as Light3D).light_energy
 	var base_te_e: float = (fx_te["light"] as Light3D).light_energy
 	var tun_dim_entries: Array[Dictionary] = []
@@ -5574,7 +5814,7 @@ func _build_tunnel(x0: float, x1: float, tunnel_name: String, label_text: String
 	const TUNNEL_SPILL := 0.50
 	if not west_hab.is_empty():
 		var z_west := get_ambient_zone(west_hab, "basement_spine")
-		var d_west: Node = (_hab_doors.get(west_hab, {}) as Dictionary).get("tunnel_e", null)
+		var d_west: Node = (_hab_doors.get(west_hab, {}) as Dictionary).get(west_door_key, null)
 		if not z_west.is_empty() and d_west != null:
 			_add_spill_link(z_tunnel, z_west, d_west, "slide", TUNNEL_SPILL)
 			if d_west.has_signal("openness_changed"):
@@ -5583,7 +5823,7 @@ func _build_tunnel(x0: float, x1: float, tunnel_name: String, label_text: String
 					d_west.connect("openness_changed", cb)
 	if not east_hab.is_empty():
 		var z_east := get_ambient_zone(east_hab, "basement_spine")
-		var d_east: Node = (_hab_doors.get(east_hab, {}) as Dictionary).get("tunnel_w", null)
+		var d_east: Node = (_hab_doors.get(east_hab, {}) as Dictionary).get(east_door_key, null)
 		if not z_east.is_empty() and d_east != null:
 			_add_spill_link(z_tunnel, z_east, d_east, "slide", TUNNEL_SPILL)
 			if d_east.has_signal("openness_changed"):
@@ -5601,6 +5841,7 @@ func _build_tunnel(x0: float, x1: float, tunnel_name: String, label_text: String
 	motion.connect("state_changed", Callable(self, "_on_tunnel_motion_changed"))
 	_apply_night_dimming()
 	_batch_static_boxes(root)
+	return root
 
 func _st_oriented_quad(
 	st: SurfaceTool,
@@ -5874,7 +6115,8 @@ func _build_east_tjunction_stub(
 	west_hab: String,
 	has_north_stub: bool,
 	open_south_branch: bool,
-	parent_node: Node3D
+	parent_node: Node3D,
+	west_door_key: String = "tunnel_e"
 ) -> Node3D:
 	## Standard 7.40 m sintered Martian-brick East tunnel stub + vaulted 90-deg T-junction chamber
 	## centered at x_mid = (x0 + x1) * 0.5 (+45.0 m). Used on Sol 1 for H3 East (z_c = 0.0) and
@@ -5905,7 +6147,7 @@ func _build_east_tjunction_stub(
 	var mi_barrel := MeshInstance3D.new()
 	mi_barrel.name = "TunnelBrickBarrel"
 	mi_barrel.mesh = st.commit()
-	mi_barrel.material_override = _ensure_tunnel_brick_mat()
+	mi_barrel.material_override = _ensure_tunnel_brick_mat(z_c)
 	mi_barrel.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_DOUBLE_SIDED
 	root.add_child(mi_barrel)
 	mi_barrel.create_trimesh_collision()
@@ -6039,16 +6281,19 @@ func _build_east_tjunction_stub(
 		_mark_subtree_no_batch(b2_bk)
 		_block2_tiein_bulkhead = b2_bk
 	else:
-		# Block 2 H6 mirror stub (z_c = +30.0): West H6 bulkhead, East H8 bulkhead, North Row-3 bulkhead
-		_build_expansion_bulkhead(
-			root,
-			Vector3(x0, y_floor, z_c),
-			PI * 0.5,
-			"BLOCK 2 HAB H6 · W-01",
-			"H6 (+30, +30) EAST BASEMENT BULKHEAD",
-			"WestBulkhead_H6",
-			true
-		)
+		# Block 2 H6 mirror stub (z_c = +30.0): cap West ONLY when H6 hab isn't built yet; East H8 & North Row-3 always capped
+		if west_hab.is_empty():
+			var h6_bk := _build_expansion_bulkhead(
+				root,
+				Vector3(x0, y_floor, z_c),
+				PI * 0.5,
+				"BLOCK 2 HAB H6 · W-01",
+				"H6 (+30, +30) EAST BASEMENT BULKHEAD",
+				"WestBulkhead_H6",
+				true
+			)
+			_mark_subtree_no_batch(h6_bk)
+			_block2_h6_west_bulkhead = h6_bk
 		_build_expansion_bulkhead(
 			root,
 			Vector3(x1, y_floor, z_c),
@@ -6114,7 +6359,7 @@ func _build_east_tjunction_stub(
 	)
 	if not west_hab.is_empty():
 		var z_west := get_ambient_zone(west_hab, "basement_spine")
-		var d_west: Node = (_hab_doors.get(west_hab, {}) as Dictionary).get("tunnel_e", null)
+		var d_west: Node = (_hab_doors.get(west_hab, {}) as Dictionary).get(west_door_key, null)
 		if not z_west.is_empty() and d_west != null:
 			_add_spill_link(z_stub, z_west, d_west, "slide", 0.50)
 			if d_west.has_signal("openness_changed"):
@@ -6143,10 +6388,20 @@ func set_block2_tjunction_open(is_open: bool) -> void:
 	_set_subtree_collision_enabled(_block2_tiein_bulkhead, not is_open)
 
 func _set_subtree_collision_enabled(node: Node, enabled: bool) -> void:
+	if node == null or not is_instance_valid(node):
+		return
 	if node is CollisionShape3D:
 		(node as CollisionShape3D).disabled = not enabled
+	elif node is Area3D:
+		var ar := node as Area3D
+		if not ar.has_meta("_orig_monitoring"):
+			ar.set_meta("_orig_monitoring", ar.monitoring)
+		ar.monitoring = bool(ar.get_meta("_orig_monitoring", true)) if enabled else false
 	elif node is CollisionObject3D:
-		(node as CollisionObject3D).collision_layer = 1 if enabled else 0
+		var co := node as CollisionObject3D
+		if not co.has_meta("_orig_col_layer"):
+			co.set_meta("_orig_col_layer", co.collision_layer)
+		co.collision_layer = int(co.get_meta("_orig_col_layer", 1)) if enabled else 0
 	for ch: Node in node.get_children():
 		_set_subtree_collision_enabled(ch, enabled)
 
@@ -6267,11 +6522,200 @@ func build_block2_east_tjunction(parent: Node3D = null, unseal_south_bulkhead: b
 	_batch_static_boxes(ns_root)
 
 	# --- 2. Tunnel_H6_EastStub (Mirror Cross-Vault T-Junction at x = +45.0, z = +30.0) ---
-	_build_east_tjunction_stub(x0, x1, z_b2, "Tunnel_H6_EastStub", "", true, true, b2_root)
+	# When H6 exists, H6 is rotated PI so its World East doorway is local "tunnel_w" (open passage, no west bulkhead!).
+	var h6_west_hab := "H6" if _hab_doors.has("H6") else ""
+	_build_east_tjunction_stub(x0, x1, z_b2, "Tunnel_H6_EastStub", h6_west_hab, true, true, b2_root, "tunnel_w")
 	if unseal_south_bulkhead:
 		set_block2_tjunction_open(true)
 	_apply_night_dimming()
 	return b2_root
+
+func ensure_block2_habs_and_tunnels() -> Dictionary:
+	## Lazily and idempotently builds all 3 true walkable carbon-copy empty Block 2 habs
+	## (H4 at x=-30, H5 at x=0, H6 at x=+30; all at z=+30.0 with rotation.y=PI so airlocks face SOUTH)
+	## plus Block 2 E-W circular brick tunnels (Tunnel_H4_H5, Tunnel_H5_H6) and Block2_EastTJunction.
+	## All stages start hidden & collision-disabled until revealed via apply_block2_hab_state() / set_block2_tunnels_open().
+	if _block2_built:
+		return {
+			"habs": _block2_habs,
+			"ew_tunnels": _block2_ew_tunnels,
+			"tjunction": _block2_tjunction_root,
+		}
+	_block2_built = true
+	_block2_habs.clear()
+	_block2_ew_tunnels.clear()
+
+	# Under rotation.y = PI, local -X (has_west_tunnel) points WORLD EAST (+X) and local +X (has_east_tunnel) points WORLD WEST (-X):
+	#   H4 (-30, +30): World East -> Tunnel_H4_H5  => has_west_tunnel = true,  has_east_tunnel = false
+	#   H5 (  0, +30): World East -> Tunnel_H5_H6, World West -> Tunnel_H4_H5 => both true
+	#   H6 (+30, +30): World East -> Tunnel_H6_EastStub, World West -> Tunnel_H5_H6 => both true
+	var b2_configs: Array = [
+		["H4", BLOCK2_HAB_XS[0], true, false],
+		["H5", BLOCK2_HAB_XS[1], true, true],
+		["H6", BLOCK2_HAB_XS[2], true, true],
+	]
+	for cfg: Array in b2_configs:
+		var rec := _build_hab_instance(
+			str(cfg[0]),
+			float(cfg[1]),
+			bool(cfg[2]),
+			bool(cfg[3]),
+			BLOCK2_HAB_Z,
+			PI,
+			true
+		)
+		_block2_habs.append(rec)
+
+	# Block 2 E-W circular Martian-brick tunnels at z = +30.0 m (rotated habs map World East = "tunnel_w", World West = "tunnel_e")
+	var ox := H2_X1 + WALL_T # 11.30 m
+	var t_h4_h5 := _build_tunnel(
+		-HAB_SPACING_X + ox, -ox, "Tunnel_H4_H5", "← H4  ·  TUNNEL  ·  H5 →",
+		"H4", "H5", BLOCK2_HAB_Z, "tunnel_w", "tunnel_e", self
+	)
+	var t_h5_h6 := _build_tunnel(
+		ox, HAB_SPACING_X - ox, "Tunnel_H5_H6", "← H5  ·  TUNNEL  ·  H6 →",
+		"H5", "H6", BLOCK2_HAB_Z, "tunnel_w", "tunnel_e", self
+	)
+	_block2_ew_tunnels.append(t_h4_h5)
+	_block2_ew_tunnels.append(t_h5_h6)
+
+	# Build Block2_EastTJunction (if already built earlier with a WestBulkhead_H6 cap, unseal that cap now that H6 exists!)
+	build_block2_east_tjunction(self, false)
+	if _block2_h6_west_bulkhead != null and is_instance_valid(_block2_h6_west_bulkhead):
+		_block2_h6_west_bulkhead.visible = false
+		_set_subtree_collision_enabled(_block2_h6_west_bulkhead, false)
+
+	# Start all 3 Block 2 habs & Block 2 tunnels hidden + collision-disabled until revealed by construction stages
+	for hi in range(_block2_habs.size()):
+		apply_block2_hab_state(hi, false, false, false, false, 0)
+	set_block2_tunnels_open(false, false)
+
+	call_deferred("_bake_static_shell")
+	return {
+		"habs": _block2_habs,
+		"ew_tunnels": _block2_ew_tunnels,
+		"tjunction": _block2_tjunction_root,
+	}
+
+func apply_block2_hab_state(
+	hab_index: int,
+	show_basement: bool,
+	show_living: bool,
+	show_roof: bool,
+	lights_powered: bool,
+	installed_furniture_count: int
+) -> void:
+	## Reveal/hide individual construction stages of empty Block 2 hab (0=H4, 1=H5, 2=H6) with strict
+	## recursive collision toggling so hidden parts never block walking or construction vehicles.
+	if hab_index < 0 or hab_index >= BLOCK2_HAB_NAMES.size():
+		return
+	var any_shown := show_basement or show_living or show_roof or lights_powered or installed_furniture_count > 0
+	if not _block2_built:
+		if not any_shown:
+			return
+		ensure_block2_habs_and_tunnels()
+	if hab_index >= _block2_habs.size():
+		return
+	var rec: Dictionary = _block2_habs[hab_index]
+	var hab_root: Node3D = rec["hab_root"] as Node3D
+	var bsmt_shell: Node3D = rec["basement_shell"] as Node3D
+	var liv_shell: Node3D = rec["living_shell"] as Node3D
+	var roof_shell: Node3D = rec["roof_shell"] as Node3D
+	var furn_nodes: Array = rec["furniture_nodes"] as Array
+	var hname: String = str(rec["name"])
+	var clamped_furn := clampi(installed_furniture_count, 0, furn_nodes.size())
+
+	var root_vis := show_basement or show_living or show_roof or clamped_furn > 0
+	if hab_root != null and is_instance_valid(hab_root):
+		hab_root.visible = root_vis
+	if bsmt_shell != null and is_instance_valid(bsmt_shell):
+		bsmt_shell.visible = show_basement
+		_set_subtree_collision_enabled(bsmt_shell, root_vis and show_basement)
+	if liv_shell != null and is_instance_valid(liv_shell):
+		liv_shell.visible = show_living
+		_set_subtree_collision_enabled(liv_shell, root_vis and show_living)
+	if roof_shell != null and is_instance_valid(roof_shell):
+		roof_shell.visible = show_roof
+		_set_subtree_collision_enabled(roof_shell, root_vis and show_roof)
+
+	for fi in range(furn_nodes.size()):
+		var fn: Node3D = furn_nodes[fi] as Node3D
+		if fn != null and is_instance_valid(fn):
+			var fvis := root_vis and (fi < clamped_furn)
+			fn.visible = fvis
+			_set_subtree_collision_enabled(fn, fvis)
+
+	var powered := root_vis and lights_powered
+	_unpowered_habs[hname] = not powered
+	rec["show_basement"] = show_basement
+	rec["show_living"] = show_living
+	rec["show_roof"] = show_roof
+	rec["lights_powered"] = powered
+	rec["installed_furniture_count"] = clamped_furn
+
+	_cull_dirty = true
+	_apply_night_dimming()
+	_update_hab_light_culling(true)
+
+func set_block2_tunnels_open(ew_tunnels_visible: bool, ns_tiein_open: bool) -> void:
+	## Toggle Block 2 E-W circular brick tunnels (Tunnel_H4_H5, Tunnel_H5_H6) and Block2_EastTJunction
+	## visibility/collision + unseal/seal the Block 1 H3 East tie-in bulkhead cleanly.
+	if not _block2_built:
+		if not ew_tunnels_visible and not ns_tiein_open:
+			return
+		ensure_block2_habs_and_tunnels()
+	_block2_ew_tunnels_visible = ew_tunnels_visible
+	_block2_ns_tiein_open = ns_tiein_open
+	for tnode: Node3D in _block2_ew_tunnels:
+		if tnode != null and is_instance_valid(tnode):
+			tnode.visible = ew_tunnels_visible
+			_set_subtree_collision_enabled(tnode, ew_tunnels_visible)
+	if _block2_tjunction_root != null and is_instance_valid(_block2_tjunction_root):
+		var show_tj := ew_tunnels_visible or ns_tiein_open
+		_block2_tjunction_root.visible = show_tj
+		_set_subtree_collision_enabled(_block2_tjunction_root, show_tj)
+		if _block2_h6_west_bulkhead != null and is_instance_valid(_block2_h6_west_bulkhead):
+			_block2_h6_west_bulkhead.visible = false
+			_set_subtree_collision_enabled(_block2_h6_west_bulkhead, false)
+	set_block2_tjunction_open(ns_tiein_open)
+	_cull_dirty = true
+	_update_hab_light_culling(true)
+
+func get_block2_hab_info(hab_index: int) -> Dictionary:
+	## Pure-math world-space anchor coordinates for Block 2 hab (0=H4, 1=H5, 2=H6) oriented with
+	## South-facing airlocks (origin = (hx, 0, +30.0), rotation.y = PI). Safe to call before spawning!
+	var idx := clampi(hab_index, 0, BLOCK2_HAB_NAMES.size() - 1)
+	var hx: float = float(BLOCK2_HAB_XS[idx])
+	var hz: float = BLOCK2_HAB_Z
+	var f_up := LIVING_Y + FLOOR_T * 0.5 # +0.19 m
+	var f_dn := BASEMENT_Y + FLOOR_T * 0.5 # -2.68 m
+	# Local -> world under origin=(hx, 0, hz) & rot_y=PI: (lx, ly, lz) -> (hx - lx, ly, hz - lz)
+	var to_w := func(lx: float, ly: float, lz: float) -> Vector3:
+		return Vector3(hx - lx, ly, hz - lz)
+	return {
+		"index": idx,
+		"name": BLOCK2_HAB_NAMES[idx],
+		"origin": Vector3(hx, 0.0, hz),
+		"rotation_y": PI,
+		"airlock_ramp_toe": to_w.call(0.0, 0.02, 11.40), # world z = +18.60 (South-facing onto North Street)
+		"airlock_outer": to_w.call(0.0, f_up, 8.40), # world z = +21.60
+		"airlock_entry": to_w.call(0.0, f_up, 5.10), # world z = +24.90
+		"common_center": to_w.call(0.0, f_up, 3.00), # world z = +27.00
+		"stair_top": to_w.call(-1.60, f_up, STAIR_Z),
+		"stair_foot": to_w.call(2.50, f_dn, STAIR_Z),
+		"basement_spine": to_w.call(0.0, f_dn, 0.0),
+		"furniture_order": BLOCK2_FURNITURE_ORDER.duplicate(),
+		"furniture_rooms": {
+			"berth1": to_w.call(-7.80, f_up, -3.79),
+			"berth2": to_w.call(-7.80, f_up, -1.09),
+			"berth3": to_w.call(7.80, f_up, -3.79),
+			"berth4": to_w.call(7.80, f_up, -1.09),
+			"hygiene": to_w.call(0.0, f_up, -2.25),
+			"galley_dining": to_w.call(6.50, f_up, 3.30),
+			"lounge": to_w.call(-7.20, f_up, 3.40),
+			"basement_benches": to_w.call(4.50, f_dn, -2.95),
+		},
+	}
 
 func _batch_static_boxes(container: Node3D) -> void:
 	## Merge static PrimitiveMesh & single-surface ArrayMesh props under container by
@@ -6346,19 +6790,24 @@ func _collect_batchable_boxes(node: Node, parent_xf: Transform3D, groups: Dictio
 					(groups[key] as Array).append({"mi": mi, "xf": cur_xf})
 		_collect_batchable_boxes(child, cur_xf, groups)
 
-func _build_interior_lights(hab_root: Node3D) -> void:
+func _build_interior_lights(
+	hab_root: Node3D,
+	up_parent: Node3D = null,
+	down_parent: Node3D = null,
+	empty_block2: bool = false
+) -> void:
 	## 1:1 fixture-matched warm ~5500K lighting across every room and common zone,
 	## wired 1:1 to interactive physical wall switch panels (1 panel per small room,
 	## 1 switch per upstairs hallway, East + West panels for Common, plus Basement Spine & Storage).
 	var up_root := Node3D.new()
 	up_root.name = "InteriorLightsUpstairs"
 	up_root.add_to_group("review_living")
-	hab_root.add_child(up_root)
+	(up_parent if up_parent != null else hab_root).add_child(up_root)
 
 	var down_root := Node3D.new()
 	down_root.name = "InteriorLightsBasement"
 	down_root.add_to_group("review_basement")
-	hab_root.add_child(down_root)
+	(down_parent if down_parent != null else hab_root).add_child(down_root)
 
 	var warm_5500k := Color(1.0, 0.955, 0.89) # warm-alive ~5500K sunlit white
 	var berth_warm := Color(1.0, 0.92, 0.82) # cozy warm residential white
@@ -6395,11 +6844,11 @@ func _build_interior_lights(hab_root: Node3D) -> void:
 
 	# --- UPSTAIRS SMALL ROOMS (1 panel per berth & hygiene pod right inside door; all start OFF by default) ---
 	# Per-crew Kelvin warmth + softened shadows + strictly-contained non-shadow bounce fills (0 wall bleed, 0 extra shadow omnis!)
-	var is_player_hab := (hab_root.name == "H2_PLAYER")
-	var b1_col := _berth_kelvin_color(hab_root.name, 1)
-	var b2_col := _berth_kelvin_color(hab_root.name, 2)
-	var b3_col := _berth_kelvin_color(hab_root.name, 3)
-	var b4_col := _berth_kelvin_color(hab_root.name, 4)
+	var is_player_hab := (hab_root.name == "H2_PLAYER") and not empty_block2
+	var b1_col := berth_warm if empty_block2 else _berth_kelvin_color(hab_root.name, 1)
+	var b2_col := berth_warm if empty_block2 else _berth_kelvin_color(hab_root.name, 2)
+	var b3_col := berth_warm if empty_block2 else _berth_kelvin_color(hab_root.name, 3)
+	var b4_col := berth_warm if empty_block2 else _berth_kelvin_color(hab_root.name, 4)
 	var fx_b1 := _pendant_fixture(up_root, Vector3(-7.8, 2.66, -3.8625), 1.15, 1.45, 7.4, b1_col)
 	var fx_b2 := _pendant_fixture(up_root, Vector3(-7.8, 2.68, -1.0875), 1.15, 1.45, 7.4, b2_col)
 	var fx_b3 := _pendant_fixture(up_root, Vector3(7.8, 2.66, -3.8625), 1.15, 1.45, 7.4, b3_col)
@@ -6468,10 +6917,10 @@ func _build_interior_lights(hab_root: Node3D) -> void:
 	)
 	var fx_lab_p := _ceiling_panel_fixture(down_root, Vector3(8.36, b_fix_y, -2.95), Vector2(1.50, 0.46), 1.55, 7.8 if is_player_hab else 7.5, par_warm if is_player_hab else warm_5500k)
 	# All lab lights start OFF by default except H2_PLAYER's unified B-03+B-04 Player Agronomy Executive Suite!
-	var sw_la := "NOC / TELEOPS" if is_h1 else ("GEOPHYSICS" if is_h3 else "SYNBIO LAB")
-	var sw_lb := "UTILITIES" if is_h1 else ("SUITS & ROBOTICS" if is_h3 else "GEOCHEM LAB")
-	var sw_lc := "SHOP WEST" if is_h1 else ("CERAMICS WEST" if is_h3 else "PLAYER LAB W")
-	var sw_lp := "SHOP EAST" if is_h1 else ("CERAMICS EAST" if is_h3 else "PLAYER LAB")
+	var sw_la := "LAB B-01" if empty_block2 else ("NOC / TELEOPS" if is_h1 else ("GEOPHYSICS" if is_h3 else "SYNBIO LAB"))
+	var sw_lb := "LAB B-02" if empty_block2 else ("UTILITIES" if is_h1 else ("SUITS & ROBOTICS" if is_h3 else "GEOCHEM LAB"))
+	var sw_lc := "SUITE WEST" if empty_block2 else ("SHOP WEST" if is_h1 else ("CERAMICS WEST" if is_h3 else "PLAYER LAB W"))
+	var sw_lp := "SUITE EAST" if empty_block2 else ("SHOP EAST" if is_h1 else ("CERAMICS EAST" if is_h3 else "PLAYER LAB"))
 	var sws_lab_a := _add_switch_panel(down_root, Vector3(-7.50, -1.33, -0.955), PI, sw_la, [{"label": sw_la, "fx": fx_lab_a}], false)
 	var sws_lab_b := _add_switch_panel(down_root, Vector3(-1.95, -1.33, -0.955), PI, sw_lb, [{"label": sw_lb, "fx": fx_lab_b}], false)
 	var sws_lab_c := _add_switch_panel(down_root, Vector3(3.63, -1.33, -0.955), PI, sw_lc, [{"label": sw_lc, "fx": fx_lab_c}], is_player_hab)
@@ -6497,9 +6946,9 @@ func _build_interior_lights(hab_root: Node3D) -> void:
 	var fx_st_w := _ceiling_panel_fixture(down_root, Vector3(1.80, b_fix_y, 3.15), Vector2(1.35, 0.42), 1.45, 8.0, warm_5500k)
 	var fx_st_e := _ceiling_panel_fixture(down_root, Vector3(8.00, b_fix_y, 3.15), Vector2(1.35, 0.42), 1.45, 8.0, warm_5500k)
 	var sws_storm := _add_switch_panel(down_root, Vector3(-8.05, -1.33, 0.955), 0.0, "STORM HAVEN", [{"label": "STORM HAVEN", "fx": fx_storm}])
-	var sw_n01_lbl := "MEDICAL" if is_h1 else ("HUMAN FACTORS" if is_h3 else "PETROLOGY LAB")
-	# H1 Trauma Medbay M-01 starts ON; H2 (Kwame Petrology) & H3 (Elena Human Factors) N-01 labs start OFF by default
-	var sws_med := _add_switch_panel(down_root, Vector3(-3.70, -1.33, 0.955), 0.0, sw_n01_lbl, [{"label": sw_n01_lbl, "fx": fx_med}], is_h1)
+	var sw_n01_lbl := "LAB N-01" if empty_block2 else ("MEDICAL" if is_h1 else ("HUMAN FACTORS" if is_h3 else "PETROLOGY LAB"))
+	# H1 Trauma Medbay M-01 starts ON; H2/H3 & empty Block 2 N-01 labs start OFF by default
+	var sws_med := _add_switch_panel(down_root, Vector3(-3.70, -1.33, 0.955), 0.0, sw_n01_lbl, [{"label": sw_n01_lbl, "fx": fx_med}], is_h1 and not empty_block2)
 	var sws_storage := _add_switch_panel(down_root, Vector3(-2.245, -1.33, 2.60), PI * 0.5, "STORAGE", [
 		{"label": "STORAGE W", "fx": fx_st_w},
 		{"label": "STORAGE E", "fx": fx_st_e},
@@ -6532,6 +6981,7 @@ func _build_interior_lights(hab_root: Node3D) -> void:
 	bounce_down.omni_attenuation = 1.15
 	bounce_down.shadow_blur = 1.6
 	_stair_bounces.append({
+		"hab": hab_root.name,
 		"up": bounce_up,
 		"down": bounce_down,
 		"from_basement": stair_from_basement,
@@ -6738,28 +7188,29 @@ func _build_interior_lights(hab_root: Node3D) -> void:
 				(door_node as Node).connect("openness_changed", cb)
 	_hab_doors[hab_tag] = _cur_hab_doors.duplicate()
 
-	# Register every room for occupancy-aware virtual/rendered lighting (Item 1a)
-	var hx_o := hab_root.position.x
-	_register_occupancy_room(hab_tag, "berth1", hx_o, Vector3(-11.0, -0.10, -5.1), Vector3(-4.6, 3.60, -2.475), [d_b1], [Vector3(hx_o - 4.60, 1.2, -3.375)], sws_b1, false)
-	_register_occupancy_room(hab_tag, "berth2", hx_o, Vector3(-11.0, -0.10, -2.475), Vector3(-4.6, 3.60, 0.30), [d_b2], [Vector3(hx_o - 4.60, 1.2, -0.60)], sws_b2, false)
-	_register_occupancy_room(hab_tag, "berth3", hx_o, Vector3(4.6, -0.10, -5.1), Vector3(11.0, 3.60, -2.475), [d_b3], [Vector3(hx_o + 4.60, 1.2, -3.375)], sws_b3, false)
-	_register_occupancy_room(hab_tag, "berth4", hx_o, Vector3(4.6, -0.10, -2.475), Vector3(11.0, 3.60, 0.30), [d_b4], [Vector3(hx_o + 4.60, 1.2, -0.60)], sws_b4, false)
-	_register_occupancy_room(hab_tag, "hygiene_w", hx_o, Vector3(-2.15, -0.10, -5.1), Vector3(0.0, 3.60, 0.30), [d_hygw], [Vector3(hx_o - 2.15, 1.2, -2.25)], sws_hyg_w, false)
-	_register_occupancy_room(hab_tag, "hygiene_e", hx_o, Vector3(0.0, -0.10, -5.1), Vector3(2.15, 3.60, 0.30), [d_hyge], [Vector3(hx_o + 2.15, 1.2, -2.25)], sws_hyg_e, false)
-	_register_occupancy_room(hab_tag, "hall_w", hx_o, Vector3(-4.6, -0.10, -5.1), Vector3(-2.15, 3.60, 0.30), [], [], sws_whall, true)
-	_register_occupancy_room(hab_tag, "hall_e", hx_o, Vector3(2.15, -0.10, -5.1), Vector3(4.6, 3.60, 0.30), [], [], sws_ehall, true)
-	_register_occupancy_room(hab_tag, "common", hx_o, Vector3(-11.0, -0.10, 0.30), Vector3(11.0, 3.60, 5.50), [], [], sws_common, true)
-	_register_occupancy_room(hab_tag, "lab_a", hx_o, Vector3(-11.0, -3.00, -5.1), Vector3(-5.575, -0.10, -0.80), [d_laba], [Vector3(hx_o - 8.36, -1.5, -0.80)], sws_lab_a, false)
-	_register_occupancy_room(hab_tag, "lab_b", hx_o, Vector3(-5.575, -3.00, -5.1), Vector3(0.0, -0.10, -0.80), [d_labb], [Vector3(hx_o - 2.79, -1.5, -0.80)], sws_lab_b, false)
-	# Unified double-width B-03+B-04 Executive Suite across ALL 3 habs: opening EITHER door or entering either half lights the unified bay!
-	var suite_doors := [d_labc, d_plab]
-	var suite_dpos := [Vector3(hx_o + 2.79, -1.5, -0.80), Vector3(hx_o + 8.36, -1.5, -0.80)]
-	_register_occupancy_room(hab_tag, "lab_c", hx_o, Vector3(0.0, -3.00, -5.1), Vector3(11.0, -0.10, -0.80), suite_doors, suite_dpos, sws_lab_c, false, [hab_tag + ":player_lab"])
-	_register_occupancy_room(hab_tag, "player_lab", hx_o, Vector3(0.0, -3.00, -5.1), Vector3(11.0, -0.10, -0.80), suite_doors, suite_dpos, sws_lab_p, false, [hab_tag + ":lab_c"])
-	_register_occupancy_room(hab_tag, "storm_haven", hx_o, Vector3(-11.0, -3.00, 0.80), Vector3(-6.7, -0.10, 5.50), [d_storm], [Vector3(hx_o - 8.85, -1.5, 0.80)], sws_storm, false)
-	_register_occupancy_room(hab_tag, "medical", hx_o, Vector3(-6.7, -3.00, 0.80), Vector3(-2.4, -0.10, 5.50), [d_med], [Vector3(hx_o - 4.55, -1.5, 0.80)], sws_med, false, [], is_h1)
-	_register_occupancy_room(hab_tag, "basement_spine", hx_o, Vector3(-11.0, -3.00, -0.80), Vector3(11.0, -0.10, 0.80), [], [], sws_spine, true)
-	_register_occupancy_room(hab_tag, "basement_storage", hx_o, Vector3(-2.4, -3.00, 0.80), Vector3(11.0, -0.10, 5.50), [], [], sws_storage, true)
+	# Register every Block 1 room for occupancy-aware virtual/rendered lighting (Item 1a; empty Block 2 habs have no NPC residents)
+	if not empty_block2:
+		var hx_o := hab_root.position.x
+		_register_occupancy_room(hab_tag, "berth1", hx_o, Vector3(-11.0, -0.10, -5.1), Vector3(-4.6, 3.60, -2.475), [d_b1], [Vector3(hx_o - 4.60, 1.2, -3.375)], sws_b1, false)
+		_register_occupancy_room(hab_tag, "berth2", hx_o, Vector3(-11.0, -0.10, -2.475), Vector3(-4.6, 3.60, 0.30), [d_b2], [Vector3(hx_o - 4.60, 1.2, -0.60)], sws_b2, false)
+		_register_occupancy_room(hab_tag, "berth3", hx_o, Vector3(4.6, -0.10, -5.1), Vector3(11.0, 3.60, -2.475), [d_b3], [Vector3(hx_o + 4.60, 1.2, -3.375)], sws_b3, false)
+		_register_occupancy_room(hab_tag, "berth4", hx_o, Vector3(4.6, -0.10, -2.475), Vector3(11.0, 3.60, 0.30), [d_b4], [Vector3(hx_o + 4.60, 1.2, -0.60)], sws_b4, false)
+		_register_occupancy_room(hab_tag, "hygiene_w", hx_o, Vector3(-2.15, -0.10, -5.1), Vector3(0.0, 3.60, 0.30), [d_hygw], [Vector3(hx_o - 2.15, 1.2, -2.25)], sws_hyg_w, false)
+		_register_occupancy_room(hab_tag, "hygiene_e", hx_o, Vector3(0.0, -0.10, -5.1), Vector3(2.15, 3.60, 0.30), [d_hyge], [Vector3(hx_o + 2.15, 1.2, -2.25)], sws_hyg_e, false)
+		_register_occupancy_room(hab_tag, "hall_w", hx_o, Vector3(-4.6, -0.10, -5.1), Vector3(-2.15, 3.60, 0.30), [], [], sws_whall, true)
+		_register_occupancy_room(hab_tag, "hall_e", hx_o, Vector3(2.15, -0.10, -5.1), Vector3(4.6, 3.60, 0.30), [], [], sws_ehall, true)
+		_register_occupancy_room(hab_tag, "common", hx_o, Vector3(-11.0, -0.10, 0.30), Vector3(11.0, 3.60, 5.50), [], [], sws_common, true)
+		_register_occupancy_room(hab_tag, "lab_a", hx_o, Vector3(-11.0, -3.00, -5.1), Vector3(-5.575, -0.10, -0.80), [d_laba], [Vector3(hx_o - 8.36, -1.5, -0.80)], sws_lab_a, false)
+		_register_occupancy_room(hab_tag, "lab_b", hx_o, Vector3(-5.575, -3.00, -5.1), Vector3(0.0, -0.10, -0.80), [d_labb], [Vector3(hx_o - 2.79, -1.5, -0.80)], sws_lab_b, false)
+		# Unified double-width B-03+B-04 Executive Suite across ALL 3 habs: opening EITHER door or entering either half lights the unified bay!
+		var suite_doors := [d_labc, d_plab]
+		var suite_dpos := [Vector3(hx_o + 2.79, -1.5, -0.80), Vector3(hx_o + 8.36, -1.5, -0.80)]
+		_register_occupancy_room(hab_tag, "lab_c", hx_o, Vector3(0.0, -3.00, -5.1), Vector3(11.0, -0.10, -0.80), suite_doors, suite_dpos, sws_lab_c, false, [hab_tag + ":player_lab"])
+		_register_occupancy_room(hab_tag, "player_lab", hx_o, Vector3(0.0, -3.00, -5.1), Vector3(11.0, -0.10, -0.80), suite_doors, suite_dpos, sws_lab_p, false, [hab_tag + ":lab_c"])
+		_register_occupancy_room(hab_tag, "storm_haven", hx_o, Vector3(-11.0, -3.00, 0.80), Vector3(-6.7, -0.10, 5.50), [d_storm], [Vector3(hx_o - 8.85, -1.5, 0.80)], sws_storm, false)
+		_register_occupancy_room(hab_tag, "medical", hx_o, Vector3(-6.7, -3.00, 0.80), Vector3(-2.4, -0.10, 5.50), [d_med], [Vector3(hx_o - 4.55, -1.5, 0.80)], sws_med, false, [], is_h1)
+		_register_occupancy_room(hab_tag, "basement_spine", hx_o, Vector3(-11.0, -3.00, -0.80), Vector3(11.0, -0.10, 0.80), [], [], sws_spine, true)
+		_register_occupancy_room(hab_tag, "basement_storage", hx_o, Vector3(-2.4, -3.00, 0.80), Vector3(11.0, -0.10, 5.50), [], [], sws_storage, true)
 
 	# Reparent OmniLight3D nodes into per-floor spatial cull groups (keeps switches, diffusers & probes untouched
 	# while allowing zero-cost GPU culling of hidden distant/underground habs so the shadow atlas never overflows).
@@ -6779,14 +7230,17 @@ func _build_interior_lights(hab_root: Node3D) -> void:
 
 	_hab_light_groups.append({
 		"hab": hab_tag,
+		"hab_root": hab_root,
 		"hab_x": hab_root.position.x,
+		"is_block2": empty_block2,
 		"up_lights": up_lights_root,
 		"dn_lights": dn_lights_root,
 		"airlock_ctrl": _cur_hab_doors.get("airlock", null),
 		"tunnel_w_door": _cur_hab_doors.get("tunnel_w", null),
 		"tunnel_e_door": _cur_hab_doors.get("tunnel_e", null),
-		"roof_node": hab_root.get_node_or_null("H2_Roof"),
-		"living_node": hab_root.get_node_or_null("H2_Living"),
+		"basement_node": down_parent if empty_block2 else hab_root.get_node_or_null("H2_Basement"),
+		"roof_node": hab_root.get_node_or_null("RoofShell") if empty_block2 else hab_root.get_node_or_null("H2_Roof"),
+		"living_node": up_parent if empty_block2 else hab_root.get_node_or_null("H2_Living"),
 	})
 
 	_apply_night_dimming()
@@ -6815,6 +7269,7 @@ func _add_hygiene_soft_ambient_fill(parent_light: Light3D, room_center: Vector3,
 		"base_energy": 0.44,
 		"diffusers": [],
 		"parent_gated": true,
+		"hab": _cur_hab_tag,
 	})
 
 func _add_ambient_probe(
@@ -6958,11 +7413,17 @@ func _update_hab_light_culling(force: bool = false) -> void:
 	for g: Dictionary in _hab_light_groups:
 		var rn: Node3D = g["roof_node"] as Node3D
 		var ln: Node3D = g["living_node"] as Node3D
+		var bn: Node3D = g.get("basement_node", null) as Node3D
+		var hr: Node3D = g.get("hab_root", null) as Node3D
 		var r_hid := rn != null and not rn.visible
 		var l_hid := ln != null and not ln.visible
-		if r_hid != bool(g.get("_prev_r_hid", false)) or l_hid != bool(g.get("_prev_l_hid", false)):
+		var b_hid := bn != null and not bn.visible
+		var h_hid := hr != null and not hr.visible
+		if r_hid != bool(g.get("_prev_r_hid", false)) or l_hid != bool(g.get("_prev_l_hid", false)) or b_hid != bool(g.get("_prev_b_hid", false)) or h_hid != bool(g.get("_prev_h_hid", false)):
 			g["_prev_r_hid"] = r_hid
 			g["_prev_l_hid"] = l_hid
+			g["_prev_b_hid"] = b_hid
+			g["_prev_h_hid"] = h_hid
 			cutaway_changed = true
 	if not force and not _cull_dirty and not cutaway_changed and cam_pos.distance_squared_to(_last_cull_cam_pos) < 0.0144:
 		return
@@ -6970,41 +7431,55 @@ func _update_hab_light_culling(force: bool = false) -> void:
 	_cull_dirty = false
 
 	for g: Dictionary in _hab_light_groups:
-		var hx: float = float(g["hab_x"])
-		var dx := cam_pos.x - hx
-		var adx := absf(dx)
-		var in_footprint := (adx <= 11.45 and cam_pos.z >= -5.55 and cam_pos.z <= 5.95)
+		var hab_tag: String = str(g["hab"])
+		var hr: Node3D = g.get("hab_root", null) as Node3D
+		var is_b2 := bool(g.get("is_block2", false))
+		var up_grp: Node3D = g["up_lights"] as Node3D
+		var dn_grp: Node3D = g["dn_lights"] as Node3D
+		var hab_visible := hr == null or hr.visible
+		var unpowered := bool(_unpowered_habs.get(hab_tag, false))
+		if not hab_visible or unpowered:
+			if up_grp != null and up_grp.visible:
+				up_grp.visible = false
+			if dn_grp != null and dn_grp.visible:
+				dn_grp.visible = false
+			continue
+
+		var lp := hr.to_local(cam_pos) if hr != null else Vector3(cam_pos.x - float(g["hab_x"]), cam_pos.y, cam_pos.z)
+		var adx := absf(lp.x)
+		var in_footprint := (adx <= 11.45 and lp.z >= -5.55 and lp.z <= 5.95)
 		var below_roof := false
 		if in_footprint:
-			var roof_ceil := _roof_inner_y(clampf(dx, H2_X0 - WALL_T, H2_X1 + WALL_T), clampf(cam_pos.z, H2_Z0 - WALL_T, H2_Z1 + WALL_T))
-			below_roof = cam_pos.y < roof_ceil + 0.08
-		var in_hab_interior := in_footprint and below_roof and cam_pos.y >= -3.10
-		var in_airlock := (adx <= 2.10 and cam_pos.z >= 5.50 and cam_pos.z <= 8.55 and cam_pos.y >= -0.20 and cam_pos.y <= 2.65)
+			var roof_ceil := _roof_inner_y(clampf(lp.x, H2_X0 - WALL_T, H2_X1 + WALL_T), clampf(lp.z, H2_Z0 - WALL_T, H2_Z1 + WALL_T))
+			below_roof = lp.y < roof_ceil + 0.08
+		var in_hab_interior := in_footprint and below_roof and lp.y >= -3.10
+		var in_airlock := (adx <= 2.10 and lp.z >= 5.50 and lp.z <= 8.55 and lp.y >= -0.20 and lp.y <= 2.65)
 		var air_ctrl: Node = g["airlock_ctrl"] as Node
 		var inner_open := air_ctrl != null and float(air_ctrl.call("get_inner_openness")) > 0.01
-		var near_open_airlock := inner_open and adx <= 5.5 and cam_pos.z >= 5.5 and cam_pos.z <= 13.5 and cam_pos.y <= 3.5
+		var near_open_airlock := inner_open and adx <= 5.5 and lp.z >= 5.5 and lp.z <= 13.5 and lp.y <= 3.5
 
 		var tw: Node = g["tunnel_w_door"] as Node
 		var te: Node = g["tunnel_e_door"] as Node
-		var in_tunnel_y := cam_pos.y >= -3.10 and cam_pos.y <= -0.15
-		var in_adj_tunnel := in_tunnel_y and absf(cam_pos.z) <= 2.2 and (
-			(dx < -10.8 and dx > -16.0 and tw != null) or (dx > 10.8 and dx < 16.0 and te != null)
+		var in_tunnel_y := lp.y >= -3.10 and lp.y <= -0.15
+		var in_adj_tunnel := in_tunnel_y and absf(lp.z) <= 2.2 and (
+			(lp.x < -10.8 and lp.x > -16.0 and tw != null) or (lp.x > 10.8 and lp.x < 16.0 and te != null)
 		)
-		var open_tunnel_near := in_tunnel_y and absf(cam_pos.z) <= 2.2 and adx <= 19.5 and (
-			(dx < 0.0 and tw != null and float(tw.call("get_openness")) > 0.01)
-			or (dx > 0.0 and te != null and float(te.call("get_openness")) > 0.01)
+		var open_tunnel_near := in_tunnel_y and absf(lp.z) <= 2.2 and adx <= 19.5 and (
+			(lp.x < 0.0 and tw != null and float(tw.call("get_openness")) > 0.01)
+			or (lp.x > 0.0 and te != null and float(te.call("get_openness")) > 0.01)
 		)
 
 		var roof_hidden := bool(g.get("_prev_r_hid", false))
 		var living_hidden := bool(g.get("_prev_l_hid", false))
 
 		# Keep BOTH floors of the player's current hab enabled anywhere inside that hab (zero stairwell/floor
-		# pop-in), while culling the other 2 habs completely and culling all 3 habs when outdoors/on roof.
-		var show_up := in_hab_interior or in_airlock or near_open_airlock or (roof_hidden and not living_hidden)
-		var show_dn := in_hab_interior or in_adj_tunnel or open_tunnel_near or living_hidden
+		# pop-in), while culling all other habs completely and culling all habs when outdoors/on roof.
+		var show_up := in_hab_interior or in_airlock or near_open_airlock or (not is_b2 and roof_hidden and not living_hidden)
+		var show_dn := in_hab_interior or in_adj_tunnel or open_tunnel_near or (not is_b2 and living_hidden)
+		if is_b2:
+			show_up = show_up and not living_hidden
+			show_dn = show_dn and not bool(g.get("_prev_b_hid", false))
 
-		var up_grp: Node3D = g["up_lights"] as Node3D
-		var dn_grp: Node3D = g["dn_lights"] as Node3D
 		if up_grp != null and up_grp.visible != show_up:
 			up_grp.visible = show_up
 		if dn_grp != null and dn_grp.visible != show_dn:
@@ -7014,17 +7489,28 @@ func _update_hab_light_culling(force: bool = false) -> void:
 		var inside_sealed_hab := false
 		var any_cutaway := false
 		for g: Dictionary in _hab_light_groups:
-			if bool(g.get("_prev_r_hid", false)) or bool(g.get("_prev_l_hid", false)):
+			var hr: Node3D = g.get("hab_root", null) as Node3D
+			var is_b2 := bool(g.get("is_block2", false))
+			if hr != null and not hr.visible:
+				continue
+			if not is_b2 and (bool(g.get("_prev_r_hid", false)) or bool(g.get("_prev_l_hid", false))):
 				any_cutaway = true
-			var hx: float = float(g["hab_x"])
-			var dx := cam_pos.x - hx
-			var adx := absf(dx)
-			if adx <= 11.15 and cam_pos.z >= -5.25 and cam_pos.z <= 5.65:
-				var roof_ceil := _roof_inner_y(clampf(dx, H2_X0 - WALL_T, H2_X1 + WALL_T), clampf(cam_pos.z, H2_Z0 - WALL_T, H2_Z1 + WALL_T))
-				if cam_pos.y >= -3.10 and cam_pos.y < roof_ceil + 0.05:
-					inside_sealed_hab = true
-		# Strictly 3D-bounded to inter-hab underground tunnels (Tunnel_H1_H2, Tunnel_H2_H3, Tunnel_H3_EastStub,
-		# and Block 2 Tunnel_NS_45 / Tunnel_H6_EastStub) so low Martian craters (y = -7..-50 m) NEVER lose MarsSun!
+			var lp := hr.to_local(cam_pos) if hr != null else Vector3(cam_pos.x - float(g["hab_x"]), cam_pos.y, cam_pos.z)
+			var adx := absf(lp.x)
+			if adx <= 11.15 and lp.z >= -5.25 and lp.z <= 5.65:
+				var roof_ceil := _roof_inner_y(clampf(lp.x, H2_X0 - WALL_T, H2_X1 + WALL_T), clampf(lp.z, H2_Z0 - WALL_T, H2_Z1 + WALL_T))
+				if lp.y >= -3.10 and lp.y < roof_ceil + 0.05:
+					if is_b2:
+						var liv_ok := not bool(g.get("_prev_l_hid", false))
+						var bsmt_ok := not bool(g.get("_prev_b_hid", false))
+						var roof_ok := not bool(g.get("_prev_r_hid", false))
+						if (lp.y < -0.10 and bsmt_ok and liv_ok) or (lp.y >= -0.10 and liv_ok and roof_ok):
+							inside_sealed_hab = true
+					else:
+						inside_sealed_hab = true
+		# Strictly 3D-bounded to active underground tunnels (Block 1 tunnels + revealed Block 2 tunnels)
+		# so low Martian craters (y = -7..-50 m) NEVER lose MarsSun!
+		var tj_vis := _block2_tjunction_root != null and is_instance_valid(_block2_tjunction_root) and _block2_tjunction_root.visible
 		var in_underground_tunnel := (
 			cam_pos.y >= -3.10 and cam_pos.y <= -0.15
 			and (
@@ -7033,8 +7519,14 @@ func _update_hab_light_culling(force: bool = false) -> void:
 					or (cam_pos.x >= 10.95 and cam_pos.x <= 19.05)
 					or (cam_pos.x >= 40.95 and cam_pos.x <= 49.05)
 				))
-				or (cam_pos.x >= 43.35 and cam_pos.x <= 46.65 and cam_pos.z >= -1.65 and cam_pos.z <= 33.00)
-				or (cam_pos.x >= 40.95 and cam_pos.x <= 49.05 and cam_pos.z >= 28.35 and cam_pos.z <= 31.65)
+				or (tj_vis and (
+					(cam_pos.x >= 43.35 and cam_pos.x <= 46.65 and cam_pos.z >= -1.65 and cam_pos.z <= 33.00)
+					or (cam_pos.x >= 40.95 and cam_pos.x <= 49.05 and cam_pos.z >= 28.35 and cam_pos.z <= 31.65)
+				))
+				or (_block2_ew_tunnels_visible and absf(cam_pos.z - BLOCK2_HAB_Z) <= 1.65 and (
+					(cam_pos.x >= -19.05 and cam_pos.x <= -10.95)
+					or (cam_pos.x >= 10.95 and cam_pos.x <= 19.05)
+				))
 			)
 		)
 		var show_ext_dir := any_cutaway or (not inside_sealed_hab and not in_underground_tunnel)
@@ -7106,8 +7598,10 @@ func _sync_dimmable_fixture_energies(night_dim: float) -> void:
 	for entry: Dictionary in _dimmable_fixtures:
 		var l: Light3D = entry["light"] as Light3D
 		if l != null and is_instance_valid(l):
-			var is_on := l.visible
-			if bool(entry.get("parent_gated", false)) and l.get_parent() is Node3D:
+			var hab_k: String = str(entry.get("hab", ""))
+			var unpowered := not hab_k.is_empty() and bool(_unpowered_habs.get(hab_k, false))
+			var is_on := (not unpowered) and l.visible
+			if is_on and bool(entry.get("parent_gated", false)) and l.get_parent() is Node3D:
 				is_on = (l.get_parent() as Node3D).visible
 			l.light_energy = float(entry["base_energy"]) * night_dim if is_on else 0.0
 			for d: Dictionary in entry["diffusers"]:
@@ -7119,6 +7613,12 @@ func _sync_dimmable_fixture_energies(night_dim: float) -> void:
 		var cl: Light3D = air["light"] as Light3D
 		var tm: StandardMaterial3D = air["tube_mat"] as StandardMaterial3D
 		if ctrl == null or not is_instance_valid(ctrl) or cl == null or not is_instance_valid(cl):
+			continue
+		var air_hab: String = str(air.get("hab", ""))
+		if not air_hab.is_empty() and bool(_unpowered_habs.get(air_hab, false)):
+			cl.light_energy = 0.0
+			if tm != null:
+				tm.emission_energy_multiplier = 0.0
 			continue
 		var st: int = int(ctrl.get("state"))
 		if st == 0: # HAB_PRESSURE
@@ -7340,6 +7840,13 @@ func _update_ambient_zones(sync_fixtures: bool = true) -> void:
 		_sync_dimmable_fixture_energies(night_dim)
 	# Pass 1: Own overhead/fixture ambient lighting for every zone (scaled by circadian night_dim)
 	for zone: Dictionary in _ambient_zones:
+		var z_hab: String = str(zone.get("hab", ""))
+		if not z_hab.is_empty() and bool(_unpowered_habs.get(z_hab, false)):
+			zone["own_energy"] = 0.0
+			zone["spill_energy"] = 0.0
+			zone["effective_energy"] = 0.0
+			zone["spill_color"] = zone["base_color"]
+			continue
 		var sum_w := 0.0
 		var max_w := 0.0
 		for pair: Array in zone["lights"]:
@@ -7414,6 +7921,15 @@ func _update_stair_bounce() -> void:
 	for entry: Dictionary in _stair_bounces:
 		var b_up: OmniLight3D = entry["up"]
 		var b_down: OmniLight3D = entry["down"]
+		var sb_hab: String = str(entry.get("hab", ""))
+		if not sb_hab.is_empty() and bool(_unpowered_habs.get(sb_hab, false)):
+			if b_up != null:
+				b_up.light_energy = 0.0
+				b_up.visible = false
+			if b_down != null:
+				b_down.light_energy = 0.0
+				b_down.visible = false
+			continue
 		if b_up != null:
 			var sum_b := 0.0
 			var max_b := 0.0
@@ -7749,6 +8265,7 @@ func _add_switch_panel(parent: Node3D, pos: Vector3, facing_yaw: float, title: S
 			"base_energy": base_e,
 			"diffusers": diff_dim_entries,
 			"switch": sw,
+			"hab": _cur_hab_tag,
 		})
 		sw.toggled.connect(func(_on: bool) -> void:
 			_apply_night_dimming()
@@ -7891,7 +8408,10 @@ func deserialize_site_state(state: Dictionary) -> void:
 func _bake_static_shell() -> void:
 	## Convert each hab's PrintShellCSG into a pure static MeshInstance3D for fast rendering and crisp occlusion
 	await get_tree().process_frame
-	for csg: CSGCombiner3D in _print_csgs:
+	var to_bake := _print_csgs.duplicate()
+	_print_csgs.clear()
+	_print_csg = null
+	for csg: CSGCombiner3D in to_bake:
 		if csg != null and is_instance_valid(csg):
 			var csg_parent := csg.get_parent()
 			var baked_mesh: Mesh = csg.bake_static_mesh()
@@ -7913,11 +8433,12 @@ func _bake_static_shell() -> void:
 					body.add_child(cs)
 					mi.add_child(body)
 				csg_parent.add_child(mi)
+				# Preserve hidden stage collision state if parent Block 2 stage is currently hidden!
+				if csg_parent is Node3D and not (csg_parent as Node3D).is_visible_in_tree():
+					_set_subtree_collision_enabled(mi, false)
 				csg.visible = false
 				csg.use_collision = false
 				csg.queue_free()
-	_print_csgs.clear()
-	_print_csg = null
 
 func _sanity_log() -> void:
 	print("Sanity: 3 aligned H2-class habs (H1=-30, H2=0, H3=+30) + 2 circular brick basement tunnels")

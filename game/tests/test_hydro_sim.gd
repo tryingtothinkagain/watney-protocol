@@ -1967,6 +1967,7 @@ func _test_sample_log_sop104_and_sol_skips(failures: Array[String]) -> void:
 	var hud = mgr.hud
 
 	# 1. Populate all 4 sample_log kinds (probe_sample, titration, calibration, harvest) + verify TIST-SOP-104!
+	sim.calibrate_handheld_probe() # Zero Sol-1 Mars EDL transit drift before running SOP-104 pH band check
 	var rk: String = sim.add_rack("rack_1tier", Vector3(9.0, mgr.FLOOR_Y, -3.0), 0.0)
 	var res: String = sim.add_reservoir("carboy_10l", rk, Vector3.ZERO)
 	var ch: String = sim.add_channel(rk, 0, res, 4)

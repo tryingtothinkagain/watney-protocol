@@ -207,6 +207,12 @@ func _test_full_roundtrip(failures: Array[String]) -> void:
 	src_sim.used_rockwool_plugs += 5
 	src_sim.step_hour(6.0)
 
+	# 7B. Mutate MartianEconomy state (Basalt Wool unlock, custom pricing, goodwill, inbox read)
+	src_sim.economy.execute_npc_action("kwame", "start_basalt_sourcing")
+	src_sim.economy.execute_npc_action("mei", "fund_kiln_batch1")
+	src_sim.economy.set_crop_price("lettuce", 6250.0)
+	src_sim.economy.mark_read("sol1_cal_tariff")
+
 	# Refresh assay after step so last_ion_assay reflects current sump
 	src_sim.run_ion_assay(res_id)
 
@@ -225,6 +231,8 @@ func _test_full_roundtrip(failures: Array[String]) -> void:
 	_assert(int(env_sum.get("racks", 0)) == 1, "Envelope summary.racks == 1", failures)
 	_assert(int(env_sum.get("dwc_units", 0)) == 1, "Envelope summary.dwc_units == 1", failures)
 	_assert(int(env_sum.get("living_plants", 0)) == 3, "Envelope summary.living_plants == 3", failures)
+	_assert(env_data.has("economy") and env_data["economy"] is Dictionary and not (env_data["economy"] as Dictionary).is_empty(), "Envelope persists top-level 'economy' dictionary", failures)
+	_assert_near(float(env_sum.get("cash_balance", 0.0)), float(src_sim.economy.cash_balance), 0.05, "Envelope summary.cash_balance matches MartianEconomy", failures)
 
 	# Load into a completely fresh MarsClock + HydroSim
 	var dst := _make_mock_scene()
@@ -237,6 +245,9 @@ func _test_full_roundtrip(failures: Array[String]) -> void:
 
 	# --- Assert MarsClock exact equality ---
 	_assert(int(dst_clock.get("sol")) == int(src_clock.get("sol")), "MarsClock.sol exact match (14)", failures)
+	_assert_near(float(dst_sim.economy.cash_balance), float(src_sim.economy.cash_balance), 0.05, "MartianEconomy.cash_balance exact match across disk save/load", failures)
+	_assert(bool(dst_sim.economy.unlocks["basalt_batch1_funded"]) and absf(float(dst_sim.economy.crop_prices["lettuce"]) - 6250.0) < 0.01, "MartianEconomy unlocks & custom crop prices restored from disk", failures)
+	_assert(dst_sim.economy.get_unread_count() == src_sim.economy.get_unread_count() and int(dst_sim.economy.crew_state["mei"]["goodwill"]) == int(src_sim.economy.crew_state["mei"]["goodwill"]), "MartianEconomy inbox unread count & crew goodwill restored from disk", failures)
 	_assert_near(float(dst_clock.get("minutes_in_sol")), float(src_clock.get("minutes_in_sol")), EPS, "MarsClock.minutes_in_sol exact match", failures)
 	_assert_near(float(dst_clock.get("time_scale_min_per_sec")), float(src_clock.get("time_scale_min_per_sec")), EPS, "MarsClock.time_scale_min_per_sec exact match", failures)
 	_assert(bool(dst_clock.get("paused")) == bool(src_clock.get("paused")), "MarsClock.paused exact match", failures)

@@ -1,9 +1,8 @@
 # Stage 2 Technical Draft — Hab 1 NOC/SOC Layout & 2-Year Wave 2 Block (H4–H6) Construction Spec
 
-> **Status:** **Stage 2 Technical Draft (Rev 2.1) — Awaiting Director Approval Gate #2** (`docs/AGENT_GUIDE.md`, `D-006`)  
-> **Scope:** Technical Design & Spec ONLY — zero Godot code, scene, mesh, or `MANIFEST.csv` edits until Gate #2 approval.  
+> **Status:** **Rev 3.0 — Updated & Locked to `D-030` / `D-032` / `D-033`** (`docs/AGENT_GUIDE.md`, `D-006`)  
 > **Supersedes (for implementation):** [`HAB1_TELEOPS_AND_WAVE2_CONSTRUCTION_PROPOSAL.md`](HAB1_TELEOPS_AND_WAVE2_CONSTRUCTION_PROPOSAL.md) (preserved intact as Stage 1 audit record).  
-> **Locked Director Inputs:** Tight `15–20 m` North Street (`H4–H6` at `z = +30.0 m`), H1 merged `B-03+B-04` **NOC/SOC & Teleops Command Bay**, clarified `B-02` **Outpost Utilities Lab** (`500 V DC` FSP/ROSA + Rodwell RO/ECLSS), **ISS-inspired Fold-Away Countermeasure Gym (`H1-GYM-01`) inside Hab 1**, embedded airlocks/doorframes during Phase 2 printing, side-cast pre-fabbed vaulted roof panels + compact `0.38 g` crane in Phase 3, **full seeded-random daily life routines (`Hab1LifeScheduler`) with emergent Cards social rule**, **constant `1.25 m/real-second` traversal speed at `1×`–`60×`**, and zero-rigging floating T-pose placeholder bodies for Stage 3 Rough.
+> **Locked Director Inputs (`D-030`–`D-033`):** Block 2 (`H4–H6`) at `z = +30.0 m` as **exact South-facing (`rotation.y = PI`) carbon copies** of Block 1's standardized `D-032` hab template (`z ∈ [24.35..35.25]`, South EVA airlocks facing `H1–H3` across a `~7.2 m` clear North Street ramp-to-ramp promenade, E–W tunnels dead-center at `z = +30.0` linking `H4 ↔ H5 ↔ H6 ↔ Tunnel_NS_45`); **6-Stage Pit-to-Hand-Furnished Construction Sequence** (real `~3.0 m`-deep walkable basement pits → basement/tunnels → living walls & embedded South airlocks → side-cast roof hoist → **human crew dust sweep/HEPA cleanout** → **human crew hand furniture install** yielding 100% walkable empty carbon-copy `H4–H6`!); H1 `D-030` NOC↔Shop swap (`B-01` Compact NOC, `B-03+B-04` Unified Full Machine Shop, `N-01` Samira Medbay, `NE` ISS Fold-Away Gym `H1-GYM-01`); seeded-random daily life routines (`Hab1LifeScheduler`) at constant `1.25 m/real-second` traversal speed.
 
 ---
 
@@ -11,48 +10,49 @@
 
 All coordinates are verified directly against `site_builder.gd`, `mars_landscape_builder.gd`, `mars_surface_infra_builder.gd`, and `mars_trail_signpost.gd`:
 
-### 1.1 Block 1 vs. Block 2 Tight North Street (`30.0 m × 30.0 m` Grid)
-- **Block 1 (`H1–H3`) Centers:** `H1 (-30.0, 0.0)`, `H2 (0.0, 0.0)`, `H3 (+30.0, 0.0)`
+### 1.1 Block 1 vs. Block 2 Facing North Street (`30.0 m × 30.0 m` Grid — `D-033` South-Facing Lock)
+- **Block 1 (`H1–H3`) Centers (`rotation.y = 0`, Airlocks Face North `+Z`):** `H1 (-30.0, 0.0)`, `H2 (0.0, 0.0)`, `H3 (+30.0, 0.0)`
   - Block 1 outer North lavacrete wall (`H2_Z1 + WALL_T`): **`z = +5.80 m`**
   - Block 1 pressurized `+Z` EVA airlock chamber: `z ∈ [+5.80, +8.40 m]`
   - Block 1 airlock exterior porch & Mars ramp toe: **`z = +11.16 m`**
-- **Block 2 (`H4–H6`) Centers *(Same `+Z` North Airlock Orientation!)*:**
+- **Block 2 (`H4–H6`) Centers *(Exact Carbon Copies of `D-032` Unified Hab, Rotated `180°` around Y → `rotation.y = PI`, Airlocks Face SOUTH `-Z`!)*:**
   - **`H4 = (-30.0, +30.0)`**, **`H5 = (0.0, +30.0)`**, **`H6 = (+30.0, +30.0)`**
-  - Block 2 outer South lavacrete wall (`30.0 - 5.10 - 0.30`): **`z = +24.60 m`**
-  - Block 2 outer North lavacrete wall (`30.0 + 5.50 + 0.30`): **`z = +35.80 m`**
-  - Block 2 North EVA airlock ramp toe (`30.0 + 11.16`): **`z = +41.16 m`**
-- **Resulting Tight Frontier Street Clearances:**
-  - **Main Wall-to-Wall Street Width (`+5.80 m` → `+24.60 m`):** **`18.80 m`** *(squarely inside Director's `15–20 m` target!)*
-  - **Clear Street Width Past Block 1 Airlock Ramp Toe (`+11.16 m` → `+24.60 m`):** **`13.44 m`** — enough for the `CON-PRT-01` gantry south rail (`z ≈ +22.2 m`, `2.4 m` off the South wall) PLUS a `~6 m` rover/hauler haul lane PLUS safe pedestrian apron!
-  - **Why Same `+Z` Orientation Beats 180°-Flipped:** Keeping Block 2's airlocks on `+Z` (facing North toward Ship 4) keeps Block 2's South wall completely flush — avoiding two opposing `5.36 m` airlock porches pinching the street down to `< 8.5 m`.
-  - **Bonus — Perfect `30 m × 30 m` Outpost Grid:** Matches `HAB_SPACING_X = 30.0 m` identically, giving Era 2's N–S brick tunnel (`H1↔H4` or `H2↔H5`, `~18.8 m` clear bore!) clean orthogonal geometry!
+  - Block 2 outer South lavacrete wall (`z_south`, facing North Street): **`z = +24.35 m`**
+  - Block 2 outer North lavacrete wall (`z_north`): **`z = +35.25 m`**
+  - Block 2 **South-facing (`-Z`) EVA airlock chamber & ramp toe:** extends South into North Street to **`z ≈ +18.36..+18.84 m`**
+- **Resulting Frontier Street & Tunnel Clearances (`D-033`):**
+  - **Main Wall-to-Wall Street Width (`+5.80 m` → `+24.35 m`):** **`18.55 m`**
+  - **Clear North Street Between Opposing Airlock Ramp Toes (`+11.16 m` → `~+18.36 m`):** **`~7.2 m` clear street promenade** — giving Block 1 and Block 2 a cohesive facing Main Street feel where all 6 hab front doors face each other across the road!
+  - **Exact East–West Tunnel Alignment (`z = +30.0 m`):** Because the habs rotate `180°` around `(x_hab, 0, +30.0)`, East–West underground circular Martian-brick tunnel portals remain **dead-center at `z = +30.0 m`**, plugging seamlessly into **`Tunnel_H4_H5`**, **`Tunnel_H5_H6`**, and **`Tunnel_NS_45` (`x = +45.0 m`)**!
 
-### 1.2 Exterior Collision Audit & Minor Parking Shifts
-| Existing Asset | Current `(x, z)` | Clearance to Block 2 (`z_south = +24.60 m`) | Stage 3 Action |
+### 1.2 Exterior Collision Audit & Parking / Pad Layout
+| Existing Asset | Current `(x, z)` | Clearance to Block 2 (`z ∈ [+24.35..+35.25]`, S ramp `~+18.4`) | Stage 3 / `D-033` Action |
 |---|---|---|---|
-| `MarsTrailheadSignpost` | `(+4.2, +15.2)` | **`9.40 m` clear** of H5 wall (`7.0 m` clear of gantry rail) | **Keep untouched!** |
-| `H2 Exterior Cal Post` (`HYD-POST-01`) | `(+2.0, +14.0)` | **`10.60 m` clear** of H5 wall | **Keep untouched!** |
-| `SEV-1 Pressurized Rover` + `Bollard` | `(-16.0, +21.0)` / `(-19.6, +18.2)` | Only `~1.2 m` south of gantry rail (`+22.2 m`) — too tight! | **Shift `~5 m` S/W → `(-17.5, +16.0)` / `(-21.0, +14.2)`** (`6+ m` clear of both H1/H2 ramps & gantry rail!) |
-| `Utility Cart & Trailer` | `(+15.0, +20.0)` | Only `~2.2 m` south of gantry rail | **Shift `4 m` S → `(+15.5, +16.0)`** (symmetric w/ SEV-1!) |
-| `Stowed 3D Gantry` (`CON-PRT-01`) | `(-49.0, +16.5)` | Moves onto active `H4→H5→H6` rails in Phase 2 | Stowed at `(-49.0, +16.5)` during Phases 0, 1, 3, 4 |
-| `Side Roof Casting & Curing Jig` *(NEW)* | — | Placed on West Construction Apron at **`(-52.0, +30.0)`** (`10.7 m` west of H4; shifts/stages beside active hab) | Flat graded apron + compact `0.38 g` jib crane (`CON-CRN-02`) |
-| `Starship Haul Corridor` | `(+50, +28) → (+160, +268)` | `~8.7 m` east of H6 east wall (`+41.3`) | Shift south anchor `6 m` East → **`(+56, +28)`** (`~14.7 m` clear of H6!) |
+| `MarsTrailheadSignpost` | `(+4.2, +15.2)` | Centered inside the `~7.2 m` clear North Street promenade (`~3.2 m` south of H5 ramp toe) | **Keep untouched!** |
+| `H2 Exterior Cal Post` (`HYD-POST-01`) | `(+2.0, +14.0)` | Clear on Block 1 north apron (`~4.4 m` south of H5 ramp toe) | **Keep untouched!** |
+| `SEV-1 Pressurized Rover` + `Bollard` | `(-17.5, +16.0)` / `(-21.0, +14.2)` | Positioned along the West promenade clear of H1 & H4 opposing ramps | **Clear!** |
+| `Utility Cart & Trailer` | `(+15.5, +16.0)` | Positioned along the East promenade clear of H2/H3 & H5/H6 opposing ramps | **Clear!** |
+| `Rail-Less 4-Pod Crawler Gantry` (`CON-PRT-01`) | `(-52.5, +41.1)` | Moves onto active `H4→H5→H6` pads in Stages 2–3 (`D-029` zero ground rails!) | Stows at `(-52.5, +41.1)` when idle |
+| `Side Roof Casting & Curing Jig` (`CON-ROOF-01`) | `(-52.0, +30.0)` | Placed on West Construction Apron (`10.7 m` west of H4) | Casts & lifts vaulted roof panels in Stage 4 |
+| `Starship Haul Corridor` | `(+56, +28) → (+160, +268)` | `~14.7 m` east of H6 east wall (`+41.3`) | **Clear!** |
 | `FSP-1/2/3`, `Rodwell`, `Sabatier`, `Lasercomm`, `Ka-Dish`, `ROSA` | West `x ≤ -47.5` / East `x ≥ +49` | `16–105+ m` clear; **zero solar shading on ROSA** | **Keep untouched!** |
-| `Flat Graded Pad` (`mars_landscape_builder.gd`) | `x ∈ [-54, +54], z ∈ [-24, +28]` | Needs North extension to cover H4–H6 + ramps + West casting apron | Extend `PAD_Z_MAX` from `+28.0` → **`+46.0`** (and West apron to `x = -60` for `z ∈ [+20, +42]`) |
+| `Flat Graded Pad & Oversized Pit Cutouts` (`mars_landscape_builder.gd`) | `x ∈ [-54, +54], z ∈ [-24, +46]` | Oversized **`25.5 m × 14.1 m × 3.85 m`-deep** cutouts (`+1.60 m` wider on all 4 sides of `z ∈ [24.35..35.25]`, `+1.0 m` deeper below slab exposing icy permafrost strata!) accommodate Stage 1A excavation + Stage 1B dry-topsoil thermal liner! | Cutout terrain under `H4/H5/H6` |
 
 ```text
-                                 N (+Z)  ──> Ship 4 / Olympus Pad (+180, +300) [~305 m NNE]
+                                 N (+Z)  ──> Twin Olympus Pads 1 (+180,+300) & 2 (+360,+300)
                                    │
-   [Side Roof Casting Jig]         │   Block 2 @ z = +30.0 m (S wall = +24.6 m, N ramp = +41.2 m)
-   (-52, +30) + 0.38g Crane ──►  ┌────────┐  ┌────────┐  ┌────────┐  ◄── Haul Road (+56,+28)→
-                                 │H4(-30) │══│ H5 (0) │══│H6(+30) │
-                                 └────────┘  └────────┘  └────────┘
-        ◄── 18.80 m Wall-to-Wall North Street (13.44 m clear past Block 1 airlock ramps!) ──►
+   [Side Roof Casting Jig]         │   Block 2 @ z = +30.0 m (N wall = +35.25 m, S wall = +24.35 m)
+   (-52, +30) + 0.38g Crane ──►  ┌────────┐  ┌────────┐  ┌────────┐  ◄── Tunnel_NS_45 (x=+45.0)
+                                 │H4(-30) │══│ H5 (0) │══│H6(+30) │══╋══ (E-W tunnels @ z=+30.0!)
+                                 └───┬┬───┘  └───┬┬───┘  └───┬┬───┘  ║
+                                     ▼ (S Airlocks @ ~+18.4) ▼       ║
+        ◄── ~7.2 m Clear North Street Promenade (ramp-to-ramp) ──►   ║
               SEV-1 (-17.5,+16)   Signpost (+4.2,+15.2)   Cart (+15.5,+16)
-                                 ┌────────┐  ┌────────┐  ┌────────┐
-   [FSP x=-147]  [Rodwell]       │H1(-30) │══│ H2 (0) │══│H3(+30) │  [Laser/Ka]  [ROSA x=+70..120]
+                                     ▲ (N Airlocks @ +11.16) ▲       ║
+                                 ┌───┴┴───┐  ┌───┴┴───┐  ┌───┴┴───┐  ║
+   [FSP x=-147]  [Rodwell]       │H1(-30) │══│ H2 (0) │══│H3(+30) │══╋══ (E-W tunnels @ z=0.0)
                                  └────────┘  └────────┘  └────────┘
-                                 Block 1 @ z = 0.0 m (N wall = +5.8 m, N ramp = +11.16 m)
+                                 Block 1 @ z = 0.0 m (N wall = +5.80 m, rotation.y = 0)
 ```
 
 ---
@@ -106,17 +106,19 @@ Zero outer shell, roof, stairwell, or tunnel rework in `site_builder.gd` — onl
 
 ---
 
-## 3. Hyper-Realistic 680-Sol Wave 2 (`H4–H6`) Construction Sequence
+## 3. Hyper-Realistic 6-Stage Wave 2 (`H4–H6`) Construction Sequence (`D-033`)
 
-Nominal build completes at **Sol 680**, preserving a realistic **~184-sol commissioning & dust-storm margin** before **Ship 5 lands on `2040-05-22` (`Sol 864`)** (`docs/MANIFEST.md`).
+Nominal build completes at **Sol 680**, preserving a realistic **~184-sol commissioning & dust-storm margin** before **Wave 3 (`SHIP-06`) lands on `2040-05-22` (`Sol 864`)** (`docs/MANIFEST.md`). Every stage produces real walkable, observable geometry — finishing with **100% walkable empty carbon-copy habs** (`0` personal effects, `0` custom bedroom props, `0` custom lab machines)!
 
-| Phase | Sol Window | Physical Milestones (100% Observable Outside!) | Teleop / Autonomous Execution |
+| Stage | Sol Window | Physical Milestones (100% Observable & Walkable!) | Teleop / Autonomous / Human Execution |
 |---|---|---|---|
-| **Phase 0: Survey, Grading & Apron Prep** | **Sols 1–40** (`40 sols`) | Survey beacons staked at `H4/H5/H6` (`z = +30.0 m`); North Street & West Casting Apron (`-52, +30`) graded flat; borrow-spoil mound builds; `CON-EXC-01` moves from stowed yard onto site. | **Cal** drives `CON-EXC-01` from **NOC Rig 1**; **Nadya** validates alignment & sets gantry rail anchors. |
-| **Phase 1: Basement Pits, Sintered Slabs & Tunnel Trenches** | **Sols 41–120** (`80 sols`) | `3 ×` basement pits (`-2.9 m`) excavated sequentially (`H4→H5→H6`); microwave head (`CON-SINT-01`) sinters basalt floor slabs; N–S & E–W brick tunnel trenches cut and arched. | **Cal** runs RASSOR excavator via Rig 1; **`CON-HAUL-01`** autonomously shuttles spoil to borrow pile; **Nadya** monitors sintering via Rig 2. |
-| **Phase 2: 24/7 Lavacrete Wall Printing w/ Embedded Airlocks & Doorframes** | **Sols 121–420** (`300 sols`: `~100 sols/hab`) | **CRITICAL REALISM:** Before the printer reaches sill height on each hab (`H4: 121–220`, `H5: 221–320`, `H6: 321–420`), **titanium `+Z` EVA airlock bulkheads (`HAB-B2-AIRL`), tunnel rings, and steel interior doorframes are positioned onto the sintered slab/deck**. `CON-PRT-01` gantry then prints **24/7**, extruding `30 mm` lavacrete bead courses (`0 → 6.40 m`) *directly around and locking the embedded frames/airlocks into the monolithic wall*! Meanwhile, **vaulted roof frame panels (`HAB-B2-ROOF`) begin side-casting & curing** in the West Casting Jig (`-52, +30`)! | Gantry prints autonomously 24/7; **`CON-HAUL-01`** continuously refills the `1.75 m` mixer silo from the regolith pile; **Nadya** monitors Rig 2 & performs scheduled nozzle rebuilds in `Shop B-01`; **Cal** balances `500 V DC` FSP/BESS load in `B-02`. |
-| **Phase 3: Pre-Fab Side-Cast Roof Hoist, Sealing & Structural Decks** | **Sols 421–580** (`160 sols`) | Gantry stows back to `(-49, +16.5)`. Cured vaulted lavacrete roof panels (`12/hab`, weighing only `~530 kgf` each in `0.38 g` Mars gravity!) are lifted out of the **Side Casting & Curing Jig** using the **compact low-mass `0.38 g` Truss Jib Crane (`CON-ROOF-01`, geared manual/electric hoist)** and lowered cleanly onto EPDM roof gaskets! Elastomer pressure liners (`HAB-B2-LIN`), inter-floor decks, stairs & hatches installed; exterior pressure-test strobes flash. | **Nadya & Cal** operate crane/teleop hoist + periodic EVA bolt-up shifts; **Dr. Samira** on EVA trauma standby in `MED M-01`. |
-| **Phase 4: MEP/ECLSS Tie-In & Standby Commissioning** | **Sols 581–680** (`100 sols`) | Buried `500 V DC` power feeder & glycol/water trenches backfilled from H1 Substation; interior warm lighting turns on behind H4–H6 portholes; pressurized shells held at `15 °C` standby awaiting Wave 3 interiors on **Ship 5 (`Sol 864`)**. | **Mateo** ties in water/ECLSS loops; **Cal** energizes H4–H6 breakers; **H1 NOC Wall** flips to **`BLOCK 2 READY FOR WAVE 3`**. |
+| **Stage 1A: Oversized Basement Pit Excavation** | **Sols 1–65** (`65 sols`) | Survey beacons staked at `H4/H5/H6`; real oversized **`25.5 m × 14.1 m × 3.85 m`-deep** walkable basement pits dug sequentially (`H4 → H5 → H6`) inside graded Block 2 terrain cutouts — **`+1.60 m` wider on all 4 sides and `+1.0 m` deeper below finished slab**, visibly exposing shallow Arcadia icy permafrost strata! | **Cal** tele-drives the redundant **`CON-EXC-01A/B`** IPEx excavator pair from **H1 `B-01` NOC Rig 1**; **`CON-HAUL-01`** autonomously hauls `6,000 kg` basalt skips out of the pits to the West borrow/spoil pile. |
+| **Stage 1B: Dry-Topsoil Thermal Insulation Liner** | **Sols 66–90** (`25 sols`) | **Permafrost Subsidence Protection:** Before any heated hab concrete touches shallow ice, **`CON-HAUL-01` & `CON-EXC-01`** haul and compact a thick scraped **dry-topsoil thermal insulation bed** onto the pit floor (**`y = -3.85 → -2.82 m`**) and perimeter pit walls, thermally isolating the `21 °C` basement from Arcadia's ice table! | Autonomous **`CON-HAUL-01`** dry-topsoil dump runs + **`CON-EXC-01`** LANCE blade grading & compaction from NOC Rig 1. |
+| **Stage 2: Basement Structure, Annular Dry-Topsoil Backfill & Brick Tunnels** | **Sols 91–210** (`120 sols`) | `CON-PRT-01` crawls across `H4 → H5 → H6` (`CON-SINT-01` microwave head sinters basement floor slabs atop the `-2.82 m` dry-topsoil bed → switches to print nozzle to extrude `22.3 × 10.9 m` lavacrete basement walls inside the lined pit matching the `D-032` unified executive-suite template). **`CON-HAUL-01` & `CON-EXC-01` backfill the `1.60 m` annular thermal trench flush to surface grade with dry topsoil**; precast inter-floor decks, steel ship's stairs, and circular Martian-brick basement tunnels (**`Tunnel_H4_H5`**, **`Tunnel_H5_H6`**, and **`Tunnel_NS_45`** at `x = +45.0 m`) are installed and arched. | **`CON-PRT-01`** runs autonomously 24/7 refilled by **`CON-HAUL-01`**; **Cal** handles annular dry-topsoil backfill via Rig 1; **Nadya** supervises from NOC Rig 2 & rebuilds worn print nozzles in **`H1 B-03+B-04`** Machine Shop. |
+| **Stage 3: Living-Level Walls & Embedded South Airlocks** | **Sols 211–410** (`200 sols`) | Before the printer reaches living-deck sill height on each hab, **South-facing (`-Z`, `rotation.y = PI`) titanium EVA airlock cassettes (`HAB-B2-AIRL`) and steel interior door bucks** are positioned onto the deck. `CON-PRT-01` extrudes `30 mm` lavacrete bead courses continuously *around and locking the embedded airlocks & doorframes into the monolithic walls* while **vaulted roof panels (`HAB-B2-ROOF`) side-cast & cure** on the West apron (`-52, +30`)! | Autonomous 24/7 gantry printing + **`CON-HAUL-01`** silo refills; **Cal** balances `500 V DC` FSP/BESS power in `H1 B-02`; **Nadya** tracks layer height on the `B-01` NOC wall. |
+| **Stage 4: Vaulted Roof Panel Hoist & Pressure Sealing** | **Sols 411–520** (`110 sols`) | `CON-PRT-01` stows flat at `(-52.5, +41.1)`. Cured CHAPEA vaulted lavacrete roof panels (`12/hab`, `~530 kgf` each in `0.38 g`) are lifted from the Side Casting Jig by **`CON-ROOF-01`** (`0.38 g` LSMS folding truss crane) and lowered cleanly onto EPDM roof gaskets. Multi-layer vapor-barrier pressure liners (`HAB-B2-LIN`) and bulkhead tunnel hatches are sealed and pressure-tested. | **Nadya & Cal** operate crane hoist + EVA bolt-up shifts; **Dr. Samira** on EVA trauma standby in `H1 N-01` Medbay. |
+| **Stage 5: Pressurization, Power-Up & Human Crew Dust Cleanout *(Zero Robots Inside!)*** | **Sols 521–595** (`75 sols`) | Buried North-Street utilidor (`x = -42`, `HAB-B2-UTL`) energizes `H4–H6` lighting, HVAC, and `70 kPa` atmosphere. **Human construction crew (strictly ZERO robots inside the pressurized habs!)** enter through `Tunnel_NS_45` and the South airlocks to sweep, mop, and HEPA-vacuum fine residual lavacrete printing dust off every floor, stairwell, and bay across `H4`, `H5`, and `H6`. | **Nadya, Cal, Mateo** (assisted by crew cleanout shifts) physically walk inside `H4–H6` running manual push-brooms & industrial HEPA shop-vacs; **Mateo** commissions ECLSS/water headers. |
+| **Stage 6: Human Crew Hand Furniture Install → Walkable Empty Carbon-Copy Habs** | **Sols 596–680** (`85 sols`) | **Human construction crew** haul flat-pack cargo crates through `Tunnel_NS_45` / South airlocks and **hand-install standard bare uncustomized furniture room-by-room** (bare bed frames, standard desks/single desk-left shelf/door caddy, standard galley cabinetry, hygiene fixtures, standard lounge/dining sets). Upon completion at **Sol 680**, `H4`, `H5`, and `H6` stand open as **100% walkable empty carbon-copy habs** (`0` personal effects, `0` custom bedroom props, `0` custom lab machines — clean blank slates awaiting Wave 3 tenants on `SHIP-06`, Sol 864!). | **Human crew ONLY** carrying flat-pack crates & hand-assembling room-by-room across `H4 → H5 → H6`; **H1 NOC Wall** flips to **`BLOCK 2 READY FOR WAVE 3`**. |
 
 ---
 

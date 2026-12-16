@@ -107,15 +107,15 @@ func _collect_mesh_and_tex_info(root_node: Node) -> Dictionary:
 func _run() -> void:
 	print("=== GlbAssetCache & VRAM Budget Verification ===")
 
-	# 1. Reflection Atlas size budget in project.godot (256x64 required by Godot 4.8 UPDATE_ALWAYS probe priming;
-	#    strictly capped <= 256px & <= 64 slots so all 61 hab/tunnel ambient probes stay cached under ~256 MB VRAM)
+	# 1. Reflection Atlas size budget in project.godot (256x128 required by Godot 4.8 UPDATE_ALWAYS probe priming
+	#    across Block 1 H1-H3 + Block 2 H4-H6 & underground tunnels without atlas eviction)
 	print("[Test 1] Reflection Atlas budget in project.godot...")
 	var refl_size := int(ProjectSettings.get_setting("rendering/reflections/reflection_atlas/reflection_size", 256))
 	var refl_count := int(ProjectSettings.get_setting("rendering/reflections/reflection_atlas/reflection_count", 64))
 	_assert(refl_size <= 256 and refl_size >= 64,
 		"reflection_atlas/reflection_size is %d (expected 64..256 for Godot 4.8 ambient probe priming)" % refl_size)
-	_assert(refl_count <= 64 and refl_count >= 32,
-		"reflection_atlas/reflection_count is %d (expected 32..64 slots)" % refl_count)
+	_assert(refl_count <= 128 and refl_count >= 32,
+		"reflection_atlas/reflection_count is %d (expected 32..128 slots)" % refl_count)
 
 	# 2. Deduplication + Forced S3TC/RGTC compression across 4K infra, vehicle, rocks, and 2K berth
 	print("[Test 2] Forced S3TC/RGTC compression & shared resource deduplication...")

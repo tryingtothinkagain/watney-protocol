@@ -588,6 +588,14 @@ static func collect_scene_state(scene_root: Node, slot_id: String, label: String
 		if hs is Dictionary:
 			hydro_state = hs as Dictionary
 
+	var economy_state: Dictionary = {}
+	if sim != null and "economy" in sim:
+		var econ_v: Variant = sim.get("economy")
+		if econ_v is Object and (econ_v as Object).has_method("serialize_state"):
+			var es: Variant = (econ_v as Object).call("serialize_state")
+			if es is Dictionary:
+				economy_state = es as Dictionary
+
 	var hydro_sum := _compute_hydro_summary(sim)
 	var player_state: Dictionary = {}
 	if walk_player != null:
@@ -622,6 +630,8 @@ static func collect_scene_state(scene_root: Node, slot_id: String, label: String
 		"total_harvest_g": float(hydro_sum.get("total_harvest_g", 0.0)),
 		"racks": int(hydro_sum.get("racks", 0)),
 		"dwc_units": int(hydro_sum.get("dwc_units", 0)),
+		"cash_balance": float(hydro_sum.get("cash_balance", 45000.0)),
+		"unread_inbox": int(hydro_sum.get("unread_inbox", 0)),
 	}
 
 	return {
@@ -639,6 +649,7 @@ static func collect_scene_state(scene_root: Node, slot_id: String, label: String
 			"site": site_state,
 		},
 		"hydro": hydro_state,
+		"economy": economy_state,
 	}
 
 
@@ -696,6 +707,13 @@ static func apply_scene_state(scene_root: Node, data: Dictionary, file_path: Str
 				var hud_v: Variant = hydro_mgr.get("hud")
 				if hud_v is Object and (hud_v as Object).has_method("refresh_status"):
 					(hud_v as Object).call("refresh_status")
+
+	# 3B. Restore MartianEconomy from top-level `"economy"` if present (100% backward compatible with old saves!)
+	var econ_v: Variant = resolved.get("economy", {})
+	if econ_v is Dictionary and not (econ_v as Dictionary).is_empty() and sim != null and "economy" in sim:
+		var econ_obj: Variant = sim.get("economy")
+		if econ_obj is Object and (econ_obj as Object).has_method("deserialize_state"):
+			(econ_obj as Object).call("deserialize_state", econ_v as Dictionary)
 
 	# Re-anchor HydroLabManager clock tracking cleanly & release suppression.
 	if hydro_mgr != null:

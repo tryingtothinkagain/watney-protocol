@@ -7,6 +7,8 @@ extends RefCounted
 signal state_changed
 signal first_mars_sprout(event: Dictionary)
 
+const MartianEconomyScript := preload("res://scripts/core/martian_economy.gd")
+
 const SAVE_SCHEMA := "watney.hydro_sim"
 const SAVE_VERSION := 1
 const GERM_BASE_EMERGE_H := 28.0 # Median dry-seed emergence (~28h); vigorous outlier emerges ~7-10h earlier!
@@ -310,11 +312,25 @@ var world_sol_length_min: float = 1477.0
 var world_time_scale_min_per_sec: float = 3.3
 
 # Ambient cabin conditions (pressurized H2 Player Lab; or Earth TIST Training Greenhouse when earth_mode == true)
-var earth_mode: bool = false
+var earth_mode: bool = false:
+	set(val):
+		earth_mode = val
+		if economy != null:
+			economy.enabled = not earth_mode
+		if earth_mode and transit_probe_drift and sim_hours < 0.01:
+			transit_probe_drift = false
+			handheld_probe["ph_drift"] = 0.0
+			handheld_probe["last_calibrated_clock"] = "Earth Bay Cal (Sol 1)"
 var cabin_temp_c: float = 23.0
 var cabin_rh: float = 0.65
 var cabin_co2_ppm: float = 1000.0
 var canopy_airflow_m_s: float = 0.35 # Downward laminar canopy airflow (m/s; <0.18 risks Ca tipburn)
+
+# Live Martian Outpost Economy, Utility Metering, Inbox & 11-Crew Favor Engine (bypassed in Earth mode)
+var economy: MartianEconomyScript = null
+
+# Sol 1 Mars EDL landing jolt transit probe drift (-0.65 pH until calibrated or repaired by Ollie; OFF in Earth mode)
+var transit_probe_drift: bool = true
 
 # Player manual water carrier (graduated 10 L carboy)
 var carboy_capacity_l: float = 10.0
@@ -330,11 +346,11 @@ var jugs: Dictionary = {
 
 # Handheld EC/pH/Temp probe calibration drift state (calibrated against Prep Bench buffer bottles)
 var handheld_probe: Dictionary = {
-	"ph_drift": 0.0,            # additive pH reading offset (true_ph + ph_drift)
+	"ph_drift": -0.65,          # Sol 1 Ship-05 EDL transit jolt offset (-0.65 pH until bench calibrated or Ollie solder fix!)
 	"ec_drift_factor": 1.0,     # multiplicative EC scale drift (true_ec * ec_drift_factor)
 	"dips_since_cal": 0,
 	"hours_since_cal": 0.0,
-	"last_calibrated_clock": "Factory Cal (Sol 1)",
+	"last_calibrated_clock": "EDL Transit Drift (Uncalibrated)",
 	"last_buffer_check": {},    # frozen reading when dipped into pH 7.00 / 4.01 / EC 1.413 bench standards
 }
 
@@ -420,6 +436,11 @@ var protocols: Array[Dictionary] = []
 
 
 func _init() -> void:
+	economy = MartianEconomyScript.new(self)
+	economy.enabled = not earth_mode
+	if economy != null:
+		economy.reset_state()
+		economy.enabled = not earth_mode
 	_init_autoclave()
 	_init_germination_bath()
 	_init_protocols()
@@ -1064,6 +1085,8 @@ func draw_utility_water(liters: float) -> float:
 	total_water_drawn_l += drawn
 	if drawn > 0.0:
 		_record_utility_sample(drawn, 0.0)
+		if economy != null and not earth_mode:
+			economy.record_water_drawn(drawn, false)
 	_evaluate_protocols()
 	return drawn
 
@@ -1085,6 +1108,8 @@ func fill_reservoir_utility(res_id: String, liters: float) -> float:
 		return 0.0
 	total_water_drawn_l += amount
 	_record_utility_sample(amount, 0.0)
+	if economy != null and not earth_mode:
+		economy.record_water_drawn(amount, false)
 	r["water_l"] = float(r["water_l"]) + amount
 	r["alkalinity_meq"] = float(r["alkalinity_meq"]) + amount * UTILITY_WATER_ALK_MEQ_L
 	r["dic_mol"] = float(r.get("dic_mol", 0.0)) + amount * UTILITY_WATER_DIC_MOL_L
@@ -1144,7 +1169,10 @@ func dump_reservoir(res_id: String) -> void:
 	if not reservoirs.has(res_id):
 		return
 	var r: Dictionary = reservoirs[res_id]
-	total_water_dumped_l += float(r["water_l"])
+	var dumped_vol := float(r["water_l"])
+	total_water_dumped_l += dumped_vol
+	if economy != null and not earth_mode and dumped_vol > 0.05:
+		economy.record_sump_dump(dumped_vol)
 	r["water_l"] = 0.0
 	r["alkalinity_meq"] = 0.0
 	r["nh4_mol"] = 0.0
@@ -1685,6 +1713,7 @@ func check_handheld_probe_in_buffers() -> Dictionary:
 
 func calibrate_handheld_probe() -> Dictionary:
 	## 2-point pH (7.00 / 4.01) + 1-point EC (1.413 mS/cm) calibration against Prep Bench standards.
+	transit_probe_drift = false
 	handheld_probe["ph_drift"] = 0.0
 	handheld_probe["ec_drift_factor"] = 1.0
 	handheld_probe["dips_since_cal"] = 0
@@ -1773,6 +1802,37 @@ func set_light_params(led_id: String, enabled: bool, height_m: float, dimmer_pct
 	invalidate_ppfd_cache()
 	_recompute_instant_power()
 	_evaluate_protocols()
+
+
+func get_current_lmst_hour() -> float:
+	if mars_clock_linked:
+		return world_minutes_in_sol / 60.0
+	return fposmod(9.0 + sim_hours, MARS_SOL_HOURS)
+
+
+func set_light_schedule(led_id: String, start_hour_lmst: float, photoperiod_h: float = -1.0) -> void:
+	## Align a grow-light rig's photoperiod start hour in Local Mean Solar Time (0..24 LMST).
+	## Shifting start_hour_lmst to 8.0 aligns with Cal's 08:00-17:00 Daytime ROSA TOU ($106.63/kWh).
+	if not lights.has(led_id):
+		return
+	var l: Dictionary = lights[led_id]
+	var start_h := fposmod(start_hour_lmst, 24.0)
+	l["start_hour_lmst"] = start_h
+	l["phase_offset_h"] = 6.0 - start_h
+	if photoperiod_h >= 0.0:
+		l["photoperiod_h"] = clampf(photoperiod_h, 0.0, 24.0)
+	_recompute_instant_power()
+
+
+func apply_rosa_daytime_tou_schedule(photoperiod_h: float = 9.0) -> int:
+	## Shift all enabled grow lights to Cal's clear-sky Daytime ROSA TOU window (start 08:00 LMST).
+	var updated := 0
+	for led_id: String in lights:
+		var l: Dictionary = lights[led_id]
+		if bool(l.get("enabled", true)):
+			set_light_schedule(led_id, 8.0, photoperiod_h)
+			updated += 1
+	return updated
 
 
 func _normalize_crop_key(crop_key: String) -> String:
@@ -1954,6 +2014,8 @@ func seed_site(ch_id: String, site_idx: int, crop_key: String = "lettuce", note_
 			_refresh_dwc_started_meta(dwc_id)
 	elif rack_id != "":
 		_set_tier_note_if_needed(rack_id, tier_idx, ck, note_side, tier_was_empty)
+	if economy != null and not earth_mode:
+		economy.notify_seed_sown()
 	_evaluate_protocols()
 	return pid
 
@@ -2039,6 +2101,7 @@ func harvest_site(ch_id: String, site_idx: int) -> Dictionary:
 	var hc_before := int(p.get("harvest_count", 0))
 	var is_multi_tomato_pick := (ck == "tomato" and alive and edible_fresh_g >= 5.0 and hc_before < TOMATO_MAX_FLUSHES and String(p.get("stage", "")) != "senescent")
 
+	var grade_info := MartianEconomyScript.compute_plant_grade(p)
 	if alive and edible_fresh_g >= 5.0:
 		total_harvest_fresh_g += edible_fresh_g
 		total_harvest_dry_g += dry_g
@@ -2046,6 +2109,11 @@ func harvest_site(ch_id: String, site_idx: int) -> Dictionary:
 		harvest_by_crop[ck] = float(harvest_by_crop.get(ck, 0.0)) + edible_fresh_g
 		p["harvest_count"] = hc_before + 1
 		p["total_harvested_g"] = float(p.get("total_harvested_g", 0.0)) + edible_fresh_g
+		if economy != null and not earth_mode:
+			grade_info = economy.record_harvest_yield(ck, edible_fresh_g, p)
+	var harvest_grade := String(grade_info.get("grade", "B"))
+	var harvest_health := float(grade_info.get("health", 0.8))
+	var harvest_grade_reason := String(grade_info.get("reason", ""))
 
 	if alive and (edible_fresh_g >= 5.0 or ck != "tomato"):
 		var cult := String(p.get("cultivar", CROP_SPECS.get(ck, {}).get("cultivar", ck)))
@@ -2054,7 +2122,7 @@ func harvest_site(ch_id: String, site_idx: int) -> Dictionary:
 		_append_sample_log(
 			"harvest",
 			String(ch["label"]),
-			"%s%s — %.1f g fresh (%.2f g dry)%s" % [cult, flush_tag, edible_fresh_g, dry_g, q_suffix],
+			"%s%s [Grade %s] — %.1f g fresh (%.2f g dry)%s" % [cult, flush_tag, harvest_grade, edible_fresh_g, dry_g, q_suffix],
 			-1.0,
 			-1.0,
 			-1.0,
@@ -2063,6 +2131,9 @@ func harvest_site(ch_id: String, site_idx: int) -> Dictionary:
 				"cultivar": cult,
 				"fresh_g": edible_fresh_g,
 				"dry_g": dry_g,
+				"grade": harvest_grade,
+				"grade_health": harvest_health,
+				"grade_reason": harvest_grade_reason,
 				"quality_note": quality_note,
 				"harvest_count": int(p.get("harvest_count", 0)),
 			}
@@ -2089,6 +2160,9 @@ func harvest_site(ch_id: String, site_idx: int) -> Dictionary:
 			"crop_key": ck,
 			"fresh_g": edible_fresh_g,
 			"dry_g": dry_g,
+			"grade": harvest_grade,
+			"grade_health": harvest_health,
+			"grade_reason": harvest_grade_reason,
 			"alive": true,
 			"kept_alive": true,
 			"harvest_count": hc_now,
@@ -2114,6 +2188,9 @@ func harvest_site(ch_id: String, site_idx: int) -> Dictionary:
 		"crop_key": ck,
 		"fresh_g": edible_fresh_g,
 		"dry_g": dry_g,
+		"grade": harvest_grade,
+		"grade_health": harvest_health,
+		"grade_reason": harvest_grade_reason,
 		"alive": alive,
 		"kept_alive": false,
 		"harvest_count": int(p.get("harvest_count", 0)),
@@ -2529,7 +2606,7 @@ func _record_first_mars_sprout(unit_id: String, slot_idx: int, crop_key: String)
 		}
 	)
 	_push_alert("FIRST_MARS_SPROUT", msg, true, unit_id)
-	first_mars_sprout.emit({
+	var ev_payload := {
 		"code": "FIRST_MARS_SPROUT",
 		"sol": first_mars_sprout_sol,
 		"hour": first_mars_sprout_hour,
@@ -2539,7 +2616,10 @@ func _record_first_mars_sprout(unit_id: String, slot_idx: int, crop_key: String)
 		"crop_key": ck,
 		"cultivar": crop_name,
 		"message": msg,
-	})
+	}
+	if economy != null and not earth_mode:
+		economy.notify_first_mars_sprout(ev_payload)
+	first_mars_sprout.emit(ev_payload)
 
 
 func sow_bath_slot(slot_idx: int, bath_id: String = "", crop_key: String = "lettuce") -> bool:
@@ -2576,6 +2656,8 @@ func sow_bath_slot(slot_idx: int, bath_id: String = "", crop_key: String = "lett
 	var off_h := lerpf(-10.0, -8.4, _sim_hash01(bkey, 7)) if not has_hero else lerpf(-1.0, 15.5, _sim_hash01(bkey, 13))
 	_apply_slot_bio_variance(s, bkey, slot_idx, off_h)
 	_refresh_bath_started_meta(gb)
+	if economy != null and not earth_mode:
+		economy.notify_seed_sown()
 	return true
 
 
@@ -2665,6 +2747,8 @@ func fill_bath_utility(liters: float, bath_id: String = "") -> float:
 		return 0.0
 	total_water_drawn_l += amount
 	_record_utility_sample(amount, 0.0)
+	if economy != null and not earth_mode:
+		economy.record_water_drawn(amount, false)
 	gb["water_l"] = cur + amount
 	_evaluate_protocols()
 	return amount
@@ -2984,6 +3068,8 @@ func fill_autoclave_utility(liters: float) -> float:
 		return 0.0
 	total_water_drawn_l += amount
 	_record_utility_sample(amount, 0.0)
+	if economy != null and not earth_mode:
+		economy.record_water_drawn(amount, false)
 	autoclave["water_l"] = cur + amount
 	_evaluate_protocols()
 	return amount
@@ -4189,6 +4275,7 @@ func step_hour(dt_h: float) -> void:
 		ph_avail_by_res[res_id] = _compute_ph_avail_packed(float(r["ph"]))
 
 	# 3. Update NFT channel film wetness & step every living plant
+	var transp_before := total_transpired_l
 	for ch_id: String in channels:
 		var ch: Dictionary = channels[ch_id]
 		var res_id := String(ch["reservoir_id"])
@@ -4269,6 +4356,11 @@ func step_hour(dt_h: float) -> void:
 		_record_utility_sample(0.0, step_kwh, maxf(0.0, sim_hours - dt_h * 0.5))
 	else:
 		_prune_utility_history()
+	if economy != null and not earth_mode:
+		var transp_step := maxf(0.0, total_transpired_l - transp_before)
+		if transp_step > 0.0:
+			economy.record_transpiration_credit(transp_step)
+		economy.record_power_step(step_kwh, get_current_lmst_hour(), dt_h, get_current_sol())
 	_evaluate_protocols()
 
 
@@ -5237,12 +5329,13 @@ func reset_state() -> void:
 		"ph_down": {"name": "pH Down (0.4M HNO3)", "remaining_ml": 4000.0, "capacity_ml": 4000.0, "dosed_ml": 0.0},
 		"ph_up": {"name": "pH Up (0.4M KOH)", "remaining_ml": 4000.0, "capacity_ml": 4000.0, "dosed_ml": 0.0},
 	}
+	transit_probe_drift = not earth_mode
 	handheld_probe = {
-		"ph_drift": 0.0,
+		"ph_drift": -0.65 if transit_probe_drift else 0.0,
 		"ec_drift_factor": 1.0,
 		"dips_since_cal": 0,
 		"hours_since_cal": 0.0,
-		"last_calibrated_clock": "Factory Cal (Sol 1)",
+		"last_calibrated_clock": "EDL Transit Drift (Uncalibrated)" if transit_probe_drift else "Factory Cal (Sol 1)",
 		"last_buffer_check": {},
 	}
 	_ppfd_cache_dirty = true
@@ -5288,6 +5381,9 @@ func reset_state() -> void:
 	first_mars_sprout_unit_id = ""
 	first_mars_sprout_slot_idx = -1
 	first_mars_sprout_crop = ""
+	if economy != null:
+		economy.reset_state()
+		economy.enabled = not earth_mode
 	_init_autoclave()
 	_init_germination_bath()
 	_init_protocols()
@@ -5373,6 +5469,8 @@ func serialize_state() -> Dictionary:
 		"alerts": _to_json_safe(alerts),
 		"active_alert": _to_json_safe(active_alert),
 		"protocols_progress": proto_progress,
+		"transit_probe_drift": transit_probe_drift,
+		"economy": economy.serialize_state() if economy != null else {},
 	}
 
 
@@ -5403,6 +5501,7 @@ func deserialize_state(data: Dictionary) -> bool:
 	first_mars_sprout_unit_id = String(data.get("first_mars_sprout_unit_id", ""))
 	first_mars_sprout_slot_idx = int(data.get("first_mars_sprout_slot_idx", -1))
 	first_mars_sprout_crop = String(data.get("first_mars_sprout_crop", ""))
+	transit_probe_drift = bool(data.get("transit_probe_drift", false))
 
 	cabin_temp_c = clampf(float(data.get("cabin_temp_c", 23.0)), 12.0, 36.0)
 	cabin_rh = clampf(float(data.get("cabin_rh", 0.65)), 0.20, 0.98)
@@ -5672,6 +5771,13 @@ func deserialize_state(data: Dictionary) -> bool:
 							st["done"] = bool((sdone as Dictionary)[sid])
 				p["complete"] = _all_steps_done(p["steps"])
 
+	# 8B. Martian Economy state (defensive fallback if loading an older save without "economy")
+	if economy != null:
+		var raw_eco: Variant = data.get("economy", null)
+		if raw_eco is Dictionary and not (raw_eco as Dictionary).is_empty():
+			economy.deserialize_state(raw_eco as Dictionary)
+		economy.enabled = not earth_mode
+
 	# 9. Recompute all derived physics & caches
 	for res_id: String in reservoirs:
 		_recompute_solution_state(reservoirs[res_id])
@@ -5712,6 +5818,8 @@ func get_save_summary() -> Dictionary:
 		"protocols_total": protocols.size(),
 		"sol": get_current_sol(),
 		"earth_mode": earth_mode,
+		"cash_balance": economy.cash_balance if economy != null else 45000.0,
+		"unread_inbox": economy.get_unread_count() if economy != null else 0,
 	}
 
 

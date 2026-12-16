@@ -1,30 +1,76 @@
 class_name Wave2ConstructionController
 extends Node3D
-## Live arbitrary-speed deterministic Wave 2 (Block 2: H4-H6) construction controller.
+## Live arbitrary-speed deterministic Wave 2 (Block 2: H4-H6) 6-stage construction controller (D-033).
 ##
-## Architecture (HAB1_AND_WAVE2_CONSTRUCTION_DRAFT.md Rev 2.1):
+## Architecture (D-033 + MarsLandscapeBuilder + SiteBuilder Stage 1):
 ##  - Block 2 centers: H4 (-30.0, +30.0), H5 (0.0, +30.0), H6 (+30.0, +30.0)
-##    keeping +Z airlock orientation so Block 2 South walls sit at z = +24.60 m
-##    (exact 18.80 m wall-to-wall North Street from Block 1's +5.80 m North wall).
-##  - West Roof Casting Apron at (-52.0, +30.0); West Regolith Borrow Cut at (-48.0, +22.5).
-##  - Pure O(1) deterministic state evaluation from continuous Sol (1x, 60x, +30 Sol skips,
-##    or debug_sol_override scrubbing produce identical physical geometry with zero drift).
-##  - Pushes live telemetry every 0.25 s to any Label3D in groups "h1_noc_status_board"
-##    and "h1_countdown_board".
+##    oriented with rotation.y = PI (South-facing EVA airlocks onto North Street:
+##    outer wall at z = +24.20, airlock outer at z = +21.60, ramp toe at z = +18.60).
+##  - Oversized Permafrost Pit cutouts already punched in MarsLandscapeBuilder:
+##    x in [hx - 12.75 .. hx + 12.75] (25.50 m E-W), z in [22.75 .. 36.85] (14.10 m N-S),
+##    providing +1.60 m annular clearance on all 4 sides for dry-topsoil thermal insulation backfill.
+##  - 6-Stage Deterministic Timeline (O(1) at 1x, 60x, bunk-skips, or debug_sol_override scrubbing):
+##      Stage 0  (Sol 1..5):     Survey & Borrow Prep (flush pit caps at y=-0.02, zero black holes!)
+##      Stage 1A (Sol 5..100):   Oversized Permafrost Pit Dig (y=-0.02 -> -3.85 m, ramp + CON-EXC-01 inside)
+##      Stage 1B (Sol 100..165): Scraped Dry-Topsoil Thermal Bed (-3.85 -> -2.82 m) & Wall Liner
+##      Stage 2  (Sol 165..295): Basement Lavacrete Walls inside lined pit + 1.60 m Annular Backfill + Tunnels
+##      Stage 3  (Sol 295..435): Living-Level Lavacrete Shell & South-Facing EVA Airlocks
+##      Stage 4  (Sol 435..555): Side-Cast CHAPEA Vaulted Roof Panels & LSMS Crane Hoisting
+##      Stage 5  (Sol 555..645): Pressurization, Lights ON & HUMAN CREW Dust Cleanout (ZERO robots inside!)
+##      Stage 6  (Sol 645..720): HUMAN CREW Hand Installation of Bare Uncustomized Furniture (1..8 rooms)
+##      Complete (Sol >= 720):   Spotless, 100% walkable empty carbon-copy H4/H5/H6 + open Tunnel_NS_45!
 
+const PAD_Y: float = -0.02
 const BLOCK1_NORTH_WALL_Z: float = 5.80
 const BLOCK2_CENTER_Z: float = 30.0
-const BLOCK2_HALF_W: float = 11.30 # 22.60 m outer E-W footprint
-const BLOCK2_HALF_D: float = 5.40  # 10.80 m outer N-S footprint -> South wall at +24.60 m (18.80 m street)
-const NORTH_STREET_CLEARANCE_M: float = (BLOCK2_CENTER_Z - BLOCK2_HALF_D) - BLOCK1_NORTH_WALL_Z # 18.80 m
 
-const WALL_THICK: float = 0.62
+# Exact rotated (rotation.y = PI, South-facing) Block 2 footprint matching MarsLandscapeBuilder & SiteBuilder
+const B2_HAB_HALF_X: float = 11.15
+const B2_HAB_Z0: float = 24.35 # South airlock wall centerline (local -5.65)
+const B2_HAB_Z1: float = 35.25 # North rear wall centerline (local +5.25)
+const B2_THERMAL_LINER_M: float = 1.60
+const B2_PIT_HALF_X: float = 12.75 # 25.50 m E-W
+const B2_PIT_Z0: float = 22.75     # local -7.25
+const B2_PIT_Z1: float = 36.85     # local +6.85 (14.10 m N-S; local center = -0.20)
+const B2_PIT_LOCAL_Z_CENTER: float = ((B2_PIT_Z0 + B2_PIT_Z1) * 0.5) - BLOCK2_CENTER_Z # -0.20
+const B2_PIT_WIDTH_X: float = B2_PIT_HALF_X * 2.0 # 25.50
+const B2_PIT_DEPTH_Z: float = B2_PIT_Z1 - B2_PIT_Z0 # 14.10
+
+# Pit vertical profile relative to PAD_Y (-0.02 m)
+const PIT_FLOOR_MAX_WORLD_Y: float = -3.85 # +1.03 m deeper than basement slab bottom (-2.82 m)
+const PIT_MAX_DEPTH_M: float = PAD_Y - PIT_FLOOR_MAX_WORLD_Y # 3.83 m
+const THERMAL_BED_TOP_WORLD_Y: float = -2.82
+const THERMAL_BED_LOCAL_Y: float = THERMAL_BED_TOP_WORLD_Y - PAD_Y # -2.80 m
+const LIVING_FLOOR_WORLD_Y: float = 0.19
+const BASEMENT_FLOOR_WORLD_Y: float = -2.68
+
+# Outer wall bounds for proxy shell printing (matches SiteBuilder H2_X1+WALL_T=11.30, Z in [-5.80..+5.40])
+const BLOCK2_HALF_W: float = 11.30
+const BLOCK2_HALF_D: float = 5.60 # outer N-S half-span (South wall at z=24.20, North wall at z=35.40)
+const BLOCK2_LOCAL_Z_MIN: float = -5.80
+const BLOCK2_LOCAL_Z_MAX: float = 5.40
+const NORTH_STREET_CLEARANCE_M: float = (B2_HAB_Z0 - 0.15) - BLOCK1_NORTH_WALL_Z # 18.40 m wall-to-wall
+
+const WALL_THICK: float = 0.32
 const WALL_MAX_H: float = 3.40
 const BEAD_COURSE_M: float = 0.03
 const SLAB_THICK: float = 0.18
 const ROOF_PANELS_PER_HAB: int = 12
+const FURNITURE_ROOMS_PER_HAB: int = 8
 const SHIP5_ARRIVAL_SOL: float = 864.0
 const BINDER_TOTAL_KG: float = 16000.0
+
+# Exact D-033 6-stage milestone boundaries (aligned with Options Construction Scrubber!)
+const SOL_STAGE1A_START: float = 5.0
+const SOL_STAGE1B_START: float = 100.0
+const SOL_STAGE2_START: float = 165.0
+const SOL_STAGE2_BACKFILL_START: float = 220.0
+const SOL_STAGE3_START: float = 295.0
+const SOL_STAGE4_START: float = 435.0
+const SOL_STAGE5_START: float = 555.0 # All exterior heavy robots park cleanly in West Yard!
+const SOL_STAGE6_START: float = 645.0
+const SOL_COMPLETE: float = 720.0
+const WAVE2_STANDBY_SOL: float = SOL_STAGE5_START
 
 const HAB_NAMES: Array[String] = ["H4", "H5", "H6"]
 const HAB_CENTERS_XZ: Array[Vector2] = [
@@ -47,14 +93,22 @@ const BORROW_DOCK_XZ: Vector2 = Vector2(-44.6, 20.2)
 const EXC_POUR_DOCK_XZ: Vector2 = Vector2(-44.6, 22.85)
 const CASTING_BIN_DOCK_XZ: Vector2 = Vector2(-44.8, 27.6)
 
-# Synchronized deterministic cycle frequencies (pure O(1) from continuous sol;
-# calibrated to realistic ~0.15-0.45 m/s autonomous Mars ground speeds at 1x real-time!)
-const HAUL_CYCLE_FREQ: float = 240.0    # ~6.1 min/cycle at 1x, ~6.1 s/cycle at 60x
-const SINTER_CYCLE_FREQ: float = 72.0   # 8-lane boustrophedon sintering sweep (~0.15 m/s at 1x)
-const PRINT_CYCLE_FREQ: float = 96.0    # perimeter + partition course (~0.11 m/s at 1x)
-const CRANE_HOIST_FREQ: float = 96.0    # roof-panel pick/slew/seat cycle (~15 min at 1x, 15 s at 60x)
-const EXC_PHASE01_FREQ: float = 180.0   # dig -> haul -> high-pour cycle (~8 min at 1x)
-const WAVE2_STANDBY_SOL: float = 720.0  # finish grading completes -> park neatly in yard standby
+# Synchronized deterministic cycle frequencies (pure O(1) from continuous sol)
+const HAUL_CYCLE_FREQ: float = 240.0
+const SINTER_CYCLE_FREQ: float = 72.0
+const PRINT_CYCLE_FREQ: float = 96.0
+const CRANE_HOIST_FREQ: float = 96.0
+const EXC_PHASE01_FREQ: float = 180.0
+const CREW_SWEEP_FREQ: float = 160.0
+
+const GANTRY_SUPPORT_WHEEL_RADIUS: float = 0.340
+const GANTRY_PRINT_NOZZLE_BASE_Y: float = 1.590
+const GANTRY_SINTER_HEAD_BASE_Y: float = 1.535
+
+const FURNITURE_ROOM_ORDER: Array[String] = [
+	"berth1", "berth2", "berth3", "berth4",
+	"hygiene", "galley_dining", "lounge", "basement_benches",
+]
 
 @export var debug_sol_override: float = -1.0
 
@@ -62,14 +116,13 @@ var _height_fn: Callable = Callable()
 var _infra_root: Node3D = null
 var _mars_clock: Node = null
 var _site_builder: Node = null
-var _b2_tjunction_built: bool = false
-var _b2_tjunction_open: bool = false
 var _mats: Dictionary = {}
 
 var _telemetry_accum: float = 0.0
 var _last_applied_sol: float = -9999.0
 var last_state: Dictionary = {}
 var last_machinery_state: Dictionary = {}
+var last_crew_state: Dictionary = {}
 var last_noc_text: String = ""
 var last_countdown_text: String = ""
 
@@ -78,16 +131,17 @@ var _hab_nodes: Array[Dictionary] = []
 var _tunnel_trenches: Array[Node3D] = []
 var _borrow_mound: Node3D = null
 var _survey_root: Node3D = null
+var _interior_crew_root: Node3D = null
+var _interior_workers: Array[Dictionary] = []
 
-const GANTRY_SUPPORT_WHEEL_RADIUS: float = 0.340
-const GANTRY_PRINT_NOZZLE_BASE_Y: float = 1.590
-const GANTRY_SINTER_HEAD_BASE_Y: float = 1.535
+# Track last pushed SiteBuilder state per hab to avoid redundant light/collision rebuilds
+var _sb_hab_cache: Array[String] = ["", "", ""]
+var _sb_tunnel_cache: String = ""
 
 # Batch 1 & Batch 2 Stage 3 GLB Rigs & Articulated Pivot Caches
-# Redundant matched IPEx Excavator Pair: Unit A (grading/tandem loader) + Unit B (primary dig/loader)
 var _exc_a: Dictionary = {}
 var _exc_b: Dictionary = {}
-var _excavator_rig: Node3D = null # points to Unit B ("CON_EXC_01_ActiveExcavator") for back-compat
+var _excavator_rig: Node3D = null
 
 var _sinterer_rig: Node3D = null
 var _gantry_rig: Node3D = null
@@ -126,7 +180,7 @@ var _crane_payload: Node3D = null
 var _crane_staging_panel: Node3D = null
 var _crane_wheels: Array[Node3D] = []
 var _crane_deployed_defaults: Dictionary = {}
-var _crane_mode_deployed: int = -1 # -1 unset, 0 stowed Mode A, 1 deployed Mode B
+var _crane_mode_deployed: int = -1
 
 var _conduits_root: Node3D = null
 
@@ -155,6 +209,10 @@ func set_sol_override(sol_val: float) -> void:
 	var target_sol: float = _get_active_sol()
 	_apply_visuals(target_sol)
 	_push_telemetry(last_state)
+
+
+func get_active_sol() -> float:
+	return _get_active_sol()
 
 
 func _process(delta: float) -> void:
@@ -203,123 +261,225 @@ func _get_active_sol() -> float:
 func _sample_ground(x: float, z: float) -> float:
 	if _height_fn.is_valid():
 		return float(_height_fn.call(x, z))
-	return 0.0
+	return PAD_Y
 
 
 # ---------------------------------------------------------------------------
-# PURE O(1) DETERMINISTIC CONSTRUCTION STATE SIMULATOR
+# PURE O(1) DETERMINISTIC 6-STAGE CONSTRUCTION STATE SIMULATOR (D-033)
 # ---------------------------------------------------------------------------
 
 static func compute_state(sol_raw: float) -> Dictionary:
 	var sol: float = maxf(0.0, sol_raw)
+	var stage: int = 0
+	var stage_code: String = "STAGE_0_SURVEY"
 	var phase: int = 0
-	var phase_name: String = "PHASE 0: SURVEY & BORROW PREP"
+	var phase_name: String = "STAGE 0: SURVEY & BORROW PREP"
 	var active_hab_idx: int = 0
-	var print_status: String = "SURVEYING BLOCK 2 PAD"
+	var print_status: String = "SURVEYING BLOCK 2 PAD & BORROW CUT"
 
+	var pit_depth_frac: Array[float] = [0.0, 0.0, 0.0]     # 0 -> 1 (y=-0.02 -> -3.85 m)
+	var thermal_liner_frac: Array[float] = [0.0, 0.0, 0.0] # 0 -> 1 (subfloor -3.85 -> -2.82 + walls)
+	var annular_backfill: Array[float] = [0.0, 0.0, 0.0]   # 0 -> 1 (1.60 m moat -2.82 -> -0.02 m)
 	var slab_progress: Array[float] = [0.0, 0.0, 0.0]
+	var hab_basement_built: Array[bool] = [false, false, false]
 	var hab_wall_heights: Array[float] = [0.0, 0.0, 0.0]
 	var hab_wall_courses: Array[int] = [0, 0, 0]
 	var hab_airlock_placed: Array[bool] = [false, false, false]
+	var hab_living_built: Array[bool] = [false, false, false]
 	var hab_roof_panels: Array[int] = [0, 0, 0]
+	var hab_roof_built: Array[bool] = [false, false, false]
 	var hab_sealed: Array[bool] = [false, false, false]
+	var hab_lights_powered: Array[bool] = [false, false, false]
+	var hab_dust_cleanout: Array[float] = [0.0, 0.0, 0.0]  # 0 (full dust) -> 1 (spotless)
+	var hab_furniture_count: Array[int] = [0, 0, 0]        # 0..8 bare uncustomized rooms
+	var ew_tunnels_visible: bool = false
+	var ns_tiein_open: bool = false
 	var casting_panels_cured: int = 0
 	var binder_used_frac: float = 0.0
 
-	if sol < 41.0:
+	# Staggered pit dig windows (Sol 5..100; all 3 deep by Sol 60!)
+	var dig_windows := [[5.0, 55.0], [18.0, 72.0], [32.0, 95.0]]
+	# Staggered dry-topsoil thermal liner windows (Sol 100..165; H4 100%, H5 ~43%, H6 0% at Sol 130!)
+	var liner_windows := [[100.0, 124.0], [118.0, 146.0], [138.0, 165.0]]
+	# Staggered basement reveal windows (Sol 165..225) & annular backfill windows (Sol 220..295)
+	var bsmt_windows := [[165.0, 185.0], [185.0, 205.0], [205.0, 225.0]]
+	var backfill_windows := [[220.0, 248.0], [242.0, 272.0], [265.0, 295.0]]
+	# Living shell print windows (Sol 295..435; H4 done, H5 active at Sol 360!)
+	var living_windows := [[295.0, 342.0], [342.0, 388.0], [388.0, 435.0]]
+	# Roof panel hoisting windows (Sol 435..555; H4 done, H5 active at Sol 490!)
+	var roof_windows := [[435.0, 475.0], [475.0, 515.0], [515.0, 555.0]]
+	# Stage 5 Human crew dust cleanout windows (Sol 555..645; H4 clean, H5 50% active at Sol 600!)
+	var cleanout_windows := [[555.0, 585.0], [585.0, 615.0], [615.0, 645.0]]
+	# Stage 6 Human crew furniture hand-install windows (Sol 645..720; H4 8/8, H5 ~4-5/8 at Sol 685!)
+	var fitout_windows := [[645.0, 670.0], [670.0, 695.0], [695.0, 720.0]]
+
+	for i in range(3):
+		var dw: Array = dig_windows[i]
+		pit_depth_frac[i] = clampf((sol - float(dw[0])) / (float(dw[1]) - float(dw[0])), 0.0, 1.0)
+		var lw: Array = liner_windows[i]
+		thermal_liner_frac[i] = clampf((sol - float(lw[0])) / (float(lw[1]) - float(lw[0])), 0.0, 1.0)
+		var bw: Array = bsmt_windows[i]
+		if sol >= float(bw[0]):
+			slab_progress[i] = clampf((sol - float(bw[0])) / 12.0, 0.0, 1.0)
+			hab_basement_built[i] = true
+		var af: Array = backfill_windows[i]
+		annular_backfill[i] = clampf((sol - float(af[0])) / (float(af[1]) - float(af[0])), 0.0, 1.0)
+		var lv: Array = living_windows[i]
+		if sol >= float(lv[0]):
+			hab_airlock_placed[i] = true
+			var lu: float = clampf((sol - float(lv[0])) / (float(lv[1]) - float(lv[0])), 0.0, 1.0)
+			if lu >= 1.0:
+				hab_wall_heights[i] = WALL_MAX_H
+				hab_wall_courses[i] = int(round(WALL_MAX_H / BEAD_COURSE_M))
+				hab_living_built[i] = true
+			else:
+				var courses: int = int(floor((lu * WALL_MAX_H) / BEAD_COURSE_M))
+				hab_wall_courses[i] = courses
+				hab_wall_heights[i] = clampf(float(courses) * BEAD_COURSE_M, 0.0, WALL_MAX_H)
+		var rw: Array = roof_windows[i]
+		if sol >= float(rw[0]):
+			var ru: float = clampf((sol - float(rw[0])) / (float(rw[1]) - float(rw[0])), 0.0, 1.0)
+			hab_roof_panels[i] = clampi(int(floor(ru * float(ROOF_PANELS_PER_HAB))), 0, ROOF_PANELS_PER_HAB)
+			if ru >= 1.0:
+				hab_roof_panels[i] = ROOF_PANELS_PER_HAB
+				hab_roof_built[i] = true
+				hab_sealed[i] = true
+		if sol >= SOL_STAGE5_START:
+			hab_lights_powered[i] = true
+			var cw: Array = cleanout_windows[i]
+			hab_dust_cleanout[i] = clampf((sol - float(cw[0])) / (float(cw[1]) - float(cw[0])), 0.0, 1.0)
+		if sol >= SOL_STAGE6_START:
+			hab_dust_cleanout[i] = 1.0
+			var fw: Array = fitout_windows[i]
+			var fu: float = clampf((sol - float(fw[0])) / (float(fw[1]) - float(fw[0])), 0.0, 1.0)
+			hab_furniture_count[i] = clampi(int(floor(fu * float(FURNITURE_ROOMS_PER_HAB) + 0.0001)), 0, FURNITURE_ROOMS_PER_HAB)
+			if sol >= float(fw[1]):
+				hab_furniture_count[i] = FURNITURE_ROOMS_PER_HAB
+
+	ew_tunnels_visible = (sol >= SOL_STAGE2_START + 25.0)
+	ns_tiein_open = (sol >= SOL_STAGE5_START)
+
+	if sol < SOL_STAGE1A_START:
+		stage = 0
+		stage_code = "STAGE_0_SURVEY"
 		phase = 0
-		phase_name = "PHASE 0: SURVEY & BORROW PREP"
-		active_hab_idx = clampi(int(floor(sol / 14.0)), 0, 2)
-		print_status = "EXCAVATOR GRADING WEST BORROW CUT"
-	elif sol < 121.0:
+		phase_name = "STAGE 0: SURVEY & BORROW PREP"
+		active_hab_idx = 0
+		print_status = "SURVEYING BLOCK 2 PAD & BORROW CUT"
+	elif sol < SOL_STAGE1B_START:
+		stage = 1
+		stage_code = "STAGE_1A_PERMAFROST_PIT"
 		phase = 1
-		phase_name = "PHASE 1: EXCAVATION & SINTERING"
-		var p1: float = clampf((sol - 41.0) / 80.0, 0.0, 1.0)
-		var scaled: float = p1 * 3.0
-		active_hab_idx = clampi(int(floor(scaled)), 0, 2)
-		for i in range(3):
-			slab_progress[i] = clampf(scaled - float(i), 0.0, 1.0)
-		casting_panels_cured = int(floor(p1 * 4.0))
-		print_status = "MICROWAVE SINTERING %s FOUNDATION SLAB" % HAB_NAMES[active_hab_idx]
-	elif sol < 421.0:
-		phase = 2
-		phase_name = "PHASE 2: 3D LAVACRETE PRINTING"
-		active_hab_idx = clampi(int(floor((sol - 121.0) / 100.0)), 0, 2)
-		for i in range(3):
-			slab_progress[i] = 1.0
-			var start_s: float = 121.0 + float(i) * 100.0
-			if sol >= start_s:
-				# Critical realism: titanium airlock bulkhead & interior door bucks
-				# are anchored on the slab BEFORE walls print up around them!
-				hab_airlock_placed[i] = true
-				var u: float = clampf((sol - start_s) / 100.0, 0.0, 1.0)
-				if u >= 1.0:
-					hab_wall_heights[i] = WALL_MAX_H
-					hab_wall_courses[i] = int(round(WALL_MAX_H / BEAD_COURSE_M))
-				else:
-					var courses: int = int(floor((u * WALL_MAX_H) / BEAD_COURSE_M))
-					hab_wall_courses[i] = courses
-					hab_wall_heights[i] = clampf(float(courses) * BEAD_COURSE_M, 0.0, WALL_MAX_H)
-		var p2: float = clampf((sol - 121.0) / 300.0, 0.0, 1.0)
-		binder_used_frac = p2
-		casting_panels_cured = clampi(4 + int(floor(p2 * 32.0)), 0, 36)
-		print_status = "PRINTING %s COURSE %d (%.2f m)" % [
-			HAB_NAMES[active_hab_idx],
-			hab_wall_courses[active_hab_idx],
-			hab_wall_heights[active_hab_idx],
+		phase_name = "STAGE 1A: OVERSIZED PERMAFROST PIT DIG"
+		active_hab_idx = 0 if sol < 45.0 else (1 if sol < 72.0 else 2)
+		var depth_m: float = pit_depth_frac[active_hab_idx] * PIT_MAX_DEPTH_M
+		print_status = "EXCAVATING %s OVERSIZED PIT (%.2f m / %.2f m)" % [HAB_NAMES[active_hab_idx], depth_m, PIT_MAX_DEPTH_M]
+	elif sol < SOL_STAGE2_START:
+		stage = 2
+		stage_code = "STAGE_1B_DRY_TOPSOIL_LINER"
+		phase = 1
+		phase_name = "STAGE 1B: DRY-TOPSOIL THERMAL LINER"
+		active_hab_idx = 0 if sol < 122.0 else (1 if sol < 145.0 else 2)
+		casting_panels_cured = clampi(int(floor(((sol - SOL_STAGE1B_START) / 65.0) * 6.0)), 0, 6)
+		print_status = "COMPACTING %s DRY-TOPSOIL THERMAL BED (%d%%)" % [
+			HAB_NAMES[active_hab_idx], int(round(thermal_liner_frac[active_hab_idx] * 100.0))
 		]
-	elif sol < 581.0:
+	elif sol < SOL_STAGE3_START:
+		stage = 3
+		stage_code = "STAGE_2_BASEMENT_AND_BACKFILL"
+		phase = 2
+		phase_name = "STAGE 2: BASEMENT WALLS & 1.60m BACKFILL"
+		if sol < SOL_STAGE2_BACKFILL_START:
+			active_hab_idx = 0 if sol < 185.0 else (1 if sol < 205.0 else 2)
+			print_status = "PRINTING %s BASEMENT INSIDE LINED PIT" % HAB_NAMES[active_hab_idx]
+		else:
+			active_hab_idx = 0 if sol < 246.0 else (1 if sol < 271.0 else 2)
+			print_status = "PACKING %s 1.60m THERMAL COLLAR (%d%%)" % [
+				HAB_NAMES[active_hab_idx], int(round(annular_backfill[active_hab_idx] * 100.0))
+			]
+		binder_used_frac = clampf((sol - SOL_STAGE2_START) / 270.0, 0.0, 0.48)
+		casting_panels_cured = clampi(6 + int(floor(((sol - SOL_STAGE2_START) / 130.0) * 14.0)), 0, 20)
+	elif sol < SOL_STAGE4_START:
+		stage = 4
+		stage_code = "STAGE_3_LIVING_SHELL_PRINT"
+		phase = 2
+		phase_name = "STAGE 3: LIVING SHELL & SOUTH AIRLOCKS"
+		active_hab_idx = 0 if sol < 342.0 else (1 if sol < 388.0 else 2)
+		binder_used_frac = clampf(0.48 + ((sol - SOL_STAGE3_START) / 140.0) * 0.52, 0.48, 1.0)
+		casting_panels_cured = clampi(20 + int(floor(((sol - SOL_STAGE3_START) / 140.0) * 16.0)), 0, 36)
+		print_status = "PRINTING %s COURSE %d (%.2f m) + SOUTH AIRLOCK" % [
+			HAB_NAMES[active_hab_idx], hab_wall_courses[active_hab_idx], hab_wall_heights[active_hab_idx]
+		]
+	elif sol < SOL_STAGE5_START:
+		stage = 5
+		stage_code = "STAGE_4_ROOF_HOISTING"
 		phase = 3
-		phase_name = "PHASE 3: PREFAB ROOF & SEALING"
+		phase_name = "STAGE 4: VAULTED ROOF HOISTING"
+		active_hab_idx = 0 if sol < 475.0 else (1 if sol < 515.0 else 2)
 		binder_used_frac = 1.0
 		casting_panels_cured = 36
-		for i in range(3):
-			slab_progress[i] = 1.0
-			hab_airlock_placed[i] = true
-			hab_wall_heights[i] = WALL_MAX_H
-			hab_wall_courses[i] = int(round(WALL_MAX_H / BEAD_COURSE_M))
-		var roof_frac: float = clampf((sol - 421.0) / 144.0, 0.0, 1.0)
-		var total_installed: int = int(floor(roof_frac * 36.0))
-		active_hab_idx = clampi(int(floor(float(mini(total_installed, 35)) / 12.0)), 0, 2)
-		for i in range(3):
-			hab_roof_panels[i] = clampi(total_installed - i * ROOF_PANELS_PER_HAB, 0, ROOF_PANELS_PER_HAB)
-			hab_sealed[i] = (hab_roof_panels[i] >= ROOF_PANELS_PER_HAB and sol >= 469.0 + float(i) * 48.0)
-		if total_installed < 36:
-			print_status = "CRANE HOISTING %s ROOF PANEL %d/12" % [
-				HAB_NAMES[active_hab_idx],
-				mini(hab_roof_panels[active_hab_idx] + 1, ROOF_PANELS_PER_HAB),
-			]
-		else:
-			print_status = "EPDM SEALING & PRESSURE DECAY TESTS"
-	else:
+		print_status = "LSMS CRANE HOISTING %s ROOF PANEL %d/12" % [
+			HAB_NAMES[active_hab_idx], mini(hab_roof_panels[active_hab_idx] + 1, ROOF_PANELS_PER_HAB)
+		]
+	elif sol < SOL_STAGE6_START:
+		stage = 6
+		stage_code = "STAGE_5_CREW_DUST_CLEANOUT"
 		phase = 4
-		phase_name = "PHASE 4: COMPLETED & PRESSURIZED STANDBY"
+		phase_name = "STAGE 5: CREW DUST CLEANOUT (NO ROBOTS)"
+		active_hab_idx = 0 if sol < 585.0 else (1 if sol < 615.0 else 2)
+		binder_used_frac = 1.0
+		casting_panels_cured = 36
+		print_status = "HUMAN CREW SWEEPING %s PRINTING DUST (%d%%)" % [
+			HAB_NAMES[active_hab_idx], int(round(hab_dust_cleanout[active_hab_idx] * 100.0))
+		]
+	elif sol < SOL_COMPLETE:
+		stage = 7
+		stage_code = "STAGE_6_CREW_FURNITURE_FITOUT"
+		phase = 4
+		phase_name = "STAGE 6: CREW HAND FURNITURE FITOUT"
+		active_hab_idx = 0 if sol < 670.0 else (1 if sol < 695.0 else 2)
+		binder_used_frac = 1.0
+		casting_panels_cured = 36
+		print_status = "HUMAN CREW FITTING %s ROOMS (%d/8 INSTALLED)" % [
+			HAB_NAMES[active_hab_idx], hab_furniture_count[active_hab_idx]
+		]
+	else:
+		stage = 8
+		stage_code = "STAGE_7_COMPLETE"
+		phase = 4
+		phase_name = "COMPLETE: BLOCK 2 (H4-H6) COMMISSIONED"
 		active_hab_idx = 2
 		binder_used_frac = 1.0
 		casting_panels_cured = 36
-		for i in range(3):
-			slab_progress[i] = 1.0
-			hab_airlock_placed[i] = true
-			hab_wall_heights[i] = WALL_MAX_H
-			hab_wall_courses[i] = int(round(WALL_MAX_H / BEAD_COURSE_M))
-			hab_roof_panels[i] = ROOF_PANELS_PER_HAB
-			hab_sealed[i] = true
-		print_status = "H4-H6 PRESSURIZED STANDBY (READY FOR SHIP 5)"
+		print_status = "H4-H6 SPOTLESS CARBON-COPY READY (8/8 ROOMS)"
 
 	var binder_rem: float = maxf(400.0, BINDER_TOTAL_KG - binder_used_frac * (BINDER_TOTAL_KG - 400.0))
 	var sols_to_ship5: float = maxf(0.0, SHIP5_ARRIVAL_SOL - sol)
 	return {
 		"sol": sol,
+		"stage": stage,
+		"stage_code": stage_code,
 		"phase": phase,
 		"phase_name": phase_name,
 		"active_hab_idx": active_hab_idx,
 		"active_hab_name": HAB_NAMES[active_hab_idx],
+		"pit_depth_frac": pit_depth_frac,
+		"thermal_liner_frac": thermal_liner_frac,
+		"annular_backfill": annular_backfill,
 		"slab_progress": slab_progress,
+		"hab_basement_built": hab_basement_built,
 		"hab_wall_heights": hab_wall_heights,
 		"hab_wall_courses": hab_wall_courses,
 		"hab_airlock_placed": hab_airlock_placed,
+		"hab_living_built": hab_living_built,
 		"hab_roof_panels": hab_roof_panels,
+		"hab_roof_built": hab_roof_built,
 		"hab_sealed": hab_sealed,
+		"hab_lights_powered": hab_lights_powered,
+		"hab_dust_cleanout": hab_dust_cleanout,
+		"hab_furniture_count": hab_furniture_count,
+		"ew_tunnels_visible": ew_tunnels_visible,
+		"ns_tiein_open": ns_tiein_open,
 		"casting_panels_cured": casting_panels_cured,
 		"binder_remaining_kg": binder_rem,
 		"sols_to_ship5": sols_to_ship5,
@@ -328,7 +488,7 @@ static func compute_state(sol_raw: float) -> Dictionary:
 
 
 # ---------------------------------------------------------------------------
-# VISUAL UPDATE ENGINE (O(1) AT ANY TIME SCALE OR SOL SCRUB)
+# VISUAL & COLLISION UPDATE ENGINE (O(1) AT ANY TIME SCALE OR SOL SCRUB)
 # ---------------------------------------------------------------------------
 
 func _apply_visuals(sol: float) -> void:
@@ -336,107 +496,252 @@ func _apply_visuals(sol: float) -> void:
 	var st: Dictionary = compute_state(sol)
 	last_state = st
 
+	var stage: int = int(st["stage"])
 	var phase: int = int(st["phase"])
 	var active_idx: int = int(st["active_hab_idx"])
-	var slab_progress: Array = st["slab_progress"]
+	var pit_depths: Array = st["pit_depth_frac"]
+	var liners: Array = st["thermal_liner_frac"]
+	var backfills: Array = st["annular_backfill"]
 	var wall_heights: Array = st["hab_wall_heights"]
 	var airlocks: Array = st["hab_airlock_placed"]
+	var bsmt_built: Array = st["hab_basement_built"]
+	var liv_built: Array = st["hab_living_built"]
 	var roof_panels: Array = st["hab_roof_panels"]
+	var roof_built: Array = st["hab_roof_built"]
 	var sealed: Array = st["hab_sealed"]
+	var lights_on: Array = st["hab_lights_powered"]
+	var dust_clean: Array = st["hab_dust_cleanout"]
+	var furn_counts: Array = st["hab_furniture_count"]
+	var ew_tunnels: bool = bool(st["ew_tunnels_visible"])
+	var ns_tiein: bool = bool(st["ns_tiein_open"])
 	var cured_count: int = int(st["casting_panels_cured"])
 
-	# Avoid duplicate static stowed equipment while deployed on Block 2!
-	_sync_static_fleet_visibility(sol, phase)
+	# 1. Sync static stowed yard equipment & SiteBuilder real walkable Block 2 habs/tunnels!
+	_sync_static_fleet_visibility(sol, stage)
+	_sync_site_builder_block2(bsmt_built, liv_built, roof_built, lights_on, furn_counts, ew_tunnels, ns_tiein)
 
-	# Survey stakes stay visible during Phase 0-1, removed once slabs/walls cover corners
+	# 2. Survey stakes visible during Stage 0 & Stage 1A excavation
 	if _survey_root != null:
-		_survey_root.visible = (phase <= 1)
+		_survey_root.visible = (stage <= 1)
 
-	# Borrow pile shrinks gently during Phase 2 printing
+	# 3. West Borrow Mound grows during Stage 1A pit excavation, then shrinks as dry topsoil & binder are hauled
 	if _borrow_mound != null:
-		var mound_s: float = 0.65 if phase == 0 else (1.0 if phase == 1 else (maxf(0.45, 1.0 - clampf((sol - 121.0) / 350.0, 0.0, 0.55))))
+		var mound_s: float = 0.60
+		if stage == 1:
+			mound_s = lerpf(0.65, 1.35, clampf((sol - SOL_STAGE1A_START) / 95.0, 0.0, 1.0))
+		elif stage == 2:
+			mound_s = lerpf(1.35, 0.95, clampf((sol - SOL_STAGE1B_START) / 65.0, 0.0, 1.0))
+		elif stage >= 3:
+			mound_s = maxf(0.42, 0.95 - clampf((sol - SOL_STAGE2_START) / 360.0, 0.0, 0.53))
 		_borrow_mound.scale = Vector3(1.0, mound_s, 1.0)
 
-	# Tunnel trenches between H4-H5 and H5-H6
+	# 4. Surface tunnel trenches visible during Stage 1B & early Stage 2 before backfill covers them
 	for t_node in _tunnel_trenches:
-		t_node.visible = (phase >= 1)
+		t_node.visible = (stage == 2 or (stage == 3 and sol < 255.0))
 
-	# Per-hab visual progression (H4, H5, H6)
+	# 5. Per-hab 6-stage geometry, pit collision, annular collar collision, dust drifts & flat-pack crates
 	for i in range(3):
 		var hd: Dictionary = _hab_nodes[i]
-		var slab_p: float = float(slab_progress[i])
+		var d_frac: float = float(pit_depths[i])
+		var l_frac: float = float(liners[i])
+		var bf_frac: float = float(backfills[i])
+		var has_bsmt: bool = bool(bsmt_built[i])
+		var has_liv: bool = bool(liv_built[i])
+		var has_roof: bool = bool(roof_built[i])
 		var wall_h: float = float(wall_heights[i])
 		var airlock_on: bool = bool(airlocks[i])
 		var r_count: int = int(roof_panels[i])
 		var is_sealed: bool = bool(sealed[i])
+		var d_clean: float = float(dust_clean[i])
+		var f_cnt: int = int(furn_counts[i])
 
-		var pit_node: Node3D = hd["pit"] as Node3D
-		pit_node.visible = (phase >= 1)
+		_update_hab_pit_and_collar(hd, d_frac, l_frac, bf_frac, has_bsmt)
 
-		var slab_node: Node3D = hd["slab"] as Node3D
-		slab_node.visible = (slab_p > 0.01)
-		slab_node.scale = Vector3(maxf(0.05, slab_p), 1.0, 1.0)
-
-		# Airlock bulkhead + interior steel door bucks appear BEFORE walls grow around them
+		# Proxy South-facing airlock & door bucks + growing ribbed lavacrete walls ONLY while printing Stage 3!
+		# Hidden the instant SiteBuilder's real LivingShell reveals -> ZERO Z-fighting!
+		var show_proxy_living: bool = (airlock_on and not has_liv)
 		var fixtures_node: Node3D = hd["fixtures"] as Node3D
-		fixtures_node.visible = airlock_on
+		fixtures_node.visible = show_proxy_living
 
-		# Lavacrete 30 mm ribbed walls grow continuously from 0 -> 3.40 m
 		var walls_node: Node3D = hd["walls"] as Node3D
-		walls_node.visible = (wall_h >= BEAD_COURSE_M)
+		walls_node.visible = (show_proxy_living and wall_h >= BEAD_COURSE_M)
 		if walls_node.visible:
 			walls_node.scale = Vector3(1.0, wall_h / WALL_MAX_H, 1.0)
 
 		var wall_col: CollisionShape3D = hd["wall_collider"] as CollisionShape3D
 		if wall_col != null:
-			wall_col.disabled = (wall_h < 0.50)
+			wall_col.disabled = not (show_proxy_living and wall_h >= 0.50)
 
-		# Vaulted pre-fabbed roof panels (12 per hab)
+		# Proxy vaulted roof panels ONLY while hoisting Stage 4; hidden once real SiteBuilder RoofShell appears!
 		var panels: Array = hd["roof_panels"]
+		var show_proxy_roof: bool = (stage == 5 and not has_roof)
 		for p_idx in range(panels.size()):
 			var p_node: Node3D = panels[p_idx] as Node3D
-			p_node.visible = (p_idx < r_count)
+			p_node.visible = (show_proxy_roof and p_idx < r_count)
 
-		# Pressure test markers & glowing green standby beacon
+		# Pressure-test markers & green standby beacon
 		var seal_node: Node3D = hd["seal_markers"] as Node3D
-		seal_node.visible = (phase == 3 and is_sealed)
+		seal_node.visible = (stage == 5 and is_sealed)
 
 		var beacon_node: Node3D = hd["standby_beacon"] as Node3D
-		beacon_node.visible = (phase >= 4)
+		beacon_node.visible = (stage >= 6)
 
-	# Phase 4 HVDC + glycol tie-in conduits
+		# Stage 5: Visible interior lavacrete printing dust drifts shrinking 1 -> 0 as human crew cleans!
+		var dust_root: Node3D = hd["dust_root"] as Node3D
+		var dust_clusters: Array = hd["dust_clusters"]
+		var show_dust_any: bool = (stage == 6 and d_clean < 0.999)
+		dust_root.visible = show_dust_any
+		if show_dust_any:
+			var cleaned_rooms_f: float = d_clean * float(dust_clusters.size())
+			for di in range(dust_clusters.size()):
+				var dnode: Node3D = dust_clusters[di] as Node3D
+				var rem: float = clampf(1.0 - (cleaned_rooms_f - float(di)), 0.0, 1.0)
+				dnode.visible = (rem > 0.02)
+				if dnode.visible:
+					dnode.scale = Vector3(lerpf(0.25, 1.0, rem), lerpf(0.15, 1.0, rem), lerpf(0.25, 1.0, rem))
+
+		# Stage 6: Staged flat-pack furniture crates & hand-truck disappearing as rooms 1..8 are hand-installed!
+		var crates_root: Node3D = hd["crates_root"] as Node3D
+		var crate_stacks: Array = hd["crate_stacks"]
+		var show_crates: bool = (stage == 7 and f_cnt < FURNITURE_ROOMS_PER_HAB)
+		crates_root.visible = show_crates
+		if show_crates:
+			for ci in range(crate_stacks.size()):
+				(crate_stacks[ci] as Node3D).visible = (ci >= f_cnt)
+
+	# 6. North-curb HVDC + Glycol utilidor conduits (Stage 5+)
 	if _conduits_root != null:
-		_conduits_root.visible = (phase >= 4)
+		_conduits_root.visible = (stage >= 6)
 
-	# Casting jig curing panels (-52, +30)
+	# 7. Casting jig curing panels (-52, +30)
 	if _casting_jig_root != null:
-		_casting_jig_root.visible = (phase >= 1)
+		_casting_jig_root.visible = (stage >= 2)
 		var installed_total: int = int(roof_panels[0]) + int(roof_panels[1]) + int(roof_panels[2])
 		var on_jig_count: int = clampi(cured_count - installed_total, 0, _casting_panels.size())
-		if phase >= 4:
+		if stage >= 6:
 			on_jig_count = 0
 		for j in range(_casting_panels.size()):
 			_casting_panels[j].visible = (j < on_jig_count)
 
-	# Animated / positioned machinery per phase (all purely functions of continuous sol!)
-	_update_machinery(sol, phase, active_idx, wall_heights, roof_panels)
+	# 8. Exterior autonomous heavy machinery (STRICTLY parked in West Yard standby for Stage 5+ / sol >= 555!)
+	_update_machinery(sol, stage, phase, active_idx, pit_depths, liners, backfills, wall_heights, roof_panels)
+
+	# 9. Stage 5 & Stage 6 Human Construction Crew working INSIDE H4/H5/H6 (ZERO robots inside!)
+	_update_interior_human_crew(sol, stage, active_idx, dust_clean, furn_counts)
 
 
-func _sync_static_fleet_visibility(sol: float, phase: int) -> void:
+func _update_hab_pit_and_collar(hd: Dictionary, d_frac: float, l_frac: float, bf_frac: float, has_bsmt: bool) -> void:
+	## Updates walkable surface cap, descending permafrost pit floor + battered walls + haul ramp,
+	## bright dry-topsoil thermal bed/wall liner, and 1.60 m annular backfill collar + Layer-1 colliders!
+	var cap_node: Node3D = hd["surface_cap"] as Node3D
+	var cap_col: CollisionShape3D = hd["surface_cap_col"] as CollisionShape3D
+	var pit_node: Node3D = hd["pit"] as Node3D
+	var pit_floor: Node3D = hd["pit_floor"] as Node3D
+	var pit_floor_col: CollisionShape3D = hd["pit_floor_col"] as CollisionShape3D
+	var permafrost_mi: MeshInstance3D = hd["permafrost_floor"] as MeshInstance3D
+	var pit_walls: Node3D = hd["pit_walls"] as Node3D
+	var pit_ramp: Node3D = hd["pit_ramp"] as Node3D
+	var pit_ramp_col: CollisionShape3D = hd["pit_ramp_col"] as CollisionShape3D
+	var spoil_rim: Node3D = hd["spoil_rim"] as Node3D
+	var liner_root: Node3D = hd["dry_liner"] as Node3D
+	var liner_bed: Node3D = hd["dry_liner_bed"] as Node3D
+	var liner_walls: Node3D = hd["dry_liner_walls"] as Node3D
+	var collar_root: Node3D = hd["annular_collar"] as Node3D
+	var collar_strips: Array = hd["collar_strips"]
+	var collar_cols: Array = hd["collar_cols"]
+
+	# Stage 0 (pre-dig): flush surface cap seamlessly covers the 25.5 x 14.1 m MarsLandscapeBuilder cutout!
+	var is_undug: bool = (d_frac < 0.015)
+	cap_node.visible = is_undug
+	if cap_col != null:
+		cap_col.disabled = not is_undug
+
+	# Pit excavated geometry visible once digging starts until annular collar completely seals grade
+	var fully_sealed_collar: bool = (has_bsmt and bf_frac >= 0.995)
+	pit_node.visible = (not is_undug and not fully_sealed_collar)
+
+	var dig_depth_m: float = d_frac * PIT_MAX_DEPTH_M # 0 .. 3.83 m
+	var raw_floor_y: float = -dig_depth_m
+	# Stage 1B dry-topsoil thermal bed raises the pit floor from -3.83 m up to -2.80 m (world -2.82 m)
+	var bed_top_y: float = lerpf(-PIT_MAX_DEPTH_M, THERMAL_BED_LOCAL_Y, l_frac)
+	var active_floor_y: float = raw_floor_y if l_frac <= 0.001 else bed_top_y
+
+	pit_floor.position.y = active_floor_y
+	if pit_floor.get_child_count() > 0 and pit_floor.get_child(0) is MeshInstance3D:
+		(pit_floor.get_child(0) as MeshInstance3D).visible = (l_frac < 0.01)
+	permafrost_mi.visible = (d_frac > 0.30 and l_frac < 0.02)
+
+	# Inner pit floor collider active while pit is open and BEFORE SiteBuilder's real basement slab takes over!
+	if pit_floor_col != null:
+		pit_floor_col.disabled = (is_undug or has_bsmt)
+
+	# Battered pit walls scale down cleanly from grade (y = 0) to current pit depth
+	pit_walls.visible = (not is_undug and not fully_sealed_collar)
+	pit_walls.scale = Vector3(1.0, maxf(0.04, dig_depth_m / PIT_MAX_DEPTH_M), 1.0)
+
+	# Walkable excavator haul ramp seated flush along South-West pit wall (x = -12.75 rim -> -1.55 pit floor!)
+	var show_ramp: bool = (not is_undug and not has_bsmt and dig_depth_m > 0.20)
+	pit_ramp.visible = show_ramp
+	if show_ramp:
+		var ramp_drop: float = maxf(0.20, -active_floor_y)
+		var ramp_run: float = 11.2
+		var ramp_len: float = sqrt(ramp_run * ramp_run + ramp_drop * ramp_drop)
+		var slope_rad: float = atan2(ramp_drop, ramp_run)
+		pit_ramp.position = Vector3(-7.15, -ramp_drop * 0.5, B2_PIT_Z0 - BLOCK2_CENTER_Z + 1.95)
+		pit_ramp.rotation = Vector3(0.0, 0.0, -slope_rad)
+		pit_ramp.scale = Vector3(ramp_len / 11.84, 1.0, 1.0)
+	if pit_ramp_col != null:
+		pit_ramp_col.disabled = not show_ramp
+
+	# Perimeter excavated permafrost spoil rim grows during Stage 1A, cleared once annular backfill finishes
+	spoil_rim.visible = (d_frac > 0.08 and bf_frac < 0.90)
+	if spoil_rim.visible:
+		var rim_s: float = clampf(d_frac, 0.15, 1.0) * (1.0 - bf_frac * 0.7)
+		spoil_rim.scale = Vector3(1.0, maxf(0.12, rim_s), 1.0)
+
+	# Stage 1B Bright Pale-Ochre Dry-Topsoil Thermal Bed & Sloped Wall Liner (ZERO floor Z-fighting!)
+	liner_root.visible = (l_frac > 0.01 and not fully_sealed_collar)
+	if liner_root.visible:
+		var bed_thick: float = maxf(0.08, l_frac * (PIT_MAX_DEPTH_M + THERMAL_BED_LOCAL_Y)) # 0 -> 1.03 m
+		liner_bed.visible = not has_bsmt
+		liner_bed.scale = Vector3(1.0, bed_thick / 1.03, 1.0)
+		liner_bed.position.y = -PIT_MAX_DEPTH_M + bed_thick * 0.5 + 0.02
+		liner_walls.visible = (l_frac > 0.15)
+		liner_walls.scale = Vector3(1.0, clampf((l_frac - 0.15) / 0.85, 0.08, 1.0), 1.0)
+
+	# Stage 2+ 1.60 m Annular Dry-Topsoil Thermal Insulation Backfill Collar (all 4 strips around basement!)
+	# Once bf_frac >= 0.01 (and permanently once complete!), fills -2.80 m -> 0.00 m flush with PAD_Y!
+	var show_collar: bool = (has_bsmt and bf_frac > 0.005)
+	collar_root.visible = show_collar
+	var collar_top_y: float = lerpf(THERMAL_BED_LOCAL_Y, 0.0, bf_frac)
+	var collar_h: float = maxf(0.12, collar_top_y - THERMAL_BED_LOCAL_Y)
+	for si in range(collar_strips.size()):
+		var smi: Node3D = collar_strips[si] as Node3D
+		smi.scale = Vector3(1.0, collar_h / 2.80, 1.0)
+		smi.position.y = THERMAL_BED_LOCAL_Y + collar_h * 0.5
+	# Enable solid Layer-1 collar colliders whenever basement is present (sitting at top of backfill or thermal bed!)
+	for ci in range(collar_cols.size()):
+		var ccol: CollisionShape3D = collar_cols[ci] as CollisionShape3D
+		if ccol != null:
+			ccol.disabled = not has_bsmt
+			if has_bsmt:
+				ccol.position.y = collar_top_y - 0.25
+
+
+func _sync_static_fleet_visibility(sol: float, stage: int) -> void:
 	if _infra_root == null or not is_instance_valid(_infra_root):
 		return
-	# D-027 Redundant Pair (strictly 2 CON-EXC-01 units on Mars at all times!):
-	# While Wave 2 construction / finish grading runs (sol < 720), dynamic CON_EXC_01A_GradingExcavator
-	# is deployed on Block 2 so static H1 West Yard Autonomous_Regolith_Excavator hides; once Wave 2
-	# enters standby (sol >= 720), Unit A returns to H1 West Yard!
+	# Strictly 2 CON-EXC-01 units on Mars at all times!
+	# While exterior robots work (stage < 6, sol < 555), dynamic Unit A works on Block 2 -> hide static H1 yard unit.
+	# At Stage 5+ (sol >= 555), all heavy robots park in standby -> Unit A returns to H1 West Yard!
 	var static_exc: Node3D = _infra_root.get_node_or_null("Autonomous_Regolith_Excavator") as Node3D
 	if static_exc != null:
 		static_exc.visible = (sol >= WAVE2_STANDBY_SOL)
-	# Stowed yard gantry disappears whenever CON-PRT-01 is deployed on Block 2 (Phase 1 sintering or Phase 2 printing)
+	# Stowed yard gantry hides whenever CON-PRT-01 is actively deployed on Block 2 (late Stage 1B, Stage 2, Stage 3)
+	var gantry_deployed: bool = (stage == 3 or stage == 4 or (stage == 2 and sol >= 120.0))
 	var static_gantry: Node3D = _infra_root.get_node_or_null("Stowed_Lavacrete_3D_Gantry") as Node3D
 	if static_gantry != null:
-		static_gantry.visible = (phase != 1 and phase != 2)
-	_sync_block2_east_tjunction(phase >= 4)
+		static_gantry.visible = not gantry_deployed
 
 
 func _resolve_site_builder() -> Node:
@@ -444,29 +749,51 @@ func _resolve_site_builder() -> Node:
 		return _site_builder
 	var p: Node = get_parent()
 	while p != null:
-		if p.has_method("build_block2_east_tjunction"):
+		if p.has_method("apply_block2_hab_state") or p.has_method("build_block2_east_tjunction"):
 			_site_builder = p
 			return _site_builder
 		p = p.get_parent()
 	return null
 
 
-func _sync_block2_east_tjunction(phase4_complete: bool) -> void:
+func _sync_site_builder_block2(
+	bsmt_built: Array,
+	liv_built: Array,
+	roof_built: Array,
+	lights_on: Array,
+	furn_counts: Array,
+	ew_tunnels: bool,
+	ns_tiein: bool
+) -> void:
 	var sb: Node = _resolve_site_builder()
 	if sb == null:
 		return
-	if phase4_complete and not _b2_tjunction_built:
-		_b2_tjunction_built = true
-		sb.call("build_block2_east_tjunction", null, true)
-		_b2_tjunction_open = true
-	if _b2_tjunction_built and sb.has_method("set_block2_tjunction_open"):
-		if _b2_tjunction_open != phase4_complete:
-			_b2_tjunction_open = phase4_complete
-			sb.call("set_block2_tjunction_open", phase4_complete)
+	if sb.has_method("apply_block2_hab_state"):
+		for i in range(3):
+			var sig: String = "%s|%s|%s|%s|%d" % [
+				str(bool(bsmt_built[i])), str(bool(liv_built[i])),
+				str(bool(roof_built[i])), str(bool(lights_on[i])), int(furn_counts[i])
+			]
+			if _sb_hab_cache[i] != sig:
+				_sb_hab_cache[i] = sig
+				sb.call(
+					"apply_block2_hab_state",
+					i,
+					bool(bsmt_built[i]),
+					bool(liv_built[i]),
+					bool(roof_built[i]),
+					bool(lights_on[i]),
+					int(furn_counts[i])
+				)
+	if sb.has_method("set_block2_tunnels_open"):
+		var t_sig: String = "%s|%s" % [str(ew_tunnels), str(ns_tiein)]
+		if _sb_tunnel_cache != t_sig:
+			_sb_tunnel_cache = t_sig
+			sb.call("set_block2_tunnels_open", ew_tunnels, ns_tiein)
 
 
 # ---------------------------------------------------------------------------
-# SMOOTH DETERMINISTIC PATH & KINEMATIC HELPERS (ZERO OVERSHOOT, ZERO NaN)
+# SMOOTH DETERMINISTIC PATH & KINEMATIC HELPERS
 # ---------------------------------------------------------------------------
 
 static func _smoothstep01(u: float) -> float:
@@ -480,9 +807,6 @@ static func _lerp_angle_shortest(a: float, b: float, t: float) -> float:
 
 
 static func _eval_smooth_path(pts: Array[Vector2], corner_r: float, t_norm: float) -> Dictionary:
-	## Evaluates a C1-continuous rounded-corner polyline at normalized progress t_norm in [0, 1].
-	## Uses quadratic Bezier corner fillets strictly inside each vertex's convex hull (zero overshoot!),
-	## returning exact pos, unit dir, yaw, traveled arc-length dist_m, total_len, and signed steer_rad.
 	if pts.is_empty():
 		return {"pos": Vector2.ZERO, "dir": Vector2(0.0, 1.0), "yaw": 0.0, "dist_m": 0.0, "total_len": 0.0, "steer_rad": 0.0}
 	if pts.size() == 1:
@@ -540,7 +864,6 @@ static func _eval_smooth_path(pts: Array[Vector2], corner_r: float, t_norm: floa
 	var dir: Vector2 = dv.normalized() if dv.length_squared() > 1e-8 else Vector2(0.0, 1.0)
 	var yaw: float = atan2(dir.x, dir.y)
 
-	# Compute smooth local heading change for Ackermann/4WS wheel steering angle
 	var prev_i: int = maxi(0, seg_i - 1)
 	var next_i: int = mini(sampled.size() - 2, seg_i + 1)
 	var dv_prev: Vector2 = sampled[prev_i + 1] - sampled[prev_i]
@@ -574,7 +897,8 @@ func _apply_excavator_pose(
 	lance_vis: bool,
 	pour_vis: bool,
 	sol: float,
-	state_name: String
+	state_name: String,
+	override_y: float = -9999.0
 ) -> Dictionary:
 	var rig: Node3D = exc.get("rig") as Node3D
 	if rig == null:
@@ -586,7 +910,7 @@ func _apply_excavator_pose(
 	if not vis:
 		return {"visible": false, "state": state_name}
 
-	var gy: float = _sample_ground(pos_xz.x, pos_xz.y)
+	var gy: float = override_y if override_y > -500.0 else _sample_ground(pos_xz.x, pos_xz.y)
 	rig.position = Vector3(pos_xz.x, gy, pos_xz.y)
 	rig.rotation.y = yaw_rad
 
@@ -621,7 +945,6 @@ func _apply_excavator_pose(
 		(w_node as Node3D).rotation.x = wheel_rot
 	var steers: Array = exc.get("steers", [])
 	for si in range(steers.size()):
-		# Front wheels steer +steer_rad, rear wheels counter-steer -steer_rad (true 4WS!)
 		var sgn: float = 1.0 if si < 2 else -1.0
 		(steers[si] as Node3D).rotation.y = steer_rad * sgn
 
@@ -637,22 +960,39 @@ func _apply_excavator_pose(
 	}
 
 
-func _update_machinery(sol: float, phase: int, active_idx: int, wall_heights: Array, roof_panels: Array) -> void:
+# ---------------------------------------------------------------------------
+# EXTERIOR AUTONOMOUS MACHINERY CHOREOGRAPHY (STAGES 0..4; PARKED STAGE 5+!)
+# ---------------------------------------------------------------------------
+
+func _update_machinery(
+	sol: float,
+	stage: int,
+	_phase: int,
+	active_idx: int,
+	pit_depths: Array,
+	liners: Array,
+	_backfills: Array,
+	wall_heights: Array,
+	roof_panels: Array
+) -> void:
 	var active_xz: Vector2 = HAB_CENTERS_XZ[active_idx]
-	var active_gy: float = _sample_ground(active_xz.x, active_xz.y)
 
 	# -----------------------------------------------------------------------
 	# 1. RAIL-LESS 4-POD CRAWLER GANTRY (CON-PRT-01 + CON-SINT-01)
-	# Evaluated FIRST so CON-HAUL-01 docks accurately against the live moving
-	# cantilevered gold-MLI mixer silo!
+	# Active in late Stage 1B (Microwave Sintering thermal sub-base on H4/H5/H6),
+	# Stage 2 (Basement printing inside lined pit), and Stage 3 (Living shell printing)!
+	# Strictly parked/stowed in Stage 0, Stage 1A, Stage 4, Stage 5, Stage 6 & Complete!
 	# -----------------------------------------------------------------------
 	var gantry_world_x: float = active_xz.x
 	var gantry_state: Dictionary = {"visible": false, "mode": "STOWED"}
 	if _gantry_rig != null:
-		var gantry_active: bool = (phase == 1 or phase == 2)
+		var gantry_sintering: bool = (stage == 2 and sol >= 120.0)
+		var gantry_printing: bool = (stage == 3 or stage == 4)
+		var gantry_active: bool = (gantry_sintering or gantry_printing)
 		_gantry_rig.visible = gantry_active
 		for gcol in _gantry_cols:
 			gcol.disabled = not gantry_active
+
 		if gantry_active:
 			var gantry_local_x: float = 0.0
 			var pz: float = 0.0
@@ -660,31 +1000,32 @@ func _update_machinery(sol: float, phase: int, active_idx: int, wall_heights: Ar
 			var repositioning: bool = false
 			var hab_base_x: float = active_xz.x
 
-			# Smooth inter-hab crawl repositioning between H4 (-30) -> H5 (0) -> H6 (+30)
-			if phase == 1:
-				if sol >= 67.3 and sol <= 68.0:
+			if gantry_sintering:
+				# Sinter thermal sub-base on already-lined hab (H4 at Sol 120..146, H5 at 146..165)
+				var s_idx: int = 0 if sol < 146.0 else 1
+				hab_base_x = HAB_CENTERS_XZ[s_idx].x
+				if sol >= 145.4 and sol <= 146.2:
 					repositioning = true
-					var u_r: float = _smoothstep01((sol - 67.3) / 0.7)
-					hab_base_x = lerpf(HAB_CENTERS_XZ[0].x, HAB_CENTERS_XZ[1].x, u_r)
-				elif sol >= 94.0 and sol <= 94.7:
+					hab_base_x = lerpf(HAB_CENTERS_XZ[0].x, HAB_CENTERS_XZ[1].x, _smoothstep01((sol - 145.4) / 0.8))
+			elif stage == 3:
+				if sol >= 184.5 and sol <= 185.3:
 					repositioning = true
-					var u_r: float = _smoothstep01((sol - 94.0) / 0.7)
-					hab_base_x = lerpf(HAB_CENTERS_XZ[1].x, HAB_CENTERS_XZ[2].x, u_r)
-			else:
-				if sol >= 220.6 and sol <= 221.4:
+					hab_base_x = lerpf(HAB_CENTERS_XZ[0].x, HAB_CENTERS_XZ[1].x, _smoothstep01((sol - 184.5) / 0.8))
+				elif sol >= 204.5 and sol <= 205.3:
 					repositioning = true
-					var u_r: float = _smoothstep01((sol - 220.6) / 0.8)
-					hab_base_x = lerpf(HAB_CENTERS_XZ[0].x, HAB_CENTERS_XZ[1].x, u_r)
-				elif sol >= 320.6 and sol <= 321.4:
+					hab_base_x = lerpf(HAB_CENTERS_XZ[1].x, HAB_CENTERS_XZ[2].x, _smoothstep01((sol - 204.5) / 0.8))
+			elif stage == 4:
+				if sol >= 341.6 and sol <= 342.4:
 					repositioning = true
-					var u_r: float = _smoothstep01((sol - 320.6) / 0.8)
-					hab_base_x = lerpf(HAB_CENTERS_XZ[1].x, HAB_CENTERS_XZ[2].x, u_r)
+					hab_base_x = lerpf(HAB_CENTERS_XZ[0].x, HAB_CENTERS_XZ[1].x, _smoothstep01((sol - 341.6) / 0.8))
+				elif sol >= 387.6 and sol <= 388.4:
+					repositioning = true
+					hab_base_x = lerpf(HAB_CENTERS_XZ[1].x, HAB_CENTERS_XZ[2].x, _smoothstep01((sol - 387.6) / 0.8))
 
 			var g_gy: float = _sample_ground(hab_base_x, BLOCK2_CENTER_Z)
 			_gantry_rig.position = Vector3(hab_base_x, g_gy, BLOCK2_CENTER_Z)
 
-			if phase == 1:
-				# Phase 1: Boustrophedon (8 serpentine back-and-forth lanes) microwave slab sintering!
+			if gantry_sintering:
 				if _gantry_print_head != null:
 					_gantry_print_head.visible = false
 				if _gantry_sinter_head != null:
@@ -699,10 +1040,10 @@ func _update_machinery(sol: float, phase: int, active_idx: int, wall_heights: Ar
 					var lane_f: float = sweep_u * float(N_LANES)
 					var lane_idx: int = clampi(int(floor(lane_f)), 0, N_LANES - 1)
 					var lane_u: float = lane_f - float(lane_idx)
-					var x_min: float = -BLOCK2_HALF_W + 1.5
-					var x_max: float = BLOCK2_HALF_W - 1.5
-					var z_min: float = -BLOCK2_HALF_D + 1.15
-					var z_max: float = BLOCK2_HALF_D - 1.15
+					var x_min: float = -B2_HAB_HALF_X + 1.5
+					var x_max: float = B2_HAB_HALF_X - 1.5
+					var z_min: float = -4.6
+					var z_max: float = 4.6
 					var lane_z0: float = lerpf(z_min, z_max, float(lane_idx) / float(N_LANES - 1))
 					var lane_z1: float = lerpf(z_min, z_max, float(mini(lane_idx + 1, N_LANES - 1)) / float(N_LANES - 1))
 					var going_east: bool = (lane_idx % 2 == 0)
@@ -711,14 +1052,12 @@ func _update_machinery(sol: float, phase: int, active_idx: int, wall_heights: Ar
 						gantry_local_x = lerpf(x_min, x_max, f_x) if going_east else lerpf(x_max, x_min, f_x)
 						pz = lane_z0
 					else:
-						# Smooth end-of-lane turn shift into next parallel sintering pass
 						var f_turn: float = _smoothstep01((lane_u - 0.88) / 0.12)
 						gantry_local_x = x_max if going_east else x_min
 						pz = lerpf(lane_z0, lane_z1, f_turn)
 					pz = clampf(pz, -5.10, 5.10)
-					mast_delta_y = (SLAB_THICK + 0.06) - GANTRY_SINTER_HEAD_BASE_Y
+					mast_delta_y = clampf(-2.65 - GANTRY_SINTER_HEAD_BASE_Y, -3.40, 1.80)
 			else:
-				# Phase 2: Lavacrete 3D Wall Extrusion (outer perimeter + interior structural partition ribs!)
 				if _gantry_print_head != null:
 					_gantry_print_head.visible = true
 				if _gantry_sinter_head != null:
@@ -728,28 +1067,23 @@ func _update_machinery(sol: float, phase: int, active_idx: int, wall_heights: Ar
 					pz = 0.0
 					mast_delta_y = 1.95
 				else:
-					var wall_h: float = float(wall_heights[active_idx])
-					var hw: float = BLOCK2_HALF_W - WALL_THICK * 0.5
-					var hd: float = minf(BLOCK2_HALF_D - WALL_THICK * 0.5, 5.10)
+					var wall_h: float = float(wall_heights[active_idx]) if stage == 4 else 0.0
+					var hw: float = B2_HAB_HALF_X - 0.15
+					var z_s: float = -5.10
+					var z_n: float = 5.10
 					var print_pts: Array[Vector2] = [
-						Vector2(-hw, -hd),
-						Vector2(hw, -hd),
-						Vector2(hw, hd),
-						Vector2(4.5, hd),
-						Vector2(4.5, -hd + 0.8),
-						Vector2(4.5, hd),
-						Vector2(-4.5, hd),
-						Vector2(-4.5, -hd + 0.8),
-						Vector2(-4.5, hd),
-						Vector2(-hw, hd),
-						Vector2(-hw, -hd),
+						Vector2(-hw, z_s), Vector2(hw, z_s), Vector2(hw, z_n),
+						Vector2(4.5, z_n), Vector2(4.5, z_s + 0.8), Vector2(4.5, z_n),
+						Vector2(-4.5, z_n), Vector2(-4.5, z_s + 0.8), Vector2(-4.5, z_n),
+						Vector2(-hw, z_n), Vector2(-hw, z_s),
 					]
 					var course_u: float = fposmod(sol * PRINT_CYCLE_FREQ, 1.0)
 					var p_eval: Dictionary = _eval_smooth_path(print_pts, 0.35, course_u)
 					var pp: Vector2 = p_eval["pos"] as Vector2
 					gantry_local_x = pp.x
 					pz = clampf(pp.y, -5.10, 5.10)
-					mast_delta_y = clampf((SLAB_THICK + wall_h + 0.04) - GANTRY_PRINT_NOZZLE_BASE_Y, -1.42, 2.05)
+					var target_nozzle_y: float = (SLAB_THICK + wall_h + 0.04) if stage == 4 else -0.35
+					mast_delta_y = clampf(target_nozzle_y - GANTRY_PRINT_NOZZLE_BASE_Y, -2.40, 2.05)
 
 			gantry_world_x = hab_base_x + gantry_local_x
 			if _gantry_bridge != null:
@@ -759,35 +1093,31 @@ func _update_machinery(sol: float, phase: int, active_idx: int, wall_heights: Ar
 			if _gantry_mast != null:
 				_gantry_mast.position = _gantry_mast_base_pos + Vector3(0.0, mast_delta_y, 0.0)
 
-			# Continuous world-X passive roll on the fat titanium sand-roller hopper support wheel!
 			var support_rot_z: float = -gantry_world_x / GANTRY_SUPPORT_WHEEL_RADIUS
 			if _gantry_support_wheel != null:
 				_gantry_support_wheel.rotation.z = support_rot_z
 
-			# Heated-basalt glowing patch beneath MicrowaveSinter_Head in Phase 1 (zero lights!)
 			if _gantry_sinter_glow != null:
-				var glow_on: bool = (phase == 1 and not repositioning)
+				var glow_on: bool = (gantry_sintering and not repositioning)
 				_gantry_sinter_glow.visible = glow_on
 				if glow_on:
 					var pulse: float = 0.88 + 0.12 * sin(sol * 1800.0)
-					_gantry_sinter_glow.position = Vector3(gantry_world_x, _sample_ground(gantry_world_x, BLOCK2_CENTER_Z + pz) + SLAB_THICK + 0.025, BLOCK2_CENTER_Z + pz)
+					_gantry_sinter_glow.position = Vector3(gantry_world_x, THERMAL_BED_TOP_WORLD_Y + 0.03, BLOCK2_CENTER_Z + pz)
 					_gantry_sinter_glow.scale = Vector3(pulse, 1.0, pulse)
 
-			# Subtle pulsing amber status beacon atop active gantry bridge
 			if _gantry_beacon != null:
 				var b_pulse: float = 0.55 + 0.45 * sin(sol * 2800.0)
 				_gantry_beacon.visible = true
 				_gantry_beacon.scale = Vector3.ONE * lerpf(0.85, 1.15, b_pulse)
 
-			# Keep logical CON_SINT_01_MicrowaveSinterer marker synced to active MicrowaveSinter_Head in Phase 1
 			if _sinterer_rig != null:
-				_sinterer_rig.visible = (phase == 1)
+				_sinterer_rig.visible = gantry_sintering
 				if _sinterer_rig.visible:
-					_sinterer_rig.position = Vector3(gantry_world_x, g_gy + SLAB_THICK, BLOCK2_CENTER_Z + pz)
+					_sinterer_rig.position = Vector3(gantry_world_x, THERMAL_BED_TOP_WORLD_Y + 0.05, BLOCK2_CENTER_Z + pz)
 
 			gantry_state = {
 				"visible": true,
-				"mode": "REPOSITION" if repositioning else ("MICROWAVE_SINTER" if phase == 1 else "LAVACRETE_PRINT"),
+				"mode": "REPOSITION" if repositioning else ("MICROWAVE_SINTER" if gantry_sintering else "LAVACRETE_PRINT"),
 				"sinter_head_on": (_gantry_sinter_head != null and _gantry_sinter_head.visible),
 				"print_head_on": (_gantry_print_head != null and _gantry_print_head.visible),
 				"bridge_x": gantry_world_x,
@@ -811,22 +1141,26 @@ func _update_machinery(sol: float, phase: int, active_idx: int, wall_heights: Ar
 	var haul_cyc_idx: int = int(floor(haul_cyc_total))
 	var cyc_u: float = fposmod(haul_cyc_total, 1.0)
 
+	# Helper for active pit floor world Y during Stages 1A & 1B
+	var act_pit_d: float = float(pit_depths[active_idx])
+	var act_pit_l: float = float(liners[active_idx])
+	var act_pit_y: float = PAD_Y - act_pit_d * PIT_MAX_DEPTH_M
+	if act_pit_l > 0.001:
+		act_pit_y = lerpf(PIT_FLOOR_MAX_WORLD_Y, THERMAL_BED_TOP_WORLD_Y, act_pit_l)
+
 	# -----------------------------------------------------------------------
 	# 3. AUTONOMOUS MODULAR EV SKATEBOARD HAULER (CON-HAUL-01 GLB)
-	# Full state-machine choreography:
-	#   WAIT_LOAD (excavator high-pour fills skip 0->100%) -> HAUL_LOADED (smooth curved
-	#   cornering + wheel roll) -> DOCK_SILO -> DUMP_52DEG (52 deg skip + twin roller-screw
-	#   actuators + sliding basalt load) -> RETURN_EMPTY -> ALIGN_BORROW
-	# Active in Phase 1 (spoil/aggregate), Phase 2 (gantry silo grizzly), Phase 3 (casting bin)!
+	# Active in Stage 1A (spoil out of pit), Stage 1B (dry topsoil down into pit),
+	# Stage 2 (1.60 m annular backfill), Stage 3 (gantry silo), Stage 4 (casting bin).
+	# STRICTLY parked in NW Yard standby for Stage 0 and Stage 5+ (sol >= 555)!
 	# -----------------------------------------------------------------------
 	var hauler_state: Dictionary = {"visible": false, "state": "PARKED"}
-	var hauler_active: bool = (phase == 1 or phase == 2 or (phase == 3 and sol < 565.0))
+	var hauler_active: bool = (stage >= 1 and stage <= 5)
 	if _hauler_rig != null:
 		_hauler_rig.visible = true
 		if _hauler_col != null:
 			_hauler_col.disabled = false
 		if not hauler_active:
-			# Neatly parked in NW Yard standby bay (Phase 0 & Phase 4 / late Phase 3)
 			var py: float = _sample_ground(HAULER_STANDBY_XZ.x, HAULER_STANDBY_XZ.y)
 			_hauler_rig.position = Vector3(HAULER_STANDBY_XZ.x, py, HAULER_STANDBY_XZ.y)
 			_hauler_rig.rotation.y = PI * 0.5
@@ -840,58 +1174,57 @@ func _update_machinery(sol: float, phase: int, active_idx: int, wall_heights: Ar
 		else:
 			var h_state_name: String = "WAIT_LOAD"
 			var cur_xz: Vector2 = BORROW_DOCK_XZ
+			var cur_y: float = PAD_Y
 			var yaw_rad: float = PI * 0.5
 			var travel_m: float = 0.0
 			var dump_deg: float = 0.0
 			var fill_frac: float = 0.0
 			var dumping_stream: bool = false
 
-			# Select target dump dock & curved haul waypoints per phase
 			var haul_pts: Array[Vector2] = []
 			var return_pts: Array[Vector2] = []
 			var dock_xz: Vector2 = Vector2.ZERO
 			var dock_approach_xz: Vector2 = Vector2.ZERO
 			var dock_yaw: float = -PI * 0.5
+			var ramp_start_x: float = active_xz.x - 9.5
+			var ramp_end_x: float = active_xz.x + 1.5
+			var down_into_pit: bool = (stage == 1 or stage == 2)
 
-			if phase == 3:
-				# Phase 3: Haul aggregate from Borrow Dock -> West Roof Casting Apron bin (-44.8, +27.6)
-				# Rear (-Z) faces West (-X) into casting apron bin => dock_yaw = +PI/2!
-				dock_xz = CASTING_BIN_DOCK_XZ
-				dock_approach_xz = Vector2(-42.4, 27.6)
-				dock_yaw = PI * 0.5
-				haul_pts = [
-					BORROW_DOCK_XZ,
-					Vector2(-42.0, 20.2),
-					Vector2(-41.8, 24.4),
-					dock_approach_xz,
-				]
-				return_pts = [
-					dock_approach_xz,
-					Vector2(-41.8, 24.4),
-					Vector2(-42.0, 20.2),
-					Vector2(-44.0, 19.6),
-					BORROW_DOCK_XZ,
-				]
-			else:
-				# Phase 1 & 2: Haul East along North Street -> West flank of moving cantilevered gantry silo!
-				# Rear (-Z) faces East (+X) into silo grizzly => dock_yaw = -PI/2!
-				var silo_x: float = maxf(BORROW_DOCK_XZ.x + 4.0, gantry_world_x - 3.60)
-				dock_xz = Vector2(silo_x, 20.2)
-				dock_approach_xz = Vector2(silo_x - 1.8, 19.3)
+			if stage == 1 or stage == 2:
+				# Hauling spoil out of pit (Stage 1A) OR hauling bright dry topsoil into pit (Stage 1B)!
+				dock_xz = Vector2(active_xz.x + 3.2, 26.2)
+				dock_approach_xz = Vector2(active_xz.x + 1.5, 25.4)
 				dock_yaw = -PI * 0.5
-				var mid_x: float = lerpf(BORROW_DOCK_XZ.x, dock_approach_xz.x, 0.5)
 				haul_pts = [
 					BORROW_DOCK_XZ,
-					Vector2(mid_x, 20.2),
-					Vector2(dock_approach_xz.x - 1.6, 19.4),
+					Vector2(ramp_start_x, 19.2),
+					Vector2(ramp_start_x, 25.2),
 					dock_approach_xz,
 				]
 				return_pts = [
 					dock_xz,
-					Vector2(mid_x, 20.5),
-					Vector2(BORROW_DOCK_XZ.x + 1.8, 19.6),
+					Vector2(ramp_start_x, 25.2),
+					Vector2(ramp_start_x, 19.2),
 					BORROW_DOCK_XZ,
 				]
+			elif stage == 5:
+				# Stage 4 (Roof Hoisting): haul aggregate to West Roof Casting Apron bin
+				dock_xz = CASTING_BIN_DOCK_XZ
+				dock_approach_xz = Vector2(-42.4, 27.6)
+				dock_yaw = PI * 0.5
+				haul_pts = [BORROW_DOCK_XZ, Vector2(-42.0, 20.2), Vector2(-41.8, 24.4), dock_approach_xz]
+				return_pts = [dock_approach_xz, Vector2(-41.8, 24.4), Vector2(-42.0, 20.2), Vector2(-44.0, 19.6), BORROW_DOCK_XZ]
+			else:
+				# Stage 2 (Annular Backfill) & Stage 3 (Living Shell Print):
+				# Route South of completed South-facing airlock ramp toes (z = 17.8 m!) then swing to silo!
+				var silo_x: float = maxf(BORROW_DOCK_XZ.x + 4.0, gantry_world_x - 3.60)
+				dock_xz = Vector2(silo_x, 20.2) if stage == 4 else Vector2(active_xz.x - 11.8, 22.0)
+				dock_approach_xz = Vector2(dock_xz.x - 1.8, 18.2)
+				dock_yaw = -PI * 0.5
+				var mid_x: float = lerpf(BORROW_DOCK_XZ.x, dock_approach_xz.x, 0.5)
+				var lane_z: float = 17.8 if stage == 4 else 19.2
+				haul_pts = [BORROW_DOCK_XZ, Vector2(mid_x, lane_z), Vector2(dock_approach_xz.x - 1.4, lane_z), dock_approach_xz]
+				return_pts = [dock_xz, Vector2(mid_x, lane_z + 0.4), Vector2(BORROW_DOCK_XZ.x + 1.8, 19.2), BORROW_DOCK_XZ]
 
 			var out_info: Dictionary = _eval_smooth_path(haul_pts, 1.8, 1.0)
 			var ret_info: Dictionary = _eval_smooth_path(return_pts, 1.8, 1.0)
@@ -900,15 +1233,12 @@ func _update_machinery(sol: float, phase: int, active_idx: int, wall_heights: Ar
 			var cyc_base_dist: float = float(haul_cyc_idx) * (out_len + ret_len + 4.0)
 
 			if cyc_u < 0.24:
-				# WAIT_LOAD: parked at Borrow Dock while active excavator performs -68 deg high-pour!
 				h_state_name = "WAIT_LOAD"
 				cur_xz = BORROW_DOCK_XZ
 				yaw_rad = PI * 0.5
 				travel_m = cyc_base_dist
 				fill_frac = _smoothstep01((cyc_u - 0.06) / 0.13)
-				dump_deg = 0.0
 			elif cyc_u < 0.54:
-				# HAUL_LOADED: smooth curved cornering out along North Street
 				h_state_name = "HAUL_LOADED"
 				var f: float = _smoothstep01((cyc_u - 0.24) / 0.30)
 				var ev: Dictionary = _eval_smooth_path(haul_pts, 1.8, f)
@@ -916,19 +1246,14 @@ func _update_machinery(sol: float, phase: int, active_idx: int, wall_heights: Ar
 				yaw_rad = float(ev["yaw"])
 				travel_m = cyc_base_dist + float(ev["dist_m"])
 				fill_frac = 1.0
-				dump_deg = 0.0
 			elif cyc_u < 0.60:
-				# DOCK_SILO: smooth swing & reverse alignment into silo grizzly / casting bin!
 				h_state_name = "DOCK_SILO"
 				var f: float = _smoothstep01((cyc_u - 0.54) / 0.06)
-				var app_yaw: float = float(out_info["yaw"])
 				cur_xz = dock_approach_xz.lerp(dock_xz, f)
-				yaw_rad = _lerp_angle_shortest(app_yaw, dock_yaw, f)
-				travel_m = cyc_base_dist + out_len - f * 1.8 # backing up cleanly!
+				yaw_rad = _lerp_angle_shortest(float(out_info["yaw"]), dock_yaw, f)
+				travel_m = cyc_base_dist + out_len - f * 1.8
 				fill_frac = 1.0
-				dump_deg = 0.0
 			elif cyc_u < 0.70:
-				# DUMP_52DEG: raise 6,000 kg skip 0 -> 52 deg w/ twin roller screws & sliding basalt load!
 				h_state_name = "DUMP_52DEG"
 				cur_xz = dock_xz
 				yaw_rad = dock_yaw
@@ -936,37 +1261,33 @@ func _update_machinery(sol: float, phase: int, active_idx: int, wall_heights: Ar
 				if cyc_u < 0.67:
 					var f_up: float = _smoothstep01((cyc_u - 0.60) / 0.07)
 					dump_deg = lerpf(0.0, 52.0, f_up)
-					var slide_u: float = clampf((dump_deg - 20.0) / 28.0, 0.0, 1.0)
-					fill_frac = 1.0 - slide_u
+					fill_frac = 1.0 - clampf((dump_deg - 20.0) / 28.0, 0.0, 1.0)
 					dumping_stream = (dump_deg >= 22.0 and fill_frac > 0.05)
 				else:
 					var f_dn: float = _smoothstep01((cyc_u - 0.67) / 0.03)
 					dump_deg = lerpf(52.0, 0.0, f_dn)
 					fill_frac = 0.0
-					dumping_stream = false
 			elif cyc_u < 0.96:
-				# RETURN_EMPTY: smooth curved return West to Borrow Dock
 				h_state_name = "RETURN_EMPTY"
 				var f: float = _smoothstep01((cyc_u - 0.70) / 0.26)
 				var ev: Dictionary = _eval_smooth_path(return_pts, 1.8, f)
 				cur_xz = ev["pos"] as Vector2
 				yaw_rad = float(ev["yaw"])
 				travel_m = cyc_base_dist + out_len + 1.8 + float(ev["dist_m"])
-				fill_frac = 0.0
-				dump_deg = 0.0
 			else:
-				# ALIGN_BORROW: smooth turn-in to Borrow Dock (yaw -> +PI/2)
 				h_state_name = "ALIGN_BORROW"
 				var f: float = _smoothstep01((cyc_u - 0.96) / 0.04)
-				var end_yaw: float = float(ret_info["yaw"])
 				cur_xz = BORROW_DOCK_XZ
-				yaw_rad = _lerp_angle_shortest(end_yaw, PI * 0.5, f)
+				yaw_rad = _lerp_angle_shortest(float(ret_info["yaw"]), PI * 0.5, f)
 				travel_m = cyc_base_dist + out_len + ret_len + 2.2 + f * 1.8
-				fill_frac = 0.0
-				dump_deg = 0.0
 
-			var hy: float = _sample_ground(cur_xz.x, cur_xz.y)
-			_hauler_rig.position = Vector3(cur_xz.x, hy, cur_xz.y)
+			# Compute smooth ramp elevation when driving down into the active oversized pit in Stage 1A/1B!
+			cur_y = _sample_ground(cur_xz.x, cur_xz.y)
+			if down_into_pit and cur_xz.y > 23.0 and absf(cur_xz.x - active_xz.x) < B2_PIT_HALF_X:
+				var ramp_t: float = clampf((cur_xz.x - ramp_start_x) / maxf(1.0, ramp_end_x - ramp_start_x), 0.0, 1.0)
+				cur_y = lerpf(PAD_Y, act_pit_y, ramp_t)
+
+			_hauler_rig.position = Vector3(cur_xz.x, cur_y, cur_xz.y)
 			_hauler_rig.rotation.y = yaw_rad
 			var wheel_rot: float = travel_m / HAULER_WHEEL_RADIUS
 			for hw in _haul_wheels:
@@ -975,32 +1296,27 @@ func _update_machinery(sol: float, phase: int, active_idx: int, wall_heights: Ar
 			_set_hauler_load_visual(fill_frac, dump_deg, dumping_stream)
 
 			hauler_state = {
-				"visible": true,
-				"state": h_state_name,
-				"fill_frac": fill_frac,
-				"dump_deg": dump_deg,
-				"yaw": yaw_rad,
-				"wheel_rot": wheel_rot,
+				"visible": true, "state": h_state_name, "fill_frac": fill_frac,
+				"dump_deg": dump_deg, "yaw": yaw_rad, "wheel_rot": wheel_rot,
 				"pos": _hauler_rig.position,
 			}
 
 	# -----------------------------------------------------------------------
 	# 4. REDUNDANT MATCHED IPEx EXCAVATOR PAIR (CON-EXC-01A & CON-EXC-01B)
-	# Both units work visibly in tandem across Phases 0-4 with zero overlap!
+	# Strictly parked in West Yard standby for Stage 5+ (sol >= 555 -> ZERO robots in habs!)
 	# -----------------------------------------------------------------------
 	var exc_a_state: Dictionary = {}
 	var exc_b_state: Dictionary = {}
 
-	if sol >= WAVE2_STANDBY_SOL:
-		# Wave 2 complete: Unit A returned to static H1 West Yard (hidden here); Unit B neatly parked in NW Yard!
+	if stage >= 6:
+		# Stage 5, Stage 6 & Complete: Unit A returned to H1 West Yard; Unit B neatly parked in NW Yard!
 		exc_a_state = _apply_excavator_pose(_exc_a, false, Vector2.ZERO, 0.0, 9.2, -9.2, 0.0, 0.0, 0.0, 0.0, true, false, sol, "RETURNED_H1_YARD")
 		exc_b_state = _apply_excavator_pose(_exc_b, true, EXC_B_STANDBY_XZ, 0.25, 9.2, -9.2, 0.0, 0.0, 0.0, 0.0, false, false, sol, "STANDBY_PARKED")
-	elif phase == 0:
-		# Phase 0: Unit A grades Block 2 South pad apron w/ LANCE blade; Unit B digs & high-pours Borrow Mound!
+	elif stage == 0:
+		# Stage 0: Unit A grades Block 2 pad apron w/ LANCE blade; Unit B works West borrow cut
 		var grade_pts_0: Array[Vector2] = [
-			Vector2(-36.0, 21.8), Vector2(36.0, 21.8),
-			Vector2(36.0, 23.2), Vector2(-36.0, 23.2),
-			Vector2(-36.0, 21.8),
+			Vector2(-36.0, 20.5), Vector2(36.0, 20.5),
+			Vector2(36.0, 22.0), Vector2(-36.0, 22.0), Vector2(-36.0, 20.5),
 		]
 		var gu: float = fposmod(sol * 90.0, 1.0)
 		var g_ev: Dictionary = _eval_smooth_path(grade_pts_0, 0.65, gu)
@@ -1011,41 +1327,65 @@ func _update_machinery(sol: float, phase: int, active_idx: int, wall_heights: Ar
 			true, false, sol, "GRADE_BLOCK2_APRON"
 		)
 		var dp0: Array[Vector2] = [Vector2(-55.8, 20.6), Vector2(-55.8, 24.6), Vector2(-53.4, 24.4), Vector2(-52.2, 22.5)]
-		exc_b_state = _update_excavator_dig_pour_loop(_exc_b, sol, EXC_PHASE01_FREQ,
-			dp0, Vector2(-52.2, 22.5), PI * 0.5, false, "BORROW_DIG_POUR")
-	elif phase == 1:
-		# Phase 1: Unit A equips LANCE blade grading active hab's East/North spoil collar apron;
-		# Unit B digs West borrow/pit spoil & builds borrow mound with +68 deg high-pour!
-		var gx0: float = active_xz.x - 10.0
-		var gx1: float = active_xz.x + 14.0
-		var grade_pts_1: Array[Vector2] = [
-			Vector2(gx1, 25.5), Vector2(gx1, 41.2),
-			Vector2(gx0, 41.2), Vector2(gx1, 41.2),
-			Vector2(gx1, 25.5),
+		exc_b_state = _update_excavator_dig_pour_loop(_exc_b, sol, EXC_PHASE01_FREQ, dp0, Vector2(-52.2, 22.5), PI * 0.5, false, "BORROW_DIG_POUR")
+	elif stage == 1:
+		# Stage 1A (Oversized Permafrost Pit Dig):
+		# Unit B physically descends down into the active oversized pit spinning dual drums on permafrost floor!
+		# Unit A (LANCE blade) grades & pushes excavated spoil rim along the pit North/West apron!
+		var pit_pts: Array[Vector2] = [
+			Vector2(active_xz.x - 5.8, 30.8), Vector2(active_xz.x + 7.2, 30.8),
+			Vector2(active_xz.x + 7.2, 34.0), Vector2(active_xz.x - 5.8, 34.0),
+			Vector2(active_xz.x - 5.8, 30.8),
 		]
-		var gu1: float = fposmod(sol * 110.0, 1.0)
-		var g1_ev: Dictionary = _eval_smooth_path(grade_pts_1, 1.4, gu1)
-		var g1_dist: float = floor(sol * 110.0) * float(g1_ev["total_len"]) + float(g1_ev["dist_m"])
+		var pu: float = fposmod(sol * 110.0, 1.0)
+		var p_ev: Dictionary = _eval_smooth_path(pit_pts, 1.2, pu)
+		var p_dist: float = floor(sol * 110.0) * float(p_ev["total_len"]) + float(p_ev["dist_m"])
+		exc_b_state = _apply_excavator_pose(
+			_exc_b, true, p_ev["pos"] as Vector2, float(p_ev["yaw"]),
+			30.0, -30.0, sol * 260.0, -sol * 260.0, p_dist / EXCAVATOR_WHEEL_RADIUS, float(p_ev["steer_rad"]),
+			false, false, sol, "EXCAVATE_PERMAFROST_PIT", act_pit_y
+		)
+		var rim_pts: Array[Vector2] = [
+			Vector2(active_xz.x - 10.5, 40.4), Vector2(active_xz.x + 10.5, 40.4),
+			Vector2(active_xz.x + 10.5, 41.8), Vector2(active_xz.x - 10.5, 41.8),
+			Vector2(active_xz.x - 10.5, 40.4),
+		]
+		var ru1: float = fposmod(sol * 95.0, 1.0)
+		var r1_ev: Dictionary = _eval_smooth_path(rim_pts, 0.7, ru1)
+		var r1_dist: float = floor(sol * 95.0) * float(r1_ev["total_len"]) + float(r1_ev["dist_m"])
 		exc_a_state = _apply_excavator_pose(
-			_exc_a, true, g1_ev["pos"] as Vector2, float(g1_ev["yaw"]),
-			9.2, -14.0, 0.0, 0.0, g1_dist / EXCAVATOR_WHEEL_RADIUS, float(g1_ev["steer_rad"]),
-			true, false, sol, "GRADE_PERIMETER_SPOIL"
+			_exc_a, true, r1_ev["pos"] as Vector2, float(r1_ev["yaw"]),
+			9.2, -14.0, 0.0, 0.0, r1_dist / EXCAVATOR_WHEEL_RADIUS, float(r1_ev["steer_rad"]),
+			true, false, sol, "GRADE_PIT_SPOIL_RIM"
+		)
+	elif stage == 2:
+		# Stage 1B (Scraped Dry-Topsoil Thermal Liner):
+		# Unit A (LANCE blade) spreads & compacts pale-ochre dry topsoil down inside the active pit (clear of South ramp!)
+		var spread_pts: Array[Vector2] = [
+			Vector2(active_xz.x - 5.5, 30.8), Vector2(active_xz.x + 6.8, 30.8),
+			Vector2(active_xz.x + 6.8, 33.8), Vector2(active_xz.x - 5.5, 33.8),
+			Vector2(active_xz.x - 5.5, 30.8),
+		]
+		var su: float = fposmod(sol * 100.0, 1.0)
+		var s_ev: Dictionary = _eval_smooth_path(spread_pts, 1.3, su)
+		var s_dist: float = floor(sol * 100.0) * float(s_ev["total_len"]) + float(s_ev["dist_m"])
+		exc_a_state = _apply_excavator_pose(
+			_exc_a, true, s_ev["pos"] as Vector2, float(s_ev["yaw"]),
+			9.2, -15.0, 0.0, 0.0, s_dist / EXCAVATOR_WHEEL_RADIUS, float(s_ev["steer_rad"]),
+			true, false, sol, "COMPACT_DRY_TOPSOIL_BED", act_pit_y
 		)
 		exc_b_state = _update_excavator_synchronized_loader(_exc_b, sol, haul_cyc_idx, cyc_u, true, false)
-	elif phase == 2:
-		# Phase 2: Synchronized alternating tandem loading!
-		# Even haul cycles -> Unit A high-pours into CON-HAUL-01 while Unit B digs West cut;
-		# Odd haul cycles  -> Unit B high-pours into CON-HAUL-01 while Unit A digs North cut!
+	elif stage == 3 or stage == 4:
+		# Stage 2 (Basement & 1.60m Annular Backfill) & Stage 3 (Living Shell Print):
+		# Alternating tandem high-pour loading into CON-HAUL-01!
 		var a_is_loader: bool = (haul_cyc_idx % 2 == 0)
 		exc_a_state = _update_excavator_synchronized_loader(_exc_a, sol, haul_cyc_idx, cyc_u, a_is_loader, true)
 		exc_b_state = _update_excavator_synchronized_loader(_exc_b, sol, haul_cyc_idx, cyc_u, not a_is_loader, false)
-	elif phase == 3:
-		# Phase 3: Unit A grades Block 2 North thermal backfill collars w/ LANCE blade;
-		# Unit B runs synchronized high-pour loading into CON-HAUL-01 for West Casting Apron!
+	else:
+		# Stage 4 (Roof Hoisting): Unit A dresses North thermal backfill collars; Unit B feeds casting apron hauler
 		var bf_pts: Array[Vector2] = [
-			Vector2(-38.0, 37.2), Vector2(38.0, 37.2),
-			Vector2(38.0, 38.6), Vector2(-38.0, 38.6),
-			Vector2(-38.0, 37.2),
+			Vector2(-38.0, 37.8), Vector2(38.0, 37.8),
+			Vector2(38.0, 39.2), Vector2(-38.0, 39.2), Vector2(-38.0, 37.8),
 		]
 		var bfu: float = fposmod(sol * 80.0, 1.0)
 		var bf_ev: Dictionary = _eval_smooth_path(bf_pts, 0.6, bfu)
@@ -1055,92 +1395,50 @@ func _update_machinery(sol: float, phase: int, active_idx: int, wall_heights: Ar
 			9.2, -12.0, 0.0, 0.0, bf_dist / EXCAVATOR_WHEEL_RADIUS, float(bf_ev["steer_rad"]),
 			true, false, sol, "BACKFILL_COLLAR_GRADING"
 		)
-		if sol < 565.0:
-			exc_b_state = _update_excavator_synchronized_loader(_exc_b, sol, haul_cyc_idx, cyc_u, true, false)
-		else:
-			var dp3: Array[Vector2] = [Vector2(-55.4, 20.5), Vector2(-55.4, 24.4), Vector2(-52.8, 23.0), Vector2(-52.2, 22.5)]
-			exc_b_state = _update_excavator_dig_pour_loop(_exc_b, sol, EXC_PHASE01_FREQ,
-				dp3, Vector2(-52.2, 22.5), PI * 0.5, false, "BORROW_DRESSING")
-	else:
-		# Phase 4 (581 <= sol < 720): North Street finish grading & borrow cut final dressing!
-		var ns_pts: Array[Vector2] = [
-			Vector2(-36.0, 19.8), Vector2(36.0, 19.8),
-			Vector2(36.0, 21.4), Vector2(-36.0, 21.4),
-			Vector2(-36.0, 19.8),
-		]
-		var nsu: float = fposmod(sol * 85.0, 1.0)
-		var ns_ev: Dictionary = _eval_smooth_path(ns_pts, 0.7, nsu)
-		var ns_dist: float = floor(sol * 85.0) * float(ns_ev["total_len"]) + float(ns_ev["dist_m"])
-		exc_a_state = _apply_excavator_pose(
-			_exc_a, true, ns_ev["pos"] as Vector2, float(ns_ev["yaw"]),
-			9.2, -12.0, 0.0, 0.0, ns_dist / EXCAVATOR_WHEEL_RADIUS, float(ns_ev["steer_rad"]),
-			true, false, sol, "NORTH_STREET_FINISH_GRADING"
-		)
-		var dress_pts: Array[Vector2] = [
-			Vector2(-55.2, 19.5), Vector2(-55.2, 24.5),
-			Vector2(-53.2, 24.5), Vector2(-53.2, 19.5),
-			Vector2(-55.2, 19.5),
-		]
-		var dru: float = fposmod(sol * 110.0, 1.0)
-		var dr_ev: Dictionary = _eval_smooth_path(dress_pts, 0.8, dru)
-		var dr_dist: float = floor(sol * 110.0) * float(dr_ev["total_len"]) + float(dr_ev["dist_m"])
-		exc_b_state = _apply_excavator_pose(
-			_exc_b, true, dr_ev["pos"] as Vector2, float(dr_ev["yaw"]),
-			14.0, -14.0, sol * 95.0, -sol * 95.0, dr_dist / EXCAVATOR_WHEEL_RADIUS, float(dr_ev["steer_rad"]),
-			false, false, sol, "BORROW_FINAL_DRESSING"
-		)
+		exc_b_state = _update_excavator_synchronized_loader(_exc_b, sol, haul_cyc_idx, cyc_u, true, false)
 
 	# -----------------------------------------------------------------------
 	# 5. NASA LaRC LSMS FOLDING ARTICULATED TRUSS CRANE (CON-ROOF-01 GLB)
-	# Phase 3 full pick-and-place choreography:
-	#  - Folds to Mode A (1.42 m stowed transit) & drives smoothly between habs
-	#    with rolling titanium spring wheels (421..422.5, 469..470.5, 517..518.5, 565..570).
-	#  - Deploys Mode B (9.0 m reach, 4 staked X-outriggers, 1,600 kg ISRU basalt ballast)
-	#    directly opposite the active roof bay at z = +21.0 m!
-	#  - Executes 5-stage pick -> hoist -> slew -> seat -> return cycle with live
-	#    suspended vaulted roof panel & West staging cradle panel!
+	# Active ONLY in Stage 4 (Sol 435..555); folded flat Mode A parked in West Yard otherwise!
 	# -----------------------------------------------------------------------
 	var crane_state: Dictionary = {"visible": false, "mode": "STOWED", "state": "PARKED", "deployed": false}
 	if _crane_rig != null:
 		_crane_rig.visible = true
-		var in_p3_transit: bool = false
+		var in_s4_transit: bool = false
 		var transit_pts: Array[Vector2] = []
 		var transit_u: float = 0.0
 
-		if phase == 3:
-			if sol < 422.5:
-				in_p3_transit = true
-				transit_u = _smoothstep01((sol - 421.0) / 1.5)
-				transit_pts = [CRANE_STOWED_XZ, Vector2(-43.5, 21.0), Vector2(HAB_CENTERS_XZ[0].x - 9.5, 21.0)]
-			elif sol >= 469.0 and sol < 470.5:
-				in_p3_transit = true
-				transit_u = _smoothstep01((sol - 469.0) / 1.5)
-				transit_pts = [Vector2(HAB_CENTERS_XZ[0].x + 9.5, 21.0), Vector2(HAB_CENTERS_XZ[1].x - 9.5, 21.0)]
-			elif sol >= 517.0 and sol < 518.5:
-				in_p3_transit = true
-				transit_u = _smoothstep01((sol - 517.0) / 1.5)
-				transit_pts = [Vector2(HAB_CENTERS_XZ[1].x + 9.5, 21.0), Vector2(HAB_CENTERS_XZ[2].x - 9.5, 21.0)]
-			elif sol >= 565.0 and sol < 570.0:
-				in_p3_transit = true
-				transit_u = _smoothstep01((sol - 565.0) / 5.0)
-				transit_pts = [Vector2(HAB_CENTERS_XZ[2].x + 9.5, 21.0), Vector2(-43.5, 21.0), CRANE_STOWED_XZ]
+		if stage == 5:
+			if sol < 436.5:
+				in_s4_transit = true
+				transit_u = _smoothstep01((sol - 435.0) / 1.5)
+				transit_pts = [CRANE_STOWED_XZ, Vector2(-43.5, 17.5), Vector2(HAB_CENTERS_XZ[0].x - 9.5, 17.5)]
+			elif sol >= 475.0 and sol < 476.5:
+				in_s4_transit = true
+				transit_u = _smoothstep01((sol - 475.0) / 1.5)
+				transit_pts = [Vector2(HAB_CENTERS_XZ[0].x + 9.5, 17.5), Vector2(HAB_CENTERS_XZ[1].x - 9.5, 17.5)]
+			elif sol >= 515.0 and sol < 516.5:
+				in_s4_transit = true
+				transit_u = _smoothstep01((sol - 515.0) / 1.5)
+				transit_pts = [Vector2(HAB_CENTERS_XZ[1].x + 9.5, 17.5), Vector2(HAB_CENTERS_XZ[2].x - 9.5, 17.5)]
+			elif sol >= 550.5:
+				in_s4_transit = true
+				transit_u = _smoothstep01((sol - 550.5) / 4.5)
+				transit_pts = [Vector2(HAB_CENTERS_XZ[2].x + 9.5, 17.5), Vector2(-43.5, 17.5), CRANE_STOWED_XZ]
 
-		if phase == 3 and in_p3_transit:
-			# Mode A Stowed Transit: driving smoothly along North Street with rolling wheels!
+		if stage == 5 and in_s4_transit:
 			_set_crane_mode(false)
-			var c_ev: Dictionary = _eval_smooth_path(transit_pts, 2.2, transit_u)
+			var c_ev: Dictionary = _eval_smooth_path(transit_pts, 2.0, transit_u)
 			var c_xz: Vector2 = c_ev["pos"] as Vector2
-			var c_yaw: float = float(c_ev["yaw"])
-			var c_dist: float = float(c_ev["dist_m"])
 			_crane_rig.position = Vector3(c_xz.x, _sample_ground(c_xz.x, c_xz.y), c_xz.y)
-			_crane_rig.rotation.y = c_yaw
+			_crane_rig.rotation.y = float(c_ev["yaw"])
 			if _crane_slewing != null:
 				_crane_slewing.rotation.y = 0.0
 			if _crane_payload != null:
 				_crane_payload.visible = false
 			if _crane_staging_panel != null:
 				_crane_staging_panel.visible = false
-			var cw_rot: float = c_dist / CRANE_WHEEL_RADIUS
+			var cw_rot: float = float(c_ev["dist_m"]) / CRANE_WHEEL_RADIUS
 			for cw in _crane_wheels:
 				cw.rotation.x = cw_rot
 			crane_state = {
@@ -1148,19 +1446,22 @@ func _update_machinery(sol: float, phase: int, active_idx: int, wall_heights: Ar
 				"deployed": false, "slewing_yaw": 0.0, "payload_visible": false,
 				"wheel_rot": cw_rot, "pos": _crane_rig.position,
 			}
-		elif phase == 3 and sol < 565.0:
-			# Mode B Deployed Hoist: staked X-outriggers + basalt ballast + 5-step pick/slew/seat!
+		elif stage == 5:
 			_set_crane_mode(true)
 			var installed_on_active: int = int(roof_panels[active_idx])
 			var target_panel_idx: int = clampi(installed_on_active, 0, ROOF_PANELS_PER_HAB - 1)
 			var panel_w: float = (BLOCK2_HALF_W * 2.0 - 0.4) / float(ROOF_PANELS_PER_HAB)
 			var panel_local_x: float = -BLOCK2_HALF_W + 0.2 + (float(target_panel_idx) + 0.5) * panel_w
-			var crane_xz: Vector2 = Vector2(active_xz.x + panel_local_x, BLOCK2_CENTER_Z - 9.0) # z = +21.0 m -> exact 9.0 m reach!
-			var c_gy: float = _sample_ground(crane_xz.x, crane_xz.y)
-			_crane_rig.position = Vector3(crane_xz.x, c_gy, crane_xz.y)
-			_crane_rig.rotation.y = 0.0 # boom +Z faces North directly over active roof bay!
+			# Keep crane clear of the centered South-facing EVA airlock vestibule (x in [-2.6..+2.6], z=18.6..24.3)!
+			var crane_x: float = active_xz.x + panel_local_x
+			var crane_z: float = 20.8
+			if absf(panel_local_x) < 3.4:
+				crane_z = 17.6
+			var crane_xz := Vector2(crane_x, crane_z)
+			_crane_rig.position = Vector3(crane_xz.x, _sample_ground(crane_xz.x, crane_xz.y), crane_xz.y)
+			_crane_rig.rotation.y = 0.0
 
-			const PICK_YAW: float = -1.48 # -84.8 deg West along open North Street (z = 21.82 m, clear of hab wall & SEV-1!)
+			const PICK_YAW: float = -1.48
 			const PLACE_YAW: float = 0.0
 			var hoist_u: float = fposmod(sol * CRANE_HOIST_FREQ, 1.0)
 			var slew_yaw: float = PICK_YAW
@@ -1170,34 +1471,28 @@ func _update_machinery(sol: float, phase: int, active_idx: int, wall_heights: Ar
 
 			if hoist_u < 0.15:
 				c_step = "LOWER_PICK"
-				var f: float = _smoothstep01(hoist_u / 0.15)
 				slew_yaw = PICK_YAW
-				hoist_y_off = lerpf(1.60, -1.85, f)
-				carrying_panel = false
+				hoist_y_off = lerpf(1.60, -1.85, _smoothstep01(hoist_u / 0.15))
 			elif hoist_u < 0.28:
 				c_step = "HOIST_UP"
-				var f: float = _smoothstep01((hoist_u - 0.15) / 0.13)
 				slew_yaw = PICK_YAW
-				hoist_y_off = lerpf(-1.85, 2.05, f)
+				hoist_y_off = lerpf(-1.85, 2.05, _smoothstep01((hoist_u - 0.15) / 0.13))
 				carrying_panel = true
 			elif hoist_u < 0.56:
 				c_step = "SLEW_TO_BAY"
-				var f: float = _smoothstep01((hoist_u - 0.28) / 0.28)
-				slew_yaw = lerpf(PICK_YAW, PLACE_YAW, f)
+				slew_yaw = lerpf(PICK_YAW, PLACE_YAW, _smoothstep01((hoist_u - 0.28) / 0.28))
 				hoist_y_off = 2.05
 				carrying_panel = true
 			elif hoist_u < 0.72:
 				c_step = "LOWER_SEAT"
-				var f: float = _smoothstep01((hoist_u - 0.56) / 0.16)
 				slew_yaw = PLACE_YAW
-				hoist_y_off = lerpf(2.05, -0.35, f)
+				hoist_y_off = lerpf(2.05, -0.35, _smoothstep01((hoist_u - 0.56) / 0.16))
 				carrying_panel = true
 			else:
 				c_step = "RETURN_EMPTY"
 				var f: float = _smoothstep01((hoist_u - 0.72) / 0.28)
 				slew_yaw = lerpf(PLACE_YAW, PICK_YAW, f)
 				hoist_y_off = lerpf(-0.35, 1.60, minf(1.0, f * 1.8))
-				carrying_panel = false
 
 			var has_remaining: bool = (installed_on_active < ROOF_PANELS_PER_HAB)
 			var show_payload: bool = carrying_panel and has_remaining
@@ -1209,7 +1504,6 @@ func _update_machinery(sol: float, phase: int, active_idx: int, wall_heights: Ar
 			if _crane_payload != null:
 				_crane_payload.visible = show_payload
 			if _crane_staging_panel != null:
-				# Waiting roof panel sits on West North-Street cradle at exact 9.0 m pick arc whenever hook is empty!
 				_crane_staging_panel.visible = (has_remaining and not show_payload)
 				var pick_x: float = crane_xz.x + sin(PICK_YAW) * 9.0
 				var pick_z: float = crane_xz.y + cos(PICK_YAW) * 9.0
@@ -1222,7 +1516,6 @@ func _update_machinery(sol: float, phase: int, active_idx: int, wall_heights: Ar
 				"wheel_rot": 0.0, "pos": _crane_rig.position,
 			}
 		else:
-			# Mode A Stowed Parked beside West Casting Apron (Phases 0, 1, 2, late Phase 3 & Phase 4)
 			_set_crane_mode(false)
 			_crane_rig.position = Vector3(CRANE_STOWED_XZ.x, _sample_ground(CRANE_STOWED_XZ.x, CRANE_STOWED_XZ.y), CRANE_STOWED_XZ.y)
 			_crane_rig.rotation.y = 0.0
@@ -1247,6 +1540,168 @@ func _update_machinery(sol: float, phase: int, active_idx: int, wall_heights: Ar
 	}
 
 
+# ---------------------------------------------------------------------------
+# STAGE 5 & STAGE 6 HUMAN CONSTRUCTION CREW INSIDE H4/H5/H6 (ZERO ROBOTS!)
+# ---------------------------------------------------------------------------
+
+func _get_hab_room_anchors(hab_idx: int) -> Dictionary:
+	var sb: Node = _resolve_site_builder()
+	if sb != null and sb.has_method("get_block2_hab_info"):
+		return sb.call("get_block2_hab_info", hab_idx) as Dictionary
+	var hx: float = HAB_CENTERS_XZ[hab_idx].x
+	var hz: float = BLOCK2_CENTER_Z
+	var to_w := func(lx: float, ly: float, lz: float) -> Vector3:
+		return Vector3(hx - lx, ly, hz - lz)
+	return {
+		"name": HAB_NAMES[hab_idx],
+		"common_center": to_w.call(0.0, LIVING_FLOOR_WORLD_Y, 3.00),
+		"basement_spine": to_w.call(0.0, BASEMENT_FLOOR_WORLD_Y, 0.0),
+		"furniture_rooms": {
+			"berth1": to_w.call(-7.80, LIVING_FLOOR_WORLD_Y, -3.79),
+			"berth2": to_w.call(-7.80, LIVING_FLOOR_WORLD_Y, -1.09),
+			"berth3": to_w.call(7.80, LIVING_FLOOR_WORLD_Y, -3.79),
+			"berth4": to_w.call(7.80, LIVING_FLOOR_WORLD_Y, -1.09),
+			"hygiene": to_w.call(0.0, LIVING_FLOOR_WORLD_Y, -2.25),
+			"galley_dining": to_w.call(6.50, LIVING_FLOOR_WORLD_Y, 3.30),
+			"lounge": to_w.call(-7.20, LIVING_FLOOR_WORLD_Y, 3.40),
+			"basement_benches": to_w.call(4.50, BASEMENT_FLOOR_WORLD_Y, -2.95),
+		},
+	}
+
+
+func _update_interior_human_crew(
+	sol: float,
+	stage: int,
+	active_idx: int,
+	dust_clean: Array,
+	furn_counts: Array
+) -> void:
+	var active_cleanout: bool = (stage == 6)
+	var active_fitout: bool = (stage == 7)
+	var crew_active: bool = (active_cleanout or active_fitout)
+
+	if _interior_crew_root == null:
+		last_crew_state = {"active": false, "mode": "NONE", "hab": "", "workers": []}
+		return
+
+	_interior_crew_root.visible = crew_active
+	if not crew_active:
+		last_crew_state = {"active": false, "mode": "NONE", "hab": "", "workers": []}
+		return
+
+	var info: Dictionary = _get_hab_room_anchors(active_idx)
+	var common_p: Vector3 = info.get("common_center", Vector3(HAB_CENTERS_XZ[active_idx].x, LIVING_FLOOR_WORLD_Y, 27.0)) as Vector3
+	var bsmt_p: Vector3 = info.get("basement_spine", Vector3(HAB_CENTERS_XZ[active_idx].x, BASEMENT_FLOOR_WORLD_Y, 30.0)) as Vector3
+	var rooms: Dictionary = info.get("furniture_rooms", {}) as Dictionary
+	var galley_p: Vector3 = rooms.get("galley_dining", common_p + Vector3(-5.5, 0.0, 0.0)) as Vector3
+	var lounge_p: Vector3 = rooms.get("lounge", common_p + Vector3(5.8, 0.0, 0.0)) as Vector3
+	var bsmt_bench_p: Vector3 = rooms.get("basement_benches", bsmt_p + Vector3(-4.0, 0.0, 2.4)) as Vector3
+
+	var worker_summaries: Array = []
+	var phase_t: float = sol * CREW_SWEEP_FREQ
+
+	for wi in range(_interior_workers.size()):
+		var w: Dictionary = _interior_workers[wi]
+		var w_root: Node3D = w["root"] as Node3D
+		var broom: Node3D = w["broom"] as Node3D
+		var vac: Node3D = w["vac"] as Node3D
+		var vac_canister: Node3D = w["vac_canister"] as Node3D
+		var carry_box: Node3D = w["carry_box"] as Node3D
+		var arms: Node3D = w["arms"] as Node3D
+		var lbl: Label3D = w["label"] as Label3D
+		var wname: String = str(w["name"])
+		var use_broom: bool = bool(w["has_broom"])
+
+		var pos: Vector3 = common_p
+		var yaw: float = 0.0
+		var task_str: String = ""
+
+		if active_cleanout:
+			# Stage 5: 3 human workers sweeping/HEPA-vacuuming active Living Deck dust + 1 cleaning Basement!
+			broom.visible = use_broom
+			vac.visible = not use_broom
+			vac_canister.visible = not use_broom
+			carry_box.visible = false
+			var sweep_s: float = sin(phase_t * TAU + float(wi) * 1.45)
+			var step_s: float = sin(phase_t * 0.45 * TAU + float(wi) * 1.1)
+			arms.rotation_degrees = Vector3(-16.0 + sweep_s * 14.0, sweep_s * 18.0, 0.0)
+			if wi == 0:
+				# Nadya: Push-broom sweeping Common Hall central floor (well separated from Mateo & Cal!)
+				pos = common_p + Vector3(-0.35 + step_s * 0.9, 0.0, -0.45 + cos(phase_t * 0.45 * TAU) * 0.35)
+				yaw = 0.45 + sweep_s * 0.25
+				task_str = "Sweeping Dust (%s)" % HAB_NAMES[active_idx]
+			elif wi == 1:
+				# Mateo: Wheeled HEPA shop-vac clearing Galley-side dust drifts (far left of Common Hall)
+				pos = common_p.lerp(galley_p, 0.72) + Vector3(step_s * 0.8, 0.0, 0.25)
+				yaw = -0.85 + sweep_s * 0.20
+				task_str = "HEPA Shop-Vac (%s)" % HAB_NAMES[active_idx]
+			elif wi == 2:
+				# Cal: Push-broom clearing Lounge-side dust drifts (foreground right of Common Hall)
+				pos = common_p.lerp(lounge_p, 0.56) + Vector3(step_s * 0.7, 0.0, 0.05)
+				yaw = 0.95 + sweep_s * 0.22
+				task_str = "Push-Broom Cleanout (%s)" % HAB_NAMES[active_idx]
+			else:
+				# Samira: HEPA shop-vac & particulate air check in Basement Spine
+				pos = bsmt_p + Vector3(step_s * 3.2, 0.0, 0.25)
+				yaw = 1.57 if cos(phase_t * 0.45 * TAU + float(wi) * 1.1) >= 0.0 else -1.57
+				task_str = "Basement HEPA Vac (%s)" % HAB_NAMES[active_idx]
+			if not use_broom:
+				vac_canister.position = Vector3(0.55, 0.0, 0.52)
+				vac_canister.rotation.y = -0.25
+		else:
+			# Stage 6: Human crew hand-carrying flat-pack boxes & panels from Common Hall crates into distinct rooms!
+			broom.visible = false
+			vac.visible = false
+			vac_canister.visible = false
+			carry_box.visible = true
+			arms.rotation_degrees = Vector3(-42.0, 0.0, 0.0)
+			var f_installed: int = int(furn_counts[active_idx])
+			var target_idx: int = clampi(f_installed + wi, 0, FURNITURE_ROOMS_PER_HAB - 1)
+			var target_room: String = FURNITURE_ROOM_ORDER[target_idx]
+			var crate_home: Vector3 = common_p + Vector3(float(wi - 1) * 1.9, 0.0, -0.55)
+			var dst_p: Vector3 = rooms.get(target_room, galley_p) as Vector3
+			if wi == 0:
+				dst_p = lounge_p + Vector3(-1.2, 0.0, -0.3)
+			elif wi == 1:
+				dst_p = galley_p + Vector3(0.8, 0.0, -0.2)
+			elif wi == 2:
+				dst_p = common_p + Vector3(1.8, 0.0, 0.8)
+			else:
+				crate_home = bsmt_p + Vector3(-1.5, 0.0, 0.0)
+				dst_p = bsmt_bench_p
+				target_room = "basement_benches"
+			var walk_u: float = 0.5 - 0.5 * cos(phase_t * 0.35 * TAU + float(wi) * 2.1)
+			if absf(dst_p.y - crate_home.y) > 1.0:
+				dst_p = galley_p if wi % 2 == 0 else lounge_p
+			pos = crate_home.lerp(dst_p, walk_u)
+			var dir_v: Vector3 = dst_p - crate_home
+			if dir_v.length_squared() > 0.01:
+				var fwd: bool = sin(phase_t * 0.35 * TAU + float(wi) * 1.6) >= 0.0
+				var dv: Vector3 = dir_v if fwd else -dir_v
+				yaw = atan2(-dv.x, -dv.z)
+			task_str = "Hand-Fitting %s (%s)" % [target_room.replace("_", " ").capitalize(), HAB_NAMES[active_idx]]
+
+		w_root.position = pos
+		w_root.rotation.y = yaw
+		lbl.text = "%s\n%s" % [wname, task_str]
+		worker_summaries.append({
+			"name": wname,
+			"task": task_str,
+			"tool": ("broom" if use_broom else "hepa_vac") if active_cleanout else "flatpack_box",
+			"pos": pos,
+		})
+
+	last_crew_state = {
+		"active": true,
+		"mode": "DUST_CLEANOUT" if active_cleanout else "FURNITURE_FITOUT",
+		"hab": HAB_NAMES[active_idx],
+		"hab_idx": active_idx,
+		"dust_cleanout": float(dust_clean[active_idx]),
+		"installed_furniture": int(furn_counts[active_idx]),
+		"workers": worker_summaries,
+	}
+
+
 func _update_excavator_dig_pour_loop(
 	exc: Dictionary,
 	sol: float,
@@ -1257,7 +1712,6 @@ func _update_excavator_dig_pour_loop(
 	lance_vis: bool,
 	tag: String
 ) -> Dictionary:
-	## Pure O(1) deterministic dig -> drive-to-spoil -> +68 deg high-pour -> return loop!
 	var cyc_tot: float = sol * freq
 	var cyc_idx: float = floor(cyc_tot)
 	var u: float = fposmod(cyc_tot, 1.0)
@@ -1281,7 +1735,6 @@ func _update_excavator_dig_pour_loop(
 	var st_name: String = tag + "_DIG"
 
 	if u < 0.36:
-		# Deep counter-rotating trench dig along first half of path (+32 / -32 deg arms!)
 		st_name = tag + "_DIG"
 		var f: float = u / 0.36
 		var ev: Dictionary = _eval_smooth_path(dig_to_pour_pts, 1.2, f * 0.55)
@@ -1295,7 +1748,6 @@ func _update_excavator_dig_pour_loop(
 		front_drum = sol * 260.0
 		rear_drum = -sol * 260.0
 	elif u < 0.56:
-		# Carry loaded drums to spoil mound (+9.2 / -9.2 deg carry)
 		st_name = tag + "_CARRY"
 		var f: float = _smoothstep01((u - 0.36) / 0.20)
 		var ev: Dictionary = _eval_smooth_path(dig_to_pour_pts, 1.2, lerpf(0.55, 1.0, f))
@@ -1303,29 +1755,20 @@ func _update_excavator_dig_pour_loop(
 		yaw_rad = _lerp_angle_shortest(float(ev["yaw"]), pour_yaw, _smoothstep01((f - 0.7) / 0.3))
 		dist_m = base_dist + float(ev["dist_m"])
 		steer_rad = float(ev["steer_rad"])
-		front_arm = 9.2
-		rear_arm = -9.2
 	elif u < 0.78:
-		# High-pour (+68 deg up => DrumArm_Front rot_x = -68.0 deg, reverse drum spin!)
 		st_name = tag + "_HIGH_POUR"
 		pos_xz = pour_xz
 		yaw_rad = pour_yaw
 		dist_m = base_dist + out_len
 		if u < 0.62:
-			var f_up: float = _smoothstep01((u - 0.56) / 0.06)
-			front_arm = lerpf(9.2, -68.0, f_up)
-			rear_arm = -9.2
+			front_arm = lerpf(9.2, -68.0, _smoothstep01((u - 0.56) / 0.06))
 		elif u < 0.73:
 			front_arm = -68.0
-			rear_arm = -9.2
-			front_drum = -sol * 300.0 # reverse spin empties spiral volutes!
+			front_drum = -sol * 300.0
 			pour_on = true
 		else:
-			var f_dn: float = _smoothstep01((u - 0.73) / 0.05)
-			front_arm = lerpf(-68.0, 9.2, f_dn)
-			rear_arm = -9.2
+			front_arm = lerpf(-68.0, 9.2, _smoothstep01((u - 0.73) / 0.05))
 	else:
-		# Return smoothly to dig face
 		st_name = tag + "_RETURN"
 		var f: float = _smoothstep01((u - 0.78) / 0.22)
 		var ev: Dictionary = _eval_smooth_path(rev_pts, 1.2, f)
@@ -1333,8 +1776,6 @@ func _update_excavator_dig_pour_loop(
 		yaw_rad = float(ev["yaw"])
 		dist_m = base_dist + out_len + float(ev["dist_m"])
 		steer_rad = float(ev["steer_rad"])
-		front_arm = 9.2
-		rear_arm = -9.2
 
 	return _apply_excavator_pose(
 		exc, true, pos_xz, yaw_rad,
@@ -1352,8 +1793,6 @@ func _update_excavator_synchronized_loader(
 	is_active_loader: bool,
 	is_unit_a: bool
 ) -> Dictionary:
-	## Synchronized borrow-cut excavation & +68 deg high-pour loading into CON-HAUL-01 at BORROW_DOCK_XZ!
-	## Unit A works the North borrow lane; Unit B works the West borrow lane -> ZERO overlap!
 	var dig_pts: Array[Vector2] = []
 	if is_unit_a:
 		dig_pts = [Vector2(-52.2, 26.2), Vector2(-45.8, 26.2), Vector2(-44.6, 24.4)]
@@ -1376,39 +1815,31 @@ func _update_excavator_synchronized_loader(
 
 	if is_active_loader:
 		if cyc_u < 0.06:
-			# Pull smoothly alongside CON-HAUL-01's North flank & pitch rigid front arm +9.2 -> -68.0 deg!
 			st_name = "APPROACH_HIGH_POUR"
 			var f: float = _smoothstep01(cyc_u / 0.06)
 			pos_xz = stage_xz.lerp(EXC_POUR_DOCK_XZ, f)
-			yaw_rad = PI # facing South (-Z) squarely over CON-HAUL-01 skip!
+			yaw_rad = PI
 			front_arm = lerpf(9.2, -68.0, f)
-			rear_arm = -9.2
 			dist_m = base_dist + f * stage_xz.distance_to(EXC_POUR_DOCK_XZ)
 		elif cyc_u < 0.19:
-			# High-pour (-68.0 deg) reverse-spinning spiral volutes -> fills CON-HAUL-01 skip 0% -> 100%!
 			st_name = "HIGH_POUR_LOAD"
 			pos_xz = EXC_POUR_DOCK_XZ
 			yaw_rad = PI
 			front_arm = -68.0
-			rear_arm = -9.2
-			front_drum = -sol * 320.0 # reverse spin pours basalt out!
-			rear_drum = 0.0
+			front_drum = -sol * 320.0
 			pour_on = true
 			dist_m = base_dist + stage_xz.distance_to(EXC_POUR_DOCK_XZ)
 		elif cyc_u < 0.28:
-			# Lower arm -68.0 -> +9.2 deg & back smoothly off to staging lane as CON-HAUL-01 departs
 			st_name = "BACKOFF_AFTER_POUR"
 			var f: float = _smoothstep01((cyc_u - 0.19) / 0.09)
 			pos_xz = EXC_POUR_DOCK_XZ.lerp(stage_xz, f)
 			yaw_rad = PI
 			front_arm = lerpf(-68.0, 9.2, minf(1.0, f * 1.5))
-			rear_arm = -9.2
 			dist_m = base_dist + (1.0 - f) * stage_xz.distance_to(EXC_POUR_DOCK_XZ)
 		else:
-			# Drive into dedicated borrow cut & refill drums w/ +32/-32 deg counter-rotating dig!
 			st_name = "REFILL_DIG"
 			var f: float = (cyc_u - 0.28) / 0.72
-			var ping: float = 1.0 - absf(f * 2.0 - 1.0) # 1 -> 0 -> 1 along dig_pts
+			var ping: float = 1.0 - absf(f * 2.0 - 1.0)
 			var ev: Dictionary = _eval_smooth_path(dig_pts, 1.1, 1.0 - ping)
 			pos_xz = ev["pos"] as Vector2
 			yaw_rad = float(ev["yaw"]) + (PI if f < 0.5 else 0.0)
@@ -1420,7 +1851,6 @@ func _update_excavator_synchronized_loader(
 			front_drum = sol * 280.0
 			rear_drum = -sol * 280.0
 	else:
-		# Off-cycle partner excavator digs its dedicated borrow strip & stages ready for next cycle!
 		st_name = "TANDEM_BORROW_DIG"
 		var ping: float = 1.0 - absf(cyc_u * 2.0 - 1.0)
 		var ev: Dictionary = _eval_smooth_path(dig_pts, 1.1, ping)
@@ -1456,6 +1886,7 @@ func _push_telemetry(st: Dictionary) -> void:
 	var active_idx: int = int(st["active_hab_idx"])
 	var wall_heights: Array = st["hab_wall_heights"]
 	var roof_panels: Array = st["hab_roof_panels"]
+	var furn_counts: Array = st["hab_furniture_count"]
 	var print_status: String = str(st["print_status"])
 	var binder_kg: float = float(st["binder_remaining_kg"])
 	var sols_left: float = float(st["sols_to_ship5"])
@@ -1465,8 +1896,10 @@ func _push_telemetry(st: Dictionary) -> void:
 		+ "SOL %.1f  |  %s\n" % [sol, phase_name]
 		+ "ACTIVE: %s  |  WALL HEIGHT: %.2f m / %.2f m\n" % [active_hab, float(wall_heights[active_idx]), WALL_MAX_H]
 		+ "STATUS: %s\n" % print_status
-		+ "ROOF PANELS: H4 %d/12 · H5 %d/12 · H6 %d/12  |  BINDER: %d kg" % [
-			int(roof_panels[0]), int(roof_panels[1]), int(roof_panels[2]), int(round(binder_kg))
+		+ "ROOFS: H4 %d · H5 %d · H6 %d/12 | FITOUT: %d/%d/%d/8 | BINDER: %d kg" % [
+			int(roof_panels[0]), int(roof_panels[1]), int(roof_panels[2]),
+			int(furn_counts[0]), int(furn_counts[1]), int(furn_counts[2]),
+			int(round(binder_kg))
 		]
 	)
 
@@ -1491,21 +1924,20 @@ func _push_telemetry(st: Dictionary) -> void:
 
 
 # ---------------------------------------------------------------------------
-# GEOMETRY BUILDERS (CLEAN, GROUNDED, LEAN DRAW CALLS)
+# GEOMETRY BUILDERS (OVERSIZED PITS, DRY-TOPSOIL LINERS, SOUTH AIRLOCKS, CREW)
 # ---------------------------------------------------------------------------
 
 func _build_site_geometry() -> void:
 	name = "Wave2ConstructionSite"
 
-	# 1. Survey stakes & flags around H4, H5, H6 (Phase 0-1)
+	# 1. Survey stakes & flags around oversized pit corners (±12.75, [22.75..36.85])
 	_survey_root = Node3D.new()
 	_survey_root.name = "SurveyStakes"
 	add_child(_survey_root)
 	for c_xz in HAB_CENTERS_XZ:
-		for sx in [-BLOCK2_HALF_W - 0.6, BLOCK2_HALF_W + 0.6]:
-			for sz in [-BLOCK2_HALF_D - 0.6, BLOCK2_HALF_D + 0.6]:
+		for sx in [-B2_PIT_HALF_X - 0.5, B2_PIT_HALF_X + 0.5]:
+			for wz in [B2_PIT_Z0 - 0.5, B2_PIT_Z1 + 0.5]:
 				var wx: float = c_xz.x + sx
-				var wz: float = c_xz.y + sz
 				var gy: float = _sample_ground(wx, wz)
 				_add_box(_survey_root, Vector3(0.05, 0.90, 0.05), Vector3(wx, gy + 0.42, wz), _mats["steel_slate"], false)
 				_add_box(_survey_root, Vector3(0.28, 0.16, 0.02), Vector3(wx + 0.14, gy + 0.78, wz), _mats["amber_paint"], false)
@@ -1524,7 +1956,7 @@ func _build_site_geometry() -> void:
 	var mound_mi := MeshInstance3D.new()
 	mound_mi.mesh = mound_cyl
 	mound_mi.position = Vector3(0.0, 0.85, 0.0)
-	mound_mi.material_override = _mats["regolith"]
+	mound_mi.material_override = _mats["dry_topsoil"]
 	_borrow_mound.add_child(mound_mi)
 
 	# 3. Inter-hab Brick Tunnel Trenches (H4-H5 at x=-15, H5-H6 at x=+15)
@@ -1535,9 +1967,9 @@ func _build_site_geometry() -> void:
 		var tgy: float = _sample_ground(tx, BLOCK2_CENTER_Z)
 		tr.position = Vector3(tx, tgy, BLOCK2_CENTER_Z)
 		add_child(tr)
-		_add_box(tr, Vector3(7.4, 0.10, 2.8), Vector3(0.0, 0.02, 0.0), _mats["sintered_basalt"], false)
-		_add_box(tr, Vector3(7.4, 0.28, 0.35), Vector3(0.0, 0.14, -1.45), _mats["regolith"], false)
-		_add_box(tr, Vector3(7.4, 0.28, 0.35), Vector3(0.0, 0.14, 1.45), _mats["regolith"], false)
+		_add_box(tr, Vector3(4.5, 0.10, 2.8), Vector3(0.0, 0.02, 0.0), _mats["sintered_basalt"], false)
+		_add_box(tr, Vector3(4.5, 0.28, 0.35), Vector3(0.0, 0.14, -1.45), _mats["dry_topsoil"], false)
+		_add_box(tr, Vector3(4.5, 0.28, 0.35), Vector3(0.0, 0.14, 1.45), _mats["dry_topsoil"], false)
 		_tunnel_trenches.append(tr)
 
 	# 4. Block 2 Hab Sites: H4 (-30, +30), H5 (0, +30), H6 (+30, +30)
@@ -1548,84 +1980,180 @@ func _build_site_geometry() -> void:
 	# 5. West Roof Casting & Curing Apron (-52.0, +30.0)
 	_build_casting_apron()
 
-	# 6. Phase 4 HVDC + Glycol Tie-in Conduits (Block 1 -> Block 2)
+	# 6. North-Curb HVDC + Glycol Tie-in Conduits (clear of South-facing airlocks!)
 	_build_phase4_conduits()
 
-	# 7. Active Construction Fleet Rigs
+	# 7. Active Construction Fleet Rigs (Stages 0..4; parked Stage 5+!)
 	_build_excavator_rig()
 	_build_sinterer_rig()
 	_build_gantry_rig()
 	_build_hauler_rig()
 	_build_crane_rig()
 
+	# 8. Stage 5 & 6 Human Construction Crew (Push-Brooms, Wheeled HEPA Shop-Vacs, Flat-Pack Boxes)
+	_build_interior_human_crew()
+
 
 func _build_hab_site(idx: int, hab_name: String, center_xz: Vector2) -> Dictionary:
 	var h_root := Node3D.new()
 	h_root.name = "Wave2_%s" % hab_name
-	var gy: float = _sample_ground(center_xz.x, center_xz.y)
-	h_root.position = Vector3(center_xz.x, gy, center_xz.y)
+	h_root.position = Vector3(center_xz.x, PAD_Y, center_xz.y)
 	add_child(h_root)
 
-	# Excavated basement pit collar & graded apron (Phase 1+)
+	# --- A. STAGE 0 FLUSH SURFACE CAP (Covers the 25.50 x 14.10 m MarsLandscapeBuilder cutout seamlessly!) ---
+	var surface_cap := Node3D.new()
+	surface_cap.name = "PitSurfaceCap"
+	h_root.add_child(surface_cap)
+	_add_box(surface_cap, Vector3(B2_PIT_WIDTH_X + 0.20, 0.24, B2_PIT_DEPTH_Z + 0.20), Vector3(0.0, -0.12, B2_PIT_LOCAL_Z_CENTER), _mats["pad_regolith"], false)
+	var surface_cap_col: CollisionShape3D = _add_solid_collider(
+		surface_cap,
+		Vector3(B2_PIT_WIDTH_X + 0.20, 0.40, B2_PIT_DEPTH_Z + 0.20),
+		Vector3(0.0, -0.20, B2_PIT_LOCAL_Z_CENTER)
+	)
+
+	# --- B. STAGE 1A OVERSIZED PERMAFROST EXCAVATION PIT (25.50 x 14.10 m, depth -> 3.83 m!) ---
 	var pit := Node3D.new()
 	pit.name = "ExcavationPit"
 	h_root.add_child(pit)
-	_add_box(pit, Vector3(BLOCK2_HALF_W * 2.0 + 1.8, 0.10, BLOCK2_HALF_D * 2.0 + 1.8), Vector3(0.0, 0.02, 0.0), _mats["regolith"], false)
-	# Low perimeter soil spoil rim
-	_add_box(pit, Vector3(BLOCK2_HALF_W * 2.0 + 2.2, 0.26, 0.45), Vector3(0.0, 0.12, -BLOCK2_HALF_D - 1.1), _mats["regolith"], false)
-	_add_box(pit, Vector3(BLOCK2_HALF_W * 2.0 + 2.2, 0.26, 0.45), Vector3(0.0, 0.12, BLOCK2_HALF_D + 1.1), _mats["regolith"], false)
 
-	# Sintered dark-basalt foundation slab (Phase 1+, scales X with progress)
-	var slab := Node3D.new()
-	slab.name = "SinteredSlab"
-	h_root.add_child(slab)
-	_add_box(slab, Vector3(BLOCK2_HALF_W * 2.0 + 0.6, SLAB_THICK, BLOCK2_HALF_D * 2.0 + 0.6), Vector3(0.0, SLAB_THICK * 0.5, 0.0), _mats["sintered_basalt"], false)
+	var pit_floor := Node3D.new()
+	pit_floor.name = "PitFloor"
+	pit.add_child(pit_floor)
+	_add_box(pit_floor, Vector3(B2_PIT_WIDTH_X + 0.10, 0.24, B2_PIT_DEPTH_Z + 0.10), Vector3(0.0, -0.12, B2_PIT_LOCAL_Z_CENTER), _mats["regolith"], false)
+	var permafrost_mi: MeshInstance3D = _add_box(
+		pit_floor,
+		Vector3(B2_PIT_WIDTH_X - 0.60, 0.08, B2_PIT_DEPTH_Z - 0.60),
+		Vector3(0.0, 0.02, B2_PIT_LOCAL_Z_CENTER),
+		_mats["permafrost_ice"],
+		false
+	)
+	permafrost_mi.name = "PermafrostIceFloor"
+	var pit_floor_col: CollisionShape3D = _add_solid_collider(
+		pit_floor,
+		Vector3(B2_PIT_WIDTH_X + 0.10, 0.40, B2_PIT_DEPTH_Z + 0.10),
+		Vector3(0.0, -0.20, B2_PIT_LOCAL_Z_CENTER)
+	)
 
-	# Pre-placed Titanium +Z Airlock Bulkhead & Steel Interior Door Bucks (Phase 2 start!)
+	# Stratified battered pit walls (upper dusty regolith over dark blue-grey icy permafrost subsoil!)
+	var pit_walls := Node3D.new()
+	pit_walls.name = "PitWalls"
+	pit.add_child(pit_walls)
+	var upper_h: float = 1.25
+	var lower_h: float = PIT_MAX_DEPTH_M - upper_h # 2.58 m
+	var wall_t: float = 0.48
+	# North & South pit walls
+	for sz_edge: float in [B2_PIT_Z0 - BLOCK2_CENTER_Z, B2_PIT_Z1 - BLOCK2_CENTER_Z]:
+		var sgn_z: float = -1.0 if sz_edge < 0.0 else 1.0
+		_add_box(pit_walls, Vector3(B2_PIT_WIDTH_X + 0.30, upper_h, wall_t), Vector3(0.0, -upper_h * 0.5, sz_edge - sgn_z * 0.12), _mats["regolith"], false)
+		_add_box(pit_walls, Vector3(B2_PIT_WIDTH_X + 0.30, lower_h, wall_t + 0.32), Vector3(0.0, -upper_h - lower_h * 0.5, sz_edge - sgn_z * 0.32), _mats["permafrost_wall"], false)
+	# West & East pit walls
+	for sx_edge: float in [-B2_PIT_HALF_X, B2_PIT_HALF_X]:
+		var sgn_x: float = -1.0 if sx_edge < 0.0 else 1.0
+		_add_box(pit_walls, Vector3(wall_t, upper_h, B2_PIT_DEPTH_Z + 0.30), Vector3(sx_edge - sgn_x * 0.12, -upper_h * 0.5, B2_PIT_LOCAL_Z_CENTER), _mats["regolith"], false)
+		_add_box(pit_walls, Vector3(wall_t + 0.32, lower_h, B2_PIT_DEPTH_Z + 0.30), Vector3(sx_edge - sgn_x * 0.32, -upper_h - lower_h * 0.5, B2_PIT_LOCAL_Z_CENTER), _mats["permafrost_wall"], false)
+
+	# Walkable compacted excavator haul ramp descending from SW rim down to pit bottom
+	var pit_ramp := Node3D.new()
+	pit_ramp.name = "PitHaulRamp"
+	pit.add_child(pit_ramp)
+	_add_box(pit_ramp, Vector3(11.84, 0.36, 3.60), Vector3(0.0, -0.18, 0.0), _mats["regolith"], false)
+	_add_box(pit_ramp, Vector3(11.84, 0.20, 0.24), Vector3(0.0, 0.06, 1.72), _mats["amber_paint"], false)
+	var pit_ramp_col: CollisionShape3D = _add_solid_collider(pit_ramp, Vector3(11.84, 0.42, 3.60), Vector3(0.0, -0.21, 0.0))
+
+	# Excavated spoil rim along North & side edges of pit
+	var spoil_rim := Node3D.new()
+	spoil_rim.name = "ExcavatedSpoilRim"
+	pit.add_child(spoil_rim)
+	_add_box(spoil_rim, Vector3(B2_PIT_WIDTH_X + 1.2, 0.65, 1.65), Vector3(0.0, 0.30, B2_PIT_Z1 - BLOCK2_CENTER_Z + 1.15), _mats["permafrost_wall"], false)
+	_add_box(spoil_rim, Vector3(1.45, 0.52, B2_PIT_DEPTH_Z - 2.0), Vector3(-B2_PIT_HALF_X - 1.05, 0.24, B2_PIT_LOCAL_Z_CENTER + 0.8), _mats["regolith"], false)
+
+	# --- C. STAGE 1B SCRAPED DRY-TOPSOIL THERMAL INSULATION BED & WALL LINER ---
+	var dry_liner := Node3D.new()
+	dry_liner.name = "DryTopsoilThermalLiner"
+	h_root.add_child(dry_liner)
+	var liner_bed := Node3D.new()
+	liner_bed.name = "DryTopsoilSubfloorBed"
+	dry_liner.add_child(liner_bed)
+	_add_box(liner_bed, Vector3(B2_PIT_WIDTH_X - 0.45, 1.03, B2_PIT_DEPTH_Z - 0.45), Vector3(0.0, 0.0, B2_PIT_LOCAL_Z_CENTER), _mats["dry_topsoil"], false)
+	var liner_walls := Node3D.new()
+	liner_walls.name = "DryTopsoilWallLiner"
+	dry_liner.add_child(liner_walls)
+	# Pale-ochre dry-topsoil sloped blankets coating all 4 inner pit walls (dramatic visual contrast!)
+	for sz_edge: float in [B2_PIT_Z0 - BLOCK2_CENTER_Z, B2_PIT_Z1 - BLOCK2_CENTER_Z]:
+		var sgn_z: float = -1.0 if sz_edge < 0.0 else 1.0
+		_add_box(liner_walls, Vector3(B2_PIT_WIDTH_X - 0.40, 2.75, 0.46), Vector3(0.0, -1.42, sz_edge - sgn_z * 0.48), _mats["dry_topsoil"], false)
+	for sx_edge: float in [-B2_PIT_HALF_X, B2_PIT_HALF_X]:
+		var sgn_x: float = -1.0 if sx_edge < 0.0 else 1.0
+		_add_box(liner_walls, Vector3(0.46, 2.75, B2_PIT_DEPTH_Z - 0.40), Vector3(sx_edge - sgn_x * 0.48, -1.42, B2_PIT_LOCAL_Z_CENTER), _mats["dry_topsoil"], false)
+
+	# --- D. STAGE 2+ 1.60 m ANNULAR DRY-TOPSOIL BACKFILL COLLAR (4 strips + solid Layer-1 colliders!) ---
+	var annular_collar := Node3D.new()
+	annular_collar.name = "AnnularThermalBackfillCollar"
+	h_root.add_child(annular_collar)
+	var collar_specs: Array = [
+		# [name, size_x, size_z, cx, cz]
+		["WestCollar", 1.70, B2_PIT_DEPTH_Z + 0.20, -12.00, B2_PIT_LOCAL_Z_CENTER],
+		["EastCollar", 1.70, B2_PIT_DEPTH_Z + 0.20, 12.00, B2_PIT_LOCAL_Z_CENTER],
+		["SouthCollar", B2_HAB_HALF_X * 2.0, 1.70, 0.0, -6.50], # directly supports South EVA airlock & ramp!
+		["NorthCollar", B2_HAB_HALF_X * 2.0, 1.70, 0.0, 6.10],
+	]
+	var collar_strips: Array = []
+	var collar_cols: Array = []
+	for cs_spec in collar_specs:
+		var cname: String = str(cs_spec[0])
+		var sx: float = float(cs_spec[1])
+		var sz: float = float(cs_spec[2])
+		var cx: float = float(cs_spec[3])
+		var cz: float = float(cs_spec[4])
+		var strip_mi: MeshInstance3D = _add_box(annular_collar, Vector3(sx, 2.80, sz), Vector3(cx, -1.40, cz), _mats["dry_topsoil_compacted"], false)
+		strip_mi.name = cname
+		collar_strips.append(strip_mi)
+		var col_s: CollisionShape3D = _add_solid_collider(h_root, Vector3(sx, 0.50, sz), Vector3(cx, -0.25, cz))
+		col_s.name = cname + "_Col"
+		col_s.disabled = true
+		collar_cols.append(col_s)
+
+	# --- E. STAGE 3 PROXY SOUTH-FACING AIRLOCK & GROWING 30 mm RIBBED LAVACRETE SHELL ---
+	# Aligned strictly to rotated SiteBuilder South-facing footprint (z_local in [-5.80 .. +5.40])
+	# Hidden the instant SiteBuilder's real walkable LivingShell appears!
 	var fixtures := Node3D.new()
 	fixtures.name = "PrePlacedAirlockAndBucks"
 	h_root.add_child(fixtures)
-	# +Z Airlock vestibule & titanium pressure bulkhead on North face
-	var al_z: float = BLOCK2_HALF_D + 1.25
+	var south_wall_z: float = -5.65 # world z = +24.35
+	var al_z: float = south_wall_z - 1.35 # world z = +23.00 (protruding South onto North Street!)
 	_add_box(fixtures, Vector3(3.40, 2.75, 2.55), Vector3(0.0, SLAB_THICK + 1.375, al_z), _mats["titanium"], true)
-	_add_box(fixtures, Vector3(1.15, 2.05, 0.12), Vector3(0.0, SLAB_THICK + 1.08, al_z + 1.28), _mats["steel_slate"], false)
-	_add_box(fixtures, Vector3(0.45, 0.35, 0.08), Vector3(0.0, SLAB_THICK + 1.55, al_z + 1.32), _mats["visor_dark"], false)
-	# Airlock outer flange frame embedded in the North wall plane
-	_add_box(fixtures, Vector3(3.90, 2.95, 0.78), Vector3(0.0, SLAB_THICK + 1.475, BLOCK2_HALF_D - WALL_THICK * 0.5), _mats["titanium"], false)
-	# Interior steel door bucks (East/West berth & central partition frames standing on slab)
+	_add_box(fixtures, Vector3(1.15, 2.05, 0.12), Vector3(0.0, SLAB_THICK + 1.08, al_z - 1.28), _mats["steel_slate"], false)
+	_add_box(fixtures, Vector3(0.45, 0.35, 0.08), Vector3(0.0, SLAB_THICK + 1.55, al_z - 1.32), _mats["visor_dark"], false)
+	_add_box(fixtures, Vector3(3.90, 2.95, 0.65), Vector3(0.0, SLAB_THICK + 1.475, south_wall_z), _mats["titanium"], false)
 	for bx in [-4.5, 4.5]:
 		_add_box(fixtures, Vector3(0.14, 2.25, 1.40), Vector3(bx, SLAB_THICK + 1.125, -1.8), _mats["steel_slate"], false)
 		_add_box(fixtures, Vector3(0.14, 2.25, 1.40), Vector3(bx, SLAB_THICK + 1.125, 1.8), _mats["steel_slate"], false)
 
-	# 30 mm ribbed Lavacrete outer perimeter walls (scale Y continuously 0 -> 1 = 0 -> 3.40 m)
 	var walls := Node3D.new()
 	walls.name = "LavacreteWalls"
 	walls.position = Vector3(0.0, SLAB_THICK, 0.0)
 	h_root.add_child(walls)
 	var w_full: float = BLOCK2_HALF_W * 2.0
-	var d_full: float = BLOCK2_HALF_D * 2.0
-	# South unbroken wall (faces Block 1 North Street at z = +24.60 m!)
-	_add_box(walls, Vector3(w_full, WALL_MAX_H, WALL_THICK), Vector3(0.0, WALL_MAX_H * 0.5, -BLOCK2_HALF_D + WALL_THICK * 0.5), _mats["lavacrete_ribbed"], true)
-	# North wall split left/right around the embedded +Z titanium airlock bulkhead!
+	var d_full: float = BLOCK2_LOCAL_Z_MAX - BLOCK2_LOCAL_Z_MIN # 11.20
+	var z_mid: float = (BLOCK2_LOCAL_Z_MIN + BLOCK2_LOCAL_Z_MAX) * 0.5 # -0.20
+	# North unbroken wall (z_local = +5.25)
+	_add_box(walls, Vector3(w_full, WALL_MAX_H, WALL_THICK), Vector3(0.0, WALL_MAX_H * 0.5, BLOCK2_LOCAL_Z_MAX - WALL_THICK * 0.5), _mats["lavacrete_ribbed"], true)
+	# South wall split left/right around embedded South-facing titanium EVA airlock!
 	var side_span: float = BLOCK2_HALF_W - 1.90
-	_add_box(walls, Vector3(side_span, WALL_MAX_H, WALL_THICK), Vector3(-BLOCK2_HALF_W + side_span * 0.5, WALL_MAX_H * 0.5, BLOCK2_HALF_D - WALL_THICK * 0.5), _mats["lavacrete_ribbed"], true)
-	_add_box(walls, Vector3(side_span, WALL_MAX_H, WALL_THICK), Vector3(BLOCK2_HALF_W - side_span * 0.5, WALL_MAX_H * 0.5, BLOCK2_HALF_D - WALL_THICK * 0.5), _mats["lavacrete_ribbed"], true)
+	_add_box(walls, Vector3(side_span, WALL_MAX_H, WALL_THICK), Vector3(-BLOCK2_HALF_W + side_span * 0.5, WALL_MAX_H * 0.5, south_wall_z), _mats["lavacrete_ribbed"], true)
+	_add_box(walls, Vector3(side_span, WALL_MAX_H, WALL_THICK), Vector3(BLOCK2_HALF_W - side_span * 0.5, WALL_MAX_H * 0.5, south_wall_z), _mats["lavacrete_ribbed"], true)
 	# West & East gable walls
-	_add_box(walls, Vector3(WALL_THICK, WALL_MAX_H, d_full - WALL_THICK * 2.0), Vector3(-BLOCK2_HALF_W + WALL_THICK * 0.5, WALL_MAX_H * 0.5, 0.0), _mats["lavacrete_ribbed"], true)
-	_add_box(walls, Vector3(WALL_THICK, WALL_MAX_H, d_full - WALL_THICK * 2.0), Vector3(BLOCK2_HALF_W - WALL_THICK * 0.5, WALL_MAX_H * 0.5, 0.0), _mats["lavacrete_ribbed"], true)
+	_add_box(walls, Vector3(WALL_THICK, WALL_MAX_H, d_full - WALL_THICK), Vector3(-BLOCK2_HALF_W + WALL_THICK * 0.5, WALL_MAX_H * 0.5, z_mid), _mats["lavacrete_ribbed"], true)
+	_add_box(walls, Vector3(WALL_THICK, WALL_MAX_H, d_full - WALL_THICK), Vector3(BLOCK2_HALF_W - WALL_THICK * 0.5, WALL_MAX_H * 0.5, z_mid), _mats["lavacrete_ribbed"], true)
 
-	# Solid collider for hab walls (enabled once wall height >= 0.5 m)
-	var wall_body := StaticBody3D.new()
-	wall_body.name = "WallColliderBody"
-	h_root.add_child(wall_body)
-	var wall_col := CollisionShape3D.new()
-	var wall_shape := BoxShape3D.new()
-	wall_shape.size = Vector3(w_full, WALL_MAX_H, d_full)
-	wall_col.shape = wall_shape
-	wall_col.position = Vector3(0.0, SLAB_THICK + WALL_MAX_H * 0.5, 0.0)
-	wall_body.add_child(wall_col)
+	var wall_col: CollisionShape3D = _add_solid_collider(
+		h_root,
+		Vector3(w_full, WALL_MAX_H, d_full),
+		Vector3(0.0, SLAB_THICK + WALL_MAX_H * 0.5, z_mid)
+	)
+	wall_col.disabled = true
 
-	# 12 Pre-fabbed Vaulted Lavacrete Roof Panels + EPDM Gasket Strips (Phase 3)
+	# --- F. STAGE 4 PROXY PRE-FABBED VAULTED ROOF PANELS (12 per hab; hidden once real RoofShell appears!) ---
 	var roof_root := Node3D.new()
 	roof_root.name = "PrefabRoofPanels"
 	h_root.add_child(roof_root)
@@ -1635,56 +2163,301 @@ func _build_hab_site(idx: int, hab_name: String, center_xz: Vector2) -> Dictiona
 		var p_node := Node3D.new()
 		p_node.name = "RoofPanel_%02d" % (p_i + 1)
 		var px: float = -BLOCK2_HALF_W + 0.2 + (float(p_i) + 0.5) * panel_w
-		p_node.position = Vector3(px, SLAB_THICK + WALL_MAX_H, 0.0)
+		p_node.position = Vector3(px, SLAB_THICK + WALL_MAX_H, z_mid)
 		roof_root.add_child(p_node)
-		# Dark EPDM gasket strip
 		_add_box(p_node, Vector3(panel_w - 0.04, 0.06, d_full + 0.1), Vector3(0.0, 0.03, 0.0), _mats["epdm_black"], false)
-		# Lower haunch + vaulted crown of precast lavacrete shell
 		_add_box(p_node, Vector3(panel_w - 0.06, 0.34, d_full + 0.2), Vector3(0.0, 0.23, 0.0), _mats["lavacrete_precast"], true)
 		_add_box(p_node, Vector3(panel_w - 0.08, 0.42, d_full * 0.62), Vector3(0.0, 0.58, 0.0), _mats["lavacrete_precast"], false)
-		# Steel lifting lugs on crown
 		_add_box(p_node, Vector3(0.14, 0.16, 0.28), Vector3(0.0, 0.84, -2.2), _mats["steel_slate"], false)
 		_add_box(p_node, Vector3(0.14, 0.16, 0.28), Vector3(0.0, 0.84, 2.2), _mats["steel_slate"], false)
 		panel_nodes.append(p_node)
 
-	# Pressure-test gauge markers (Phase 3 end)
+	# Pressure-test markers & green pressurized standby beacon (over South airlock!)
 	var seal_markers := Node3D.new()
 	seal_markers.name = "PressureTestMarkers"
 	h_root.add_child(seal_markers)
-	_add_box(seal_markers, Vector3(0.45, 0.55, 0.25), Vector3(2.4, SLAB_THICK + 1.2, BLOCK2_HALF_D + 1.4), _mats["amber_paint"], false)
-	_add_box(seal_markers, Vector3(0.18, 0.18, 0.18), Vector3(2.4, SLAB_THICK + 1.65, BLOCK2_HALF_D + 1.4), _mats["beacon_amber"], false)
+	_add_box(seal_markers, Vector3(0.45, 0.55, 0.25), Vector3(2.4, SLAB_THICK + 1.2, al_z - 1.3), _mats["amber_paint"], false)
+	_add_box(seal_markers, Vector3(0.18, 0.18, 0.18), Vector3(2.4, SLAB_THICK + 1.65, al_z - 1.3), _mats["beacon_amber"], false)
 
-	# Phase 4 glowing green pressurized standby beacon on +Z airlock roof
 	var standby_beacon := Node3D.new()
 	standby_beacon.name = "StandbyGreenBeacon"
 	h_root.add_child(standby_beacon)
-	_add_box(standby_beacon, Vector3(0.12, 0.55, 0.12), Vector3(1.25, SLAB_THICK + 3.0, al_z + 0.6), _mats["steel_slate"], false)
-	_add_box(standby_beacon, Vector3(0.24, 0.24, 0.24), Vector3(1.25, SLAB_THICK + 3.35, al_z + 0.6), _mats["beacon_green"], false)
+	_add_box(standby_beacon, Vector3(0.12, 0.55, 0.12), Vector3(1.25, SLAB_THICK + 3.0, al_z - 0.6), _mats["steel_slate"], false)
+	_add_box(standby_beacon, Vector3(0.24, 0.24, 0.24), Vector3(1.25, SLAB_THICK + 3.35, al_z - 0.6), _mats["beacon_green"], false)
 
-	# Crisp hab ID placard on South wall facing Block 1
-	var id_lbl := Label3D.new()
-	id_lbl.text = "%s (WAVE 2)" % hab_name
-	id_lbl.font_size = 42
-	id_lbl.pixel_size = 0.012
-	id_lbl.outline_size = 8
-	id_lbl.modulate = Color(0.95, 0.82, 0.45)
-	id_lbl.position = Vector3(0.0, SLAB_THICK + 2.35, -BLOCK2_HALF_D - 0.08)
-	id_lbl.rotation.y = PI
-	fixtures.add_child(id_lbl)
+	# --- G. STAGE 5 INTERIOR LAVACRETE PRINTING DUST DRIFTS (8 room-ordered clusters!) ---
+	# Coordinates in h_root local space (h_root at (hx, PAD_Y=-0.02, 30.0); rotated SiteBuilder maps (lx, ly, lz) -> (hx - lx, ly, 30 - lz))
+	var dust_root := Node3D.new()
+	dust_root.name = "HabInteriorDust"
+	dust_root.visible = false
+	h_root.add_child(dust_root)
+	var up_y: float = LIVING_FLOOR_WORLD_Y - PAD_Y # +0.21 local
+	var dn_y: float = BASEMENT_FLOOR_WORLD_Y - PAD_Y # -2.66 local
+	var dust_room_centers: Array[Vector3] = [
+		Vector3(7.6, up_y, 3.6),   # 0: berth1 (rotated)
+		Vector3(7.6, up_y, 1.1),   # 1: berth2
+		Vector3(-7.6, up_y, 3.6),  # 2: berth3
+		Vector3(-7.6, up_y, 1.1),  # 3: berth4
+		Vector3(0.0, up_y, 2.2),   # 4: hygiene / central corridor
+		Vector3(-5.8, up_y, -3.1), # 5: galley / dining
+		Vector3(2.2, up_y, -3.0),  # 6: common hall & lounge
+		Vector3(0.0, dn_y, 0.0),   # 7: basement spine & bays
+	]
+	var dust_clusters: Array = []
+	var dust_mound_mesh := SphereMesh.new()
+	dust_mound_mesh.radius = 0.72
+	dust_mound_mesh.height = 0.14
+	dust_mound_mesh.radial_segments = 14
+	dust_mound_mesh.rings = 6
+	var dust_crumb_mesh := SphereMesh.new()
+	dust_crumb_mesh.radius = 0.14
+	dust_crumb_mesh.height = 0.07
+	dust_crumb_mesh.radial_segments = 8
+	dust_crumb_mesh.rings = 4
+	for di in range(dust_room_centers.size()):
+		var cl := Node3D.new()
+		cl.name = "DustCluster_%d" % di
+		cl.position = dust_room_centers[di]
+		dust_root.add_child(cl)
+		# Soft organic rounded lavacrete powder drifts + scattered mortar grit granules (NOT square boxes!)
+		var drift_offsets: Array = [
+			[Vector3(0.0, 0.008, 0.0), Vector3(1.45, 0.38, 1.15), 0.18],
+			[Vector3(1.05, 0.006, -0.50), Vector3(1.10, 0.30, 0.85), -0.42],
+			[Vector3(-0.95, 0.009, 0.55), Vector3(1.20, 0.42, 0.90), 0.65],
+		]
+		for doff in drift_offsets:
+			var dmi := MeshInstance3D.new()
+			dmi.mesh = dust_mound_mesh
+			dmi.position = doff[0] as Vector3
+			dmi.scale = doff[1] as Vector3
+			dmi.rotation.y = float(doff[2])
+			dmi.material_override = _mats["printing_dust"]
+			dmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			cl.add_child(dmi)
+		for coff in [Vector3(0.32, 0.015, 0.40), Vector3(-0.52, 0.012, -0.35), Vector3(0.75, 0.014, -0.15)]:
+			var cmi := MeshInstance3D.new()
+			cmi.mesh = dust_crumb_mesh
+			cmi.position = coff
+			cmi.material_override = _mats["mortar_crumb"]
+			cmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			cl.add_child(cmi)
+		# Extra organic sweep drifts along Common Hall & Lounge on cluster 6
+		if di == 6:
+			for ex_off in [Vector3(-2.6, 0.008, 0.25), Vector3(2.8, 0.009, -0.15), Vector3(-4.8, 0.008, -0.35), Vector3(0.8, 0.010, 0.65)]:
+				var emi := MeshInstance3D.new()
+				emi.mesh = dust_mound_mesh
+				emi.position = ex_off
+				emi.scale = Vector3(1.55, 0.42, 1.10)
+				emi.material_override = _mats["printing_dust"]
+				emi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+				cl.add_child(emi)
+				var gmi := MeshInstance3D.new()
+				gmi.mesh = dust_crumb_mesh
+				gmi.position = ex_off + Vector3(0.28, 0.014, 0.16)
+				gmi.material_override = _mats["mortar_crumb"]
+				gmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+				cl.add_child(gmi)
+		dust_clusters.append(cl)
+
+	# --- H. STAGE 6 STAGED FLAT-PACK FURNITURE CRATES & HAND-TRUCK (8 stacks disappearing 1..8!) ---
+	var crates_root := Node3D.new()
+	crates_root.name = "HabFurnitureCrates"
+	crates_root.visible = false
+	h_root.add_child(crates_root)
+	var crate_stacks: Array = []
+	for ci in range(FURNITURE_ROOMS_PER_HAB):
+		var st_node := Node3D.new()
+		st_node.name = "FlatPackCrate_%d" % ci
+		var col_i: int = ci % 4
+		var row_i: int = ci / 4
+		var cx: float = -2.2 + float(col_i) * 1.35
+		var cz: float = -3.35 + float(row_i) * 1.05 # Common hall near South airlock entry!
+		st_node.position = Vector3(cx, up_y, cz)
+		crates_root.add_child(st_node)
+		# Lower large plywood/cardboard furniture box + upper flat-pack panel box + strapping bands
+		_add_box(st_node, Vector3(1.05, 0.56, 0.76), Vector3(0.0, 0.28, 0.0), _mats["cardboard_crate"], false)
+		_add_box(st_node, Vector3(0.92, 0.36, 0.64), Vector3(0.04, 0.74, -0.02), _mats["birch_flatpack"], false)
+		_add_box(st_node, Vector3(1.07, 0.04, 0.06), Vector3(0.0, 0.42, 0.0), _mats["amber_paint"], false)
+		crate_stacks.append(st_node)
+	# Red-slate steel 2-wheel hand-truck parked beside staged crates
+	var dolly := Node3D.new()
+	dolly.name = "CrewHandTruck"
+	dolly.position = Vector3(3.15, up_y, -3.25)
+	dolly.rotation.y = -0.55
+	crates_root.add_child(dolly)
+	_add_box(dolly, Vector3(0.46, 0.04, 0.32), Vector3(0.0, 0.06, -0.14), _mats["steel_slate"], false)
+	_add_box(dolly, Vector3(0.04, 1.18, 0.04), Vector3(-0.20, 0.62, 0.0), _mats["amber_paint"], false)
+	_add_box(dolly, Vector3(0.04, 1.18, 0.04), Vector3(0.20, 0.62, 0.0), _mats["amber_paint"], false)
+	_add_box(dolly, Vector3(0.44, 0.05, 0.04), Vector3(0.0, 1.18, 0.0), _mats["steel_slate"], false)
+	var dw_cyl := CylinderMesh.new()
+	dw_cyl.top_radius = 0.095
+	dw_cyl.bottom_radius = 0.095
+	dw_cyl.height = 0.05
+	dw_cyl.radial_segments = 12
+	for wx_d: float in [-0.24, 0.24]:
+		var wmi := MeshInstance3D.new()
+		wmi.mesh = dw_cyl
+		wmi.position = Vector3(wx_d, 0.095, 0.08)
+		wmi.rotation_degrees = Vector3(0.0, 0.0, 90.0)
+		wmi.material_override = _mats["epdm_black"]
+		wmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		dolly.add_child(wmi)
 
 	return {
 		"idx": idx,
 		"name": hab_name,
 		"root": h_root,
+		"surface_cap": surface_cap,
+		"surface_cap_col": surface_cap_col,
 		"pit": pit,
-		"slab": slab,
+		"pit_floor": pit_floor,
+		"pit_floor_col": pit_floor_col,
+		"permafrost_floor": permafrost_mi,
+		"pit_walls": pit_walls,
+		"pit_ramp": pit_ramp,
+		"pit_ramp_col": pit_ramp_col,
+		"spoil_rim": spoil_rim,
+		"dry_liner": dry_liner,
+		"dry_liner_bed": liner_bed,
+		"dry_liner_walls": liner_walls,
+		"annular_collar": annular_collar,
+		"collar_strips": collar_strips,
+		"collar_cols": collar_cols,
 		"fixtures": fixtures,
 		"walls": walls,
 		"wall_collider": wall_col,
 		"roof_panels": panel_nodes,
 		"seal_markers": seal_markers,
 		"standby_beacon": standby_beacon,
+		"dust_root": dust_root,
+		"dust_clusters": dust_clusters,
+		"crates_root": crates_root,
+		"crate_stacks": crate_stacks,
 	}
+
+
+func _build_interior_human_crew() -> void:
+	## Builds 4 lightweight human construction-crew workers in utility coveralls & dust visors
+	## with animated 3D push-brooms, wheeled HEPA shop-vacs & flat-pack furniture boxes (ZERO robots!).
+	_interior_crew_root = Node3D.new()
+	_interior_crew_root.name = "Block2InteriorHumanCrew"
+	_interior_crew_root.visible = false
+	add_child(_interior_crew_root)
+	_interior_workers.clear()
+
+	var defs: Array = [
+		{"name": "Nadya", "trim": Color(0.84, 0.36, 0.14), "broom": true},
+		{"name": "Mateo", "trim": Color(0.18, 0.64, 0.56), "broom": false},
+		{"name": "Cal", "trim": Color(0.24, 0.48, 0.74), "broom": true},
+		{"name": "Dr. Samira", "trim": Color(0.88, 0.88, 0.86), "broom": false},
+	]
+	for d in defs:
+		var w_root := Node3D.new()
+		w_root.name = "FitoutCrew_%s" % str(d["name"]).replace(" ", "_").replace(".", "")
+		_interior_crew_root.add_child(w_root)
+
+		var trim_mat := StandardMaterial3D.new()
+		trim_mat.albedo_color = d["trim"] as Color
+		trim_mat.roughness = 0.58
+
+		# Coverall legs + boots (grounded at y = 0.0!)
+		_add_box(w_root, Vector3(0.13, 0.76, 0.14), Vector3(-0.10, 0.38, 0.0), _mats["coverall_slate"], false)
+		_add_box(w_root, Vector3(0.13, 0.76, 0.14), Vector3(0.10, 0.38, 0.0), _mats["coverall_slate"], false)
+		# Torso coverall + high-vis crew trim vest
+		_add_box(w_root, Vector3(0.38, 0.58, 0.22), Vector3(0.0, 1.05, 0.0), _mats["coverall_slate"], false)
+		_add_box(w_root, Vector3(0.40, 0.18, 0.24), Vector3(0.0, 1.18, 0.0), trim_mat, false)
+		# Head + clear dust-mask respirator & polycarbonate face shield visor
+		var head_s := SphereMesh.new()
+		head_s.radius = 0.115
+		head_s.height = 0.23
+		head_s.radial_segments = 12
+		head_s.rings = 8
+		var head_mi := MeshInstance3D.new()
+		head_mi.mesh = head_s
+		head_mi.position = Vector3(0.0, 1.50, 0.0)
+		head_mi.material_override = trim_mat
+		head_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		w_root.add_child(head_mi)
+		_add_box(w_root, Vector3(0.19, 0.13, 0.08), Vector3(0.0, 1.51, -0.10), _mats["dust_visor"], false)
+		_add_box(w_root, Vector3(0.22, 0.05, 0.22), Vector3(0.0, 1.61, 0.0), _mats["amber_paint"], false)
+
+		# Articulated forward working arms pivot (holds broom, HEPA wand, or flat-pack box!)
+		var arms := Node3D.new()
+		arms.name = "WorkArmsPivot"
+		arms.position = Vector3(0.0, 1.24, -0.06)
+		w_root.add_child(arms)
+		_add_box(arms, Vector3(0.10, 0.10, 0.56), Vector3(-0.22, -0.14, -0.24), _mats["coverall_slate"], false)
+		_add_box(arms, Vector3(0.10, 0.10, 0.56), Vector3(0.22, -0.14, -0.24), _mats["coverall_slate"], false)
+
+		# Tool 1: 3D Push-Broom (1.42 m angled handle + 0.56 m wide bristle block resting flush on tile floor!)
+		var broom := Node3D.new()
+		broom.name = "PushBroom"
+		broom.position = Vector3(0.06, -0.22, -0.50)
+		broom.rotation_degrees = Vector3(24.0, 0.0, 0.0)
+		arms.add_child(broom)
+		_add_box(broom, Vector3(0.032, 1.32, 0.032), Vector3(0.0, -0.32, 0.0), _mats["birch_flatpack"], false)
+		_add_box(broom, Vector3(0.56, 0.07, 0.11), Vector3(0.0, -0.96, 0.0), _mats["amber_paint"], false)
+		_add_box(broom, Vector3(0.54, 0.11, 0.10), Vector3(0.0, -1.04, 0.0), _mats["epdm_black"], false)
+
+		# Tool 2: HEPA Shop-Vac Suction Wand + Wheeled Yellow/Charcoal Canister Unit!
+		var vac := Node3D.new()
+		vac.name = "HepaVacWand"
+		vac.position = Vector3(0.16, -0.24, -0.44)
+		vac.rotation_degrees = Vector3(34.0, 0.0, 0.0)
+		arms.add_child(vac)
+		_add_box(vac, Vector3(0.042, 1.38, 0.042), Vector3(0.0, -0.34, 0.0), _mats["steel_slate"], false)
+		_add_box(vac, Vector3(0.36, 0.07, 0.14), Vector3(0.0, -1.04, 0.0), _mats["epdm_black"], false)
+
+		var vac_can := Node3D.new()
+		vac_can.name = "HepaShopVacCanister"
+		w_root.add_child(vac_can)
+		var vc := CylinderMesh.new()
+		vc.top_radius = 0.21
+		vc.bottom_radius = 0.23
+		vc.height = 0.52
+		vc.radial_segments = 14
+		var vc_mi := MeshInstance3D.new()
+		vc_mi.mesh = vc
+		vc_mi.position = Vector3(0.0, 0.34, 0.0)
+		vc_mi.material_override = _mats["fiber_yellow"]
+		vc_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		vac_can.add_child(vc_mi)
+		_add_box(vac_can, Vector3(0.46, 0.12, 0.46), Vector3(0.0, 0.62, 0.0), _mats["steel_slate"], false)
+		_add_box(vac_can, Vector3(0.48, 0.08, 0.48), Vector3(0.0, 0.08, 0.0), _mats["epdm_black"], false)
+		# Flexible black hose arching from canister toward worker wand
+		_add_box(vac_can, Vector3(0.055, 0.055, 0.85), Vector3(-0.22, 0.62, -0.40), _mats["epdm_black"], false)
+
+		# Tool 3: Hand-Carried Flat-Pack Furniture Box (Stage 6!)
+		var carry_box := Node3D.new()
+		carry_box.name = "CarriedFlatPackBox"
+		carry_box.position = Vector3(0.0, -0.16, -0.52)
+		arms.add_child(carry_box)
+		_add_box(carry_box, Vector3(0.64, 0.44, 0.42), Vector3(0.0, 0.0, 0.0), _mats["cardboard_crate"], false)
+		_add_box(carry_box, Vector3(0.66, 0.04, 0.06), Vector3(0.0, 0.08, 0.0), _mats["amber_paint"], false)
+
+		# Overhead billboarded Label3D
+		var lbl := Label3D.new()
+		lbl.name = "WorkerLabel"
+		lbl.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+		lbl.font_size = 34
+		lbl.pixel_size = 0.0044
+		lbl.outline_size = 8
+		lbl.modulate = Color(0.96, 0.97, 0.98)
+		lbl.position = Vector3(0.0, 1.96, 0.0)
+		lbl.text = "%s\nBlock 2 Crew" % str(d["name"])
+		w_root.add_child(lbl)
+
+		_interior_workers.append({
+			"name": str(d["name"]),
+			"has_broom": bool(d["broom"]),
+			"root": w_root,
+			"arms": arms,
+			"broom": broom,
+			"vac": vac,
+			"vac_canister": vac_can,
+			"carry_box": carry_box,
+			"label": lbl,
+		})
 
 
 func _build_casting_apron() -> void:
@@ -1694,15 +2467,12 @@ func _build_casting_apron() -> void:
 	_casting_jig_root.position = Vector3(CASTING_APRON_XZ.x, gy, CASTING_APRON_XZ.y)
 	add_child(_casting_jig_root)
 
-	# Sintered casting pad (12 x 14 m) + steel curing table formwork
 	_add_box(_casting_jig_root, Vector3(12.0, 0.14, 14.0), Vector3(0.0, 0.07, 0.0), _mats["sintered_basalt"], false)
 	_add_box(_casting_jig_root, Vector3(9.6, 0.36, 11.4), Vector3(0.0, 0.30, 0.0), _mats["steel_slate"], false)
-	# Corner curing-tent stanchions
 	for sx in [-5.2, 5.2]:
 		for sz in [-6.0, 6.0]:
 			_add_box(_casting_jig_root, Vector3(0.18, 2.8, 0.18), Vector3(sx, 1.4, sz), _mats["amber_paint"], false)
 
-	# Up to 6 stacked/racked cured vaulted roof panel modules visible on the jig
 	_casting_panels.clear()
 	for i in range(6):
 		var cp := Node3D.new()
@@ -1721,49 +2491,40 @@ func _build_phase4_conduits() -> void:
 	_conduits_root.name = "Phase4_HVDC_Glycol_Conduits"
 	add_child(_conduits_root)
 
-	# Armored, concrete-capped Buried North-Street Utilidor Trench (x = -42.0, z = +5.8 .. +24.6)
-	# Flush vehicle-driveable cover plates (+0.05 m proud w/ beveled curbs) so SEV-1/CON-EXC-01/CON-HAUL-01
-	# roll smoothly across carrying 500V DC HVDC, glycol S/R, heat-traced potable, greywater & fiber!
+	# Buried armored North-Street Utilidor Trench (x = -42.0, z = +5.8 .. +35.85) -> routes cleanly around
+	# the West side of H4 to the unbroken NORTH curb (z = +35.85), leaving all South EVA airlocks 100% clear!
 	var trench_x: float = -42.0
 	var z_start: float = 5.8
-	var z_end: float = 24.6
-	var seg_count: int = 8
+	var z_end: float = 35.85
+	var seg_count: int = 12
 	var seg_len: float = (z_end - z_start) / float(seg_count)
 	for si in range(seg_count):
 		var cz: float = z_start + (float(si) + 0.5) * seg_len
 		var gy: float = _sample_ground(trench_x, cz)
-		# Flush sintered-basalt / precast concrete driveable trench cover slab (1.60 m wide)
 		_add_box(_conduits_root, Vector3(1.60, 0.14, seg_len - 0.06), Vector3(trench_x, gy - 0.02, cz), _mats["sintered_basalt"], false)
-		# Ribbed armored steel expansion plate joint & flush safety side strips
 		_add_box(_conduits_root, Vector3(1.48, 0.04, 0.14), Vector3(trench_x, gy + 0.04, cz - seg_len * 0.48), _mats["steel_slate"], false)
 		_add_box(_conduits_root, Vector3(0.08, 0.04, seg_len - 0.12), Vector3(trench_x - 0.78, gy + 0.04, cz), _mats["amber_paint"], false)
 		_add_box(_conduits_root, Vector3(0.08, 0.04, seg_len - 0.12), Vector3(trench_x + 0.78, gy + 0.04, cz), _mats["amber_paint"], false)
 
-	# Above-ground Bulkhead Manifold Risers & Inspection Vaults at BOTH H1 (+5.8) and H4 (+24.6)
 	for rz: float in [z_start, z_end]:
 		var rgy: float = _sample_ground(trench_x, rz)
-		# Armored valve/gland bulkhead vault
 		_add_box(_conduits_root, Vector3(1.52, 1.05, 0.92), Vector3(trench_x, rgy + 0.52, rz), _mats["steel_slate"], true)
 		_add_box(_conduits_root, Vector3(1.58, 0.10, 0.98), Vector3(trench_x, rgy + 1.08, rz), _mats["titanium"], false)
-		# 5 visible color-coded utility risers emerging from buried trench into manifold chest:
-		# 1. 500V DC HVDC (amber/copper)  2. Glycol Supply (blue)  3. Glycol Return (terracotta)
-		# 4. Heat-Traced Potable (white/silver) + Greywater (slate)  5. Fiber SCADA/DTN (yellow)
-		_add_box(_conduits_root, Vector3(0.14, 0.95, 0.14), Vector3(trench_x - 0.52, rgy + 0.48, rz + (0.55 if rz < 15.0 else -0.55)), _mats["amber_paint"], false)
-		_add_box(_conduits_root, Vector3(0.11, 0.95, 0.11), Vector3(trench_x - 0.26, rgy + 0.48, rz + (0.55 if rz < 15.0 else -0.55)), _mats["glycol_supply"], false)
-		_add_box(_conduits_root, Vector3(0.11, 0.95, 0.11), Vector3(trench_x + 0.00, rgy + 0.48, rz + (0.55 if rz < 15.0 else -0.55)), _mats["glycol_return"], false)
-		_add_box(_conduits_root, Vector3(0.11, 0.95, 0.11), Vector3(trench_x + 0.26, rgy + 0.48, rz + (0.55 if rz < 15.0 else -0.55)), _mats["white_z93"], false)
-		_add_box(_conduits_root, Vector3(0.08, 0.95, 0.08), Vector3(trench_x + 0.50, rgy + 0.48, rz + (0.55 if rz < 15.0 else -0.55)), _mats["fiber_yellow"], false)
-		# Horizontal penetration stub eastward into H1/H4 West end wall (x = -41.3)
-		_add_box(_conduits_root, Vector3(0.95, 0.52, 0.56), Vector3(trench_x + 0.65, rgy + 0.72, rz), _mats["titanium"], false)
+		var off_z: float = 0.55 if rz < 15.0 else -0.55
+		_add_box(_conduits_root, Vector3(0.14, 0.95, 0.14), Vector3(trench_x - 0.52, rgy + 0.48, rz + off_z), _mats["amber_paint"], false)
+		_add_box(_conduits_root, Vector3(0.11, 0.95, 0.11), Vector3(trench_x - 0.26, rgy + 0.48, rz + off_z), _mats["glycol_supply"], false)
+		_add_box(_conduits_root, Vector3(0.11, 0.95, 0.11), Vector3(trench_x + 0.00, rgy + 0.48, rz + off_z), _mats["glycol_return"], false)
+		_add_box(_conduits_root, Vector3(0.11, 0.95, 0.11), Vector3(trench_x + 0.26, rgy + 0.48, rz + off_z), _mats["white_z93"], false)
+		_add_box(_conduits_root, Vector3(0.08, 0.95, 0.08), Vector3(trench_x + 0.50, rgy + 0.48, rz + off_z), _mats["fiber_yellow"], false)
 
-	# Block 2 South-Curb Armored Utilidor Distribution Chase along H4 -> H5 -> H6 (z = +23.85 m, clear of CON-HAUL-01!)
-	var y_bus: float = _sample_ground(0.0, 23.85)
-	_add_box(_conduits_root, Vector3(72.0, 0.18, 0.68), Vector3(-6.0, y_bus + 0.09, 23.85), _mats["sintered_basalt"], false)
-	_add_box(_conduits_root, Vector3(72.0, 0.10, 0.12), Vector3(-6.0, y_bus + 0.20, 23.62), _mats["amber_paint"], false)
-	_add_box(_conduits_root, Vector3(72.0, 0.09, 0.09), Vector3(-6.0, y_bus + 0.20, 23.76), _mats["glycol_supply"], false)
-	_add_box(_conduits_root, Vector3(72.0, 0.09, 0.09), Vector3(-6.0, y_bus + 0.20, 23.90), _mats["glycol_return"], false)
-	_add_box(_conduits_root, Vector3(72.0, 0.09, 0.09), Vector3(-6.0, y_bus + 0.20, 24.04), _mats["white_z93"], false)
-	_add_box(_conduits_root, Vector3(72.0, 0.06, 0.06), Vector3(-6.0, y_bus + 0.20, 24.15), _mats["fiber_yellow"], false)
+	# Block 2 NORTH-Curb Armored Utilidor Distribution Chase along H4 -> H5 -> H6 (z = +35.85 m, ZERO South airlock clash!)
+	var y_bus: float = _sample_ground(0.0, 35.85)
+	_add_box(_conduits_root, Vector3(72.0, 0.18, 0.68), Vector3(-6.0, y_bus + 0.09, 35.85), _mats["sintered_basalt"], false)
+	_add_box(_conduits_root, Vector3(72.0, 0.10, 0.12), Vector3(-6.0, y_bus + 0.20, 35.62), _mats["amber_paint"], false)
+	_add_box(_conduits_root, Vector3(72.0, 0.09, 0.09), Vector3(-6.0, y_bus + 0.20, 35.76), _mats["glycol_supply"], false)
+	_add_box(_conduits_root, Vector3(72.0, 0.09, 0.09), Vector3(-6.0, y_bus + 0.20, 35.90), _mats["glycol_return"], false)
+	_add_box(_conduits_root, Vector3(72.0, 0.09, 0.09), Vector3(-6.0, y_bus + 0.20, 36.04), _mats["white_z93"], false)
+	_add_box(_conduits_root, Vector3(72.0, 0.06, 0.06), Vector3(-6.0, y_bus + 0.20, 36.15), _mats["fiber_yellow"], false)
 
 
 const GlbAssetCacheScript := preload("res://scripts/core/glb_asset_cache.gd")
@@ -1824,7 +2585,6 @@ func _build_excavator_unit(node_name: String, model_name: String, default_lance:
 			var st: Node3D = glb.find_child(sn, true, false) as Node3D
 			if st != null:
 				steers.append(st)
-		# Lightweight basalt pour-stream taper cone under raised high-pour drum (zero lights/particles!)
 		var cone := CylinderMesh.new()
 		cone.top_radius = 0.24
 		cone.bottom_radius = 0.42
@@ -1843,42 +2603,26 @@ func _build_excavator_unit(node_name: String, model_name: String, default_lance:
 
 	var col: CollisionShape3D = _add_solid_collider(rig, Vector3(2.56, 1.85, 4.85), Vector3(0.0, 0.925, 0.0))
 	return {
-		"rig": rig,
-		"col": col,
-		"arm_f": arm_f,
-		"arm_r": arm_r,
-		"drum_f": drum_f,
-		"drum_r": drum_r,
-		"lance": lance,
-		"nav_yaw": nav_yaw,
-		"lidar": lidar,
-		"wheels": wheels,
-		"steers": steers,
-		"pour_stream": pour_stream,
+		"rig": rig, "col": col, "arm_f": arm_f, "arm_r": arm_r,
+		"drum_f": drum_f, "drum_r": drum_r, "lance": lance,
+		"nav_yaw": nav_yaw, "lidar": lidar, "wheels": wheels,
+		"steers": steers, "pour_stream": pour_stream,
 	}
 
 
 func _build_excavator_rig() -> void:
-	# D-027 Redundant Matched IPEx Excavator Pair:
-	# Unit A (CON_EXC_01A_GradingExcavator): LANCE blade grading + alternating Phase 2 tandem hauler loading!
-	# Unit B (CON_EXC_01_ActiveExcavator): Primary rotary dual-drum excavation + alternating high-pour loading!
 	_exc_a = _build_excavator_unit("CON_EXC_01A_GradingExcavator", "CON_EXC_01A_Model", true)
 	_exc_b = _build_excavator_unit("CON_EXC_01_ActiveExcavator", "CON_EXC_01B_Model", false)
 	_excavator_rig = _exc_b.get("rig") as Node3D
 
 
 func _build_sinterer_rig() -> void:
-	# Retired old small procedural sinterer boxes — Phase 1 microwave sintering is now performed
-	# by the rail-less CON-PRT-01 crawler gantry with its swappable MicrowaveSinter_Head (CON-SINT-01)!
-	# Keep a lightweight zero-mesh logical marker node synced to MicrowaveSinter_Head for telemetry/tests.
 	_sinterer_rig = Node3D.new()
 	_sinterer_rig.name = "CON_SINT_01_MicrowaveSinterer"
 	add_child(_sinterer_rig)
 
 
 func _build_gantry_rig() -> void:
-	# Stage 3 Blender 5.3.1 GLB: Rail-Less 4-Pod Titanium Crawler Gantry (CON-PRT-01 + CON-SINT-01)
-	# ZERO ground rails! Cantilevered gold-MLI mixer silo + fat passive sand-roller wheel travel on -Z side.
 	_gantry_rig = Node3D.new()
 	_gantry_rig.name = "CON_PRT_01_LavacreteGantry"
 	add_child(_gantry_rig)
@@ -1902,7 +2646,6 @@ func _build_gantry_rig() -> void:
 		if _gantry_mast != null:
 			_gantry_mast_base_pos = _gantry_mast.position
 
-		# Attach moving solid colliders to crawler pods/legs & cantilevered mixer silo
 		var col_parent: Node3D = _gantry_bridge if _gantry_bridge != null else _gantry_rig
 		_gantry_cols.append(_add_solid_collider(col_parent, Vector3(5.38, 1.00, 1.15), Vector3(0.0, 0.50, -7.74)))
 		_gantry_cols.append(_add_solid_collider(col_parent, Vector3(1.40, 5.40, 0.95), Vector3(0.0, 3.60, -7.70)))
@@ -1910,18 +2653,15 @@ func _build_gantry_rig() -> void:
 		_gantry_cols.append(_add_solid_collider(col_parent, Vector3(1.40, 5.40, 0.95), Vector3(0.0, 3.60, 8.80)))
 		_gantry_cols.append(_add_solid_collider(col_parent, Vector3(3.15, 5.80, 3.95), Vector3(0.0, 2.90, -9.25)))
 
-		# Subtle pulsing amber status beacon atop gantry portal truss (zero lights!)
 		_gantry_beacon = _add_box(col_parent, Vector3(0.20, 0.20, 0.20), Vector3(0.0, 6.42, -7.70), _mats["beacon_amber"], false)
 		_gantry_beacon.name = "GantryStatusBeacon"
 		_gantry_beacon.visible = false
 	else:
-		# Graceful fallback if GLB is missing
 		_gantry_bridge = Node3D.new()
 		_gantry_bridge.name = "GantryBridge_X"
 		_gantry_rig.add_child(_gantry_bridge)
 		_add_box(_gantry_bridge, Vector3(0.85, 0.72, 17.5), Vector3(0.0, 5.8, 0.5), _mats["amber_paint"], true)
 
-	# Heated-basalt glowing sintering disc beneath MicrowaveSinter_Head during Phase 1 (emissive only, 0 lights!)
 	var glow_cyl := CylinderMesh.new()
 	glow_cyl.top_radius = 0.62
 	glow_cyl.bottom_radius = 0.70
@@ -1937,7 +2677,6 @@ func _build_gantry_rig() -> void:
 
 
 func _build_hauler_rig() -> void:
-	# Stage 3 Blender 5.3.1 GLB: Autonomous Modular EV Skateboard Carrier w/ 6,000 kg Mars Skip
 	_hauler_rig = Node3D.new()
 	_hauler_rig.name = "CON_HAUL_01_RegolithHauler"
 	add_child(_hauler_rig)
@@ -1964,7 +2703,6 @@ func _build_hauler_rig() -> void:
 				"rod": glb.find_child("ActuatorRod_" + side_n, true, false) as Node3D,
 				"pin": glb.find_child("UpperPin_" + side_n, true, false) as Node3D,
 			}
-		# Lightweight basalt dump pour stream behind rear scow during 52-deg tip
 		var dcone := CylinderMesh.new()
 		dcone.top_radius = 0.45
 		dcone.bottom_radius = 0.25
@@ -2032,7 +2770,6 @@ func _set_hauler_dump_angle(dump_deg: float) -> void:
 
 
 func _build_crane_rig() -> void:
-	# Stage 3 Blender 5.3.1 GLB: NASA LaRC LSMS Folding Articulated Truss Crane (Mode A Stowed <-> Mode B Deployed!)
 	_crane_rig = Node3D.new()
 	_crane_rig.name = "CON_ROOF_01_TrussJibCrane"
 	add_child(_crane_rig)
@@ -2052,7 +2789,6 @@ func _build_crane_rig() -> void:
 			if cw != null:
 				_crane_wheels.append(cw)
 
-		# Snapshot exact Mode B Deployed Hoist default transforms before any stowed fold!
 		var track_names: Array[String] = [
 			"ISRU_BallastTray_Low", "ISRU_Ballast_Fill",
 			"Outrigger_FL", "Outrigger_FL_Inner", "Outrigger_FL_Pad",
@@ -2069,13 +2805,9 @@ func _build_crane_rig() -> void:
 			var nd: Node3D = _crane_glb.find_child(nm, true, false) as Node3D
 			if nd != null:
 				_crane_deployed_defaults[nm] = {
-					"node": nd,
-					"pos": nd.position,
-					"rot_deg": nd.rotation_degrees,
-					"vis": nd.visible,
+					"node": nd, "pos": nd.position, "rot_deg": nd.rotation_degrees, "vis": nd.visible,
 				}
 
-		# Attach precast vaulted roof panel aligned N-S (1.80 W x 10.6 L) to PayloadAttach_Socket
 		_crane_payload = Node3D.new()
 		_crane_payload.name = "SuspendedRoofPanel"
 		if payload_sock != null:
@@ -2088,7 +2820,6 @@ func _build_crane_rig() -> void:
 	else:
 		_add_box(_crane_rig, Vector3(2.70, 1.40, 4.60), Vector3(0.0, 0.70, 0.0), _mats["amber_paint"], true)
 
-	# Staged vaulted roof panel resting on West pick cradle during empty hook return
 	_crane_staging_panel = Node3D.new()
 	_crane_staging_panel.name = "CraneStagingRoofPanel"
 	add_child(_crane_staging_panel)
@@ -2115,7 +2846,6 @@ func _set_crane_mode(deployed: bool) -> void:
 	_crane_mode_deployed = target_mode
 
 	if deployed:
-		# Restore exact Mode B (9.0 m-reach Deployed Hoist + 1,600 kg ISRU basalt ballast!)
 		for nm in _crane_deployed_defaults.keys():
 			var rec: Dictionary = _crane_deployed_defaults[nm] as Dictionary
 			var nd: Node3D = rec["node"] as Node3D
@@ -2123,7 +2853,6 @@ func _set_crane_mode(deployed: bool) -> void:
 			nd.rotation_degrees = rec["rot_deg"] as Vector3
 			nd.visible = bool(rec["vis"])
 	else:
-		# Apply exact verified Mode A (1.42 m Flat Stowed Transit Mode from pivot_manifest.json!)
 		var tray: Node3D = _crane_node("ISRU_BallastTray_Low")
 		if tray != null:
 			tray.position = Vector3(0.0, -0.07, -1.78)
@@ -2155,7 +2884,6 @@ func _set_crane_mode(deployed: bool) -> void:
 		var kph: Node3D = _crane_node("Kingpost_Sheave_Head")
 		if kph != null:
 			kph.position = Vector3.ZERO
-
 		var sh: Node3D = _crane_node("LSMS_Shoulder_Pitch")
 		if sh != null:
 			sh.rotation_degrees = Vector3.ZERO
@@ -2165,7 +2893,6 @@ func _set_crane_mode(deployed: bool) -> void:
 		var sh_in: Node3D = _crane_node("LSMS_Shoulder_InnerStage")
 		if sh_in != null:
 			sh_in.position = Vector3(0.0, 0.0, -0.10)
-
 		var el: Node3D = _crane_node("LSMS_Elbow_Pitch")
 		if el != null:
 			el.position = Vector3(0.0, 0.08, 1.88)
@@ -2176,7 +2903,6 @@ func _set_crane_mode(deployed: bool) -> void:
 		var horn: Node3D = _crane_node("Elbow_Spreader_Horn")
 		if horn != null:
 			horn.rotation_degrees = Vector3(92.0, 0.0, 0.0)
-
 		var tip: Node3D = _crane_node("HoistSheave_Tip")
 		if tip != null:
 			tip.position = Vector3(0.0, -0.05, 3.90)
@@ -2195,7 +2921,6 @@ func _set_crane_mode(deployed: bool) -> void:
 		if hb != null:
 			hb.position = Vector3(-1.25, 0.14, 0.08)
 			hb.rotation_degrees = Vector3(0.0, 0.0, 90.0)
-
 		for tn in ["Tendon_Winch_To_Kingpost", "Tendon_Kingpost_To_Elbow", "Tendon_Elbow_To_Tip"]:
 			var t: Node3D = _crane_node(tn)
 			if t != null:
@@ -2203,7 +2928,7 @@ func _set_crane_mode(deployed: bool) -> void:
 
 
 # ---------------------------------------------------------------------------
-# MATERIALS & HELPERS
+# MATERIALS & PRIMITIVE HELPERS
 # ---------------------------------------------------------------------------
 
 func _add_box(parent: Node3D, sz: Vector3, pos: Vector3, mat: Material, cast_shadow: bool) -> MeshInstance3D:
@@ -2221,7 +2946,6 @@ func _add_box(parent: Node3D, sz: Vector3, pos: Vector3, mat: Material, cast_sha
 func _create_materials() -> Dictionary:
 	var out: Dictionary = {}
 
-	# 30 mm horizontal ribbed lavacrete texture (procedural striped albedo + bump)
 	var rib_img := Image.create(64, 256, false, Image.FORMAT_RGBA8)
 	for y in range(256):
 		var stripe: float = 0.5 + 0.5 * sin((float(y) / 256.0) * 113.0 * TAU)
@@ -2247,10 +2971,74 @@ func _create_materials() -> Dictionary:
 	sintered.metallic = 0.12
 	out["sintered_basalt"] = sintered
 
+	var pad_reg := StandardMaterial3D.new()
+	pad_reg.albedo_color = Color(0.56, 0.37, 0.25)
+	pad_reg.roughness = 0.96
+	out["pad_regolith"] = pad_reg
+
 	var regolith := StandardMaterial3D.new()
-	regolith.albedo_color = Color(0.50, 0.30, 0.20)
+	regolith.albedo_color = Color(0.49, 0.31, 0.21)
 	regolith.roughness = 0.96
 	out["regolith"] = regolith
+
+	# Dark blue-grey/umber shallow Arcadia icy permafrost exposed at pit bottom (-1.2 .. -3.85 m)
+	var perm_ice := StandardMaterial3D.new()
+	perm_ice.albedo_color = Color(0.22, 0.23, 0.27)
+	perm_ice.roughness = 0.64
+	perm_ice.metallic = 0.08
+	out["permafrost_ice"] = perm_ice
+
+	var perm_wall := StandardMaterial3D.new()
+	perm_wall.albedo_color = Color(0.28, 0.24, 0.23)
+	perm_wall.roughness = 0.92
+	out["permafrost_wall"] = perm_wall
+
+	# Unmistakable pale-ochre sun-baked bone-dry scraped Martian topsoil thermal insulation blanket!
+	var dry_top := StandardMaterial3D.new()
+	dry_top.albedo_color = Color(0.76, 0.56, 0.36)
+	dry_top.roughness = 0.96
+	out["dry_topsoil"] = dry_top
+
+	var dry_comp := StandardMaterial3D.new()
+	dry_comp.albedo_color = Color(0.58, 0.39, 0.27)
+	dry_comp.roughness = 0.95
+	out["dry_topsoil_compacted"] = dry_comp
+
+	# Stage 5 lavacrete printing dust drifts & dried mortar crumbs (soft feathered alpha dust!)
+	var p_dust := StandardMaterial3D.new()
+	p_dust.albedo_color = Color(0.60, 0.46, 0.35, 0.72)
+	p_dust.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	p_dust.roughness = 0.98
+	out["printing_dust"] = p_dust
+
+	var m_crumb := StandardMaterial3D.new()
+	m_crumb.albedo_color = Color(0.36, 0.30, 0.26)
+	m_crumb.roughness = 0.94
+	out["mortar_crumb"] = m_crumb
+
+	# Stage 6 flat-pack furniture cardboard crates & birch panels
+	var crate_m := StandardMaterial3D.new()
+	crate_m.albedo_color = Color(0.68, 0.54, 0.36)
+	crate_m.roughness = 0.88
+	out["cardboard_crate"] = crate_m
+
+	var birch_m := StandardMaterial3D.new()
+	birch_m.albedo_color = Color(0.78, 0.67, 0.52)
+	birch_m.roughness = 0.72
+	out["birch_flatpack"] = birch_m
+
+	# Human construction crew coveralls & clear polycarbonate dust visor
+	var cov_m := StandardMaterial3D.new()
+	cov_m.albedo_color = Color(0.26, 0.30, 0.36)
+	cov_m.roughness = 0.78
+	out["coverall_slate"] = cov_m
+
+	var dvis_m := StandardMaterial3D.new()
+	dvis_m.albedo_color = Color(0.76, 0.88, 0.94, 0.58)
+	dvis_m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	dvis_m.roughness = 0.14
+	dvis_m.metallic = 0.12
+	out["dust_visor"] = dvis_m
 
 	var titanium := StandardMaterial3D.new()
 	titanium.albedo_color = Color(0.68, 0.70, 0.73)

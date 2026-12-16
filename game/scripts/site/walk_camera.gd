@@ -39,6 +39,18 @@ const TIME_SPEED_PRESETS: Array[Dictionary] = [
 	{"id": "ultra", "label": "Ultra (60×)", "short": "Ultra (60×)", "rate": 198.0, "paused": false},
 ]
 
+const CONSTRUCTION_STAGE_PRESETS: Array[Dictionary] = [
+	{"label": "Live Sol (Default)", "sol": -1.0},
+	{"label": "Stage 1A: Oversized Pits (Sol 60)", "sol": 60.0},
+	{"label": "Stage 1B: Dry-Topsoil Liner (Sol 130)", "sol": 130.0},
+	{"label": "Stage 2: Basement Walls & Backfill (Sol 230)", "sol": 230.0},
+	{"label": "Stage 3: South Airlocks & Print (Sol 360)", "sol": 360.0},
+	{"label": "Stage 4: Roof Crane (Sol 490)", "sol": 490.0},
+	{"label": "Stage 5: Crew Dust Cleanout (Sol 600)", "sol": 600.0},
+	{"label": "Stage 6: Crew Furniture Install (Sol 685)", "sol": 685.0},
+	{"label": "Complete: Empty Walkable H4–H6 (Sol 750)", "sol": 750.0},
+]
+
 @onready var _pivot: Node3D = $Pivot
 @onready var _camera: Camera3D = $Pivot/Camera3D
 @onready var _collision: CollisionShape3D = $CollisionShape3D
@@ -72,6 +84,9 @@ var _time_preset_btns: Array[Dictionary] = []
 var _time_btn_style_normal: StyleBoxFlat = null
 var _time_btn_style_hover: StyleBoxFlat = null
 var _time_btn_style_active: StyleBoxFlat = null
+var _const_section_box: VBoxContainer = null
+var _const_stage_opt: OptionButton = null
+var _const_value_label: Label = null
 var _toast_box: PanelContainer = null
 var _toast_label: Label = null
 var _toast_timer: float = 0.0
@@ -120,8 +135,13 @@ func _bind_hydro_manager() -> void:
 		var h: Object = _hydro_mgr.get("hud")
 		if h.has_signal("modal_changed") and not h.is_connected("modal_changed", _on_hydro_modal_changed):
 			h.connect("modal_changed", _on_hydro_modal_changed)
+	if _hydro_mgr != null and "npc_dialogue_panel" in _hydro_mgr:
+		var np: Variant = _hydro_mgr.get("npc_dialogue_panel")
+		if np is Object and (np as Object).has_signal("modal_changed") and not (np as Object).is_connected("modal_changed", _on_hydro_modal_changed):
+			(np as Object).connect("modal_changed", _on_hydro_modal_changed)
 	_ensure_mars_clock()
 	_refresh_time_speed_ui()
+	_refresh_construction_scrubber_ui()
 	_append_hyperspeed_to_bottom_left_hint()
 
 
@@ -483,6 +503,7 @@ func set_settings_open(open: bool) -> void:
 		if _prompt_box != null:
 			_prompt_box.visible = false
 		_refresh_time_speed_ui()
+		_refresh_construction_scrubber_ui()
 	else:
 		if not _is_modal_open():
 			_captured = true
@@ -533,10 +554,10 @@ func _build_settings_ui() -> void:
 	_settings_panel.anchor_top = 0.5
 	_settings_panel.anchor_right = 0.5
 	_settings_panel.anchor_bottom = 0.5
-	_settings_panel.offset_left = -275
-	_settings_panel.offset_top = -215
-	_settings_panel.offset_right = 275
-	_settings_panel.offset_bottom = 215
+	_settings_panel.offset_left = -285
+	_settings_panel.offset_top = -270
+	_settings_panel.offset_right = 285
+	_settings_panel.offset_bottom = 270
 	_settings_panel.visible = false
 	var psb := StyleBoxFlat.new()
 	psb.bg_color = Color(0.08, 0.09, 0.12, 0.94)
@@ -691,7 +712,101 @@ func _build_settings_ui() -> void:
 	time_hint.add_theme_color_override("font_color", Color(0.72, 0.74, 0.78))
 	vbox.add_child(time_hint)
 
+	# Block 2 Construction Stage Scrubber (H4-H6 Wave 2 Inspector)
+	_const_section_box = VBoxContainer.new()
+	_const_section_box.name = "ConstructionInspectorSection"
+	_const_section_box.add_theme_constant_override("separation", 6)
+	vbox.add_child(_const_section_box)
+
+	_const_section_box.add_child(HSeparator.new())
+	var const_hdr := HBoxContainer.new()
+	_const_section_box.add_child(const_hdr)
+	var const_lbl := Label.new()
+	const_lbl.text = "Block 2 Construction Inspector (H4–H6)"
+	const_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	const_lbl.add_theme_font_size_override("font_size", 14)
+	const_hdr.add_child(const_lbl)
+	_const_value_label = Label.new()
+	_const_value_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	_const_value_label.add_theme_font_size_override("font_size", 12)
+	_const_value_label.add_theme_color_override("font_color", Color(0.56, 0.88, 0.96))
+	const_hdr.add_child(_const_value_label)
+
+	_const_stage_opt = OptionButton.new()
+	_const_stage_opt.name = "ConstructionStageOption"
+	_const_stage_opt.focus_mode = Control.FOCUS_NONE
+	_const_stage_opt.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_const_stage_opt.add_theme_font_size_override("font_size", 13)
+	for ci in range(CONSTRUCTION_STAGE_PRESETS.size()):
+		_const_stage_opt.add_item(String(CONSTRUCTION_STAGE_PRESETS[ci]["label"]), ci)
+	_const_stage_opt.selected = 0
+	_const_stage_opt.item_selected.connect(func(sel_i: int) -> void:
+		if sel_i >= 0 and sel_i < CONSTRUCTION_STAGE_PRESETS.size():
+			set_construction_sol_override(float(CONSTRUCTION_STAGE_PRESETS[sel_i]["sol"]))
+	)
+	_const_section_box.add_child(_const_stage_opt)
+
+	var const_hint := Label.new()
+	const_hint.text = "Scrubs Block 2 (H4–H6) construction geometry live without altering MarsClock · Default: Live Sol"
+	const_hint.add_theme_font_size_override("font_size", 11)
+	const_hint.add_theme_color_override("font_color", Color(0.72, 0.74, 0.78))
+	_const_section_box.add_child(const_hint)
+
 	_refresh_time_speed_ui()
+	_refresh_construction_scrubber_ui()
+
+
+func _find_wave2_construction_controller() -> Node:
+	if not is_inside_tree():
+		return null
+	var tree := get_tree()
+	if tree == null:
+		return null
+	return tree.get_first_node_in_group("wave2_construction_controller")
+
+
+func set_construction_sol_override(sol_val: float) -> bool:
+	var ctrl := _find_wave2_construction_controller()
+	if ctrl == null or not is_instance_valid(ctrl):
+		_refresh_construction_scrubber_ui()
+		return false
+	if ctrl.has_method("set_sol_override"):
+		ctrl.call("set_sol_override", sol_val)
+	elif "debug_sol_override" in ctrl:
+		ctrl.set("debug_sol_override", sol_val)
+	_refresh_construction_scrubber_ui()
+	return true
+
+
+func _refresh_construction_scrubber_ui() -> void:
+	if _const_section_box == null:
+		return
+	var is_earth := _is_earth_tutorial()
+	_const_section_box.visible = not is_earth
+	if is_earth:
+		return
+	var ctrl := _find_wave2_construction_controller()
+	var cur_ov := -1.0
+	if ctrl != null and is_instance_valid(ctrl) and "debug_sol_override" in ctrl:
+		cur_ov = float(ctrl.get("debug_sol_override"))
+	if _const_value_label != null:
+		if ctrl == null:
+			_const_value_label.text = "Offline"
+		elif cur_ov < 0.0:
+			_const_value_label.text = "Live Sol (Default)"
+			_const_value_label.add_theme_color_override("font_color", Color(0.56, 0.88, 0.96))
+		else:
+			_const_value_label.text = "Override: Sol %.0f" % cur_ov
+			_const_value_label.add_theme_color_override("font_color", Color(0.96, 0.78, 0.36))
+	if _const_stage_opt != null:
+		var match_idx := 0
+		for ci in range(CONSTRUCTION_STAGE_PRESETS.size()):
+			var ps := float(CONSTRUCTION_STAGE_PRESETS[ci]["sol"])
+			if (cur_ov < 0.0 and ps < 0.0) or (cur_ov >= 0.0 and ps >= 0.0 and absf(cur_ov - ps) < 0.5):
+				match_idx = ci
+				break
+		if _const_stage_opt.selected != match_idx:
+			_const_stage_opt.select(match_idx)
 
 
 func _process(delta: float) -> void:
@@ -810,7 +925,18 @@ func _unhandled_input(event: InputEvent) -> void:
 			return
 		if _is_modal_open():
 			var h: Object = _hydro_mgr.get("hud") if _hydro_mgr != null else null
-			if event.keycode == KEY_ESCAPE or event.keycode == KEY_TAB:
+			var np_v: Variant = _hydro_mgr.get("npc_dialogue_panel") if (_hydro_mgr != null and "npc_dialogue_panel" in _hydro_mgr) else null
+			if event.keycode == KEY_ESCAPE:
+				if np_v is Object and (np_v as Object).has_method("is_open") and bool((np_v as Object).call("is_open")):
+					(np_v as Object).call("close")
+					return
+				if h != null and h.has_method("close_modal"):
+					h.call("close_modal")
+				return
+			if event.keycode == KEY_TAB:
+				if np_v is Object and (np_v as Object).has_method("is_open") and bool((np_v as Object).call("is_open")):
+					(np_v as Object).call("close")
+					return
 				if h != null and h.has_method("close_modal"):
 					h.call("close_modal")
 				return
@@ -980,6 +1106,8 @@ func _clear_hover_glow() -> void:
 
 
 func _is_humanoid_npc_target(target: Object, glow_root: Node) -> bool:
+	# Only suppress Fresnel rim overlay on sculpted HumanNpcRig faces (e.g. Dr. Harlan Reeves);
+	# geometric placeholder crew avatars (CrewTPose_*) keep the dim grazing-angle Fresnel hover outline!
 	if glow_root != null:
 		if glow_root is HumanNpcRig:
 			return true
@@ -987,11 +1115,11 @@ func _is_humanoid_npc_target(target: Object, glow_root: Node) -> bool:
 			if child is HumanNpcRig:
 				return true
 		var gn := String(glow_root.name).to_lower()
-		if gn.find("harlan") >= 0 or gn.find("crew") >= 0 or gn.find("npc") >= 0:
+		if gn.find("harlan") >= 0:
 			return true
 	if target is Node:
 		var tn := String((target as Node).name).to_lower()
-		if tn.find("harlan") >= 0 or tn.find("npc") >= 0:
+		if tn.find("harlan") >= 0:
 			return true
 	return false
 

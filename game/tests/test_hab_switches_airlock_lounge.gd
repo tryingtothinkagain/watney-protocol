@@ -34,9 +34,10 @@ func _run() -> void:
 	_test_lounge_nw_corner(scene)
 	_test_l1_shadow_budget_and_culling(scene)
 	_test_h1_rev21_interior(scene)
+	await _test_block2_empty_habs_and_tunnels(scene)
 
 	if _failures == 0:
-		print("PASS: all default light states, 50% night dimming, L1 shadow budget/culling, basement switch, airlock auto-close, and NW lounge checks succeeded across H1/H2/H3.")
+		print("PASS: all default light states, 50% night dimming, L1 shadow budget/culling, basement switch, airlock auto-close, NW lounge, H1 Rev 2.1, and Block 2 empty habs checks succeeded across H1-H6.")
 		quit(0)
 	else:
 		print("FAILED: %d check(s) failed." % _failures)
@@ -620,6 +621,161 @@ func _test_h1_rev21_interior(scene: Node) -> void:
 		var active_h1 := _count_active_shadow_omnis(omnis)
 		_assert(active_h1 <= 24, "Inside Hab 1 at %s keeps active shadow omnis <= 24 (got %d)" % [str(h1_pos), active_h1])
 	cam.queue_free()
+
+
+func _test_block2_empty_habs_and_tunnels(scene: Node) -> void:
+	print("[Test 6] D-033 Block 2 empty carbon-copy H4/H5/H6 (South-facing airlocks, staged reveal, zero personal effects & full tunnel walkthrough)...")
+	# 6a. Pure-math get_block2_hab_info works BEFORE spawning and reports South-facing airlocks
+	for hi in range(3):
+		var info: Dictionary = scene.call("get_block2_hab_info", hi)
+		var orig: Vector3 = info.get("origin", Vector3.ZERO)
+		var a_out: Vector3 = info.get("airlock_outer", Vector3.ZERO)
+		var a_toe: Vector3 = info.get("airlock_ramp_toe", Vector3.ZERO)
+		var frooms: Dictionary = info.get("furniture_rooms", {})
+		_assert(absf(orig.z - 30.0) < 0.01 and absf(float(info.get("rotation_y", 0.0)) - PI) < 0.01, "get_block2_hab_info(%d) origin z=30.0 & rot_y=PI" % hi)
+		_assert(a_out.z < 24.35 and a_toe.z < 20.0, "get_block2_hab_info(%d) airlock faces WORLD SOUTH (outer_z=%.2f, toe_z=%.2f)" % [hi, a_out.z, a_toe.z])
+		_assert(frooms.size() == 8, "get_block2_hab_info(%d) exposes all 8 room-by-room furniture waypoints (got %d)" % [hi, frooms.size()])
+
+	# Confirm H4/H5/H6 are lazily unspawned at Sol 1 startup
+	_assert(scene.get_node_or_null("H4") == null and scene.get_node_or_null("H5") == null and scene.get_node_or_null("H6") == null, "Block 2 habs stay lazily unspawned at Sol 1 startup")
+
+	# 6b. Staged reveal: unpowered bare shell first -> zero light energy & zero furniture
+	scene.call("ensure_block2_habs_and_tunnels")
+	var h4 := scene.get_node_or_null("H4") as Node3D
+	var h5 := scene.get_node_or_null("H5") as Node3D
+	var h6 := scene.get_node_or_null("H6") as Node3D
+	_assert(h4 != null and h5 != null and h6 != null, "ensure_block2_habs_and_tunnels() spawns H4, H5, H6")
+	if h4 == null or h5 == null or h6 == null:
+		return
+	_assert(not h4.visible and not h5.visible and not h6.visible, "H4/H5/H6 initialize hidden until staged reveal")
+
+	scene.call("apply_block2_hab_state", 1, true, true, true, false, 0)
+	_assert(h5.visible, "apply_block2_hab_state(H5, shell=true) reveals H5")
+	var h5_omnis: Array[OmniLight3D] = []
+	_collect_omnis(h5, h5_omnis)
+	var unpowered_lit := 0
+	for ol: OmniLight3D in h5_omnis:
+		if ol.light_energy > 0.001:
+			unpowered_lit += 1
+	_assert(unpowered_lit == 0, "Unpowered Block 2 hab H5 has 0 energized lights (got %d)" % unpowered_lit)
+
+	# Partial furniture reveal (4/8 stages)
+	scene.call("apply_block2_hab_state", 1, true, true, true, true, 4)
+	var h5_furn := h5.get_node_or_null("FurnitureStages") as Node3D
+	_assert(h5_furn != null and h5_furn.get_child_count() == 8, "H5 has 8 sequential FurnitureStages groups")
+	if h5_furn != null:
+		var vis_count := 0
+		for ch in h5_furn.get_children():
+			if ch is Node3D and (ch as Node3D).visible:
+				vis_count += 1
+		_assert(vis_count == 4, "installed_furniture_count=4 shows exactly 4/8 furniture stages (got %d)" % vis_count)
+
+	# 6c. Full reveal of H4, H5, H6 + all Block 2 tunnels & deferred CSG bake
+	for hi in range(3):
+		scene.call("apply_block2_hab_state", hi, true, true, true, true, 8)
+	scene.call("set_block2_tunnels_open", true, true)
+	for _i in range(4):
+		await physics_frame
+
+	# Verify orientation, South-facing airlocks, zero personal props/GLBs, and unassigned plaques
+	for pair: Array in [[h4, -30.0, "H4"], [h5, 0.0, "H5"], [h6, 30.0, "H6"]]:
+		var hr: Node3D = pair[0] as Node3D
+		var ex: float = float(pair[1])
+		var hn: String = str(pair[2])
+		_assert(hr.position.distance_to(Vector3(ex, 0.0, 30.0)) < 0.01 and absf(hr.rotation.y - PI) < 0.01, "%s placed at (%.0f, 0, 30) rotated PI" % [hn, ex])
+		var air_ctrls: Array[Node] = []
+		_collect_by_name(hr, "AirlockController", air_ctrls)
+		_assert(air_ctrls.size() == 1, "%s has 1 working AirlockController" % hn)
+		if air_ctrls.size() == 1:
+			var ac := air_ctrls[0] as Node3D
+			var inner_d := ac.get("_inner_door") as Node3D
+			var outer_d := ac.get("_outer_door") as Node3D
+			_assert(inner_d != null and outer_d != null, "%s AirlockController exposes _inner_door & _outer_door" % hn)
+			if inner_d != null and outer_d != null:
+				_assert(outer_d.global_position.z < inner_d.global_position.z and outer_d.global_position.z < 23.0, "%s EVA airlock faces WORLD SOUTH (outer_z=%.2f < inner_z=%.2f)" % [hn, outer_d.global_position.z, inner_d.global_position.z])
+		# Zero personal effects / berth GLBs / custom NPC lab fitouts
+		var personal: Array[Node] = []
+		_collect_by_name(hr, "BerthPersonalProps", personal)
+		_collect_by_name(hr, "PlayerLabFitout", personal)
+		_collect_by_name(hr, "H1_BasementFitout", personal)
+		_collect_by_name(hr, "H1_LivingFitout", personal)
+		_assert(personal.is_empty(), "%s contains ZERO personal effects or custom NPC fitouts (found %d)" % [hn, personal.size()])
+
+	# 6d. Interactive wall light switch works inside H5
+	var b1_panel := h5.find_child("SwitchPanel_BERTH_1", true, false)
+	_assert(b1_panel != null, "H5 has interactive SwitchPanel_BERTH_1")
+	if b1_panel != null:
+		var sw: Node = null
+		for ch in b1_panel.get_children():
+			if ch.has_method("toggle"):
+				sw = ch
+				break
+		_assert(sw != null, "H5 BERTH 1 switch has toggle()")
+		if sw != null:
+			var tl: Light3D = sw.get("target_light") as Light3D
+			_assert(tl != null and tl.light_energy <= 0.001, "H5 BERTH 1 starts OFF")
+			sw.call("toggle")
+			_assert(tl != null and tl.light_energy > 0.5, "H5 BERTH 1 switch toggles ON cleanly (e=%.3f)" % (tl.light_energy if tl != null else 0.0))
+			sw.call("toggle")
+			_assert(tl != null and tl.light_energy <= 0.001, "H5 BERTH 1 switch toggles back OFF cleanly")
+
+	# 6e. Shadow budget & MarsSun suppression across Block 2 habs & tunnels
+	var all_omnis: Array[OmniLight3D] = []
+	_collect_omnis(scene, all_omnis)
+	var ext_dir := scene.get_node_or_null("ExteriorDirectionalLights") as Node3D
+	var cam := Camera3D.new()
+	scene.add_child(cam)
+	cam.make_current()
+
+	for in_b2: Vector3 in [Vector3(0.0, 1.5, 28.0), Vector3(0.0, -1.4, 30.0)]:
+		cam.global_position = in_b2
+		scene.call("_update_hab_light_culling", true)
+		var active_b2 := _count_active_shadow_omnis(all_omnis)
+		_assert(active_b2 <= 24, "Inside H5 at %s keeps active shadow omnis <= 24 (got %d)" % [str(in_b2), active_b2])
+		_assert(ext_dir != null and not ext_dir.visible, "Inside sealed H5 at %s suppresses ExteriorDirectionalLights" % str(in_b2))
+
+	for tun_p: Vector3 in [Vector3(-15.0, -1.5, 30.0), Vector3(15.0, -1.5, 30.0), Vector3(45.0, -1.5, 15.0), Vector3(45.0, -1.5, 30.0)]:
+		cam.global_position = tun_p
+		scene.call("_update_hab_light_culling", true)
+		_assert(ext_dir != null and not ext_dir.visible, "Inside Block 2 underground tunnel at %s suppresses ExteriorDirectionalLights" % str(tun_p))
+
+	cam.global_position = Vector3(0.0, 1.8, 15.0) # Outdoors on North Street between Block 1 & Block 2
+	scene.call("_update_hab_light_culling", true)
+	var out_omnis := _count_active_shadow_omnis(all_omnis)
+	_assert(out_omnis <= 8, "Outdoors on North Street culls all 6 hab interiors cleanly (active_shadow_omnis=%d <= 8)" % out_omnis)
+	_assert(ext_dir != null and ext_dir.visible, "Outdoors on North Street keeps ExteriorDirectionalLights ENABLED")
+	cam.queue_free()
+
+	# 6f. Full continuous underground walkthrough physics raycast:
+	#     H3 (+30,0) -> Tunnel_H3_EastStub (+45,0) -> Tunnel_NS_45 (+45,+30) -> H6 (+30,+30) -> H5 (0,+30) -> H4 (-30,+30)
+	# First snap all tunnel hatch doors open so raycasts test true architectural & bulkhead clearance!
+	var hab_doors_map: Dictionary = scene.get("_hab_doors") as Dictionary
+	for hk in ["H3", "H4", "H5", "H6"]:
+		var dmap: Dictionary = hab_doors_map.get(hk, {}) as Dictionary
+		for dk in ["tunnel_w", "tunnel_e"]:
+			var dn = dmap.get(dk, null)
+			if dn is Node and is_instance_valid(dn) and dn.has_method("set_openness"):
+				dn.call("set_openness", 1.0)
+	for _i in range(2):
+		await physics_frame
+
+	var space: PhysicsDirectSpaceState3D = h5.get_world_3d().direct_space_state
+	var legs: Array = [
+		["H3 -> Tunnel_H3_EastStub", Vector3(38.0, -1.5, 0.0), Vector3(45.0, -1.5, 0.0)],
+		["Tunnel_H3_EastStub -> Tunnel_NS_45 -> Tunnel_H6_EastStub", Vector3(45.0, -1.5, 0.0), Vector3(45.0, -1.5, 30.0)],
+		["Tunnel_H6_EastStub -> H6 spine", Vector3(45.0, -1.5, 30.0), Vector3(30.0, -1.5, 30.0)],
+		["H6 spine -> Tunnel_H5_H6 -> H5 spine", Vector3(30.0, -1.5, 30.0), Vector3(0.0, -1.5, 30.0)],
+		["H5 spine -> Tunnel_H4_H5 -> H4 spine", Vector3(0.0, -1.5, 30.0), Vector3(-30.0, -1.5, 30.0)],
+	]
+	for leg: Array in legs:
+		var q := PhysicsRayQueryParameters3D.create(leg[1] as Vector3, leg[2] as Vector3, 1)
+		var hit: Dictionary = space.intersect_ray(q)
+		_assert(hit.is_empty(), "Clear underground tunnel walkthrough: %s (hit=%s)" % [str(leg[0]), str(hit.get("position", "none"))])
+
+	# Verify H5 unified B-03+B-04 Executive Suite has omitted divider at local x=+5.575 (world x=-5.575, z=32.2)
+	var q_suite := PhysicsRayQueryParameters3D.create(Vector3(-4.5, -1.4, 32.2), Vector3(-6.6, -1.4, 32.2), 1)
+	var hit_suite: Dictionary = space.intersect_ray(q_suite)
+	_assert(hit_suite.is_empty(), "H5 unified B-03+B-04 Executive Suite omits divider cleanly under rot_y=PI (hit=%s)" % str(hit_suite.get("position", "none")))
 
 
 func _collect_omnis(n: Node, out: Array[OmniLight3D]) -> void:

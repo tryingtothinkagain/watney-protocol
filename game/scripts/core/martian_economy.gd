@@ -1,0 +1,1921 @@
+class_name MartianEconomy
+extends RefCounted
+## Authoritative Martian Outpost Economy, Utility Metering, Produce Grading,
+## Player-Set Galley Pricing, Lab PC Inbox, 11-Crew Goodwill/Favors & Ship-6 Manifest Engine.
+## Grounded 100% in docs/science/MARS_OUTPOST_COST_ACCOUNTING.md & EARLY_GAME_HOOKS_DESIGN.md.
+
+signal economy_changed
+signal inbox_message_received(msg: Dictionary)
+signal crew_goodwill_changed(npc_id: String, new_goodwill: int)
+signal milestone_triggered(code: String, payload: Dictionary)
+
+# ==============================================================================
+# MERIDIAN SITE SERVICES CANONICAL TARIFFS (Ax = b Baseline Solved Rates)
+# ==============================================================================
+const POWER_FISSION_RATE: float = 146.04        # $/kWh nuclear/night FSP baseload
+const POWER_BLENDED_RATE: float = 145.46        # $/kWh outpost blended reference
+const POWER_ROSA_TOU_RATE: float = 106.63       # $/kWh clear-sky Daytime ROSA surplus (08:00-17:00 LMST)
+const ROSA_TOU_START_H: float = 8.0
+const ROSA_TOU_END_H: float = 17.0
+
+const WATER_DI_RATE: float = 212.11             # $/L fresh DI utility water makeup
+const WATER_CHX_RECOVERY_FRAC: float = 0.95     # 95% transpired water reclaimed via H2 CHX condensate loop
+const DUMP_NUTRIENT_COST_PER_L: float = 116.67  # ~$3,500 Hoagland A/B concentrate replacement per 30 L dump
+
+const LEASE_RATE_PER_SOL: float = 11161.0       # $/sol H2 Agronomy Suite pressurized lease
+const SUBSIDY_CUTOFF_SOL: int = 60              # TIST Commissioning Grant covers Sols 1..60 utilities & lease
+
+const PLUG_COST_EARTH: float = 227.70           # $/plug volumetric Earth freight (70 kg/m3)
+const PLUG_COST_AUTOCLAVED: float = 36.66       # $/plug steam-autoclaved reuse (87% yield)
+const PLUG_COST_BASALT: float = 6.46            # $/plug in-situ Martian Basalt Wool (Kwame + Mei + Tessa)
+
+const EARTH_IMPORT_DRY_COST: float = 7027.0     # $/kg Meridian commissary shelf-stable ration
+const MERIDIAN_SHADOW_BENCHMARK: float = 9583.0 # $/kg true planet-level Earth shadow cost
+const SHIP6_REBATE_PER_KG: float = 2676.0       # $/kg dry-equivalent Ship-6 manifest displacement rebate
+const GRADE_C_COMPOST_CREDIT_PER_KG: float = 850.0 # $/kg Keiko mineral-tea salt recovery credit
+
+const INITIAL_CASH_BALANCE: float = 45000.0     # Sol 1 TIST Discretionary Operating Balance
+const INSOLVENCY_WARN_BALANCE: float = -100000.0 # Pad 1 SHIP-04 recall warning floor
+const FIRST_SPROUT_GRANT_USD: float = 15000.0   # TIST First-Germination Milestone Bonus
+const SHIP6_LAUNCH_SOL: int = 864               # Wave 3 Starship arrival/manifest target
+
+const CROP_BENCHMARKS := {
+	"lettuce": 9583.0,
+	"tomato": 30000.0,
+	"potato": 22000.0,
+}
+
+const CROP_DRY_EQUIV_FACTOR := {
+	# Fresh-to-displaced-Earth-ration equivalent weight ratio (lettuce ~12% dry-equiv, tomato ~18%, potato ~28%)
+	"lettuce": 0.14,
+	"tomato": 0.18,
+	"potato": 0.28,
+}
+
+const GRADE_PRICE_MULT := {
+	"A": 1.00,
+	"B": 0.70,
+	"C": 0.00, # Unsellable as human food -> Keiko bio-recovery bin ($850/kg salt credit)
+}
+
+const REBATE_MILESTONE_TARGETS: Array[int] = [150, 500, 1200] # kg displaced -> $2,676/kg rebate tranches
+
+const STORE_CATALOG: Array[Dictionary] = [
+	{
+		"id": "rockwool_pack_30",
+		"category": "consumables",
+		"name": "Sterile Rockwool Plugs (30-Pack)",
+		"base_price": 6831.0, # 30 x $227.70 Earth freight; drops to $193.80 ($6.46/plug) when Basalt Wool unlocked!
+		"qty": 30,
+		"desc": "30 sterile growing plugs for Mini-DWC germination trays and NFT net cups.",
+	},
+	{
+		"id": "jug_part_a",
+		"category": "consumables",
+		"name": "4 L Stock Jug · Hoagland Part A",
+		"base_price": 1850.0,
+		"qty": 4000,
+		"desc": "Refills your 4 L 100× Part A concentrate jug (Ca(NO₃)₂ / NH₄ / Fe-EDTA).",
+	},
+	{
+		"id": "jug_part_b",
+		"category": "consumables",
+		"name": "4 L Stock Jug · Hoagland Part B",
+		"base_price": 1850.0,
+		"qty": 4000,
+		"desc": "Refills your 4 L 100× Part B concentrate jug (KH₂PO₄ / KNO₃ / MgSO₄ / Micros).",
+	},
+	{
+		"id": "jug_ph_down",
+		"category": "consumables",
+		"name": "4 L Stock Jug · pH Down (0.4M HNO₃)",
+		"base_price": 1420.0,
+		"qty": 4000,
+		"desc": "Refills your 4 L 0.4M nitric acid jug for countering nitrate alkalinization.",
+	},
+	{
+		"id": "jug_ph_up",
+		"category": "consumables",
+		"name": "4 L Stock Jug · pH Up (0.4M KOH)",
+		"base_price": 1420.0,
+		"qty": 4000,
+		"desc": "Refills your 4 L 0.4M potassium hydroxide jug for acid-cliff buffering recovery.",
+	},
+	{
+		"id": "seed_pack_lettuce",
+		"category": "seeds",
+		"name": "TIST Seed Packet · Waldmann's Green Lettuce",
+		"base_price": 420.0,
+		"qty": 60,
+		"desc": "60 certified dry butterhead lettuce seeds from TIST cold vault.",
+	},
+	{
+		"id": "seed_pack_tomato",
+		"category": "seeds",
+		"name": "TIST Seed Packet · Red Robin Dwarf Tomato",
+		"base_price": 680.0,
+		"qty": 30,
+		"desc": "30 certified compact dwarf cherry tomato seeds (4-flush multi-harvest cultivar).",
+	},
+	{
+		"id": "seed_pack_potato",
+		"category": "seeds",
+		"name": "TIST Seed Pouch · Norland Micro-Tubers",
+		"base_price": 950.0,
+		"qty": 12,
+		"desc": "12 certified disease-free Norland seed-potato propagules for Air-Gap DWC.",
+	},
+	{
+		"id": "hw_rack_1tier",
+		"category": "hardware",
+		"name": "1-Tier NFT Bench + 20 L Eco Sump",
+		"base_price": 8400.0,
+		"qty": 1,
+		"desc": "1.50×0.76 m 5-4-5 (14-site) bench with low-power 1.8 L/min (9 W) eco sump pump.",
+	},
+	{
+		"id": "hw_rack_2tier",
+		"category": "hardware",
+		"name": "2-Tier NFT Rack + 30 L Bench Sump",
+		"base_price": 14800.0,
+		"qty": 1,
+		"desc": "1.50×0.76 m vertical 2× 5-4-5 (28-site) rack with 3.6 L/min (18 W) sump pump.",
+	},
+	{
+		"id": "hw_germ_tray",
+		"category": "hardware",
+		"name": "15-Cell Mini-DWC Germination Tray",
+		"base_price": 2600.0,
+		"qty": 1,
+		"desc": "Aerated 15-cell propagation tray with 12 W LED bar and folding floor stand.",
+	},
+	{
+		"id": "hw_dwc_20l",
+		"category": "hardware",
+		"name": "20 L Air-Gap DWC Bucket + Overhead LED",
+		"base_price": 4900.0,
+		"qty": 1,
+		"desc": "Aerated 20 L DWC vessel with 14 L upper rim air-gap for tomatoes & Norland potatoes.",
+	},
+	{
+		"id": "hw_peristaltic_doser",
+		"category": "hardware",
+		"name": "4-Head Peristaltic Auto-Dosing Controller",
+		"base_price": 6200.0,
+		"qty": 1,
+		"desc": "Programmable Part A/B/pH-/pH+ rule controller with inline EC/pH probes.",
+	},
+]
+
+const CREW_ROSTER_META := {
+	"nadya": {"name": "Nadya Koroleva", "hab": "H1", "bay": "H1 B-03+B-04 Heavy Shop", "role": "Chief Mechanical & CNC Lead", "init_goodwill": 40},
+	"cal": {"name": "Callum \"Cal\" MacLeod", "hab": "H1", "bay": "H1 B-01 Compact NOC", "role": "Power & Nuclear/ISRU Lead", "init_goodwill": 45},
+	"mateo": {"name": "Mateo Delgado", "hab": "H1", "bay": "H1 B-02 ECLSS & Water Core", "role": "ECLSS & Water Loop Engineer", "init_goodwill": 48},
+	"samira": {"name": "Dr. Samira Al-Mansoor", "hab": "H1", "bay": "H1 N-01 Trauma Medbay", "role": "Flight Surgeon & Crew Health", "init_goodwill": 54},
+	"keiko": {"name": "Dr. Keiko Takahashi", "hab": "H2", "bay": "H2 B-01 SynBio & DMM Lab", "role": "Bioregenerative Ecology Lead", "init_goodwill": 56},
+	"tessa": {"name": "Dr. Tessa Lindholm", "hab": "H2", "bay": "H2 B-02 Geochem Assay Lab", "role": "Analytical Geochemist", "init_goodwill": 54},
+	"kwame": {"name": "Dr. Kwame Mensah", "hab": "H2", "bay": "H2 N-01 Petrology & Core Lab", "role": "Planetary Geologist", "init_goodwill": 52},
+	"elena": {"name": "Dr. Elena Reyes", "hab": "H3", "bay": "H3 N-01 Human Factors Bay", "role": "Human Factors & Aegis Risk Lead", "init_goodwill": 50},
+	"lukas": {"name": "Dr. Lukas Weber", "hab": "H3", "bay": "H3 B-01 Geophys & Weather Bay", "role": "Atmospheric & Space Weather Lead", "init_goodwill": 50},
+	"mei": {"name": "Lin Mei-Hua (\"Mei\")", "hab": "H3", "bay": "H3 B-03+B-04 Kiln Hall", "role": "Basalt Ceramics & Kiln Engineer", "init_goodwill": 50},
+	"ollie": {"name": "Owen \"Ollie\" Halvorsen", "hab": "H3", "bay": "H3 B-02 Suits & Controls", "role": "Embedded Firmware & Controls", "init_goodwill": 52},
+}
+
+# ==============================================================================
+# LIVE STATE FIELDS (100% SERIALIZABLE)
+# ==============================================================================
+var enabled: bool = true # Automatically bypassed when HydroSim.earth_mode == true
+var current_sol: int = 1
+var last_processed_sol: int = 1
+var _sol_hours_accum: float = 0.0
+
+# Operating Account & Shadow-Billing Ledger
+var cash_balance: float = INITIAL_CASH_BALANCE
+var shadow_billed_total: float = 0.0
+var period_power_cost: float = 0.0
+var period_water_cost: float = 0.0
+var period_lease_cost: float = 0.0
+var period_consumables_cost: float = 0.0
+var period_dumped_cost: float = 0.0
+var period_revenue: float = 0.0
+var lifetime_revenue: float = 0.0
+var lifetime_expenses: float = 0.0
+var insolvency_warning_active: bool = false
+
+# Metered Physical Quantities
+var power_kwh_fission: float = 0.0
+var power_kwh_rosa: float = 0.0
+var water_di_drawn_l: float = 0.0
+var water_dumped_l: float = 0.0
+var water_transpired_credited_l: float = 0.0
+var dumps_count: int = 0
+
+# Graded Produce Inventory (kg) & Pricing
+var crop_prices: Dictionary = {
+	"lettuce": 8500.0,
+	"tomato": 18000.0,
+	"potato": 11000.0,
+}
+var galley_pricing_unlocked: bool = false
+var inventory: Dictionary = {}
+var total_harvested_kg: Dictionary = {}
+var total_sold_kg: Dictionary = {}
+var total_composted_kg: float = 0.0
+var harvest_count_by_grade: Dictionary = {"A": 0, "B": 0, "C": 0}
+var first_sale_sol: int = -1
+
+# Rolling 60-sol harvest history for Ship-6 Manifest Displacement verification
+var daily_harvest_history: Array[Dictionary] = []
+var rebate_milestones_paid: Dictionary = {"150": false, "500": false, "1200": false}
+var total_displaced_kg: float = 0.0
+var total_rebates_paid: float = 0.0
+
+# Purchased hardware locker stock & ledger entries
+var purchased_hardware: Dictionary = {}
+var ledger_entries: Array[Dictionary] = []
+
+# R&D Unlocks, Contracts & Narrative Flags
+var unlocks: Dictionary = {}
+var crew_state: Dictionary = {}
+var messages: Array[Dictionary] = []
+var delivered_message_ids: Dictionary = {}
+var _first_sow_seen: bool = false
+var _first_sprout_seen: bool = false
+var _last_elena_tranche_sol: int = 0
+var _sim_ref: WeakRef = null
+
+
+func _init(sim_owner: Object = null) -> void:
+	if sim_owner != null:
+		_sim_ref = weakref(sim_owner)
+	reset_state()
+
+
+func bind_sim(sim_owner: Object) -> void:
+	_sim_ref = weakref(sim_owner) if sim_owner != null else null
+
+
+func _get_sim() -> Object:
+	if _sim_ref == null:
+		return null
+	return _sim_ref.get_ref()
+
+
+func reset_state() -> void:
+	enabled = true
+	current_sol = 1
+	last_processed_sol = 1
+	_sol_hours_accum = 0.0
+
+	cash_balance = INITIAL_CASH_BALANCE
+	shadow_billed_total = 0.0
+	period_power_cost = 0.0
+	period_water_cost = 0.0
+	period_lease_cost = 0.0
+	period_consumables_cost = 0.0
+	period_dumped_cost = 0.0
+	period_revenue = 0.0
+	lifetime_revenue = 0.0
+	lifetime_expenses = 0.0
+	insolvency_warning_active = false
+
+	power_kwh_fission = 0.0
+	power_kwh_rosa = 0.0
+	water_di_drawn_l = 0.0
+	water_dumped_l = 0.0
+	water_transpired_credited_l = 0.0
+	dumps_count = 0
+
+	crop_prices = {
+		"lettuce": 8500.0,
+		"tomato": 18000.0,
+		"potato": 11000.0,
+	}
+	galley_pricing_unlocked = false
+	inventory = {
+		"lettuce": {"A": 0.0, "B": 0.0, "C": 0.0},
+		"tomato": {"A": 0.0, "B": 0.0, "C": 0.0},
+		"potato": {"A": 0.0, "B": 0.0, "C": 0.0},
+	}
+	total_harvested_kg = {"lettuce": 0.0, "tomato": 0.0, "potato": 0.0}
+	total_sold_kg = {"lettuce": 0.0, "tomato": 0.0, "potato": 0.0}
+	total_composted_kg = 0.0
+	harvest_count_by_grade = {"A": 0, "B": 0, "C": 0}
+	first_sale_sol = -1
+
+	daily_harvest_history.clear()
+	rebate_milestones_paid = {"150": false, "500": false, "1200": false}
+	total_displaced_kg = 0.0
+	total_rebates_paid = 0.0
+
+	purchased_hardware.clear()
+	ledger_entries.clear()
+
+	unlocks = {
+		"rosa_tou_sheet": false,
+		"probe_cable_fixed": false,
+		"doser_v2_firmware": false,
+		"free_baseline_assay_used": false,
+		"perchlorate_clearance_signed": false,
+		"basalt_sourcing_started": false,
+		"basalt_batch1_funded": false,
+		"basalt_batch1_assayed": false,
+		"basalt_wool_unlocked": false,
+		"transit_bracket_repaired": false,
+		"vertical_brackets_unlocked": false,
+		"samira_wellness_order": false,
+		"elena_cortisol_grant": false,
+		"mateo_taco_tomatoes": false,
+		"lukas_potato_reserve": false,
+		"keiko_compost_credit": false,
+		"who_eats_first_choice": "",
+	}
+
+	crew_state.clear()
+	for cid: String in CREW_ROSTER_META:
+		var meta: Dictionary = CREW_ROSTER_META[cid]
+		crew_state[cid] = {
+			"id": cid,
+			"name": String(meta["name"]),
+			"hab": String(meta["hab"]),
+			"bay": String(meta["bay"]),
+			"role": String(meta["role"]),
+			"goodwill": int(meta["init_goodwill"]),
+			"met": false,
+			"favors_completed": [],
+		}
+
+	messages.clear()
+	delivered_message_ids.clear()
+	_first_sow_seen = false
+	_first_sprout_seen = false
+	_last_elena_tranche_sol = 0
+
+	# Deliver Sol 1 opening inbox dispatches immediately on Mars start
+	_check_scheduled_inbox_messages(1)
+
+
+# ==============================================================================
+# UTILITY METERING, SUBSIDY & SOL ROLLOVER
+# ==============================================================================
+
+func is_subsidy_active(sol_num: int = -1) -> bool:
+	var s := current_sol if sol_num < 0 else sol_num
+	return s <= SUBSIDY_CUTOFF_SOL
+
+
+func is_rosa_tou_hour(lmst_hour: float) -> bool:
+	var h := fposmod(lmst_hour, 24.616667)
+	return h >= ROSA_TOU_START_H and h < ROSA_TOU_END_H
+
+
+func get_active_power_rate(lmst_hour: float) -> float:
+	return POWER_ROSA_TOU_RATE if is_rosa_tou_hour(lmst_hour) else POWER_FISSION_RATE
+
+
+func get_active_plug_unit_cost(sim_override: Object = null) -> float:
+	if bool(unlocks.get("basalt_wool_unlocked", false)):
+		return PLUG_COST_BASALT
+	var sim := sim_override if sim_override != null else _get_sim()
+	if sim != null:
+		var autoclaved := int(sim.get("total_plugs_autoclaved")) if "total_plugs_autoclaved" in sim else 0
+		if autoclaved > 0:
+			return PLUG_COST_AUTOCLAVED
+	return PLUG_COST_EARTH
+
+
+func get_active_lease_per_sol() -> float:
+	var mult := 0.65 if bool(unlocks.get("vertical_brackets_unlocked", false)) else 1.0
+	return LEASE_RATE_PER_SOL * mult
+
+
+func _record_ledger(kind: String, amount: float, is_shadow: bool, label: String) -> void:
+	var sim := _get_sim()
+	var clk := "Sol %d" % current_sol
+	if sim != null and sim.has_method("format_clock"):
+		clk = String(sim.call("format_clock"))
+	ledger_entries.append({
+		"sol": current_sol,
+		"clock": clk,
+		"kind": kind,
+		"amount": amount,
+		"shadow": is_shadow,
+		"label": label,
+	})
+	if ledger_entries.size() > 200:
+		ledger_entries = ledger_entries.slice(ledger_entries.size() - 200)
+
+
+func _check_insolvency() -> void:
+	var was := insolvency_warning_active
+	insolvency_warning_active = (not is_subsidy_active()) and (cash_balance < INSOLVENCY_WARN_BALANCE)
+	if insolvency_warning_active and not was:
+		milestone_triggered.emit("INSOLVENCY_WARNING", {
+			"cash_balance": cash_balance,
+			"threshold": INSOLVENCY_WARN_BALANCE,
+			"message": "Operating account fell below -$100,000. Meridian issued a Pad 1 SHIP-04 return notice.",
+		})
+
+
+func record_power_step(kwh: float, lmst_hour: float, dt_h: float, sol_num: int) -> void:
+	if not enabled or kwh < 0.0:
+		return
+	current_sol = maxi(1, sol_num)
+	var is_tou := is_rosa_tou_hour(lmst_hour)
+	var rate := POWER_ROSA_TOU_RATE if is_tou else POWER_FISSION_RATE
+	if is_tou:
+		power_kwh_rosa += kwh
+	else:
+		power_kwh_fission += kwh
+	var cost := kwh * rate
+	if cost > 0.0:
+		period_power_cost += cost
+		if is_subsidy_active():
+			shadow_billed_total += cost
+		else:
+			cash_balance -= cost
+			lifetime_expenses += cost
+			_check_insolvency()
+
+	# Pro-rata daily lease accrual across Martian sol hours (24.6167 h/sol)
+	var lease_dt := (get_active_lease_per_sol() / (1477.0 / 60.0)) * maxf(dt_h, 0.0)
+	if lease_dt > 0.0:
+		period_lease_cost += lease_dt
+		if is_subsidy_active():
+			shadow_billed_total += lease_dt
+		else:
+			cash_balance -= lease_dt
+			lifetime_expenses += lease_dt
+			_check_insolvency()
+
+	# Check Sol rollover for scheduled inbox dispatches, standing orders & research tranches
+	if current_sol > last_processed_sol:
+		for s in range(last_processed_sol + 1, current_sol + 1):
+			_on_new_sol(s)
+		last_processed_sol = current_sol
+
+
+func record_water_drawn(liters: float, is_makeup_for_transpiration: bool = false) -> void:
+	if not enabled or liters <= 0.0:
+		return
+	water_di_drawn_l += liters
+	# 95% transpired CHX condensate credit reduces billed makeup when replacing transpired water
+	var billed_l := liters * (1.0 - WATER_CHX_RECOVERY_FRAC) if is_makeup_for_transpiration else liters
+	var cost := billed_l * WATER_DI_RATE
+	if cost > 0.0:
+		period_water_cost += cost
+		if is_subsidy_active():
+			shadow_billed_total += cost
+		else:
+			cash_balance -= cost
+			lifetime_expenses += cost
+			_check_insolvency()
+
+
+func record_transpiration_credit(liters: float) -> void:
+	if not enabled or liters <= 0.0:
+		return
+	water_transpired_credited_l += liters * WATER_CHX_RECOVERY_FRAC
+
+
+func record_sump_dump(liters: float) -> float:
+	## Dumping a fouled sump bills full $212.11/L DI water + ~$116.67/L Hoagland concentrate loss!
+	## Always impacts real cost accounting (during Sol 1-60 bills shadow + discretionary nutrient loss).
+	if not enabled or liters <= 0.05:
+		return 0.0
+	dumps_count += 1
+	water_dumped_l += liters
+	var water_loss := liters * WATER_DI_RATE
+	var nutrient_loss := liters * DUMP_NUTRIENT_COST_PER_L
+	var total_loss := water_loss + nutrient_loss
+	period_dumped_cost += total_loss
+	period_water_cost += water_loss
+	period_consumables_cost += nutrient_loss
+	if is_subsidy_active():
+		shadow_billed_total += water_loss
+		# Discretionary Hoagland stock replacement hits operating account immediately
+		cash_balance -= nutrient_loss
+		lifetime_expenses += nutrient_loss
+		_record_ledger("sump_dump", -nutrient_loss, false, "Sump dump (%.1f L): $%.0f salts lost ($%.0f DI water shadow-billed)" % [liters, nutrient_loss, water_loss])
+	else:
+		cash_balance -= total_loss
+		lifetime_expenses += total_loss
+		_record_ledger("sump_dump", -total_loss, false, "Fouled sump dump (%.1f L DI water + Hoagland stock)" % liters)
+		_check_insolvency()
+	economy_changed.emit()
+	return total_loss
+
+
+func notify_seed_sown() -> void:
+	if not enabled:
+		return
+	if not _first_sow_seen:
+		_first_sow_seen = true
+		_deliver_message_by_id("evt_rockwool_shock")
+
+
+func notify_first_mars_sprout(ev: Dictionary) -> void:
+	if not enabled or _first_sprout_seen:
+		return
+	_first_sprout_seen = true
+	var sol_n := int(ev.get("sol", current_sol))
+	var crop_name := String(ev.get("cultivar", "Waldmann's Green Lettuce"))
+	var cell_num := int(ev.get("slot_idx", 0)) + 1
+
+	# Credit +$15,000 TIST First-Germination Milestone Bonus + +8 crew goodwill outpost-wide!
+	cash_balance += FIRST_SPROUT_GRANT_USD
+	period_revenue += FIRST_SPROUT_GRANT_USD
+	lifetime_revenue += FIRST_SPROUT_GRANT_USD
+	_record_ledger("grant", FIRST_SPROUT_GRANT_USD, false, "TIST First-Germination Milestone Bonus (Sol %d)" % sol_n)
+
+	for cid: String in crew_state:
+		adjust_goodwill(cid, 8)
+
+	_deliver_custom_message(
+		"evt_first_mars_sprout",
+		"Dr. Harlan Reeves · Keiko · Mei",
+		"TIST & H2/H3 Science Wing",
+		"FIRST SPROUT ON MARS — Sol %d (%s, Cell #%d)" % [sol_n, crop_name, cell_num],
+		"PERMANENT OUTPOST MILESTONE LOGGED — Sol %d · %s (Cell #%d).\n\n" % [sol_n, crop_name, cell_num] +
+		"Dr. Keiko Takahashi (H2 B-01): \"I walked past your viewport and stopped breathing. Real chlorophyll on Mars. Send me a high-res photo before I cry on my bioreactor.\"\n\n" +
+		"Lin Mei-Hua (H3 Kiln Hall): \"I already routed a macro frame up the lasercomm to Earth. Half of Starbase and all of Lubbock are staring at two millimeter-wide leaves right now.\"\n\n" +
+		"Dr. Harlan Reeves (14m 18s light delay): \"Frame that timestamp, kid. TIST wired your $15,000 First-Germination Milestone Bonus straight into your operating account. Now don't drown it.\"",
+		[],
+		{"sol": sol_n, "grant_usd": FIRST_SPROUT_GRANT_USD, "goodwill_bonus": 8}
+	)
+	milestone_triggered.emit("FIRST_MARS_SPROUT_ECONOMY", {
+		"sol": sol_n,
+		"grant_usd": FIRST_SPROUT_GRANT_USD,
+		"goodwill_bonus": 8,
+	})
+	economy_changed.emit()
+
+
+func _on_new_sol(sol_num: int) -> void:
+	current_sol = sol_num
+	_check_scheduled_inbox_messages(sol_num)
+	# Fulfill automatic daily standing orders from stocked Grade A/B inventory
+	_process_daily_standing_orders()
+	# Elena's biophilia research retainer ($4,000 every 10 sols if active and living crops exist)
+	if bool(unlocks.get("elena_cortisol_grant", false)) and (sol_num - _last_elena_tranche_sol) >= 10:
+		var sim := _get_sim()
+		var living := 0
+		if sim != null and "plants" in sim:
+			for pid in (sim.get("plants") as Dictionary):
+				var pl: Dictionary = (sim.get("plants") as Dictionary)[pid]
+				if bool(pl.get("alive", false)):
+					living += 1
+		if living >= 3:
+			_last_elena_tranche_sol = sol_num
+			cash_balance += 4000.0
+			period_revenue += 4000.0
+			lifetime_revenue += 4000.0
+			_record_ledger("contract", 4000.0, false, "Dr. Elena Reyes — Aegis Biophilia Research Tranche")
+	# Check Meridian 27-Year BizDev call (3 sols after first sale OR Sol 32)
+	if (first_sale_sol > 0 and sol_num >= first_sale_sol + 3) or sol_num >= 32:
+		_deliver_message_by_id("evt_meridian_27_years")
+	# Check Sol 60 subsidy transition notice
+	if sol_num == SUBSIDY_CUTOFF_SOL + 1:
+		_deliver_message_by_id("evt_sol60_subsidy_ended")
+
+
+# ==============================================================================
+# LIVE PROJECTED LETTUCE COGS BREAKDOWN ($/kg)
+# ==============================================================================
+
+func get_projected_cogs_breakdown(sim_override: Object = null) -> Dictionary:
+	## Computes live projected lettuce Cash-OpEx $/kg breakdown reflecting:
+	## - Active LED schedule overlap with Daytime ROSA TOU (08:00-17:00 LMST, $106.63 vs $146.04/kWh)
+	## - Active rack/tier vertical density + Nadya's vertical brackets
+	## - Rockwool source ($227.70 Earth -> $36.66 autoclaved -> $6.46 Martian Basalt Wool)
+	## - Zero-dump dosing (Ollie v2.0 firmware) & Keiko compost mineral-tea salt recovery
+	var sim := sim_override if sim_override != null else _get_sim()
+
+	# 1. Determine active LED ROSA TOU overlap fraction (0.0..1.0)
+	var tou_frac := 0.0
+	var led_count := 0
+	var active_tiers := 0.0
+	if sim != null:
+		if "lights" in sim:
+			var lights_d: Dictionary = sim.get("lights")
+			var total_w_h := 0.0
+			var rosa_w_h := 0.0
+			for lid in lights_d:
+				var l: Dictionary = lights_d[lid]
+				if not bool(l.get("enabled", true)):
+					continue
+				var photo := clampf(float(l.get("photoperiod_h", 16.0)), 0.0, 24.0)
+				if photo <= 0.1:
+					continue
+				var w := float(l.get("rated_watts", 220.0)) * (float(l.get("dimmer_pct", 70.0)) / 100.0)
+				if w <= 0.1:
+					continue
+				led_count += 1
+				# Sample photoperiod across 24 hours of sol time to measure exact ROSA 08:00-17:00 overlap
+				var start_h := float(l.get("start_hour_lmst", fposmod(6.0 - float(l.get("phase_offset_h", 0.0)), 24.0)))
+				var rosa_h := 0.0
+				for hh in range(24):
+					var sample_h := float(hh) + 0.5
+					var rel := fposmod(sample_h - start_h, 24.0)
+					if rel < photo and sample_h >= ROSA_TOU_START_H and sample_h < ROSA_TOU_END_H:
+						rosa_h += 1.0
+				total_w_h += w * photo
+				rosa_w_h += w * rosa_h
+			if total_w_h > 0.1:
+				tou_frac = clampf(rosa_w_h / total_w_h, 0.0, 1.0)
+		if "racks" in sim:
+			var racks_d: Dictionary = sim.get("racks")
+			for rid in racks_d:
+				var rk: Dictionary = racks_d[rid]
+				active_tiers += float(rk.get("tiers", 1))
+
+	var eff_power_rate := tou_frac * POWER_ROSA_TOU_RATE + (1.0 - tou_frac) * POWER_FISSION_RATE
+
+	# 2. Lease $/kg (Day-1 1-tier = $13,045/kg; scales down cleanly with vertical tiers & Nadya's brackets)
+	var eff_tiers := maxf(1.0, active_tiers) * (1.50 if bool(unlocks.get("vertical_brackets_unlocked", false)) else 1.0)
+	var lease_per_kg := 13045.0 / clampf(eff_tiers, 1.0, 4.5)
+
+	# 3. Power $/kg (Day-1 42.7 kWh/kg -> improves with vertical density & ROSA TOU!)
+	var kwh_per_kg := lerpf(42.7, 27.6, clampf((eff_tiers - 1.0) / 2.5, 0.0, 1.0))
+	var power_per_kg := kwh_per_kg * eff_power_rate
+
+	# 4. Water $/kg (Base 95%-CHX closed loop = $720/kg + avoidable dump allowance unless Ollie v2.0 active)
+	var zero_dump := bool(unlocks.get("doser_v2_firmware", false))
+	var water_per_kg := 720.0 + (0.0 if zero_dump else 2780.0)
+
+	# 5. Plug + Salt $/kg (6.06 lettuce heads/kg; Earth $227.70 -> Auto $36.66 -> Basalt $6.46 + Hoagland salts)
+	var plug_unit := get_active_plug_unit_cost(sim)
+	var plug_per_kg := 6.06 * plug_unit
+	var salt_per_kg := 1850.0 if bool(unlocks.get("keiko_compost_credit", false)) else 5006.0
+	var plug_salt_per_kg := plug_per_kg + salt_per_kg
+
+	var total_per_kg := lease_per_kg + power_per_kg + water_per_kg + plug_salt_per_kg
+	var vs_meridian := total_per_kg - MERIDIAN_SHADOW_BENCHMARK
+
+	return {
+		"total_per_kg": total_per_kg,
+		"lease_per_kg": lease_per_kg,
+		"power_per_kg": power_per_kg,
+		"water_per_kg": water_per_kg,
+		"plug_salt_per_kg": plug_salt_per_kg,
+		"plug_unit_cost": plug_unit,
+		"effective_power_rate": eff_power_rate,
+		"rosa_tou_fraction": tou_frac,
+		"kwh_per_kg": kwh_per_kg,
+		"meridian_benchmark": MERIDIAN_SHADOW_BENCHMARK,
+		"earth_import_dry": EARTH_IMPORT_DRY_COST,
+		"vs_meridian_delta": vs_meridian,
+		"beats_meridian": total_per_kg <= MERIDIAN_SHADOW_BENCHMARK,
+		"subsidy_active": is_subsidy_active(),
+		"subsidy_sols_remaining": maxi(0, SUBSIDY_CUTOFF_SOL - current_sol),
+	}
+
+
+# ==============================================================================
+# PRODUCE GRADING (A / B / C), INVENTORY & PLAYER-SET PRICING ENGINE
+# ==============================================================================
+
+static func compute_plant_grade(plant: Dictionary) -> Dictionary:
+	## Computes honest physiological produce grade from real plant health & stress telemetry.
+	## Grade A: health >= 0.82 & no active tipburn/BER/rot
+	## Grade B: health 0.55..0.82 or mild tipburn/bolting (0.70x price)
+	## Grade C: health < 0.55 or significant rot/necrosis (unsellable -> Keiko bio-recovery $850/kg)
+	var alive := bool(plant.get("alive", true))
+	var ck := String(plant.get("crop_key", "lettuce"))
+	var stage := String(plant.get("stage", "harvestable"))
+	var damage := clampf(float(plant.get("damage", 0.0)), 0.0, 1.0)
+	var wilt := clampf(float(plant.get("wilt", 0.0)), 0.0, 1.0)
+	var chlor := clampf(maxf(float(plant.get("chlorosis", 0.0)), maxf(float(plant.get("old_leaf_chlorosis", 0.0)), float(plant.get("new_leaf_chlorosis", 0.0)))), 0.0, 1.0)
+	var tipburn := clampf(float(plant.get("tipburn", 0.0)), 0.0, 1.0)
+	var ber := clampf(float(plant.get("blossom_end_rot", 0.0)), 0.0, 1.0)
+	var trot := clampf(float(plant.get("tuber_rot", 0.0)), 0.0, 1.0)
+	var rrot := clampf(float(plant.get("root_rot", 0.0)), 0.0, 1.0)
+
+	if not alive:
+		return {"grade": "C", "health": 0.0, "reason": "Dead / necrotic biomass (bio-recovery only)"}
+
+	var stress := damage * 0.65 + wilt * 0.25 + chlor * 0.35 + tipburn * 0.45 + ber * 0.70 + trot * 0.85 + rrot * 0.30
+	if stage == "bolting":
+		stress += 0.24
+	var health := clampf(1.0 - stress, 0.0, 1.0)
+
+	# Hard physiological disqualifiers
+	if health < 0.55 or trot >= 0.25 or ber >= 0.35 or damage >= 0.45:
+		var reason := "Severe rot or tissue necrosis"
+		if trot >= 0.25:
+			reason = "Anaerobic tuber soft rot (Keiko bio-recovery only)"
+		elif ber >= 0.35:
+			reason = "Severe Blossom-End Rot (Keiko bio-recovery only)"
+		return {"grade": "C", "health": health, "reason": reason}
+
+	if health >= 0.82 and tipburn < 0.12 and ber < 0.08 and trot < 0.08 and stage != "bolting":
+		return {"grade": "A", "health": health, "reason": "Crisp premium Grade A Martian produce"}
+
+	var b_reason := "Minor leaf stress or mild physiological blemish"
+	if stage == "bolting":
+		b_reason = "Mild bolting bitterness (Grade B culinary trim)"
+	elif tipburn >= 0.12:
+		b_reason = "Mild inner-heart tipburn (Grade B trim)"
+	elif ck == "tomato" and ber >= 0.08:
+		b_reason = "Mild Blossom-End Rot trimming (Grade B)"
+	return {"grade": "B", "health": health, "reason": b_reason}
+
+
+func record_harvest_yield(crop_id: String, fresh_g: float, plant: Dictionary) -> Dictionary:
+	var ck := crop_id.strip_edges().to_lower()
+	if not inventory.has(ck):
+		inventory[ck] = {"A": 0.0, "B": 0.0, "C": 0.0}
+	var grade_info := compute_plant_grade(plant)
+	var grade := String(grade_info["grade"])
+	var kg := maxf(0.0, fresh_g / 1000.0)
+	if not enabled or kg <= 0.0001:
+		return {"grade": grade, "health": float(grade_info["health"]), "kg": kg, "reason": String(grade_info["reason"])}
+
+	inventory[ck][grade] = float(inventory[ck].get(grade, 0.0)) + kg
+	total_harvested_kg[ck] = float(total_harvested_kg.get(ck, 0.0)) + kg
+	harvest_count_by_grade[grade] = int(harvest_count_by_grade.get(grade, 0)) + 1
+
+	# Record into rolling 60-sol Ship-6 Manifest tracker (Grade A & B edible food only)
+	if grade != "C":
+		var dry_eq := kg * float(CROP_DRY_EQUIV_FACTOR.get(ck, 0.15))
+		_record_daily_manifest_harvest(current_sol, kg, dry_eq)
+
+	# Trigger "Who Eats First?" dilemma once cumulative edible Mars harvest reaches 0.5 kg
+	var total_edible_kg := 0.0
+	for k in total_harvested_kg:
+		total_edible_kg += float(total_harvested_kg[k])
+	if total_edible_kg >= 0.50:
+		_deliver_message_by_id("evt_who_eats_first")
+
+	economy_changed.emit()
+	return {
+		"grade": grade,
+		"health": float(grade_info["health"]),
+		"kg": kg,
+		"reason": String(grade_info["reason"]),
+	}
+
+
+func set_crop_price(crop_id: String, price_per_kg: float) -> Dictionary:
+	var ck := crop_id.strip_edges().to_lower()
+	if not CROP_BENCHMARKS.has(ck):
+		return {"ok": false, "error": "Unknown crop '%s'." % crop_id}
+	crop_prices[ck] = clampf(price_per_kg, 500.0, 100000.0)
+	economy_changed.emit()
+	return get_pricing_band_info(ck)
+
+
+func get_pricing_band_info(crop_id: String) -> Dictionary:
+	## Evaluates the 4 pricing bands relative to Meridian's shadow benchmark:
+	## - loss_leader: < 45% benchmark (huge goodwill, instant 1.5x demand)
+	## - crew_friendly: 45-65% benchmark (high 1.2x demand + goodwill + favors)
+	## - commercial: 65-92% benchmark (healthy cash, steady demand, neutral goodwill)
+	## - overpriced: > 92% benchmark (demand collapses, goodwill penalty)
+	var ck := crop_id.strip_edges().to_lower()
+	var bench := float(CROP_BENCHMARKS.get(ck, MERIDIAN_SHADOW_BENCHMARK))
+	var price := float(crop_prices.get(ck, bench * 0.75))
+	var ratio := price / maxf(1.0, bench)
+	var band := "commercial"
+	var label := "Commercial Margin"
+	var demand_mult := 1.0
+	var goodwill_delta := 0
+	if ratio < 0.45:
+		band = "loss_leader"
+		label = "Crew Solidarity (Loss-Leader)"
+		demand_mult = 1.55
+		goodwill_delta = 5
+	elif ratio < 0.65:
+		band = "crew_friendly"
+		label = "Crew-Friendly Fair Price"
+		demand_mult = 1.25
+		goodwill_delta = 2
+	elif ratio <= 0.92:
+		band = "commercial"
+		label = "Commercial Market Rate"
+		demand_mult = 0.90
+		goodwill_delta = 0
+	else:
+		band = "overpriced"
+		label = "Overpriced (Commissary Undercuts You)"
+		demand_mult = 0.18
+		goodwill_delta = -4
+	return {
+		"ok": true,
+		"crop_id": ck,
+		"price_per_kg": price,
+		"benchmark_per_kg": bench,
+		"ratio": ratio,
+		"band": band,
+		"label": label,
+		"demand_mult": demand_mult,
+		"goodwill_delta": goodwill_delta,
+	}
+
+
+func get_inventory_summary() -> Dictionary:
+	var out := {}
+	for ck in inventory:
+		var g: Dictionary = inventory[ck]
+		out[ck] = {
+			"A": float(g.get("A", 0.0)),
+			"B": float(g.get("B", 0.0)),
+			"C": float(g.get("C", 0.0)),
+			"total_kg": float(g.get("A", 0.0)) + float(g.get("B", 0.0)) + float(g.get("C", 0.0)),
+		}
+	return out
+
+
+func sell_produce(crop_id: String, grade: String, kg: float, buyer_id: String = "galley") -> Dictionary:
+	var ck := crop_id.strip_edges().to_lower()
+	var gr := grade.strip_edges().to_upper()
+	if not inventory.has(ck) or not (gr in ["A", "B", "C"]):
+		return {"ok": false, "error": "Invalid crop or grade."}
+	if gr == "C":
+		return {"ok": false, "error": "Grade C biomass cannot be sold as human food — send it to Keiko's bio-recovery bin for $850/kg salt credit."}
+	var avail := float(inventory[ck].get(gr, 0.0))
+	var req_kg := minf(maxf(kg, 0.0), avail)
+	if req_kg <= 0.0005:
+		return {"ok": false, "error": "No Grade %s %s available in cold storage." % [gr, ck]}
+
+	var band_info := get_pricing_band_info(ck)
+	var base_price := float(band_info["price_per_kg"])
+	var grade_mult := float(GRADE_PRICE_MULT.get(gr, 1.0))
+
+	# Buyer-specific pricing / stipends
+	var eff_price := base_price * grade_mult
+	var buyer_label := "Outpost Galley"
+	var gw_targets: Array[String] = []
+	match buyer_id:
+		"samira":
+			buyer_label = "Dr. Samira Al-Mansoor (Medbay Wellness)"
+			if bool(unlocks.get("perchlorate_clearance_signed", false)):
+				eff_price = maxf(eff_price, 6500.0 * grade_mult)
+			gw_targets = ["samira", "nadya", "cal", "mateo"]
+		"elena":
+			buyer_label = "Dr. Elena Reyes (Aegis Risk Study)"
+			eff_price = maxf(eff_price, 12000.0 * grade_mult)
+			gw_targets = ["elena", "lukas"]
+		"mateo":
+			buyer_label = "Mateo Delgado (H1 Galley)"
+			gw_targets = ["mateo", "nadya", "cal"]
+		"lukas":
+			buyer_label = "Dr. Lukas Weber (H3 Reserve)"
+			gw_targets = ["lukas", "mei", "ollie"]
+		_:
+			buyer_label = "Outpost Galley"
+			# Overpriced galley sales suffer severe demand collapse
+			if String(band_info["band"]) == "overpriced":
+				req_kg = minf(req_kg, maxf(0.05, avail * float(band_info["demand_mult"])))
+			gw_targets = ["nadya", "cal", "mateo", "samira", "keiko", "tessa", "kwame", "elena", "lukas", "mei", "ollie"]
+
+	var gross_usd := req_kg * eff_price
+	inventory[ck][gr] = maxf(0.0, avail - req_kg)
+	total_sold_kg[ck] = float(total_sold_kg.get(ck, 0.0)) + req_kg
+	cash_balance += gross_usd
+	period_revenue += gross_usd
+	lifetime_revenue += gross_usd
+	if first_sale_sol < 0:
+		first_sale_sol = current_sol
+
+	# Goodwill reaction scaled by pricing band (and never penalizing targeted stipend contracts)
+	var gw_delta := int(band_info["goodwill_delta"])
+	if buyer_id != "galley" and gw_delta < 0:
+		gw_delta = 1
+	if gw_delta != 0:
+		for cid in gw_targets:
+			adjust_goodwill(cid, gw_delta)
+
+	_record_ledger("sale", gross_usd, false, "Sold %.2f kg Grade %s %s to %s ($%.0f/kg)" % [req_kg, gr, ck, buyer_label, eff_price])
+	_check_manifest_rebate_milestones()
+	economy_changed.emit()
+	return {
+		"ok": true,
+		"crop_id": ck,
+		"grade": gr,
+		"sold_kg": req_kg,
+		"unit_price": eff_price,
+		"revenue_usd": gross_usd,
+		"band": String(band_info["band"]),
+		"goodwill_delta": gw_delta,
+		"buyer": buyer_label,
+	}
+
+
+func compost_grade_c(crop_id: String, kg: float = -1.0) -> Dictionary:
+	var ck := crop_id.strip_edges().to_lower()
+	if not inventory.has(ck):
+		return {"ok": false, "error": "Unknown crop '%s'." % crop_id}
+	var avail := float(inventory[ck].get("C", 0.0))
+	var take_kg := avail if kg < 0.0 else minf(maxf(kg, 0.0), avail)
+	if take_kg <= 0.0005:
+		return {"ok": false, "error": "No Grade C %s biomass available for bio-recovery." % ck}
+	var credit := take_kg * GRADE_C_COMPOST_CREDIT_PER_KG
+	inventory[ck]["C"] = maxf(0.0, avail - take_kg)
+	total_composted_kg += take_kg
+	cash_balance += credit
+	period_revenue += credit
+	lifetime_revenue += credit
+	unlocks["keiko_compost_credit"] = true
+	adjust_goodwill("keiko", 3)
+	_record_ledger("compost_credit", credit, false, "Keiko bio-recovery: %.2f kg Grade C %s -> reclaimed Hoagland salts" % [take_kg, ck])
+	economy_changed.emit()
+	return {
+		"ok": true,
+		"crop_id": ck,
+		"composted_kg": take_kg,
+		"credit_usd": credit,
+	}
+
+
+func _process_daily_standing_orders() -> void:
+	# Automatic daily fulfillment for active crew standing orders from Grade A/B stock
+	if bool(unlocks.get("samira_wellness_order", false)) and bool(unlocks.get("perchlorate_clearance_signed", false)):
+		if float(inventory["lettuce"]["A"]) >= 0.25:
+			sell_produce("lettuce", "A", minf(0.50, float(inventory["lettuce"]["A"])), "samira")
+	if bool(unlocks.get("mateo_taco_tomatoes", false)):
+		if float(inventory["tomato"]["A"]) >= 0.15:
+			sell_produce("tomato", "A", minf(0.35, float(inventory["tomato"]["A"])), "mateo")
+	if bool(unlocks.get("lukas_potato_reserve", false)):
+		if float(inventory["potato"]["A"]) >= 0.25:
+			sell_produce("potato", "A", minf(0.50, float(inventory["potato"]["A"])), "lukas")
+
+
+# ==============================================================================
+# EQUIPMENT & CONSUMABLES REQUISITION STORE
+# ==============================================================================
+
+func get_store_catalog() -> Array[Dictionary]:
+	var items: Array[Dictionary] = []
+	for raw: Dictionary in STORE_CATALOG:
+		var item := raw.duplicate(true)
+		if String(item["id"]) == "rockwool_pack_30":
+			var plug_p := PLUG_COST_BASALT if bool(unlocks.get("basalt_wool_unlocked", false)) else PLUG_COST_EARTH
+			item["price"] = snappedf(plug_p * 30.0, 0.01)
+			item["unit_plug_cost"] = plug_p
+			item["source"] = "Martian Basalt Wool (Mei's Kiln)" if bool(unlocks.get("basalt_wool_unlocked", false)) else "Earth Volumetric Freight"
+		else:
+			item["price"] = float(item["base_price"])
+			item["source"] = "Meridian Outpost Requisition"
+		items.append(item)
+	return items
+
+
+func buy_store_item(item_id: String, sim_override: Object = null) -> Dictionary:
+	var catalog := get_store_catalog()
+	var found: Dictionary = {}
+	for it in catalog:
+		if String(it["id"]) == item_id:
+			found = it
+			break
+	if found.is_empty():
+		return {"ok": false, "error": "Store item '%s' not found." % item_id}
+
+	var price := float(found["price"])
+	if cash_balance < price:
+		return {
+			"ok": false,
+			"error": "Insufficient operating cash ($%.0f available, need $%.0f)." % [cash_balance, price],
+			"price": price,
+		}
+
+	cash_balance -= price
+	period_consumables_cost += price
+	lifetime_expenses += price
+
+	var sim := sim_override if sim_override != null else _get_sim()
+	var note := "Purchased %s for $%.2f." % [String(found["name"]), price]
+	match item_id:
+		"rockwool_pack_30":
+			if sim != null and "sterile_rockwool_plugs" in sim:
+				sim.set("sterile_rockwool_plugs", int(sim.get("sterile_rockwool_plugs")) + 30)
+			note = "Delivered 30 sterile plugs ($%.2f/plug) to Prep Bench." % float(found.get("unit_plug_cost", PLUG_COST_EARTH))
+		"jug_part_a", "jug_part_b", "jug_ph_down", "jug_ph_up":
+			var jk := item_id.replace("jug_", "")
+			if sim != null and "jugs" in sim:
+				var jd: Dictionary = sim.get("jugs")
+				if jd.has(jk):
+					jd[jk]["remaining_ml"] = float(jd[jk].get("capacity_ml", 4000.0))
+			note = "Refilled 4 L %s concentrate jug to 4,000 mL." % jk
+		_:
+			purchased_hardware[item_id] = int(purchased_hardware.get(item_id, 0)) + int(found.get("qty", 1))
+
+	_record_ledger("purchase", -price, false, "Store: %s" % String(found["name"]))
+	_check_insolvency()
+	economy_changed.emit()
+	return {
+		"ok": true,
+		"item_id": item_id,
+		"price": price,
+		"cash_balance": cash_balance,
+		"note": note,
+	}
+
+
+# ==============================================================================
+# WAVE 3 (SHIP-06, SOL 864) MANIFEST DISPLACEMENT TRACKER
+# ==============================================================================
+
+func _record_daily_manifest_harvest(sol_num: int, fresh_kg: float, dry_equiv_kg: float) -> void:
+	total_displaced_kg += dry_equiv_kg
+	var merged := false
+	for entry: Dictionary in daily_harvest_history:
+		if int(entry.get("sol", -1)) == sol_num:
+			entry["kg"] = float(entry["kg"]) + fresh_kg
+			entry["dry_equiv_kg"] = float(entry["dry_equiv_kg"]) + dry_equiv_kg
+			merged = true
+			break
+	if not merged:
+		daily_harvest_history.append({"sol": sol_num, "kg": fresh_kg, "dry_equiv_kg": dry_equiv_kg})
+	# Keep rolling 90-sol window
+	var pruned: Array[Dictionary] = []
+	for entry: Dictionary in daily_harvest_history:
+		if int(entry.get("sol", 0)) >= sol_num - 90:
+			pruned.append(entry)
+	daily_harvest_history = pruned
+	_check_manifest_rebate_milestones()
+
+
+func _check_manifest_rebate_milestones() -> void:
+	for target_kg in REBATE_MILESTONE_TARGETS:
+		var tk := str(target_kg)
+		if not bool(rebate_milestones_paid.get(tk, false)) and total_displaced_kg >= float(target_kg):
+			rebate_milestones_paid[tk] = true
+			var tranche_kg := float(target_kg)
+			if target_kg == 500:
+				tranche_kg = 350.0
+			elif target_kg == 1200:
+				tranche_kg = 700.0
+			var rebate_usd := tranche_kg * SHIP6_REBATE_PER_KG
+			total_rebates_paid += rebate_usd
+			cash_balance += rebate_usd
+			period_revenue += rebate_usd
+			lifetime_revenue += rebate_usd
+			_record_ledger("ship6_rebate", rebate_usd, false, "Meridian Ship-06 Manifest Rebate (%d kg displaced milestone)" % target_kg)
+			milestone_triggered.emit("SHIP6_REBATE_%d" % target_kg, {
+				"target_kg": target_kg,
+				"rebate_usd": rebate_usd,
+				"total_displaced_kg": total_displaced_kg,
+			})
+
+
+func get_manifest_tracker() -> Dictionary:
+	var window_kg := 0.0
+	var window_dry := 0.0
+	for entry: Dictionary in daily_harvest_history:
+		if int(entry.get("sol", 0)) > current_sol - 60:
+			window_kg += float(entry.get("kg", 0.0))
+			window_dry += float(entry.get("dry_equiv_kg", 0.0))
+	var rolling_span := float(clampi(current_sol, 1, 60))
+	var milestones_out: Array[Dictionary] = []
+	for t_kg in REBATE_MILESTONE_TARGETS:
+		var paid := bool(rebate_milestones_paid.get(str(t_kg), false))
+		milestones_out.append({
+			"target_kg": t_kg,
+			"paid": paid,
+			"progress_frac": clampf(total_displaced_kg / float(t_kg), 0.0, 1.0),
+		})
+	return {
+		"ship6_launch_sol": SHIP6_LAUNCH_SOL,
+		"sols_until_ship6": maxi(0, SHIP6_LAUNCH_SOL - current_sol),
+		"rolling_60sol_fresh_kg_per_sol": window_kg / rolling_span,
+		"rolling_60sol_dry_kg_per_sol": window_dry / rolling_span,
+		"total_displaced_kg": total_displaced_kg,
+		"fairing_volume_freed_m3": total_displaced_kg / 306.0, # 306 kg/m3 NASA BVAD packed ration density
+		"rebate_rate_per_kg": SHIP6_REBATE_PER_KG,
+		"total_rebates_paid": total_rebates_paid,
+		"milestones": milestones_out,
+		"review_gates": [
+			{"sol": 180, "label": "Sol 180 TIST Commissioning Audit", "passed": current_sol >= 180 and total_displaced_kg >= 5.0},
+			{"sol": 360, "label": "Sol 360 Mid-Tour Scaling Review", "passed": current_sol >= 360 and total_displaced_kg >= 50.0},
+			{"sol": 480, "label": "Sol 480 Ship-06 Manifest Freeze", "passed": current_sol >= 480 and total_displaced_kg >= 150.0},
+		],
+	}
+
+
+# ==============================================================================
+# LAB PC INBOX MESSAGE ENGINE (8 AUTHENTIC CANONICAL DISPATCHES)
+# ==============================================================================
+
+func _check_scheduled_inbox_messages(sol_num: int) -> void:
+	if sol_num >= 1:
+		_deliver_message_by_id("sol1_cal_tariff")
+		_deliver_message_by_id("sol1_meridian_dare")
+	if sol_num >= 2:
+		_deliver_message_by_id("sol2_samira_clearance")
+	if sol_num >= 3:
+		_deliver_message_by_id("sol3_harlan_touchdown")
+	if sol_num >= 5:
+		_deliver_message_by_id("evt_rockwool_shock")
+
+
+func _deliver_custom_message(
+	msg_id: String,
+	sender: String,
+	sender_role: String,
+	subject: String,
+	body: String,
+	choices: Array = [],
+	meta: Dictionary = {}
+) -> bool:
+	if delivered_message_ids.has(msg_id):
+		return false
+	delivered_message_ids[msg_id] = true
+	var entry := {
+		"id": msg_id,
+		"sol": current_sol,
+		"sender": sender,
+		"sender_role": sender_role,
+		"subject": subject,
+		"body": body,
+		"read": false,
+		"choices": choices,
+		"chosen_id": "",
+		"meta": meta,
+	}
+	messages.append(entry)
+	inbox_message_received.emit(entry)
+	economy_changed.emit()
+	return true
+
+
+func _deliver_message_by_id(msg_id: String) -> bool:
+	if delivered_message_ids.has(msg_id):
+		return false
+	match msg_id:
+		"sol1_cal_tariff":
+			return _deliver_custom_message(
+				msg_id,
+				"Callum \"Cal\" MacLeod",
+				"H1 B-01 Compact NOC · Power Lead",
+				"Meter Live: $146.04 Fission vs. $106.63 Daytime ROSA",
+				"Welcome to Arcadia Planitia, Texas. Your H2 Executive Suite breaker is hot.\n\n" +
+				"Two numbers to memorize before you flip a single grow bar on: nighttime nuclear baseload bills at $146.04/kWh. Clear-sky Arcadia daylight (08:00–17:00 LMST) on ROSA solar surplus drops your tariff 26.7% to $106.63/kWh.\n\n" +
+				"Drop by H1 B-01 NOC when you want the load schedule sheet. Leave LEDs burning over empty aluminum at midnight and I will pull your basement breaker myself."
+			)
+		"sol1_meridian_dare":
+			return _deliver_custom_message(
+				msg_id,
+				"Meridian Site Services Billing",
+				"Open-Book Outpost Accounting",
+				"H2 Suite Lease Notice & $29,167/kg Shadow Benchmark",
+				"Per TIST Tenant Agreement (Wave 2), your H2 Agronomy Suite pressurized lease ($11,161/sol), metered electricity, and DI water ($212.11/L) are covered under the TIST Commissioning Grant through Sol 60.\n\n" +
+				"Your Lab PC Shadow P&L displays live unsubsidized costs in real time. At baseline 1-tier density with Earth-shipped plugs, local lettuce runs roughly $29,167/kg vs. our $7,027/kg commissary rations ($9,583/kg shadow cost). Beginning Sol 61, utility and lease billing converts to live cash deductions.\n\n" +
+				"If you genuinely displace Earth ration mass on Wave 3 (Ship-06), Meridian pays $2,676/kg in verified manifest rebates."
+			)
+		"sol2_samira_clearance":
+			return _deliver_custom_message(
+				msg_id,
+				"Dr. Samira Al-Mansoor",
+				"H1 N-01 Trauma Medbay · Flight Surgeon",
+				"Biosecurity Clearance & $6,500/kg Medical Wellness Stipend",
+				"Four of us in Hab 1 have been eating irradiated foil pouches for 689 sols. Crew micronutrient and morale markers are holding, barely, and fresh greens would help immediately.\n\n" +
+				"My medbay wellness budget can guarantee $6,500/kg on verified Grade A harvests as soon as Dr. Tessa Lindholm (H2 B-02) signs off your first baseline water and perchlorate clearance."
+			)
+		"sol3_harlan_touchdown":
+			return _deliver_custom_message(
+				msg_id,
+				"Dr. Harlan Reeves (14m 18s Delay)",
+				"TIST CEA Program Director · Lubbock, TX",
+				"RE: Touchdown — Check Crate #3 Immediately",
+				"Glad Ship-05 set down clean on Pad 2. Quick heads-up from Starbase manifest QA:\n\n" +
+				"1) Your handheld EC/pH probe took a hard EDL solder jolt in transit — check it against your Prep Bench pH 7.00 / 4.01 buffers before trusting a single reading, and ask Ollie Halvorsen in H3 B-02 to check the cable shield.\n" +
+				"2) Crate #3 shipped one 30-pack light on sterile rockwool, and Dr. Tessa Lindholm next door in H2 B-02 offered a free baseline ICP assay for her new neighbor.\n\n" +
+				"Get dry seeds wet first. Everything else follows."
+			)
+		"evt_rockwool_shock":
+			return _deliver_custom_message(
+				msg_id,
+				"Meridian Supply Requisition",
+				"Starship Dimensional-Weight Notice",
+				"Volumetric Freight Alert: $227.70 per Earth Rockwool Plug",
+				"Heads-up on your consumables restock ledger: sterile Earth basalt rockwool packs weigh only 0.85 kg, but at 70 kg/m³ bulk density Starship volumetric tariff charges 1.79× dimensional weight — $227.70 per plug ($6,831 per 30-pack).\n\n" +
+				"Tip: Reuse harvested plugs in your 121 °C benchtop Steam Autoclave ($36.66/plug, 87% survival), or talk to Dr. Kwame Mensah (H2 N-01) and Lin Mei-Hua (H3 Kiln Hall) about spinning rockwool locally from Martian basalt."
+			)
+		"evt_who_eats_first":
+			return _deliver_custom_message(
+				msg_id,
+				"Dr. Elena Reyes & Dr. Samira Al-Mansoor",
+				"Competing First-Harvest Requests",
+				"Who Eats First? — First Fresh Mars Harvest Offers",
+				"Word spread across all three habs that you weighed your first fresh Mars harvest. Two offers just hit your desk:\n\n" +
+				"OPTION A — Dr. Elena Reyes (H3 Aegis Risk Study): Offers a $12,000/kg full research buyout to run a controlled salivary-cortisol baseline across Hab 3. Maximum cash ahead of the Sol 60 cliff.\n\n" +
+				"OPTION B — Hab 1 Pioneer Dinner (Samira, Nadya, Cal, Mateo): Sell half the batch at cost ($4,500/kg) for Friday dinner in Hab 1's lounge — ending 689 sols of pouch food and breaking the Wave 1 / Wave 2 divide immediately (Nadya moves your brackets to the front of her CNC queue!).",
+				[
+					{"id": "elena_buyout", "label": "Accept Elena's $12,000/kg Aegis Study Buyout (+Cash)"},
+					{"id": "h1_pioneer_dinner", "label": "Host Hab 1 Pioneer Dinner at $4,500/kg (+H1 Goodwill & CNC Priority)"},
+				]
+			)
+		"evt_meridian_27_years":
+			galley_pricing_unlocked = true
+			return _deliver_custom_message(
+				msg_id,
+				"Meridian Commercial BizDev",
+				"Earth HQ · Commercial Operations",
+				"RE: H2 Hydroponics Output — 27 Goddamn Years",
+				"Wow — our oxygen consumption rates and our commissary pouch sales both ticked down right after the Texas agronomist landed. Wonder what's going on over there?\n\n" +
+				"Look, I'm not mad, I'm actually curious. Do you know how competent you have to be to make a Martian outpost break even? If growing salad locally beat Starship lift, we'd have built a greenhouse on Wave 0. We ran NASA BVAD and Ho et al. (2022) — payback was 27 goddamn years.\n\n" +
+				"So go ahead: open galley pricing is now live on your Lab PC. Set your $/kg price, find out where the market clears, and let's see if your lettuce survives Month Two without TIST propping up your meter. Sincerely — good luck."
+			)
+		"evt_sol60_subsidy_ended":
+			return _deliver_custom_message(
+				msg_id,
+				"Meridian Site Services Billing",
+				"Sol 61 Live Operating Transition",
+				"TIST Commissioning Grant Concluded — Live Billing Active",
+				"Sol 60 has concluded. Your H2 Agronomy Suite pressurized lease, metered electricity ($146.04 fission / $106.63 daytime ROSA), and DI water ($212.11/L) now deduct live from your operating balance. Keep your account above -$100,000 to maintain Pad 1 tenure through Ship-06."
+			)
+	return false
+
+
+func get_inbox_messages(newest_first: bool = true) -> Array[Dictionary]:
+	if not newest_first:
+		return messages.duplicate(true)
+	var rev: Array[Dictionary] = []
+	for i in range(messages.size() - 1, -1, -1):
+		rev.append(messages[i].duplicate(true))
+	return rev
+
+
+func get_unread_count() -> int:
+	var n := 0
+	for m: Dictionary in messages:
+		if not bool(m.get("read", false)):
+			n += 1
+	return n
+
+
+func mark_read(msg_id: String) -> bool:
+	for m: Dictionary in messages:
+		if String(m.get("id", "")) == msg_id:
+			if not bool(m.get("read", false)):
+				m["read"] = true
+				economy_changed.emit()
+			return true
+	return false
+
+
+func resolve_choice(msg_id: String, choice_id: String) -> Dictionary:
+	for m: Dictionary in messages:
+		if String(m.get("id", "")) != msg_id:
+			continue
+		if String(m.get("chosen_id", "")) != "":
+			return {"ok": false, "error": "Decision already resolved (%s)." % String(m["chosen_id"])}
+		m["read"] = true
+		if msg_id == "evt_who_eats_first":
+			var batch_kg := maxf(0.50, float(inventory["lettuce"]["A"]) + float(inventory["lettuce"]["B"]))
+			if choice_id == "elena_buyout":
+				m["chosen_id"] = "elena_buyout"
+				unlocks["who_eats_first_choice"] = "elena_buyout"
+				unlocks["elena_cortisol_grant"] = true
+				_last_elena_tranche_sol = current_sol
+				var take_kg := minf(batch_kg, 1.2)
+				var payout := take_kg * 12000.0
+				_consume_edible_lettuce(take_kg)
+				cash_balance += payout
+				period_revenue += payout
+				lifetime_revenue += payout
+				if first_sale_sol < 0:
+					first_sale_sol = current_sol
+				adjust_goodwill("elena", 16)
+				adjust_goodwill("nadya", -4)
+				_record_ledger("contract", payout, false, "First Harvest: Dr. Elena Reyes $12,000/kg Aegis Study Buyout")
+				economy_changed.emit()
+				return {"ok": true, "choice_id": choice_id, "payout_usd": payout, "note": "Elena wired $%.0f for the Aegis cortisol study. Hab 1 pioneers noticed, though." % payout}
+			elif choice_id == "h1_pioneer_dinner":
+				m["chosen_id"] = "h1_pioneer_dinner"
+				unlocks["who_eats_first_choice"] = "h1_pioneer_dinner"
+				var take_kg := minf(batch_kg, 1.2)
+				var payout := take_kg * 4500.0
+				_consume_edible_lettuce(take_kg)
+				cash_balance += payout
+				period_revenue += payout
+				lifetime_revenue += payout
+				if first_sale_sol < 0:
+					first_sale_sol = current_sol
+				# Massive Hab 1 goodwill boost + Nadya shop queue priority!
+				for h1_id in ["nadya", "cal", "mateo", "samira"]:
+					adjust_goodwill(h1_id, 18)
+				adjust_goodwill("elena", 2)
+				_record_ledger("sale", payout, false, "First Harvest: Hab 1 Pioneer Dinner ($4,500/kg solidarity price)")
+				economy_changed.emit()
+				return {"ok": true, "choice_id": choice_id, "payout_usd": payout, "note": "Hab 1 broke 689 sols of pouch food ($%.0f). Nadya moved your brackets to the front of her CNC queue!" % payout}
+			return {"ok": false, "error": "Unknown choice '%s' for evt_who_eats_first." % choice_id}
+		m["chosen_id"] = choice_id
+		economy_changed.emit()
+		return {"ok": true, "choice_id": choice_id}
+	return {"ok": false, "error": "Message '%s' not found." % msg_id}
+
+
+func _consume_edible_lettuce(kg: float) -> void:
+	var rem := kg
+	var take_a := minf(rem, float(inventory["lettuce"]["A"]))
+	inventory["lettuce"]["A"] = maxf(0.0, float(inventory["lettuce"]["A"]) - take_a)
+	rem -= take_a
+	if rem > 0.0:
+		var take_b := minf(rem, float(inventory["lettuce"]["B"]))
+		inventory["lettuce"]["B"] = maxf(0.0, float(inventory["lettuce"]["B"]) - take_b)
+	total_sold_kg["lettuce"] = float(total_sold_kg.get("lettuce", 0.0)) + kg
+
+
+# ==============================================================================
+# 11-CREW GOODWILL, CONTEXT DIALOGUE & FAVOR QUEST STATE MACHINE
+# ==============================================================================
+
+func adjust_goodwill(npc_id: String, delta: int) -> int:
+	if not crew_state.has(npc_id):
+		return 0
+	var c: Dictionary = crew_state[npc_id]
+	var prev := int(c["goodwill"])
+	var next := clampi(prev + delta, 0, 100)
+	c["goodwill"] = next
+	if next != prev:
+		crew_goodwill_changed.emit(npc_id, next)
+	return next
+
+
+func get_all_crew_status() -> Array[Dictionary]:
+	var out: Array[Dictionary] = []
+	for cid: String in CREW_ROSTER_META:
+		if crew_state.has(cid):
+			out.append((crew_state[cid] as Dictionary).duplicate(true))
+	return out
+
+
+func get_npc_interaction(npc_id: String) -> Dictionary:
+	## Returns context-reactive greeting, goodwill status, and currently available playable actions
+	## for any of the 11 crew members (used directly by Stage 2's clickable NPC dialogue panel!).
+	var id := npc_id.strip_edges().to_lower()
+	if not crew_state.has(id):
+		return {"ok": false, "error": "Unknown crew member '%s'." % npc_id}
+	var c: Dictionary = crew_state[id]
+	c["met"] = true
+	var gw := int(c["goodwill"])
+	var band := String(get_pricing_band_info("lettuce")["band"])
+	var greeting := _build_npc_greeting(id, gw, band)
+	var actions := _build_npc_actions(id, gw)
+	return {
+		"ok": true,
+		"npc_id": id,
+		"name": String(c["name"]),
+		"hab": String(c["hab"]),
+		"bay": String(c["bay"]),
+		"role": String(c["role"]),
+		"goodwill": gw,
+		"greeting": greeting,
+		"actions": actions,
+		"favors_completed": (c.get("favors_completed", []) as Array).duplicate(),
+	}
+
+
+func _build_npc_greeting(id: String, gw: int, lettuce_band: String) -> String:
+	var sim := _get_sim()
+	var sprout_done := _first_sprout_seen or (sim != null and "first_mars_sprout_logged" in sim and bool(sim.get("first_mars_sprout_logged")))
+	var fed_h1 := String(unlocks.get("who_eats_first_choice", "")) == "h1_pioneer_dinner"
+
+	if lettuce_band == "overpriced" and galley_pricing_unlocked:
+		match id:
+			"nadya":
+				return "At those galley prices I'll eat Meridian's foil kale and bill you full $11,898/hr shop rates, Texas."
+			"cal":
+				return "You're charging more than Meridian's break-even pouch food while running on my reactors. Bold strategy."
+			_:
+				return "Fresh greens are great, but the crew noticed your galley price is steeper than Meridian's commissary."
+
+	match id:
+		"nadya":
+			if bool(unlocks["vertical_brackets_unlocked"]):
+				return "Fixed-height 3-tier brackets are bolted and squared. That cuts your H2 lease drag by 35%. Keep the salad coming."
+			if fed_h1:
+				return "Best Friday dinner in 689 sols, Texas. You earned front-of-line priority in my CNC shop."
+			if sprout_done:
+				return "Okay, Texas. One leaf on Mars. Let's see if it survives Month One without blowing my reactor margin."
+			return "Don't lean on the lathe. If your Texas salad burns more power than it saves on Ship-06, I'm welding your breaker shut."
+		"cal":
+			if bool(unlocks["rosa_tou_sheet"]):
+				return "Run your LED photoperiod inside 08:00–17:00 LMST clear-sky ROSA surplus and you stay on $106.63/kWh. Don't waste fission at midnight."
+			if sprout_done:
+				return "Heard something green popped up downstairs. Keep it on daytime ROSA surplus so it doesn't eat my BESS reserve."
+			return "You've got a live meter downstairs: $146.04/kWh on nuclear baseload, $106.63/kWh on daytime ROSA solar. Want the load sheet?"
+		"mateo":
+			if bool(unlocks["mateo_taco_tomatoes"]):
+				return "H2 CHX is returning 95% of your plant transpiration straight back to the loop. Bring me ripe cherry tomatoes for Tuesday tacos."
+			if dumps_count > 0:
+				return "My flowmeter just logged a sump dump down the grey drain — $212.11 a liter plus your salts. Talk to Ollie before dumping another tank."
+			return "Keep H2 humidity clean and my CHX loop credits 95% of your transpiration water back. Just don't dump a fouled 30 L sump."
+		"samira":
+			if bool(unlocks["samira_wellness_order"]):
+				return "Clinical wellness standing order is active at $6,500/kg for clean Grade A greens. H1's crew morale metrics jumped overnight."
+			if bool(unlocks["perchlorate_clearance_signed"]):
+				return "Tessa signed off your baseline perchlorate clearance! Ready to activate the medbay's $6,500/kg fresh produce stipend?"
+			return "689 sols of pouch rations wear down even tough pioneers. Have Tessa sign your baseline water assay so I can clear medbay funds."
+		"keiko":
+			if bool(unlocks["keiko_compost_credit"]):
+				return "My anaerobic digester loves your pruned roots and Grade C leaves — mineral-tea salt recovery is already trimming your Hoagland burn."
+			if sprout_done:
+				return "I still can't get over that first green sprout in H2. Whenever you have dead stems or Grade C trim, bring it here instead of trash."
+			return "Don't trash culled biomass! My DMM bioreactor turns Grade C trim and dead roots into reclaimed Hoagland salts ($850/kg credit)."
+		"tessa":
+			if bool(unlocks["basalt_wool_unlocked"]):
+				return "Batch #2 basalt leachate passed ICP-OES clean — zero perchlorate, minimal alkaline drift. $6.46 plugs on Mars!"
+			if bool(unlocks["basalt_batch1_funded"]) and not bool(unlocks["basalt_batch1_assayed"]):
+				return "Mei dropped off Basalt Wool Batch #1. Let me run an ICP-OES leachate check — I bet raw CaO/FeO is spiking pH."
+			if sprout_done:
+				return "Historic germination right next door! Let me know when you need a baseline water assay or perchlorate clearance for Samira."
+			return "Harlan emailed about your EDL-drifted probe. Neighbors get their first 50 mL ICP-OES water check free."
+		"kwame":
+			if bool(unlocks["basalt_wool_unlocked"]):
+				return "High-plagioclase Arcadia basalt turned into $6.46 hydroponic wool! Beats paying $227.70 to ship Earth air."
+			if bool(unlocks["basalt_sourcing_started"]):
+				return "Core samples from the north ridge are already stacked outside Mei's kiln in H3 B-03. Go fund her daytime kiln run!"
+			return "You're paying $227.70 per rockwool plug on a planet made of basalt?! Say the word and I'll pull high-plagioclase core feedstock for Mei."
+		"elena":
+			if bool(unlocks["elena_cortisol_grant"]):
+				return "Aegis Space Risk loves the biophilia data — $4,000 research tranches clear every 10 sols while your bays stay active."
+			if sprout_done:
+				return "Crew cortisol dipped measurably the afternoon that first sprout broke surface. Want to partner on an Aegis research retainer?"
+			return "I run the Aegis Space Risk human-factors study in H3. Fresh local produce isn't luxury — it's measurable error reduction."
+		"lukas":
+			if bool(unlocks["lukas_potato_reserve"]):
+				return "48-hour SPE and dust-opacity alerts are piped straight to your Lab PC. Save your first Norland potatoes for H3!"
+			return "I track orbital dust opacity (tau) and solar particle events. When dust hits ROSA output, you'll want warning — and I'll buy your potatoes."
+		"mei":
+			if bool(unlocks["basalt_wool_unlocked"]):
+				return "Crucible spinner is dialed in! Every 30-pack of sterile Martian Basalt Wool in your store is now $193.80 ($6.46/plug)."
+			if bool(unlocks["basalt_batch1_assayed"]):
+				return "Tessa's ICP scan nailed the CaO flux ratio. Fund $1,200 of daytime ROSA kiln power and I'll spin certified Batch #2 wool!"
+			if bool(unlocks["basalt_batch1_funded"]):
+				return "Batch #1 spun clean, but take a swatch to Tessa in H2 B-02 for ICP leachate testing before putting live roots in it."
+			if bool(unlocks["basalt_sourcing_started"]):
+				return "Kwame delivered prime high-plagioclase basalt! Cover $1,500 of daytime ROSA kiln electricity and I'll fire up the 1,350 °C spinner."
+			return "Need spun Martian basalt wool? Have Kwame in H2 N-01 pull low-iron plagioclase feedstock first, then bring it to my kiln."
+		"ollie":
+			if bool(unlocks["doser_v2_firmware"]):
+				return "Phase-Aware Doser v2.0 firmware is live — zero-dump balance protection active. Ping me if any probe cable acts up."
+			if bool(unlocks["probe_cable_fixed"]):
+				return "Your probe harness solder joint is rock solid now. Build some goodwill (%d/60) and I'll flash Phase-Aware Doser v2.0 firmware." % gw
+			return "Harlan warned me Ship-05's landing rattled your handheld probe shield. Hand it here — five-minute micro-solder fix, zero charge."
+	return "Good to see you in the hab."
+
+
+func _build_npc_actions(id: String, gw: int) -> Array[Dictionary]:
+	var actions: Array[Dictionary] = []
+	match id:
+		"ollie":
+			if not bool(unlocks["probe_cable_fixed"]):
+				actions.append({"id": "fix_probe_cable", "label": "Solder EDL-Damaged Probe Cable (Free)", "cost_usd": 0.0, "available": true, "reason": ""})
+			if not bool(unlocks["doser_v2_firmware"]):
+				var ok_gw := gw >= 60
+				actions.append({"id": "flash_doser_v2", "label": "Flash Phase-Aware Doser v2.0 Firmware", "cost_usd": 0.0, "available": ok_gw, "reason": "" if ok_gw else "Requires Ollie goodwill at least 60 (current %d)." % gw})
+		"tessa":
+			if not bool(unlocks["free_baseline_assay_used"]):
+				actions.append({"id": "free_baseline_assay", "label": "Run Free Neighbor Baseline ICP Water Assay", "cost_usd": 0.0, "available": true, "reason": ""})
+			if not bool(unlocks["perchlorate_clearance_signed"]):
+				actions.append({"id": "sign_perchlorate_clearance", "label": "Certify Perchlorate Clearance (Unlocks Samira $6,500/kg)", "cost_usd": 0.0, "available": true, "reason": ""})
+			if bool(unlocks["basalt_batch1_funded"]) and not bool(unlocks["basalt_batch1_assayed"]):
+				actions.append({"id": "assay_basalt_batch1", "label": "Assay Mei's Basalt Wool Batch #1 (CaO/FeO Leachate)", "cost_usd": 0.0, "available": true, "reason": ""})
+		"kwame":
+			if not bool(unlocks["basalt_sourcing_started"]):
+				actions.append({"id": "start_basalt_sourcing", "label": "Source High-Plagioclase Basalt Cores for Mei's Kiln", "cost_usd": 0.0, "available": true, "reason": ""})
+		"mei":
+			if bool(unlocks["basalt_sourcing_started"]) and not bool(unlocks["basalt_batch1_funded"]):
+				actions.append({"id": "fund_kiln_batch1", "label": "Fund Daytime Kiln Power — Basalt Batch #1 ($1,500)", "cost_usd": 1500.0, "available": cash_balance >= 1500.0, "reason": "" if cash_balance >= 1500.0 else "Requires $1,500 operating cash."})
+			elif bool(unlocks["basalt_batch1_assayed"]) and not bool(unlocks["basalt_wool_unlocked"]):
+				actions.append({"id": "fund_kiln_batch2", "label": "Fund Kiln Batch #2 — Unlock $6.46/plug Basalt Wool ($1,200)", "cost_usd": 1200.0, "available": cash_balance >= 1200.0, "reason": "" if cash_balance >= 1200.0 else "Requires $1,200 operating cash."})
+		"nadya":
+			if not bool(unlocks["transit_bracket_repaired"]):
+				actions.append({"id": "repair_transit_bracket", "label": "Repair Ship-05 Transit Rack Bracket", "cost_usd": 0.0, "available": true, "reason": ""})
+			if not bool(unlocks["vertical_brackets_unlocked"]):
+				var ok_n := gw >= 65
+				actions.append({"id": "unlock_vertical_brackets", "label": "Fabricate 3-Tier Vertical LED Brackets (-35% Lease/kg)", "cost_usd": 0.0, "available": ok_n, "reason": "" if ok_n else "Requires Nadya goodwill at least 65 (current %d)." % gw})
+		"cal":
+			if not bool(unlocks["rosa_tou_sheet"]):
+				actions.append({"id": "get_rosa_tou_sheet", "label": "Get Daytime ROSA TOU Schedule Sheet ($106.63/kWh)", "cost_usd": 0.0, "available": true, "reason": ""})
+		"keiko":
+			var grade_c_kg := float(inventory["lettuce"]["C"]) + float(inventory["tomato"]["C"]) + float(inventory["potato"]["C"])
+			actions.append({"id": "deliver_compost", "label": "Deliver Grade C Biomass for Salt Recovery ($850/kg)", "cost_usd": 0.0, "available": grade_c_kg > 0.001, "reason": "" if grade_c_kg > 0.001 else "No Grade C biomass in storage."})
+		"samira":
+			if not bool(unlocks["samira_wellness_order"]):
+				var ok_s := bool(unlocks["perchlorate_clearance_signed"])
+				actions.append({"id": "samira_wellness_order", "label": "Activate $6,500/kg Medbay Wellness Standing Order", "cost_usd": 0.0, "available": ok_s, "reason": "" if ok_s else "Requires Tessa's perchlorate clearance first."})
+		"elena":
+			if not bool(unlocks["elena_cortisol_grant"]):
+				actions.append({"id": "elena_cortisol_grant", "label": "Sign Aegis Biophilia Study ($4,000 / 10 Sols)", "cost_usd": 0.0, "available": true, "reason": ""})
+		"mateo":
+			if not bool(unlocks["mateo_taco_tomatoes"]):
+				actions.append({"id": "mateo_taco_tomatoes", "label": "Accept Standing Cherry Tomato Galley Order", "cost_usd": 0.0, "available": true, "reason": ""})
+		"lukas":
+			if not bool(unlocks["lukas_potato_reserve"]):
+				actions.append({"id": "lukas_potato_reserve", "label": "Subscribe to 48-hr SPE Alerts & Potato Standing Order", "cost_usd": 0.0, "available": true, "reason": ""})
+	return actions
+
+
+func execute_npc_action(npc_id: String, action_id: String, sim_override: Object = null) -> Dictionary:
+	var id := npc_id.strip_edges().to_lower()
+	if not crew_state.has(id):
+		return {"ok": false, "error": "Unknown crew member '%s'." % npc_id}
+	var c: Dictionary = crew_state[id]
+	c["met"] = true
+	var sim := sim_override if sim_override != null else _get_sim()
+	var gw := int(c["goodwill"])
+
+	match action_id:
+		"fix_probe_cable":
+			if id != "ollie" or bool(unlocks["probe_cable_fixed"]):
+				return {"ok": false, "error": "Probe cable already repaired."}
+			unlocks["probe_cable_fixed"] = true
+			if sim != null and sim.has_method("calibrate_handheld_probe"):
+				sim.call("calibrate_handheld_probe")
+			adjust_goodwill("ollie", 10)
+			_mark_favor_done("ollie", action_id)
+			economy_changed.emit()
+			return {"ok": true, "note": "Ollie resoldered the EDL-jolted probe shield and zeroed transit pH drift! (+10 Ollie goodwill)"}
+
+		"flash_doser_v2":
+			if id != "ollie" or bool(unlocks["doser_v2_firmware"]):
+				return {"ok": false, "error": "Doser v2.0 firmware already installed."}
+			if gw < 60:
+				return {"ok": false, "error": "Requires Ollie goodwill at least 60 (current %d)." % gw}
+			unlocks["doser_v2_firmware"] = true
+			adjust_goodwill("ollie", 8)
+			_mark_favor_done("ollie", action_id)
+			economy_changed.emit()
+			return {"ok": true, "note": "Phase-Aware Doser v2.0 firmware flashed! Eliminates avoidable salt-lockup sump dumps."}
+
+		"free_baseline_assay":
+			if id != "tessa" or bool(unlocks["free_baseline_assay_used"]):
+				return {"ok": false, "error": "Free neighbor baseline assay already completed."}
+			unlocks["free_baseline_assay_used"] = true
+			adjust_goodwill("tessa", 8)
+			_mark_favor_done("tessa", action_id)
+			economy_changed.emit()
+			return {"ok": true, "note": "Tessa ran a free 7-ion ICP-OES baseline check on your H2 reclaimed utility tap — clean DI baseline confirmed."}
+
+		"sign_perchlorate_clearance":
+			if id != "tessa" or bool(unlocks["perchlorate_clearance_signed"]):
+				return {"ok": false, "error": "Perchlorate clearance already signed."}
+			unlocks["perchlorate_clearance_signed"] = true
+			adjust_goodwill("tessa", 6)
+			adjust_goodwill("samira", 6)
+			_mark_favor_done("tessa", action_id)
+			economy_changed.emit()
+			return {"ok": true, "note": "Tessa signed off your H2 perchlorate-free clearance! Samira's $6,500/kg medbay wellness stipend is now eligible."}
+
+		"start_basalt_sourcing":
+			if id != "kwame" or bool(unlocks["basalt_sourcing_started"]):
+				return {"ok": false, "error": "Basalt sourcing already started."}
+			unlocks["basalt_sourcing_started"] = true
+			adjust_goodwill("kwame", 10)
+			adjust_goodwill("mei", 5)
+			_mark_favor_done("kwame", action_id)
+			economy_changed.emit()
+			return {"ok": true, "note": "Kwame delivered high-plagioclase Arcadia basalt cores to Mei's H3 Kiln Hall! Visit Mei to fund Batch #1."}
+
+		"fund_kiln_batch1":
+			if id != "mei" or not bool(unlocks["basalt_sourcing_started"]) or bool(unlocks["basalt_batch1_funded"]):
+				return {"ok": false, "error": "Batch #1 requires Kwame's basalt cores and cannot be funded twice."}
+			if cash_balance < 1500.0:
+				return {"ok": false, "error": "Need $1,500 operating cash for daytime kiln electricity."}
+			cash_balance -= 1500.0
+			period_consumables_cost += 1500.0
+			lifetime_expenses += 1500.0
+			unlocks["basalt_batch1_funded"] = true
+			adjust_goodwill("mei", 8)
+			_mark_favor_done("mei", action_id)
+			_record_ledger("rd_funding", -1500.0, false, "Mei Kiln Hall — Basalt Wool Batch #1 Daytime Power")
+			economy_changed.emit()
+			return {"ok": true, "note": "Mei spun Basalt Wool Batch #1! Bring a sample to Dr. Tessa Lindholm (H2 B-02) for leachate assay."}
+
+		"assay_basalt_batch1":
+			if id != "tessa" or not bool(unlocks["basalt_batch1_funded"]) or bool(unlocks["basalt_batch1_assayed"]):
+				return {"ok": false, "error": "Requires Mei's Basalt Batch #1 sample first."}
+			unlocks["basalt_batch1_assayed"] = true
+			adjust_goodwill("tessa", 8)
+			adjust_goodwill("mei", 6)
+			_mark_favor_done("tessa", action_id)
+			economy_changed.emit()
+			return {"ok": true, "note": "Tessa diagnosed a CaO/FeO alkaline pH spike in Batch #1 and sent the corrected flux recipe to Mei!"}
+
+		"fund_kiln_batch2":
+			if id != "mei" or not bool(unlocks["basalt_batch1_assayed"]) or bool(unlocks["basalt_wool_unlocked"]):
+				return {"ok": false, "error": "Requires Tessa's Batch #1 leachate diagnosis first."}
+			if cash_balance < 1200.0:
+				return {"ok": false, "error": "Need $1,200 operating cash for Batch #2 kiln electricity."}
+			cash_balance -= 1200.0
+			period_consumables_cost += 1200.0
+			lifetime_expenses += 1200.0
+			unlocks["basalt_wool_unlocked"] = true
+			adjust_goodwill("mei", 12)
+			adjust_goodwill("kwame", 10)
+			adjust_goodwill("tessa", 8)
+			_mark_favor_done("mei", action_id)
+			_record_ledger("rd_funding", -1200.0, false, "Mei Kiln Hall — Certified Martian Basalt Wool Batch #2")
+			milestone_triggered.emit("BASALT_WOOL_UNLOCKED", {"plug_cost": PLUG_COST_BASALT})
+			economy_changed.emit()
+			return {"ok": true, "note": "BREAKTHROUGH! Martian Basalt Wool certified at $6.46/plug (-97.2% vs. $227.70 Earth freight)!"}
+
+		"repair_transit_bracket":
+			if id != "nadya" or bool(unlocks["transit_bracket_repaired"]):
+				return {"ok": false, "error": "Transit rack bracket already repaired."}
+			unlocks["transit_bracket_repaired"] = true
+			adjust_goodwill("nadya", 8)
+			_mark_favor_done("nadya", action_id)
+			economy_changed.emit()
+			return {"ok": true, "note": "Nadya machined a replacement bracket for your Ship-05 rack frame. (+8 Nadya goodwill)"}
+
+		"unlock_vertical_brackets":
+			if id != "nadya" or bool(unlocks["vertical_brackets_unlocked"]):
+				return {"ok": false, "error": "Vertical LED brackets already unlocked."}
+			if gw < 65:
+				return {"ok": false, "error": "Requires Nadya goodwill at least 65 (current %d)." % gw}
+			unlocks["vertical_brackets_unlocked"] = true
+			adjust_goodwill("nadya", 10)
+			_mark_favor_done("nadya", action_id)
+			milestone_triggered.emit("VERTICAL_BRACKETS_UNLOCKED", {"lease_discount": 0.35})
+			economy_changed.emit()
+			return {"ok": true, "note": "Nadya waived CNC labor and delivered fixed-height 3-tier vertical brackets (-35% suite lease overhead)!"}
+
+		"get_rosa_tou_sheet":
+			if id != "cal" or bool(unlocks["rosa_tou_sheet"]):
+				return {"ok": false, "error": "ROSA TOU schedule sheet already unlocked."}
+			unlocks["rosa_tou_sheet"] = true
+			adjust_goodwill("cal", 8)
+			_mark_favor_done("cal", action_id)
+			economy_changed.emit()
+			return {"ok": true, "note": "Cal uploaded the Daytime ROSA TOU schedule (08:00–17:00 LMST, $106.63/kWh) to your Lab PC!"}
+
+		"deliver_compost":
+			if id != "keiko":
+				return {"ok": false, "error": "Compost delivery is handled by Dr. Keiko Takahashi."}
+			var total_credit := 0.0
+			var total_kg := 0.0
+			for ck in ["lettuce", "tomato", "potato"]:
+				if float(inventory[ck]["C"]) > 0.0005:
+					var res := compost_grade_c(ck, -1.0)
+					if bool(res.get("ok", false)):
+						total_credit += float(res["credit_usd"])
+						total_kg += float(res["composted_kg"])
+			if total_kg <= 0.0005:
+				return {"ok": false, "error": "No Grade C biomass available in storage."}
+			_mark_favor_done("keiko", action_id)
+			return {"ok": true, "credit_usd": total_credit, "composted_kg": total_kg, "note": "Keiko recovered $%.0f in Hoagland salts from %.2f kg Grade C biomass!" % [total_credit, total_kg]}
+
+		"samira_wellness_order":
+			if id != "samira" or bool(unlocks["samira_wellness_order"]):
+				return {"ok": false, "error": "Medbay wellness standing order already active."}
+			if not bool(unlocks["perchlorate_clearance_signed"]):
+				return {"ok": false, "error": "Requires Tessa's perchlorate clearance first."}
+			unlocks["samira_wellness_order"] = true
+			adjust_goodwill("samira", 10)
+			_mark_favor_done("samira", action_id)
+			economy_changed.emit()
+			return {"ok": true, "note": "Samira's $6,500/kg Medbay Wellness standing order is now active!"}
+
+		"elena_cortisol_grant":
+			if id != "elena" or bool(unlocks["elena_cortisol_grant"]):
+				return {"ok": false, "error": "Aegis biophilia study already active."}
+			unlocks["elena_cortisol_grant"] = true
+			_last_elena_tranche_sol = current_sol
+			adjust_goodwill("elena", 8)
+			_mark_favor_done("elena", action_id)
+			economy_changed.emit()
+			return {"ok": true, "note": "Signed Aegis Biophilia Study — pays $4,000 every 10 sols while your bays remain active."}
+
+		"mateo_taco_tomatoes":
+			if id != "mateo" or bool(unlocks["mateo_taco_tomatoes"]):
+				return {"ok": false, "error": "Mateo's tomato standing order already active."}
+			unlocks["mateo_taco_tomatoes"] = true
+			adjust_goodwill("mateo", 8)
+			_mark_favor_done("mateo", action_id)
+			economy_changed.emit()
+			return {"ok": true, "note": "Mateo's standing cherry tomato galley order is now active!"}
+
+		"lukas_potato_reserve":
+			if id != "lukas" or bool(unlocks["lukas_potato_reserve"]):
+				return {"ok": false, "error": "Lukas's potato order & SPE alert subscription already active."}
+			unlocks["lukas_potato_reserve"] = true
+			adjust_goodwill("lukas", 10)
+			_mark_favor_done("lukas", action_id)
+			economy_changed.emit()
+			return {"ok": true, "note": "Subscribed to Lukas's 48-hour SPE storm & dust-tau alerts + Norland potato standing order!"}
+
+	return {"ok": false, "error": "Unknown action '%s' for %s." % [action_id, id]}
+
+
+func _mark_favor_done(npc_id: String, action_id: String) -> void:
+	if not crew_state.has(npc_id):
+		return
+	var arr: Array = crew_state[npc_id].get("favors_completed", [])
+	if not arr.has(action_id):
+		arr.append(action_id)
+	crew_state[npc_id]["favors_completed"] = arr
+
+
+# ==============================================================================
+# DASHBOARD SUMMARY & LOSSLESS JSON SERIALIZATION
+# ==============================================================================
+
+func get_financial_summary(sim_override: Object = null) -> Dictionary:
+	return {
+		"enabled": enabled,
+		"current_sol": current_sol,
+		"cash_balance": cash_balance,
+		"subsidy_active": is_subsidy_active(),
+		"subsidy_cutoff_sol": SUBSIDY_CUTOFF_SOL,
+		"subsidy_banner": "COVERED BY TIST COMMISSIONING GRANT (SOLS 1–60)" if is_subsidy_active() else "LIVE MERIDIAN OPERATING BILLING ACTIVE",
+		"shadow_billed_total": shadow_billed_total,
+		"period_power_cost": period_power_cost,
+		"period_water_cost": period_water_cost,
+		"period_lease_cost": period_lease_cost,
+		"period_consumables_cost": period_consumables_cost,
+		"period_dumped_cost": period_dumped_cost,
+		"period_revenue": period_revenue,
+		"lifetime_revenue": lifetime_revenue,
+		"lifetime_expenses": lifetime_expenses,
+		"power_kwh_fission": power_kwh_fission,
+		"power_kwh_rosa": power_kwh_rosa,
+		"water_di_drawn_l": water_di_drawn_l,
+		"water_dumped_l": water_dumped_l,
+		"water_transpired_credited_l": water_transpired_credited_l,
+		"insolvency_warning_active": insolvency_warning_active,
+		"unread_inbox": get_unread_count(),
+		"galley_pricing_unlocked": galley_pricing_unlocked,
+		"cogs": get_projected_cogs_breakdown(sim_override),
+		"manifest": get_manifest_tracker(),
+	}
+
+
+func serialize_state() -> Dictionary:
+	return {
+		"enabled": enabled,
+		"current_sol": current_sol,
+		"last_processed_sol": last_processed_sol,
+		"cash_balance": cash_balance,
+		"shadow_billed_total": shadow_billed_total,
+		"period_power_cost": period_power_cost,
+		"period_water_cost": period_water_cost,
+		"period_lease_cost": period_lease_cost,
+		"period_consumables_cost": period_consumables_cost,
+		"period_dumped_cost": period_dumped_cost,
+		"period_revenue": period_revenue,
+		"lifetime_revenue": lifetime_revenue,
+		"lifetime_expenses": lifetime_expenses,
+		"insolvency_warning_active": insolvency_warning_active,
+		"power_kwh_fission": power_kwh_fission,
+		"power_kwh_rosa": power_kwh_rosa,
+		"water_di_drawn_l": water_di_drawn_l,
+		"water_dumped_l": water_dumped_l,
+		"water_transpired_credited_l": water_transpired_credited_l,
+		"dumps_count": dumps_count,
+		"crop_prices": crop_prices.duplicate(true),
+		"galley_pricing_unlocked": galley_pricing_unlocked,
+		"inventory": inventory.duplicate(true),
+		"total_harvested_kg": total_harvested_kg.duplicate(true),
+		"total_sold_kg": total_sold_kg.duplicate(true),
+		"total_composted_kg": total_composted_kg,
+		"harvest_count_by_grade": harvest_count_by_grade.duplicate(true),
+		"first_sale_sol": first_sale_sol,
+		"daily_harvest_history": daily_harvest_history.duplicate(true),
+		"rebate_milestones_paid": rebate_milestones_paid.duplicate(true),
+		"total_displaced_kg": total_displaced_kg,
+		"total_rebates_paid": total_rebates_paid,
+		"purchased_hardware": purchased_hardware.duplicate(true),
+		"ledger_entries": ledger_entries.duplicate(true),
+		"unlocks": unlocks.duplicate(true),
+		"crew_state": crew_state.duplicate(true),
+		"messages": messages.duplicate(true),
+		"delivered_message_ids": delivered_message_ids.duplicate(true),
+		"first_sow_seen": _first_sow_seen,
+		"first_sprout_seen": _first_sprout_seen,
+		"last_elena_tranche_sol": _last_elena_tranche_sol,
+	}
+
+
+func deserialize_state(data: Dictionary) -> bool:
+	if not (data is Dictionary) or data.is_empty():
+		return false
+	reset_state()
+	enabled = bool(data.get("enabled", true))
+	current_sol = maxi(1, int(data.get("current_sol", 1)))
+	last_processed_sol = maxi(1, int(data.get("last_processed_sol", current_sol)))
+	cash_balance = float(data.get("cash_balance", INITIAL_CASH_BALANCE))
+	shadow_billed_total = maxf(0.0, float(data.get("shadow_billed_total", 0.0)))
+	period_power_cost = maxf(0.0, float(data.get("period_power_cost", 0.0)))
+	period_water_cost = maxf(0.0, float(data.get("period_water_cost", 0.0)))
+	period_lease_cost = maxf(0.0, float(data.get("period_lease_cost", 0.0)))
+	period_consumables_cost = maxf(0.0, float(data.get("period_consumables_cost", 0.0)))
+	period_dumped_cost = maxf(0.0, float(data.get("period_dumped_cost", 0.0)))
+	period_revenue = maxf(0.0, float(data.get("period_revenue", 0.0)))
+	lifetime_revenue = maxf(0.0, float(data.get("lifetime_revenue", 0.0)))
+	lifetime_expenses = maxf(0.0, float(data.get("lifetime_expenses", 0.0)))
+	insolvency_warning_active = bool(data.get("insolvency_warning_active", false))
+
+	power_kwh_fission = maxf(0.0, float(data.get("power_kwh_fission", 0.0)))
+	power_kwh_rosa = maxf(0.0, float(data.get("power_kwh_rosa", 0.0)))
+	water_di_drawn_l = maxf(0.0, float(data.get("water_di_drawn_l", 0.0)))
+	water_dumped_l = maxf(0.0, float(data.get("water_dumped_l", 0.0)))
+	water_transpired_credited_l = maxf(0.0, float(data.get("water_transpired_credited_l", 0.0)))
+	dumps_count = maxi(0, int(data.get("dumps_count", 0)))
+
+	var raw_prices: Variant = data.get("crop_prices", null)
+	if raw_prices is Dictionary:
+		for k in crop_prices:
+			if (raw_prices as Dictionary).has(k):
+				crop_prices[k] = float((raw_prices as Dictionary)[k])
+	galley_pricing_unlocked = bool(data.get("galley_pricing_unlocked", false))
+
+	var raw_inv: Variant = data.get("inventory", null)
+	if raw_inv is Dictionary:
+		for ck in (raw_inv as Dictionary):
+			var g_v: Variant = (raw_inv as Dictionary)[ck]
+			if g_v is Dictionary:
+				inventory[String(ck)] = {
+					"A": maxf(0.0, float((g_v as Dictionary).get("A", 0.0))),
+					"B": maxf(0.0, float((g_v as Dictionary).get("B", 0.0))),
+					"C": maxf(0.0, float((g_v as Dictionary).get("C", 0.0))),
+				}
+
+	var raw_th: Variant = data.get("total_harvested_kg", null)
+	if raw_th is Dictionary:
+		for ck in (raw_th as Dictionary):
+			total_harvested_kg[String(ck)] = maxf(0.0, float((raw_th as Dictionary)[ck]))
+	var raw_ts: Variant = data.get("total_sold_kg", null)
+	if raw_ts is Dictionary:
+		for ck in (raw_ts as Dictionary):
+			total_sold_kg[String(ck)] = maxf(0.0, float((raw_ts as Dictionary)[ck]))
+	total_composted_kg = maxf(0.0, float(data.get("total_composted_kg", 0.0)))
+
+	var raw_hg: Variant = data.get("harvest_count_by_grade", null)
+	if raw_hg is Dictionary:
+		for g in ["A", "B", "C"]:
+			harvest_count_by_grade[g] = maxi(0, int((raw_hg as Dictionary).get(g, 0)))
+	first_sale_sol = int(data.get("first_sale_sol", -1))
+
+	daily_harvest_history.clear()
+	var raw_dh: Variant = data.get("daily_harvest_history", [])
+	if raw_dh is Array:
+		for item in (raw_dh as Array):
+			if item is Dictionary:
+				daily_harvest_history.append({
+					"sol": int((item as Dictionary).get("sol", 1)),
+					"kg": float((item as Dictionary).get("kg", 0.0)),
+					"dry_equiv_kg": float((item as Dictionary).get("dry_equiv_kg", 0.0)),
+				})
+
+	var raw_rm: Variant = data.get("rebate_milestones_paid", null)
+	if raw_rm is Dictionary:
+		for k in rebate_milestones_paid:
+			if (raw_rm as Dictionary).has(k):
+				rebate_milestones_paid[k] = bool((raw_rm as Dictionary)[k])
+	total_displaced_kg = maxf(0.0, float(data.get("total_displaced_kg", 0.0)))
+	total_rebates_paid = maxf(0.0, float(data.get("total_rebates_paid", 0.0)))
+
+	purchased_hardware.clear()
+	var raw_phw: Variant = data.get("purchased_hardware", null)
+	if raw_phw is Dictionary:
+		for k in (raw_phw as Dictionary):
+			purchased_hardware[String(k)] = int((raw_phw as Dictionary)[k])
+
+	ledger_entries.clear()
+	var raw_le: Variant = data.get("ledger_entries", [])
+	if raw_le is Array:
+		for item in (raw_le as Array):
+			if item is Dictionary:
+				ledger_entries.append((item as Dictionary).duplicate(true))
+
+	var raw_ul: Variant = data.get("unlocks", null)
+	if raw_ul is Dictionary:
+		for k in unlocks:
+			if (raw_ul as Dictionary).has(k):
+				unlocks[k] = (raw_ul as Dictionary)[k]
+
+	var raw_crew: Variant = data.get("crew_state", null)
+	if raw_crew is Dictionary:
+		for cid in crew_state:
+			if (raw_crew as Dictionary).has(cid) and (raw_crew as Dictionary)[cid] is Dictionary:
+				var sc: Dictionary = (raw_crew as Dictionary)[cid]
+				crew_state[cid]["goodwill"] = clampi(int(sc.get("goodwill", crew_state[cid]["goodwill"])), 0, 100)
+				crew_state[cid]["met"] = bool(sc.get("met", false))
+				var favs: Variant = sc.get("favors_completed", [])
+				crew_state[cid]["favors_completed"] = (favs as Array).duplicate() if favs is Array else []
+
+	messages.clear()
+	var raw_msgs: Variant = data.get("messages", [])
+	if raw_msgs is Array:
+		for item in (raw_msgs as Array):
+			if item is Dictionary:
+				messages.append((item as Dictionary).duplicate(true))
+	delivered_message_ids.clear()
+	var raw_dids: Variant = data.get("delivered_message_ids", null)
+	if raw_dids is Dictionary:
+		for k in (raw_dids as Dictionary):
+			delivered_message_ids[String(k)] = bool((raw_dids as Dictionary)[k])
+	for m: Dictionary in messages:
+		var mid := String(m.get("id", ""))
+		if mid != "":
+			delivered_message_ids[mid] = true
+
+	_first_sow_seen = bool(data.get("first_sow_seen", false))
+	_first_sprout_seen = bool(data.get("first_sprout_seen", false))
+	_last_elena_tranche_sol = int(data.get("last_elena_tranche_sol", 0))
+	economy_changed.emit()
+	return true

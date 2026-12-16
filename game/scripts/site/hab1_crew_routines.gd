@@ -207,6 +207,7 @@ const HAB_PREFIX := {
 
 var _hab_x: float = -30.0 # H1 origin; H2 = _hab_x + 30.0 (0.0); H3 = _hab_x + 60.0 (+30.0)
 var _mars_clock: Node = null
+var _wave2_ctrl: Node = null
 var _waypoints: Dictionary = {} # String -> Vector3 (world space)
 var _edges: Dictionary = {}     # String -> Array[String]
 var _crew_state: Dictionary = {} # crew_id -> Dictionary
@@ -276,6 +277,24 @@ func step_real(delta_real: float) -> void:
 	var bike_busy: bool = false
 	var awake_occ: Dictionary = {}
 
+	# D-033 Stage 5/6 Block 2 Interior Crew Coordination:
+	# Whenever Wave2ConstructionController is in Stage 5 (Dust Cleanout) or Stage 6 (Furniture Fitout),
+	# H1's Meridian construction crew log "Block 2 Cleanout" / "Block 2 Fitout" during daytime shifts
+	# and hide their duplicate H1 avatar while working in coveralls inside H4/H5/H6!
+	var b2_mode_lbl: String = ""
+	var b2_hab_name: String = ""
+	var w2: Node = _resolve_wave2_controller()
+	if w2 != null:
+		var w2_st: Variant = w2.get("last_state")
+		if w2_st is Dictionary:
+			var w2_stage: int = int((w2_st as Dictionary).get("stage", 0))
+			if w2_stage == 6:
+				b2_mode_lbl = "Block 2 Cleanout"
+				b2_hab_name = str((w2_st as Dictionary).get("active_hab_name", "H5"))
+			elif w2_stage == 7:
+				b2_mode_lbl = "Block 2 Fitout"
+				b2_hab_name = str((w2_st as Dictionary).get("active_hab_name", "H5"))
+
 	for def in CREW_DEFS:
 		var cid: String = str(def["id"])
 		var cs: Dictionary = _crew_state[cid]
@@ -284,6 +303,17 @@ func step_real(delta_real: float) -> void:
 		var act_label: String = str(entry["label"])
 		var target_pos: Vector3 = _waypoints[target_wp] as Vector3
 		var node: Node3D = cs["node"] as Node3D
+
+		var deployed_to_block2: bool = (
+			not b2_mode_lbl.is_empty()
+			and str(def["hab"]) == "H1"
+			and min_in_sol >= 450.0 and min_in_sol < 1080.0
+			and act_label != "Sleeping" and act_label != "Breakfast" and act_label != "Lunch"
+			and act_label != "Morning Hygiene" and not act_label.begins_with("Morning Coffee")
+		)
+		if deployed_to_block2:
+			act_label = "%s (%s)" % [b2_mode_lbl, b2_hab_name]
+		node.visible = not deployed_to_block2
 
 		if is_discrete_skip:
 			node.position = target_pos
@@ -334,10 +364,10 @@ func step_real(delta_real: float) -> void:
 
 		# Track live room key & logical awake occupancy (Item 1a: sleeping NPCs NEVER turn lights on!)
 		var room_key: String = _classify_world_pos_to_room(node.position)
-		cs["room_key"] = room_key
+		cs["room_key"] = room_key if not deployed_to_block2 else ""
 		var is_sleeping: bool = (act_label == "Sleeping" and (cs["path"] as Array).is_empty())
 		cs["is_awake"] = not is_sleeping
-		if not is_sleeping and not room_key.is_empty():
+		if not is_sleeping and not deployed_to_block2 and not room_key.is_empty():
 			awake_occ[room_key] = int(awake_occ.get(room_key, 0)) + 1
 
 		# Carryable personal props (Director Note #3: Mateo's acoustic guitar, mugs/thermos, field tablets!)
@@ -1257,6 +1287,17 @@ func _add_prim_box(parent: Node3D, sz: Vector3, pos: Vector3, mat: Material) -> 
 # ---------------------------------------------------------------------------
 # MARS CLOCK RESOLUTION
 # ---------------------------------------------------------------------------
+
+func _resolve_wave2_controller() -> Node:
+	if _wave2_ctrl != null and is_instance_valid(_wave2_ctrl):
+		return _wave2_ctrl
+	if is_inside_tree():
+		var list: Array = get_tree().get_nodes_in_group("wave2_construction_controller")
+		if not list.is_empty():
+			_wave2_ctrl = list[0] as Node
+			return _wave2_ctrl
+	return null
+
 
 func _resolve_mars_clock() -> Node:
 	if _mars_clock != null and is_instance_valid(_mars_clock):

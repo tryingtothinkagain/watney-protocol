@@ -43,9 +43,16 @@ var _bath_crop_key: String = "lettuce"
 var _bath_note: String = ""
 var _dwc_note: String = ""
 var _selected_sop_idx: int = 0
-var _pc_tab: String = "sops" # sops | log | inventory | utilities | reference | ops
+var _pc_tab: String = "sops" # inbox | market | sops | log | inventory | utilities | reference | ops
 var _pc_log_filter: String = "all" # all | probe_sample | ion_assay | titration | calibration | harvest
 var _pc_ref_crop: String = "lettuce" # lettuce | tomato | potato
+var _pc_inbox_selected_id: String = ""
+var _pc_inbox_choice_note: String = ""
+var _pc_market_note: String = ""
+var _pc_market_note_ok: bool = true
+var _pc_store_note: String = ""
+var _pc_store_note_ok: bool = true
+var _pc_econ_strip_refresh_fn: Callable = Callable()
 var _photometer_res_id: String = ""
 var _photometer_note: String = ""
 var _res_ion_note: String = ""
@@ -156,7 +163,7 @@ func is_build_catalog_open() -> bool:
 
 
 func set_pc_tab(tab_key: String) -> void:
-	if not (tab_key in ["sops", "log", "inventory", "utilities", "reference", "ops"]):
+	if not (tab_key in ["inbox", "market", "sops", "log", "inventory", "utilities", "reference", "ops"]):
 		return
 	_pc_tab = tab_key
 	station_viewed.emit("lab_pc", _pc_tab, -1, _selected_sop_idx)
@@ -164,8 +171,20 @@ func set_pc_tab(tab_key: String) -> void:
 		_rebuild_modal_contents()
 
 
+func select_inbox_message(msg_id: String) -> void:
+	if msg_id == "":
+		return
+	_pc_inbox_selected_id = msg_id
+	_pc_inbox_choice_note = ""
+	if sim != null and sim.economy != null:
+		sim.economy.mark_read(msg_id)
+	station_viewed.emit("lab_pc", "inbox", -1, _selected_sop_idx)
+	if _modal_open and _modal_kind == "lab_pc" and _pc_tab == "inbox":
+		_rebuild_modal_contents()
+
+
 func set_pc_log_filter(filter_key: String) -> void:
-	if not (filter_key in ["all", "probe_sample", "titration", "calibration", "harvest"]):
+	if not (filter_key in ["all", "probe_sample", "ion_assay", "titration", "calibration", "harvest"]):
 		return
 	_pc_log_filter = filter_key
 	station_viewed.emit("lab_pc", "log", -1, _selected_sop_idx)
@@ -473,10 +492,13 @@ func _process(delta: float) -> void:
 
 
 func _refresh_modal_in_place() -> void:
-	if _modal_open and _modal_refresh_fn.is_valid():
-		_modal_refresh_fn.call()
-		if not _tutorial_highlight_keys.is_empty():
-			_sync_tutorial_button_highlights()
+	if _modal_open:
+		if _pc_econ_strip_refresh_fn.is_valid():
+			_pc_econ_strip_refresh_fn.call()
+		if _modal_refresh_fn.is_valid():
+			_modal_refresh_fn.call()
+			if not _tutorial_highlight_keys.is_empty():
+				_sync_tutorial_button_highlights()
 
 
 func _make_panel_style(bg: Color, border: Color) -> StyleBoxFlat:
@@ -644,15 +666,39 @@ func refresh_status(emit_visual_sync: bool = true) -> void:
 		visuals_sync_requested.emit()
 
 
+func _fmt_usd(amount: float, decimals: int = 0) -> String:
+	var neg := amount < -0.0001
+	var mag := absf(amount)
+	var raw := ("%.*f" % [decimals, mag]) if decimals > 0 else ("%d" % int(round(mag)))
+	var dot_idx := raw.find(".")
+	var int_part := raw if dot_idx < 0 else raw.substr(0, dot_idx)
+	var frac_part := "" if dot_idx < 0 else raw.substr(dot_idx)
+	var out := ""
+	var n := int_part.length()
+	for i in range(n):
+		if i > 0 and (n - i) % 3 == 0:
+			out += ","
+		out += int_part[i]
+	return ("-$" if neg else "$") + out + frac_part
+
+
+func _is_mars_economy_active() -> bool:
+	return sim != null and sim.economy != null and bool(sim.economy.enabled) and not bool(sim.earth_mode)
+
+
 func _format_pc_tabs_strip() -> String:
-	var tabs := [
-		["sops", "TIST Procedures"],
-		["log", "Sample Log"],
-		["inventory", "Inventory"],
-		["utilities", "Utilities"],
-		["reference", "Crop Reference"],
-		["ops", "Lab Ops"],
-	]
+	var tabs: Array = []
+	if _is_mars_economy_active():
+		var unread := int(sim.economy.get_unread_count())
+		var inbox_lbl := ("Inbox (%d)" % unread) if unread > 0 else "Inbox"
+		tabs.append(["inbox", inbox_lbl])
+		tabs.append(["market", "Market & Econ"])
+	tabs.append(["sops", "TIST Procedures"])
+	tabs.append(["log", "Sample Log"])
+	tabs.append(["inventory", "Inventory"])
+	tabs.append(["utilities", "Utilities"])
+	tabs.append(["reference", "Crop Reference"])
+	tabs.append(["ops", "Lab Ops"])
 	var parts: PackedStringArray = []
 	for t in tabs:
 		if String(t[0]) == _pc_tab:
@@ -685,6 +731,110 @@ func get_pc_screen_state() -> Dictionary:
 	var tabs_strip := _format_pc_tabs_strip()
 	var clock_str := sim.format_clock()
 	var footer := "Click PC for Full-Screen Workstation OS  ·  [B] Build Menu  ·  [Tab] Lab Ops"
+	var econ_active := _is_mars_economy_active()
+	if econ_active:
+		var fin: Dictionary = sim.economy.get_financial_summary()
+		var cogs_d: Dictionary = fin.get("cogs", {})
+		var unread_n := int(fin.get("unread_inbox", 0))
+		var grant_s := ("TIST Grant Sols 1–60 (%d left)" % int(cogs_d.get("subsidy_sols_remaining", 0))) if bool(fin.get("subsidy_active", true)) else "LIVE BILLING"
+		footer = "Cash: %s  ·  Lettuce COGS: %s/kg vs. %s  ·  %s  ·  Inbox: %d unread" % [
+			_fmt_usd(float(fin.get("cash_balance", 0.0))),
+			_fmt_usd(float(cogs_d.get("total_per_kg", 0.0))),
+			_fmt_usd(float(cogs_d.get("meridian_benchmark", 9583.0))),
+			grant_s,
+			unread_n,
+		]
+
+	if _pc_tab == "inbox":
+		if not econ_active:
+			return {
+				"header": header,
+				"badge": "EARTH TRAINING BAY",
+				"tabs": tabs_strip,
+				"title": "DTN Outpost Inbox",
+				"subtitle": "Mars Economy Active Upon Arrival (Sol 1)",
+				"body": "Outpost DTN inbox dispatches activate automatically upon Ship-05 arrival at Arcadia Planitia (Sol 1).",
+				"footer": footer,
+			}
+		var msgs: Array[Dictionary] = sim.economy.get_inbox_messages(true)
+		var unread := int(sim.economy.get_unread_count())
+		var sel_msg: Dictionary = {}
+		if _pc_inbox_selected_id != "":
+			for m: Dictionary in msgs:
+				if String(m.get("id", "")) == _pc_inbox_selected_id:
+					sel_msg = m
+					break
+		var lines: PackedStringArray = []
+		if not sel_msg.is_empty():
+			lines.append("FROM: %s (%s) · Sol %d" % [String(sel_msg.get("sender", "")), String(sel_msg.get("sender_role", "")), int(sel_msg.get("sol", 1))])
+			lines.append("SUBJECT: %s" % String(sel_msg.get("subject", "")))
+			var body_txt := String(sel_msg.get("body", "")).replace("\n\n", "\n")
+			if body_txt.length() > 360:
+				body_txt = body_txt.substr(0, 357) + "..."
+			lines.append(body_txt)
+		else:
+			var max_m := mini(6, msgs.size())
+			for i in range(max_m):
+				var m: Dictionary = msgs[i]
+				var dot := "[NEW]" if not bool(m.get("read", false)) else "[READ]"
+				lines.append("%s Sol %d · %s — %s" % [dot, int(m.get("sol", 1)), String(m.get("sender", "")), String(m.get("subject", ""))])
+			if lines.is_empty():
+				lines.append("No DTN dispatches received yet.")
+		return {
+			"header": header,
+			"badge": ("INBOX · %d UNREAD" % unread) if unread > 0 else ("INBOX · %d TOTAL" % msgs.size()),
+			"tabs": tabs_strip,
+			"title": "Outpost DTN Inbox",
+			"subtitle": "%d unread of %d total dispatches  ·  Click PC to read & reply" % [unread, msgs.size()],
+			"body": "\n".join(lines),
+			"footer": footer,
+		}
+
+	if _pc_tab == "market":
+		if not econ_active:
+			return {
+				"header": header,
+				"badge": "EARTH TRAINING BAY",
+				"tabs": tabs_strip,
+				"title": "Outpost Market & Cost Accounting",
+				"subtitle": "Mars Economy Active Upon Arrival (Sol 1)",
+				"body": "Meridian Site Services billing, COGS tracking, galley pricing, requisition store, and Ship-06 manifest rebates activate on Sol 1 at Arcadia Planitia.",
+				"footer": footer,
+			}
+		var fin_m: Dictionary = sim.economy.get_financial_summary()
+		var cogs_m: Dictionary = fin_m.get("cogs", {})
+		var man_m: Dictionary = fin_m.get("manifest", {})
+		var inv_m: Dictionary = sim.economy.get_inventory_summary()
+		var l_inv: Dictionary = inv_m.get("lettuce", {})
+		var t_inv: Dictionary = inv_m.get("tomato", {})
+		var p_inv: Dictionary = inv_m.get("potato", {})
+		var beats_tag := "BEATING MERIDIAN!" if bool(cogs_m.get("beats_meridian", false)) else "ABOVE MERIDIAN"
+		var body_m := "Projected Lettuce COGS: %s/kg vs. Meridian %s/kg (%s)\nLease %s · Power %s (%.0f%% ROSA) · Water %s · Plugs/Salts %s\nCold Storage: Lettuce %.2f kg · Tomato %.2f kg · Potato %.2f kg\nShip-06 (Sol %d): %.2f kg displaced · %.3f m³ freed · %s rebates" % [
+			_fmt_usd(float(cogs_m.get("total_per_kg", 0.0))),
+			_fmt_usd(float(cogs_m.get("meridian_benchmark", 9583.0))),
+			beats_tag,
+			_fmt_usd(float(cogs_m.get("lease_per_kg", 0.0))),
+			_fmt_usd(float(cogs_m.get("power_per_kg", 0.0))),
+			float(cogs_m.get("rosa_tou_fraction", 0.0)) * 100.0,
+			_fmt_usd(float(cogs_m.get("water_per_kg", 0.0))),
+			_fmt_usd(float(cogs_m.get("plug_salt_per_kg", 0.0))),
+			float(l_inv.get("total_kg", 0.0)),
+			float(t_inv.get("total_kg", 0.0)),
+			float(p_inv.get("total_kg", 0.0)),
+			int(man_m.get("ship6_launch_sol", 864)),
+			float(man_m.get("total_displaced_kg", 0.0)),
+			float(man_m.get("fairing_volume_freed_m3", 0.0)),
+			_fmt_usd(float(man_m.get("total_rebates_paid", 0.0))),
+		]
+		return {
+			"header": header,
+			"badge": "CASH %s" % _fmt_usd(float(fin_m.get("cash_balance", 0.0))),
+			"tabs": tabs_strip,
+			"title": "Market, COGS & Requisition Terminal",
+			"subtitle": "%s  ·  Shadow Billed: %s" % [String(fin_m.get("subsidy_banner", "")), _fmt_usd(float(fin_m.get("shadow_billed_total", 0.0)))],
+			"body": body_m,
+			"footer": footer,
+		}
 
 	if _pc_tab == "log":
 		var all_entries: Array[Dictionary] = sim.get_sample_log(true)
@@ -864,6 +1014,7 @@ func _format_reservoir_summary(rr: Dictionary) -> String:
 
 func _clear_modal_body() -> void:
 	_modal_refresh_fn = Callable()
+	_pc_econ_strip_refresh_fn = Callable()
 	_tutorial_btns.clear()
 	for c in _modal_body.get_children():
 		_modal_body.remove_child(c)
@@ -1237,36 +1388,156 @@ func _make_pc_card(parent: Control, bg: Color = Color(0.065, 0.10, 0.135, 0.92),
 func _build_lab_pc_modal() -> void:
 	_modal_title.text = "TIST · Martian Agronomy Workstation OS"
 
-	# Top 6-Tab Workstation OS Navigation Bar
-	var os_tabs := [
-		["sops", "TIST Procedures"],
-		["log", "Sample Log"],
-		["inventory", "Inventory"],
-		["utilities", "Utilities"],
-		["reference", "Crop Reference"],
-		["ops", "Lab Ops"],
-	]
+	var econ_active := _is_mars_economy_active()
+	var inbox_tab_btn: Button = null
+
+	# Live Economy Telemetry Strip (always visible at top of Lab PC OS in Mars mode)
+	if econ_active:
+		var strip_panel := PanelContainer.new()
+		strip_panel.name = "LiveEconomyStrip"
+		strip_panel.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		strip_panel.add_theme_stylebox_override("panel", _make_panel_style(Color(0.055, 0.095, 0.130, 0.96), Color(0.32, 0.72, 0.84, 0.82)))
+		_modal_body.add_child(strip_panel)
+
+		var strip_row := HBoxContainer.new()
+		strip_row.add_theme_constant_override("separation", 14)
+		strip_panel.add_child(strip_row)
+
+		var cash_lbl := Label.new()
+		cash_lbl.name = "StripCashLabel"
+		cash_lbl.add_theme_font_size_override("font_size", 14)
+		strip_row.add_child(cash_lbl)
+
+		var cogs_col := VBoxContainer.new()
+		cogs_col.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		cogs_col.add_theme_constant_override("separation", 3)
+		strip_row.add_child(cogs_col)
+
+		var cogs_lbl := Label.new()
+		cogs_lbl.name = "StripCogsLabel"
+		cogs_lbl.add_theme_font_size_override("font_size", 13)
+		cogs_col.add_child(cogs_lbl)
+
+		var cogs_bar := ProgressBar.new()
+		cogs_bar.name = "StripCogsBar"
+		cogs_bar.min_value = 0.0
+		cogs_bar.max_value = 100.0
+		cogs_bar.show_percentage = false
+		cogs_bar.custom_minimum_size = Vector2(200, 10)
+		var cb_bg := StyleBoxFlat.new()
+		cb_bg.bg_color = Color(0.10, 0.14, 0.19, 0.95)
+		cb_bg.set_corner_radius_all(4)
+		cogs_bar.add_theme_stylebox_override("background", cb_bg)
+		var cb_fill := StyleBoxFlat.new()
+		cb_fill.bg_color = Color(0.94, 0.64, 0.26, 1.0)
+		cb_fill.set_corner_radius_all(4)
+		cogs_bar.add_theme_stylebox_override("fill", cb_fill)
+		cogs_col.add_child(cogs_bar)
+
+		var grant_lbl := Label.new()
+		grant_lbl.name = "StripGrantLabel"
+		grant_lbl.add_theme_font_size_override("font_size", 12)
+		strip_row.add_child(grant_lbl)
+
+		var inbox_badge_btn := Button.new()
+		inbox_badge_btn.name = "StripInboxBadgeBtn"
+		inbox_badge_btn.focus_mode = Control.FOCUS_NONE
+		inbox_badge_btn.custom_minimum_size = Vector2(126, 30)
+		inbox_badge_btn.add_theme_font_size_override("font_size", 12)
+		inbox_badge_btn.pressed.connect(func(): set_pc_tab("inbox"))
+		strip_row.add_child(inbox_badge_btn)
+
+		var unread_style := _make_panel_style(Color(0.36, 0.22, 0.08, 0.96), Color(0.98, 0.76, 0.34, 0.95))
+		var read_style := _make_panel_style(Color(0.08, 0.14, 0.19, 0.92), Color(0.28, 0.54, 0.66, 0.78))
+
+		var update_strip := func():
+			if not _is_mars_economy_active():
+				return
+			var fin: Dictionary = sim.economy.get_financial_summary()
+			var cogs: Dictionary = fin.get("cogs", {})
+			var cash := float(fin.get("cash_balance", 0.0))
+			cash_lbl.text = "Cash: %s" % _fmt_usd(cash)
+			cash_lbl.add_theme_color_override("font_color", Color(0.98, 0.44, 0.38) if cash < 0.0 else Color(0.46, 0.96, 0.68))
+
+			var total_kg := float(cogs.get("total_per_kg", 0.0))
+			var bench := float(cogs.get("meridian_benchmark", 9583.0))
+			var beats := bool(cogs.get("beats_meridian", false))
+			cogs_lbl.text = "Projected Lettuce COGS: %s/kg vs. Meridian %s/kg%s" % [
+				_fmt_usd(total_kg), _fmt_usd(bench),
+				"  [BEATING MERIDIAN!]" if beats else ""
+			]
+			cogs_lbl.add_theme_color_override("font_color", Color(0.46, 0.98, 0.66) if beats else Color(0.98, 0.84, 0.48))
+			var eff_pct := clampf((bench / maxf(1.0, total_kg)) * 100.0, 6.0, 100.0)
+			cogs_bar.value = eff_pct
+			cb_fill.bg_color = Color(0.30, 0.88, 0.56, 1.0) if beats else Color(0.92, 0.60, 0.24, 1.0)
+
+			if bool(fin.get("insolvency_warning_active", false)):
+				grant_lbl.text = "INSOLVENCY WARNING (< -$100k)"
+				grant_lbl.add_theme_color_override("font_color", Color(1.0, 0.40, 0.36))
+			elif bool(fin.get("subsidy_active", true)):
+				var rem_s := int(cogs.get("subsidy_sols_remaining", 0))
+				grant_lbl.text = "TIST Grant: Sols 1–60 (%d sols left)" % rem_s
+				grant_lbl.add_theme_color_override("font_color", Color(0.58, 0.88, 0.98))
+			else:
+				grant_lbl.text = "Live Meridian Billing Active"
+				grant_lbl.add_theme_color_override("font_color", Color(0.96, 0.72, 0.40))
+
+			var unread := int(fin.get("unread_inbox", 0))
+			inbox_badge_btn.text = ("Inbox (%d unread)" % unread) if unread > 0 else "Inbox (0 unread)"
+			inbox_badge_btn.add_theme_stylebox_override("normal", unread_style if unread > 0 else read_style)
+			inbox_badge_btn.add_theme_color_override("font_color", Color(1.0, 0.95, 0.80) if unread > 0 else Color(0.76, 0.88, 0.94))
+			if inbox_tab_btn != null and is_instance_valid(inbox_tab_btn):
+				var base_t := ("Inbox (%d)" % unread) if unread > 0 else "Inbox"
+				inbox_tab_btn.text = ("▸ " + base_t) if _pc_tab == "inbox" else base_t
+
+		_pc_econ_strip_refresh_fn = update_strip
+		update_strip.call()
+	else:
+		_add_info("Earth TIST Training Bay — Mars Outpost Economy & DTN Inbox Activate Upon Arrival (Sol 1).", Color(0.68, 0.86, 0.94))
+
+	# Top Workstation OS Navigation Bar
+	var os_tabs: Array = []
+	if econ_active:
+		var unread_init := int(sim.economy.get_unread_count())
+		os_tabs.append(["inbox", ("Inbox (%d)" % unread_init) if unread_init > 0 else "Inbox"])
+		os_tabs.append(["market", "Market & Econ"])
+	os_tabs.append(["sops", "TIST Procedures"])
+	os_tabs.append(["log", "Sample Log"])
+	os_tabs.append(["inventory", "Inventory"])
+	os_tabs.append(["utilities", "Utilities"])
+	os_tabs.append(["reference", "Crop Reference"])
+	os_tabs.append(["ops", "Lab Ops"])
+
 	var tab_row := HBoxContainer.new()
-	tab_row.add_theme_constant_override("separation", 6)
+	tab_row.add_theme_constant_override("separation", 5)
 	_modal_body.add_child(tab_row)
 
 	var active_tab_style := _make_panel_style(Color(0.12, 0.30, 0.38, 0.98), Color(0.45, 0.92, 0.98, 1.0))
 	var idle_tab_style := _make_panel_style(Color(0.07, 0.11, 0.15, 0.92), Color(0.24, 0.44, 0.54, 0.72))
+	var unread_tab_style := _make_panel_style(Color(0.28, 0.18, 0.07, 0.94), Color(0.95, 0.72, 0.30, 0.90))
 	for t in os_tabs:
 		var tkey := String(t[0])
 		var tname := String(t[1])
 		var b := Button.new()
+		b.name = "PcTab_%s" % tkey
 		b.text = ("▸ " + tname) if tkey == _pc_tab else tname
 		b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		b.focus_mode = Control.FOCUS_NONE
-		b.add_theme_font_size_override("font_size", 14)
-		b.add_theme_stylebox_override("normal", active_tab_style if tkey == _pc_tab else idle_tab_style)
+		b.add_theme_font_size_override("font_size", 13)
+		var tab_sb := active_tab_style if tkey == _pc_tab else (unread_tab_style if (tkey == "inbox" and econ_active and int(sim.economy.get_unread_count()) > 0) else idle_tab_style)
+		b.add_theme_stylebox_override("normal", tab_sb)
 		b.pressed.connect(func(): set_pc_tab(tkey))
 		tab_row.add_child(b)
+		if tkey == "inbox":
+			inbox_tab_btn = b
 
 	_modal_body.add_child(HSeparator.new())
 
 	match _pc_tab:
+		"inbox":
+			_build_pc_tab_inbox()
+		"market":
+			_build_pc_tab_market()
 		"log":
 			_build_pc_tab_log()
 		"inventory":
@@ -1279,6 +1550,506 @@ func _build_lab_pc_modal() -> void:
 			_build_pc_tab_ops()
 		_:
 			_build_pc_tab_sops()
+
+
+func _build_pc_tab_inbox() -> void:
+	if not _is_mars_economy_active():
+		_add_info("Mars Economy & DTN Outpost Inbox are active upon landing at Arcadia Planitia (Sol 1).", Color(0.80, 0.90, 0.96))
+		return
+
+	var msgs: Array[Dictionary] = sim.economy.get_inbox_messages(true)
+	var unread_cnt := int(sim.economy.get_unread_count())
+	_add_info("Outpost DTN & Inter-Hab Mail — %d unread of %d total dispatches. Select a dispatch on the left to read and respond." % [unread_cnt, msgs.size()], Color(0.72, 0.90, 0.96))
+
+	var split := HBoxContainer.new()
+	split.add_theme_constant_override("separation", 12)
+	split.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_modal_body.add_child(split)
+
+	# Left Pane: Message List
+	var left_card := _make_pc_card(split, Color(0.055, 0.085, 0.118, 0.95), Color(0.24, 0.50, 0.62, 0.72))
+	left_card.size_flags_stretch_ratio = 0.38
+	var left_parent := left_card.get_parent() as Control
+	if left_parent != null:
+		left_parent.size_flags_stretch_ratio = 0.38
+		left_parent.custom_minimum_size = Vector2(310, 440)
+
+	_add_section("Dispatches (%d)" % msgs.size(), left_card)
+	var list_scroll := ScrollContainer.new()
+	list_scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	list_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	left_card.add_child(list_scroll)
+
+	var list_box := VBoxContainer.new()
+	list_box.name = "InboxListBox"
+	list_box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	list_box.add_theme_constant_override("separation", 6)
+	list_scroll.add_child(list_box)
+
+	var sel_style := _make_panel_style(Color(0.11, 0.26, 0.34, 0.98), Color(0.45, 0.92, 0.98, 1.0))
+	var unread_style := _make_panel_style(Color(0.14, 0.13, 0.08, 0.95), Color(0.92, 0.70, 0.28, 0.88))
+	var read_style := _make_panel_style(Color(0.07, 0.10, 0.14, 0.92), Color(0.22, 0.38, 0.48, 0.65))
+
+	var selected_msg: Dictionary = {}
+	for m: Dictionary in msgs:
+		var mid := String(m.get("id", ""))
+		var is_sel := (mid == _pc_inbox_selected_id)
+		var is_read := bool(m.get("read", false))
+		if is_sel:
+			selected_msg = m
+		var btn := Button.new()
+		btn.name = "InboxMsg_%s" % mid
+		btn.alignment = HORIZONTAL_ALIGNMENT_LEFT
+		btn.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		btn.focus_mode = Control.FOCUS_NONE
+		btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		var dot_prefix := "● " if not is_read else "  "
+		var choice_tag := ""
+		var ch_arr: Array = m.get("choices", [])
+		if not ch_arr.is_empty():
+			choice_tag = "  [DECISION]" if String(m.get("chosen_id", "")) == "" else "  [RESOLVED]"
+		btn.text = "%sSol %d · %s%s\n%s" % [dot_prefix, int(m.get("sol", 1)), String(m.get("sender", "")), choice_tag, String(m.get("subject", ""))]
+		btn.add_theme_font_size_override("font_size", 12)
+		btn.add_theme_color_override("font_color", Color(1.0, 0.96, 0.84) if not is_read else Color(0.84, 0.90, 0.94))
+		btn.add_theme_stylebox_override("normal", sel_style if is_sel else (unread_style if not is_read else read_style))
+		var target_mid := mid
+		btn.pressed.connect(func(): select_inbox_message(target_mid))
+		list_box.add_child(btn)
+
+	if msgs.is_empty():
+		_add_info("No dispatches in inbox yet.", Color(0.76, 0.82, 0.86), list_box)
+
+	# Right Pane: Reader & Interactive Choices
+	var right_card := _make_pc_card(split, Color(0.06, 0.095, 0.132, 0.96), Color(0.28, 0.60, 0.74, 0.78))
+	var right_parent := right_card.get_parent() as Control
+	if right_parent != null:
+		right_parent.size_flags_stretch_ratio = 0.62
+		right_parent.custom_minimum_size = Vector2(460, 440)
+
+	if selected_msg.is_empty():
+		_add_section("Select a Dispatch", right_card)
+		_add_info("Choose any message on the left to read the full transmission and log it as read.", Color(0.78, 0.86, 0.90), right_card)
+	else:
+		var subj_lbl := _add_section(String(selected_msg.get("subject", "")), right_card)
+		subj_lbl.add_theme_font_size_override("font_size", 16)
+		subj_lbl.add_theme_color_override("font_color", Color(0.95, 0.98, 1.0))
+		_add_info("From: %s  (%s)  ·  Received Sol %d" % [
+			String(selected_msg.get("sender", "")),
+			String(selected_msg.get("sender_role", "")),
+			int(selected_msg.get("sol", 1)),
+		], Color(0.58, 0.86, 0.96), right_card)
+		right_card.add_child(HSeparator.new())
+
+		var body_lbl := _add_info(String(selected_msg.get("body", "")), Color(0.92, 0.94, 0.96), right_card)
+		body_lbl.name = "InboxBodyLabel"
+		body_lbl.add_theme_font_size_override("font_size", 14)
+
+		var choices: Array = selected_msg.get("choices", [])
+		if not choices.is_empty():
+			right_card.add_child(HSeparator.new())
+			var chosen_id := String(selected_msg.get("chosen_id", ""))
+			if chosen_id == "":
+				_add_section("Decision Required", right_card)
+				var sel_mid := String(selected_msg.get("id", ""))
+				for ch_v in choices:
+					if not (ch_v is Dictionary):
+						continue
+					var ch_d := ch_v as Dictionary
+					var cid := String(ch_d.get("id", ""))
+					var clbl := String(ch_d.get("label", cid))
+					var cbtn := Button.new()
+					cbtn.name = "InboxChoice_%s" % cid
+					cbtn.text = clbl
+					cbtn.focus_mode = Control.FOCUS_NONE
+					cbtn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+					cbtn.custom_minimum_size = Vector2(0, 38)
+					cbtn.add_theme_font_size_override("font_size", 13)
+					cbtn.add_theme_stylebox_override("normal", _make_panel_style(Color(0.10, 0.28, 0.24, 0.96), Color(0.42, 0.90, 0.72, 0.92)))
+					cbtn.add_theme_stylebox_override("hover", _make_panel_style(Color(0.14, 0.38, 0.32, 0.98), Color(0.56, 0.98, 0.82, 1.0)))
+					var cap_mid := sel_mid
+					var cap_cid := cid
+					var on_choose := func():
+						var rres: Dictionary = sim.economy.resolve_choice(cap_mid, cap_cid)
+						_pc_inbox_choice_note = String(rres.get("note", rres.get("error", "")))
+						refresh_status()
+						station_viewed.emit("lab_pc", "inbox", -1, _selected_sop_idx)
+						_rebuild_modal_contents()
+					cbtn.pressed.connect(on_choose)
+					right_card.add_child(cbtn)
+			else:
+				var chosen_label := chosen_id
+				for ch_v in choices:
+					if ch_v is Dictionary and String((ch_v as Dictionary).get("id", "")) == chosen_id:
+						chosen_label = String((ch_v as Dictionary).get("label", chosen_id))
+						break
+				var resolved_card := _make_pc_card(right_card, Color(0.08, 0.22, 0.16, 0.94), Color(0.42, 0.90, 0.66, 0.88))
+				_add_info("DECISION LOGGED: %s" % chosen_label, Color(0.68, 0.98, 0.80), resolved_card)
+
+		if _pc_inbox_choice_note != "":
+			_add_info(_pc_inbox_choice_note, Color(0.98, 0.86, 0.48), right_card)
+
+
+func _build_pc_tab_market() -> void:
+	if not _is_mars_economy_active():
+		_add_info("Mars Outpost Market, Cost Accounting, Requisition Store & Ship-06 Manifest Tracker activate upon Ship-05 arrival (Sol 1).", Color(0.80, 0.90, 0.96))
+		return
+
+	var refresh_holder: Array[Callable] = [Callable()]
+	var do_refresh := func():
+		refresh_status()
+		station_viewed.emit("lab_pc", "market", -1, _selected_sop_idx)
+		if _pc_econ_strip_refresh_fn.is_valid():
+			_pc_econ_strip_refresh_fn.call()
+		if refresh_holder[0].is_valid():
+			refresh_holder[0].call()
+
+	# ROW 1: COGS Breakdown (Left) + Crop Pricing Sliders (Right)
+	var row1 := HBoxContainer.new()
+	row1.add_theme_constant_override("separation", 12)
+	row1.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_modal_body.add_child(row1)
+
+	var cogs_card := _make_pc_card(row1, Color(0.06, 0.10, 0.14, 0.95), Color(0.32, 0.72, 0.84, 0.80))
+	_add_section("Live Projected Lettuce COGS ($/kg)", cogs_card)
+	var cogs_head_lbl := _add_info("", Color(0.98, 0.88, 0.54), cogs_card)
+	var cogs_bar := ProgressBar.new()
+	cogs_bar.min_value = 0.0
+	cogs_bar.max_value = 100.0
+	cogs_bar.show_percentage = false
+	cogs_bar.custom_minimum_size = Vector2(0, 14)
+	var mcb_bg := StyleBoxFlat.new()
+	mcb_bg.bg_color = Color(0.10, 0.14, 0.19, 0.95)
+	mcb_bg.set_corner_radius_all(5)
+	cogs_bar.add_theme_stylebox_override("background", mcb_bg)
+	var mcb_fill := StyleBoxFlat.new()
+	mcb_fill.bg_color = Color(0.92, 0.62, 0.24, 1.0)
+	mcb_fill.set_corner_radius_all(5)
+	cogs_bar.add_theme_stylebox_override("fill", mcb_fill)
+	cogs_card.add_child(cogs_bar)
+
+	var cogs_lines_lbl := _add_info("", Color(0.86, 0.92, 0.95), cogs_card)
+	var rosa_btn := Button.new()
+	rosa_btn.name = "ApplyRosaTouBtn"
+	rosa_btn.text = "Apply Daytime ROSA TOU (08:00–17:00 · $106.63/kWh)"
+	rosa_btn.focus_mode = Control.FOCUS_NONE
+	rosa_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	rosa_btn.add_theme_stylebox_override("normal", _make_panel_style(Color(0.10, 0.28, 0.24, 0.96), Color(0.42, 0.92, 0.68, 0.92)))
+	rosa_btn.add_theme_stylebox_override("hover", _make_panel_style(Color(0.14, 0.38, 0.32, 0.98), Color(0.56, 0.98, 0.80, 1.0)))
+	var apply_rosa_cb := func():
+		var cnt := sim.apply_rosa_daytime_tou_schedule(9.0)
+		_pc_market_note_ok = true
+		if cnt > 0:
+			_pc_market_note = "Shifted %d LED rig(s) onto clear-sky Daytime ROSA TOU (08:00–17:00 LMST · $106.63/kWh)." % cnt
+		else:
+			_pc_market_note = "Daytime ROSA TOU preset ready — place LED grow rigs to lock onto the $106.63/kWh solar window."
+		do_refresh.call()
+	rosa_btn.pressed.connect(apply_rosa_cb)
+	cogs_card.add_child(rosa_btn)
+	var pnl_lbl := _add_info("", Color(0.74, 0.86, 0.92), cogs_card)
+
+	var price_card := _make_pc_card(row1, Color(0.06, 0.10, 0.14, 0.95), Color(0.32, 0.72, 0.84, 0.80))
+	_add_section("Galley Crop Pricing ($/kg)", price_card)
+	var price_unlock_lbl := _add_info("", Color(0.76, 0.88, 0.94), price_card)
+
+	var crop_meta := [
+		["lettuce", "Buttercrunch Lettuce", 9583.0, 13000.0],
+		["tomato", "Red Robin Tomato", 30000.0, 40000.0],
+		["potato", "Norland Potato", 22000.0, 30000.0],
+	]
+	var price_hdr_lbls: Dictionary = {}
+	var price_band_lbls: Dictionary = {}
+	var price_sliders: Dictionary = {}
+	for cm in crop_meta:
+		var ck := String(cm[0])
+		var cname := String(cm[1])
+		var max_p := float(cm[3])
+		var cur_p := float(sim.economy.crop_prices.get(ck, float(cm[2]) * 0.75))
+
+		var p_hdr := _add_info("", Color(0.94, 0.96, 0.98), price_card)
+		price_hdr_lbls[ck] = p_hdr
+
+		var sl := HSlider.new()
+		sl.name = "PriceSlider_%s" % ck
+		sl.min_value = 500.0
+		sl.max_value = max_p
+		sl.step = 100.0
+		sl.value = clampf(cur_p, 500.0, max_p)
+		sl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		var cap_ck := ck
+		sl.value_changed.connect(func(v: float):
+			sim.economy.set_crop_price(cap_ck, v)
+			do_refresh.call()
+		)
+		price_card.add_child(sl)
+		price_sliders[ck] = sl
+
+		var b_lbl := _add_info("", Color(0.74, 0.90, 0.80), price_card)
+		b_lbl.add_theme_font_size_override("font_size", 12)
+		price_band_lbls[ck] = b_lbl
+
+	# ROW 2: Graded Produce Storage (Left) + Wave 3 Ship-06 Manifest Tracker (Right)
+	var row2 := HBoxContainer.new()
+	row2.add_theme_constant_override("separation", 12)
+	row2.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_modal_body.add_child(row2)
+
+	var inv_card := _make_pc_card(row2, Color(0.06, 0.10, 0.13, 0.95), Color(0.32, 0.74, 0.56, 0.78))
+	_add_section("Graded Produce Cold Storage (Grade A / B / C)", inv_card)
+	var market_note_lbl := _add_info("", Color(0.98, 0.86, 0.48), inv_card)
+	var inv_lbls: Dictionary = {}
+	var inv_btns: Dictionary = {}
+	for cm in crop_meta:
+		var ck := String(cm[0])
+		var cname := String(cm[1])
+		inv_lbls[ck] = _add_info("", Color(0.88, 0.94, 0.90), inv_card)
+		var cap_ck := ck
+		var sell_a_cb := func():
+			var avail := float(sim.economy.inventory.get(cap_ck, {}).get("A", 0.0))
+			var sres: Dictionary = sim.economy.sell_produce(cap_ck, "A", avail, "galley")
+			_pc_market_note_ok = bool(sres.get("ok", false))
+			if _pc_market_note_ok:
+				_pc_market_note = "Sold %.2f kg Grade A %s for %s (%s)." % [float(sres["sold_kg"]), cname, _fmt_usd(float(sres["revenue_usd"])), String(sres["buyer"])]
+			else:
+				_pc_market_note = String(sres.get("error", "No Grade A stock."))
+			do_refresh.call()
+		var sell_b_cb := func():
+			var avail := float(sim.economy.inventory.get(cap_ck, {}).get("B", 0.0))
+			var sres: Dictionary = sim.economy.sell_produce(cap_ck, "B", avail, "galley")
+			_pc_market_note_ok = bool(sres.get("ok", false))
+			if _pc_market_note_ok:
+				_pc_market_note = "Sold %.2f kg Grade B %s (70%%) for %s." % [float(sres["sold_kg"]), cname, _fmt_usd(float(sres["revenue_usd"]))]
+			else:
+				_pc_market_note = String(sres.get("error", "No Grade B stock."))
+			do_refresh.call()
+		var comp_c_cb := func():
+			var cres: Dictionary = sim.economy.compost_grade_c(cap_ck, -1.0)
+			_pc_market_note_ok = bool(cres.get("ok", false))
+			if _pc_market_note_ok:
+				_pc_market_note = "Composted %.2f kg Grade C %s → +%s Keiko Hoagland salt credit." % [float(cres["composted_kg"]), cname, _fmt_usd(float(cres["credit_usd"]))]
+			else:
+				_pc_market_note = String(cres.get("error", "No Grade C stock."))
+			do_refresh.call()
+		var rbtns := _add_btn_row([
+			["Sell Grade A", sell_a_cb],
+			["Sell Grade B (70%)", sell_b_cb],
+			["Compost Grade C ($850/kg)", comp_c_cb],
+		], inv_card)
+		rbtns[0].name = "SellBtn_%s_A" % ck
+		rbtns[1].name = "SellBtn_%s_B" % ck
+		rbtns[2].name = "CompostBtn_%s" % ck
+		inv_btns[ck] = rbtns
+
+	var man_card := _make_pc_card(row2, Color(0.06, 0.095, 0.14, 0.95), Color(0.42, 0.68, 0.92, 0.78))
+	_add_section("Wave 3 (SHIP-06 · Sol 864) Manifest Displacement", man_card)
+	var man_summary_lbl := _add_info("", Color(0.86, 0.92, 0.96), man_card)
+	var milestone_bars: Array[Dictionary] = []
+	var ms_bg_sb := StyleBoxFlat.new()
+	ms_bg_sb.bg_color = Color(0.10, 0.14, 0.20, 0.95)
+	ms_bg_sb.set_corner_radius_all(4)
+	var ms_fill_sb := StyleBoxFlat.new()
+	ms_fill_sb.bg_color = Color(0.36, 0.78, 0.96, 1.0)
+	ms_fill_sb.set_corner_radius_all(4)
+	for target_kg in [150, 500, 1200]:
+		var m_lbl := _add_info("", Color(0.76, 0.90, 0.96), man_card)
+		m_lbl.add_theme_font_size_override("font_size", 12)
+		var m_bar := ProgressBar.new()
+		m_bar.min_value = 0.0
+		m_bar.max_value = 100.0
+		m_bar.show_percentage = false
+		m_bar.custom_minimum_size = Vector2(0, 10)
+		m_bar.add_theme_stylebox_override("background", ms_bg_sb)
+		m_bar.add_theme_stylebox_override("fill", ms_fill_sb)
+		man_card.add_child(m_bar)
+		milestone_bars.append({"target": target_kg, "lbl": m_lbl, "bar": m_bar})
+	var gates_lbl := _add_info("", Color(0.80, 0.88, 0.92), man_card)
+	gates_lbl.add_theme_font_size_override("font_size", 12)
+
+	# ROW 3: Requisition Store (Left) + Financial Ledger (Right)
+	var row3 := HBoxContainer.new()
+	row3.add_theme_constant_override("separation", 12)
+	row3.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_modal_body.add_child(row3)
+
+	var store_card := _make_pc_card(row3, Color(0.06, 0.095, 0.13, 0.95), Color(0.78, 0.62, 0.30, 0.76))
+	_add_section("Meridian & Outpost Requisition Store", store_card)
+	var store_note_lbl := _add_info("", Color(0.68, 0.98, 0.78), store_card)
+	var store_rows: Dictionary = {}
+	for item: Dictionary in sim.economy.get_store_catalog():
+		var iid := String(item["id"])
+		var srow := HBoxContainer.new()
+		srow.add_theme_constant_override("separation", 8)
+		store_card.add_child(srow)
+		var ilbl := Label.new()
+		ilbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		ilbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		ilbl.add_theme_font_size_override("font_size", 12)
+		srow.add_child(ilbl)
+		var bbtn := Button.new()
+		bbtn.name = "StoreBuy_%s" % iid
+		bbtn.focus_mode = Control.FOCUS_NONE
+		bbtn.custom_minimum_size = Vector2(108, 30)
+		bbtn.add_theme_font_size_override("font_size", 12)
+		var cap_iid := iid
+		var buy_cb := func():
+			var bres: Dictionary = sim.economy.buy_store_item(cap_iid)
+			_pc_store_note_ok = bool(bres.get("ok", false))
+			_pc_store_note = String(bres.get("note", bres.get("error", "")))
+			do_refresh.call()
+		bbtn.pressed.connect(buy_cb)
+		srow.add_child(bbtn)
+		store_rows[iid] = {"lbl": ilbl, "btn": bbtn}
+
+	var ledger_card := _make_pc_card(row3, Color(0.055, 0.085, 0.118, 0.95), Color(0.28, 0.54, 0.66, 0.74))
+	_add_section("Outpost Financial Ledger (Recent Entries)", ledger_card)
+	var ledger_lbl := _add_info("", Color(0.84, 0.90, 0.94), ledger_card)
+	ledger_lbl.add_theme_font_size_override("font_size", 12)
+
+	var update_fn := func():
+		if not _is_mars_economy_active():
+			return
+		var fin: Dictionary = sim.economy.get_financial_summary()
+		var cogs: Dictionary = fin.get("cogs", {})
+		var total_kg := float(cogs.get("total_per_kg", 0.0))
+		var bench := float(cogs.get("meridian_benchmark", 9583.0))
+		var dry_imp := float(cogs.get("earth_import_dry", 7027.0))
+		var beats := bool(cogs.get("beats_meridian", false))
+		var delta_m := float(cogs.get("vs_meridian_delta", 0.0))
+		cogs_head_lbl.text = "%s/kg  (Meridian Shadow %s/kg · Earth Dry %s/kg)\n%s" % [
+			_fmt_usd(total_kg), _fmt_usd(bench), _fmt_usd(dry_imp),
+			("BEATING MERIDIAN BY %s/kg!" % _fmt_usd(absf(delta_m))) if beats else ("%s/kg above Meridian shadow break-even" % _fmt_usd(delta_m))
+		]
+		cogs_head_lbl.add_theme_color_override("font_color", Color(0.46, 0.98, 0.66) if beats else Color(0.98, 0.84, 0.48))
+		cogs_bar.value = clampf((bench / maxf(1.0, total_kg)) * 100.0, 6.0, 100.0)
+		mcb_fill.bg_color = Color(0.30, 0.88, 0.56, 1.0) if beats else Color(0.92, 0.60, 0.24, 1.0)
+		cogs_lines_lbl.text = "• Suite Lease:  %s/kg\n• Grow Power:   %s/kg  ($%.2f/kWh eff · %.0f%% Daytime ROSA)\n• Loop Water:   %s/kg  (95%% CHX recovery)\n• Plugs & Salt: %s/kg  ($%.2f/plug)" % [
+			_fmt_usd(float(cogs.get("lease_per_kg", 0.0))),
+			_fmt_usd(float(cogs.get("power_per_kg", 0.0))),
+			float(cogs.get("effective_power_rate", 146.04)),
+			float(cogs.get("rosa_tou_fraction", 0.0)) * 100.0,
+			_fmt_usd(float(cogs.get("water_per_kg", 0.0))),
+			_fmt_usd(float(cogs.get("plug_salt_per_kg", 0.0))),
+			float(cogs.get("plug_unit_cost", 227.70)),
+		]
+		pnl_lbl.text = "Period P&L — Revenue: %s · Shadow Billed: %s\nPower: %s · Water: %s · Lease: %s · Dumps: %s" % [
+			_fmt_usd(float(fin.get("period_revenue", 0.0))),
+			_fmt_usd(float(fin.get("shadow_billed_total", 0.0))),
+			_fmt_usd(float(fin.get("period_power_cost", 0.0))),
+			_fmt_usd(float(fin.get("period_water_cost", 0.0))),
+			_fmt_usd(float(fin.get("period_lease_cost", 0.0))),
+			_fmt_usd(float(fin.get("period_dumped_cost", 0.0))),
+		]
+
+		price_unlock_lbl.text = "Open Galley Pricing LIVE — set $/kg to balance cash flow vs. crew goodwill." if bool(fin.get("galley_pricing_unlocked", false)) else "Galley Pricing Preview — live orders open after first harvest (sliders active now)."
+		for cm in crop_meta:
+			var ck := String(cm[0])
+			var cname := String(cm[1])
+			var bi: Dictionary = sim.economy.get_pricing_band_info(ck)
+			var p_val := float(bi.get("price_per_kg", 0.0))
+			var b_val := float(bi.get("benchmark_per_kg", 9583.0))
+			var band := String(bi.get("band", "commercial"))
+			var gw_d := int(bi.get("goodwill_delta", 0))
+			(price_hdr_lbls[ck] as Label).text = "%s:  %s/kg  (Benchmark %s/kg)" % [cname, _fmt_usd(p_val), _fmt_usd(b_val)]
+			var bl := price_band_lbls[ck] as Label
+			bl.text = "Band: %s  ·  Demand %.2f×  ·  Crew Goodwill %s%d" % [
+				String(bi.get("label", "")),
+				float(bi.get("demand_mult", 1.0)),
+				"+" if gw_d > 0 else "", gw_d,
+			]
+			var bcol := Color(0.96, 0.82, 0.44)
+			if band == "loss_leader":
+				bcol = Color(0.46, 0.90, 1.0)
+			elif band == "crew_friendly":
+				bcol = Color(0.46, 0.96, 0.66)
+			elif band == "overpriced":
+				bcol = Color(0.98, 0.46, 0.40)
+			bl.add_theme_color_override("font_color", bcol)
+			var sl_c := price_sliders[ck] as HSlider
+			if not is_equal_approx(sl_c.value, p_val):
+				sl_c.set_value_no_signal(clampf(p_val, sl_c.min_value, sl_c.max_value))
+
+		market_note_lbl.visible = _pc_market_note != ""
+		market_note_lbl.text = _pc_market_note
+		market_note_lbl.add_theme_color_override("font_color", Color(0.56, 0.96, 0.72) if _pc_market_note_ok else Color(0.98, 0.52, 0.44))
+
+		var inv_sum: Dictionary = sim.economy.get_inventory_summary()
+		for cm in crop_meta:
+			var ck := String(cm[0])
+			var cname := String(cm[1])
+			var g: Dictionary = inv_sum.get(ck, {})
+			var ga := float(g.get("A", 0.0))
+			var gb := float(g.get("B", 0.0))
+			var gc := float(g.get("C", 0.0))
+			(inv_lbls[ck] as Label).text = "%s — Grade A: %.2f kg · Grade B: %.2f kg · Grade C: %.2f kg" % [cname, ga, gb, gc]
+			var rbs: Array = inv_btns[ck]
+			(rbs[0] as Button).disabled = ga <= 0.0005
+			(rbs[1] as Button).disabled = gb <= 0.0005
+			(rbs[2] as Button).disabled = gc <= 0.0005
+
+		var man: Dictionary = fin.get("manifest", {})
+		man_summary_lbl.text = "Launch Countdown: %d sols until SHIP-06 (Sol %d)\nRolling 60-Sol Output: %.3f kg/sol fresh\nTotal Displaced Mass: %.2f kg  ·  Fairing Freed: %.3f m³\nRebates Paid ($2,676/kg): %s" % [
+			int(man.get("sols_until_ship6", 863)),
+			int(man.get("ship6_launch_sol", 864)),
+			float(man.get("rolling_60sol_fresh_kg_per_sol", 0.0)),
+			float(man.get("total_displaced_kg", 0.0)),
+			float(man.get("fairing_volume_freed_m3", 0.0)),
+			_fmt_usd(float(man.get("total_rebates_paid", 0.0))),
+		]
+		var ms_list: Array = man.get("milestones", [])
+		for idx_m in range(mini(ms_list.size(), milestone_bars.size())):
+			var md: Dictionary = ms_list[idx_m]
+			var ui_m: Dictionary = milestone_bars[idx_m]
+			var tgt := int(md.get("target_kg", 150))
+			var frac := float(md.get("progress_frac", 0.0))
+			var paid := bool(md.get("paid", false))
+			(ui_m["lbl"] as Label).text = "%d kg Displaced Rebate Tranche: %.1f%%%s" % [tgt, frac * 100.0, "  [PAID]" if paid else ""]
+			(ui_m["bar"] as ProgressBar).value = frac * 100.0
+		var g_lines: PackedStringArray = []
+		for rg_v in man.get("review_gates", []):
+			var rg: Dictionary = rg_v
+			g_lines.append("%s %s" % ["[PASS]" if bool(rg.get("passed", false)) else "[PENDING]", String(rg.get("label", ""))])
+		gates_lbl.text = "Review Gates:\n" + "\n".join(g_lines)
+
+		store_note_lbl.visible = _pc_store_note != ""
+		store_note_lbl.text = _pc_store_note
+		store_note_lbl.add_theme_color_override("font_color", Color(0.56, 0.96, 0.72) if _pc_store_note_ok else Color(0.98, 0.52, 0.44))
+
+		var cur_cash := float(fin.get("cash_balance", 0.0))
+		var basalt_on := bool(sim.economy.unlocks.get("basalt_wool_unlocked", false))
+		for item: Dictionary in sim.economy.get_store_catalog():
+			var iid := String(item["id"])
+			if not store_rows.has(iid):
+				continue
+			var ui_r: Dictionary = store_rows[iid]
+			var price := float(item.get("price", 0.0))
+			var src_tag := String(item.get("source", ""))
+			var extra := "  [LOCAL BASALT $6.46/plug!]" if (iid == "rockwool_pack_30" and basalt_on) else ("  [%s]" % src_tag if iid == "rockwool_pack_30" else "")
+			var ilbl := ui_r["lbl"] as Label
+			ilbl.text = "%s%s\n%s" % [String(item.get("name", "")), extra, String(item.get("desc", ""))]
+			ilbl.add_theme_color_override("font_color", Color(0.52, 0.98, 0.72) if (iid == "rockwool_pack_30" and basalt_on) else Color(0.88, 0.92, 0.95))
+			var bbtn := ui_r["btn"] as Button
+			bbtn.text = "Buy %s" % _fmt_usd(price)
+			bbtn.disabled = cur_cash < price
+
+		var led: Array = sim.economy.ledger_entries
+		if led.is_empty():
+			ledger_lbl.text = "No cash transactions logged yet. Operating utilities and lease are covered by the TIST Grant through Sol 60."
+		else:
+			var l_lines: PackedStringArray = []
+			var start_i := maxi(0, led.size() - 14)
+			for i in range(led.size() - 1, start_i - 1, -1):
+				var le: Dictionary = led[i]
+				var amt := float(le.get("amount", 0.0))
+				var sign_s := "+" if amt >= 0.0 else ""
+				var sh_s := " [SHADOW]" if bool(le.get("shadow", false)) else ""
+				l_lines.append("%s  ·  %s%s%s  —  %s" % [
+					String(le.get("clock", "Sol %d" % int(le.get("sol", 1)))),
+					sign_s, _fmt_usd(amt), sh_s, String(le.get("label", ""))
+				])
+			ledger_lbl.text = "\n".join(l_lines)
+
+	refresh_holder[0] = update_fn
+	_modal_refresh_fn = update_fn
+	update_fn.call()
 
 
 func _build_pc_tab_log() -> void:

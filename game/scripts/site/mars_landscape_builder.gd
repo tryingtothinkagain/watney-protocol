@@ -10,7 +10,8 @@ extends RefCounted
 ##
 ## Designed for locked 144Hz @ 1440p (Forward+):
 ##  - Strictly flat graded outpost pad at PAD_Y (-0.02 m, matching site_builder.gd airlock ramps
-##    and clearing buried circular tunnels at y = -0.16 m) with exact H1/H2/H3 basement cutouts.
+##    and clearing buried circular tunnels at y = -0.16 m) with exact Block 1 (H1/H2/H3) and
+##    Block 2 (H4/H5/H6, rotated 180 deg around Y at z = +30 m) basement cutouts.
 ##  - Strictly flat circular Starship Landing Pad + ICON Project Olympus blast-deflector apron
 ##    at (180.0, 0.40, 300.0), r = 36 m, blending smoothly out to r = 62 m.
 ##  - Seamless rectangle-to-circle concentric ring visual terrain out to 10,000 m (~61.4k tris total)
@@ -58,6 +59,20 @@ const HAB_SPACING_X: float = 30.0
 const HAB_HALF_X: float = 11.15
 const HAB_Z0: float = -5.25
 const HAB_Z1: float = 5.65
+
+# Exact Block 2 H4 (-30), H5 (0), H6 (+30) basement hab & oversized thermal-liner pit cutout dimensions
+# (180 deg Y-rotated copies of H1-H3 at z = +30.0):
+# Local +5.65 (airlock wall centerline) rotates to world B2_HAB_Z0 = 30.0 - 5.65 = 24.35 (facing South onto North Street)
+# Local -5.25 (rear wall centerline)    rotates to world B2_HAB_Z1 = 30.0 - (-5.25) = 35.25
+# Oversized excavation pits add B2_THERMAL_LINER_M (+1.60 m) on all 4 sides for scraped dry-topsoil thermal insulation backfill.
+const B2_CENTER_Z: float = 30.0
+const B2_HAB_HALF_X: float = HAB_HALF_X # 11.15
+const B2_HAB_Z0: float = 24.35
+const B2_HAB_Z1: float = 35.25
+const B2_THERMAL_LINER_M: float = 1.60
+const B2_PIT_HALF_X: float = 12.75 # B2_HAB_HALF_X + B2_THERMAL_LINER_M (25.50 m E-W; 4.50 m native ridge between pits)
+const B2_PIT_Z0: float = 22.75 # B2_HAB_Z0 - B2_THERMAL_LINER_M (17.10 m North Street south of pits)
+const B2_PIT_Z1: float = 36.85 # B2_HAB_Z1 + B2_THERMAL_LINER_M (7.15 m Far North Apron inside PAD_Z_MAX=44.0)
 
 # Starship Landing Pads 1 & 2 + ICON Project Olympus 3D-Printed Blast Deflector Aprons
 # Pad 1 (+180, +300): SHIP-04 (Wave 1 Pioneer Ship, Priority Refill)
@@ -398,7 +413,7 @@ static func _outer_arcadia_plains(x: float, z: float) -> float:
 
 
 ## Sample exact deterministic Martian terrain elevation (world Y) at any world (x, z).
-##  - Strictly returns PAD_Y (-0.02) everywhere inside main outpost pad x in [-54, +54], z in [-24, +28].
+##  - Strictly returns PAD_Y (-0.02) everywhere inside main outpost pad x in [-64, +54], z in [-24, +44].
 ##  - Strictly returns STARSHIP_PAD_Y (0.40) everywhere inside r <= 36 m of (180.0, 300.0).
 ##  - Uses genuine 16-bit bilinear NASA MRO HiRISE Arcadia Planitia elevations over ±4,096 m,
 ##    seamlessly continuing across Arcadia Planitia rolling plains out to 10+ km.
@@ -501,7 +516,7 @@ static func sample_terrain_normal(x: float, z: float, eps: float = 0.5) -> Vecto
 
 ## Build the complete NASA HiRISE Arcadia Planitia landscape:
 ##  - Binds real 4096x4096 NASA HiRISE orbital albedo onto regolith_mat
-##  - Graded flat outpost pad with exact H1/H2/H3 basement cutouts + BoxShape3D colliders
+##  - Graded flat outpost pad with exact Block 1 (H1/H2/H3) & Block 2 (H4/H5/H6) basement cutouts + BoxShape3D colliders
 ##  - Seamless 10 km radial concentric-ring terrain in 3 draw calls (Near/Mid/Far)
 ##  - Static inner ConcavePolygonShape3D collision (0..~436 m) + MarsTerrainStreamer for
 ##    infinite-walk dynamic HeightMapShape3D collision & chunk-streamed far basalt rocks
@@ -559,7 +574,7 @@ static func build_landscape(parent: Node3D, regolith_mat: ShaderMaterial) -> Dic
 	root.name = "MarsLandscape"
 	parent.add_child(root)
 
-	# 1. Graded outpost pad with exact H1/H2/H3 basement cutouts (matches site_builder.gd)
+	# 1. Graded outpost pad with exact Block 1 (H1/H2/H3) & Block 2 (H4/H5/H6) basement cutouts (matches site_builder.gd)
 	var pad_root := _build_graded_pad(root, regolith_mat)
 
 	# 2. Concentric rectangle-to-circle 10 km horizon terrain mesh + static inner collision
@@ -644,7 +659,7 @@ static func build_landscape(parent: Node3D, regolith_mat: ShaderMaterial) -> Dic
 
 
 # ---------------------------------------------------------------------------
-# 1. FLAT GRADED OUTPOST PAD WITH EXACT H1/H2/H3 BASEMENT CUTOUTS
+# 1. FLAT GRADED OUTPOST PAD WITH EXACT BLOCK 1 (H1-H3) & BLOCK 2 (H4-H6) CUTOUTS
 # ---------------------------------------------------------------------------
 
 static func _build_graded_pad(root: Node3D, regolith_mat: ShaderMaterial) -> Node3D:
@@ -653,18 +668,27 @@ static func _build_graded_pad(root: Node3D, regolith_mat: ShaderMaterial) -> Nod
 	root.add_child(pad_root)
 
 	var ground_yc := PAD_Y - PAD_SLAB_THICKNESS * 0.5 # -0.08 m (top=-0.02, bottom=-0.14)
+	var full_w := PAD_X_MAX - PAD_X_MIN
+	var full_xc := (PAD_X_MIN + PAD_X_MAX) * 0.5
 	var slabs: Array = [
-		# Full-width south & north aprons spanning [-54, +54]
+		# Full-width South Apron spanning [PAD_Z_MIN .. HAB_Z0] ([-24.0 .. -5.25])
 		[
-			Vector3(PAD_X_MAX - PAD_X_MIN, PAD_SLAB_THICKNESS, HAB_Z0 - PAD_Z_MIN),
-			Vector3((PAD_X_MIN + PAD_X_MAX) * 0.5, ground_yc, (PAD_Z_MIN + HAB_Z0) * 0.5),
+			Vector3(full_w, PAD_SLAB_THICKNESS, HAB_Z0 - PAD_Z_MIN),
+			Vector3(full_xc, ground_yc, (PAD_Z_MIN + HAB_Z0) * 0.5),
 		],
+		# Full-width North Street Strip between Block 1 and Block 2 oversized pits [HAB_Z1 .. B2_PIT_Z0] ([5.65 .. 22.75])
 		[
-			Vector3(PAD_X_MAX - PAD_X_MIN, PAD_SLAB_THICKNESS, PAD_Z_MAX - HAB_Z1),
-			Vector3((PAD_X_MIN + PAD_X_MAX) * 0.5, ground_yc, (HAB_Z1 + PAD_Z_MAX) * 0.5),
+			Vector3(full_w, PAD_SLAB_THICKNESS, B2_PIT_Z0 - HAB_Z1),
+			Vector3(full_xc, ground_yc, (HAB_Z1 + B2_PIT_Z0) * 0.5),
+		],
+		# Full-width Far North Apron north of Block 2 oversized pits [B2_PIT_Z1 .. PAD_Z_MAX] ([36.85 .. 44.0])
+		[
+			Vector3(full_w, PAD_SLAB_THICKNESS, PAD_Z_MAX - B2_PIT_Z1),
+			Vector3(full_xc, ground_yc, (B2_PIT_Z1 + PAD_Z_MAX) * 0.5),
 		],
 	]
 
+	# Block 1 (H1/H2/H3) between-hab strips spanning z in [HAB_Z0 .. HAB_Z1] ([-5.25 .. +5.65])
 	var mid_zc := (HAB_Z0 + HAB_Z1) * 0.5
 	var mid_dz := HAB_Z1 - HAB_Z0
 	var x_strips: Array = [
@@ -681,13 +705,32 @@ static func _build_graded_pad(root: Node3D, regolith_mat: ShaderMaterial) -> Nod
 			Vector3((sx0 + sx1) * 0.5, ground_yc, mid_zc),
 		])
 
+	# Block 2 (H4/H5/H6, rotated 180 deg around Y at z = +30.0) between-pit strips
+	# spanning z in [B2_PIT_Z0 .. B2_PIT_Z1] ([22.75 .. 36.85]), leaving 3 oversized (+1.60 m thermal-liner)
+	# basement pit cutouts: H4 [-42.75..-17.25], H5 [-12.75..+12.75], H6 [+17.25..+42.75]
+	var b2_zc := (B2_PIT_Z0 + B2_PIT_Z1) * 0.5
+	var b2_dz := B2_PIT_Z1 - B2_PIT_Z0
+	var b2_x_strips: Array = [
+		[PAD_X_MIN, -HAB_SPACING_X - B2_PIT_HALF_X],
+		[-HAB_SPACING_X + B2_PIT_HALF_X, -B2_PIT_HALF_X],
+		[B2_PIT_HALF_X, HAB_SPACING_X - B2_PIT_HALF_X],
+		[HAB_SPACING_X + B2_PIT_HALF_X, PAD_X_MAX],
+	]
+	for s: Array in b2_x_strips:
+		var sx0: float = s[0]
+		var sx1: float = s[1]
+		slabs.append([
+			Vector3(sx1 - sx0, PAD_SLAB_THICKNESS, b2_dz),
+			Vector3((sx0 + sx1) * 0.5, ground_yc, b2_zc),
+		])
+
 	var pad_body := StaticBody3D.new()
 	pad_body.name = "PadCollision"
 	pad_body.collision_layer = 1
 	pad_body.collision_mask = 0
 	pad_root.add_child(pad_body)
 
-	# Batch all 6 graded pad slabs into a single ArrayMesh (saves 5 draw calls x every shadow cascade)
+	# Batch all 11 graded pad slabs into a single ArrayMesh (1 draw call total)
 	var st := SurfaceTool.new()
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
 	for slab: Array in slabs:
@@ -1035,8 +1078,12 @@ static func _slice_ring_mesh(
 # ---------------------------------------------------------------------------
 
 static func _is_rock_excluded(x: float, z: float, margin: float) -> bool:
-	# 1. Strict exclusion across graded outpost pad (H1/H2/H3, EVA ramps, buried tunnels)
+	# 1. Strict exclusion across graded outpost pad (Block 1 H1-H3, North Street, Block 2 H4-H6,
+	#    EVA airlock ramps, buried tunnels, and West Roof Casting Apron)
 	if x >= PAD_X_MIN - margin and x <= PAD_X_MAX + margin and z >= PAD_Z_MIN - margin and z <= PAD_Z_MAX + margin:
+		return true
+	# 1B. Explicit exclusion guard for Block 2 (H4-H6) oversized thermal-liner pits + South airlock ramps (x in [-44..+44], z in [18..38])
+	if x >= -44.0 - margin and x <= 44.0 + margin and z >= 18.0 - margin and z <= 38.0 + margin:
 		return true
 	# 2. North EVA rover & exit corridor directly north of Block 2 (H4-H6) apron
 	if absf(x) < 28.0 + margin * 0.5 and z > PAD_Z_MAX and z < PAD_Z_MAX + 22.0 + margin:
