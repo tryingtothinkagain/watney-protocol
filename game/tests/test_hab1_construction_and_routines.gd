@@ -104,12 +104,38 @@ func _run() -> void:
 	var hop_wheel: Node3D = active_gantry.find_child("Hopper_SupportWheel_Roll", true, false) as Node3D
 	var interior_crew_root: Node3D = wave2.get_node("Block2InteriorHumanCrew") as Node3D
 
-	# --- Checkpoint 1: Sol 1 (Stage 0 Survey — Flush surface caps, zero open holes!) ---
+	# --- Checkpoint 1: Sol 1 (Stage 0 Survey — Flush surface caps, zero open holes, progressive quarry!) ---
 	wave2.set_sol_override(1.0)
 	_assert(int(wave2.last_state["stage"]) == 0, "Sol 1 -> Stage 0 (%s)" % str(wave2.last_state["phase_name"]))
 	_assert((h4_node.get_node("PitSurfaceCap") as Node3D).visible == true and (h5_node.get_node("ExcavationPit") as Node3D).visible == false,
 		"Sol 1: Flush PitSurfaceCap covers cutout cleanly (zero Day-1 black hole)")
 	_assert(not interior_crew_root.visible, "Sol 1: Interior human fitout crew hidden")
+	# Deliverable 0: Zero flat proxy roof boxes anywhere on Block 2!
+	_assert(h4_node.get_node_or_null("PrefabRoofPanels") == null and h5_node.get_node_or_null("PrefabRoofPanels") == null and h6_node.get_node_or_null("PrefabRoofPanels") == null,
+		"Deliverable 0: Old flat PrefabRoofPanels proxy boxes completely deleted")
+	# Deliverable 1: Photographed Mars PBR textures & sculpted organic spoil berms + battered pit walls!
+	var dry_mat: StandardMaterial3D = wave2._mats["dry_topsoil"] as StandardMaterial3D
+	var perm_mat: StandardMaterial3D = wave2._mats["permafrost_ice"] as StandardMaterial3D
+	var dust_mat: StandardMaterial3D = wave2._mats["printing_dust"] as StandardMaterial3D
+	_assert(dry_mat.albedo_texture != null and dry_mat.normal_texture != null and perm_mat.albedo_texture != null and perm_mat.normal_texture != null,
+		"Deliverable 1: Excavation pit & dry-topsoil thermal liner use cached Mars PBR albedo + normal maps (0 MB extra VRAM)")
+	var n_berm: MeshInstance3D = h4_node.get_node_or_null("ExcavationPit/ExcavatedSpoilRim/NorthSpoilBerm") as MeshInstance3D
+	var pit_u_wall: MeshInstance3D = h4_node.get_node_or_null("ExcavationPit/PitWalls/PitWallUpperRegolith") as MeshInstance3D
+	_assert(n_berm != null and n_berm.mesh is ArrayMesh and pit_u_wall != null and pit_u_wall.mesh is ArrayMesh,
+		"Deliverable 1: Sculpted organic ArrayMesh spoil berms & battered stratified pit walls built")
+	_assert(dust_mat.albedo_texture != null and dust_mat.transparency == BaseMaterial3D.TRANSPARENCY_ALPHA,
+		"Deliverable 3: Stage 5 interior dust uses radial-feathered procedural speckled alpha texture")
+	# Deliverable 4: Progressive West Topsoil Quarry (< 30% East cut at Sol 1, shallow alpha haul ruts)
+	var q_prog_s1: float = float(wave2.last_state.get("quarry_progress", 1.0))
+	var q_bench_n: Node3D = wave2.get_node_or_null("WestTopsoilQuarry/QuarryScrapedBench") as Node3D
+	var q_vis_s1: int = 0
+	if q_bench_n != null:
+		for ch in q_bench_n.get_children():
+			if ch is MeshInstance3D and (ch as MeshInstance3D).visible:
+				q_vis_s1 += 1
+	var q_road_alpha_s1: float = wave2._quarry_road_mat.albedo_color.a if wave2._quarry_road_mat != null else 1.0
+	_assert(q_prog_s1 < 0.30 and q_vis_s1 <= 2 and q_road_alpha_s1 < 0.35,
+		"Deliverable 4: Sol 1 progressive quarry starts small (prog=%.2f, strips=%d/10, rut_alpha=%.2f)" % [q_prog_s1, q_vis_s1, q_road_alpha_s1])
 
 	# --- Steering Regression Check: Straightaways MUST have steer_rad == 0.0; Corners MUST turn w/ right physical sign! ---
 	var rect_lap: Array[Vector2] = [
@@ -176,6 +202,12 @@ func _run() -> void:
 	_assert(str((ms60["exc_b"] as Dictionary)["state"]) == "EXCAVATE_PERMAFROST_PIT" and ((ms60["exc_b"] as Dictionary)["pos"] as Vector3).y < -2.0,
 		"Sol 60: CON-EXC-01B physically down inside active permafrost pit (y=%.2f m)" % ((ms60["exc_b"] as Dictionary)["pos"] as Vector3).y)
 	_assert(bool((ms60["exc_a"] as Dictionary)["lance_visible"]), "Sol 60: CON-EXC-01A grading spoil rim with LANCE blade")
+	# Deliverable 2: Ballistic 0.38 g Martian grit plumes on digging CON-EXC-01B!
+	var exc_b_grit: GPUParticles3D = exc_b_node.get_node_or_null("GritPlume_Front") as GPUParticles3D
+	var exc_b_gmat: ParticleProcessMaterial = exc_b_grit.process_material as ParticleProcessMaterial if exc_b_grit != null else null
+	_assert(exc_b_grit != null and exc_b_grit.emitting and exc_b_grit.cast_shadow == GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		and exc_b_gmat != null and absf(exc_b_gmat.gravity.y - (-3.72)) < 0.05,
+		"Deliverable 2: Ballistic 0.38 g Martian grit plumes active on digging CON-EXC-01B (shadow=OFF)")
 
 	# --- Checkpoint 3: Sol 130 (Stage 1B Scraped Dry-Topsoil Thermal Liner + Microwave Sintering) ---
 	wave2.set_sol_override(130.0)
@@ -235,6 +267,10 @@ func _run() -> void:
 		"Sol 360: H5 South-facing titanium airlock pre-placed & walls growing continuously (%.2f m)" % float(wh360[1]))
 	_assert(active_gantry.visible and p_print_head != null and p_print_head.visible and p_sinter_head != null and not p_sinter_head.visible,
 		"Sol 360: Rail-less Crawler Gantry printing with PrintNozzle_Head ON & MicrowaveSinter_Head OFF")
+	var bead_glow: MeshInstance3D = wave2.get_node_or_null("ActiveExtrudedBeadGlow") as MeshInstance3D
+	var bead_embers: GPUParticles3D = wave2.get_node_or_null("PrintHeadEmbers") as GPUParticles3D
+	_assert(bead_glow != null and bead_glow.visible and bead_embers != null and bead_embers.emitting,
+		"Deliverable 2: Warm glowing freshly extruded lavacrete bead + embers active under PrintNozzle_Head")
 	_assert(mock_noc.text.contains("STAGE 3") and mock_cd.text.contains("SHIP 5"), "Live NOC & Countdown telemetry boards updated")
 
 	# Verify synchronized alternating tandem loading + 52 deg dump during Stage 3!
@@ -248,11 +284,13 @@ func _run() -> void:
 	var ms_odd: Dictionary = wave2.last_machinery_state
 	_assert(absf(float((ms_odd["exc_b"] as Dictionary)["front_arm_deg"]) - (-68.0)) < 0.5 and bool((ms_odd["exc_b"] as Dictionary)["pouring"]),
 		"Stage 3 (odd cycle): Unit B alternates cleanly to high-pour (-68 deg)")
-	wave2.set_sol_override(even_s + 0.665 * cyc_len_sol)
-	_assert(str((wave2.last_machinery_state["hauler"] as Dictionary)["state"]) == "DUMP_52DEG" and float((wave2.last_machinery_state["hauler"] as Dictionary)["dump_deg"]) > 45.0,
-		"Stage 3: CON-HAUL-01 executes 52 deg skip dump at gantry silo")
+	wave2.set_sol_override(even_s + 0.655 * cyc_len_sol)
+	var h_dump_p: GPUParticles3D = wave2.get_node_or_null("CON_HAUL_01_RegolithHauler/HaulerDumpGritPlume") as GPUParticles3D
+	_assert(str((wave2.last_machinery_state["hauler"] as Dictionary)["state"]) == "DUMP_52DEG" and float((wave2.last_machinery_state["hauler"] as Dictionary)["dump_deg"]) > 45.0
+		and h_dump_p != null and h_dump_p.emitting,
+		"Stage 3: CON-HAUL-01 executes 52 deg skip dump at gantry silo with ballistic grit plume")
 
-	# --- Checkpoint 6: Sol 490 (Stage 4 Roof Hoisting via LSMS Crane Mode B + Mode A Transit!) ---
+	# --- Checkpoint 6: Sol 490 (Stage 4 1:1 Curved CHAPEA Vaulted Roof Hoisting + Full Progressive Quarry!) ---
 	wave2.set_sol_override(475.75)
 	var ms_crane_tr: Dictionary = wave2.last_machinery_state["crane"] as Dictionary
 	_assert(not bool(ms_crane_tr["deployed"]) and str(ms_crane_tr["state"]) == "TRANSIT_RELOCATE",
@@ -266,8 +304,57 @@ func _run() -> void:
 	_assert(int(st490["stage"]) == 5 and str(st490["stage_code"]) == "STAGE_4_ROOF_HOISTING",
 		"Sol 490 -> Stage 4 (%s)" % str(st490["phase_name"]))
 	_assert(bool(ms490_c["deployed"]) and bool(ms490_c["payload_visible"]),
-		"Sol 490: LSMS Crane Mode B slewing suspended vaulted roof panel over H5")
+		"Sol 490: LSMS Crane Mode B slewing suspended curved CHAPEA roof panel over H5")
 	_assert(bool((st490["hab_roof_built"] as Array)[0]), "Sol 490: H4 transitioned cleanly to real SiteBuilder RoofShell")
+	# Deliverable 0: Verify curved ArrayMesh on crane payload, casting apron & exact real SiteBuilder RoofPanel_00..N on H5!
+	var crane_pay_mi: MeshInstance3D = wave2._crane_payload_mi
+	var apron_cmi: MeshInstance3D = wave2.get_node_or_null("WestRoofCastingApron/CuringRoofPanel_1/CurvedPanelMesh") as MeshInstance3D
+	var h5_vis_panels: int = 0
+	if h5_real != null:
+		for pi in range(12):
+			var rp_n: Node3D = h5_real.find_child("RoofPanel_%02d" % pi, true, false) as Node3D
+			if rp_n != null and rp_n.visible:
+				h5_vis_panels += 1
+	_assert(crane_pay_mi != null and crane_pay_mi.mesh is ArrayMesh and crane_pay_mi.mesh.get_aabb().size.y > 0.60,
+		"Deliverable 0: CON-ROOF-01 hoisted payload is 1:1 curved CHAPEA ArrayMesh (arch_h=%.2f m)" % (crane_pay_mi.mesh.get_aabb().size.y if crane_pay_mi != null else 0.0))
+	_assert(apron_cmi != null and apron_cmi.mesh is ArrayMesh and apron_cmi.mesh.get_aabb().size.y > 0.60,
+		"Deliverable 0: West Casting Apron panels are 1:1 curved CHAPEA ArrayMeshes")
+	_assert(h5_vis_panels >= 1 and h5_vis_panels <= 11,
+		"Deliverable 0: Real SiteBuilder H5 RoofShell actively installing curved panels one-by-one (%d/12 seated)" % h5_vis_panels)
+	# Deliverable 4: Full 100% West Topsoil Quarry & deeply worn haul track by Sol 490!
+	var q_prog_490: float = float(st490.get("quarry_progress", 0.0))
+	var q_vis_490: int = 0
+	if q_bench_n != null:
+		for ch in q_bench_n.get_children():
+			if ch is MeshInstance3D and (ch as MeshInstance3D).visible:
+				q_vis_490 += 1
+	var q_road_alpha_490: float = wave2._quarry_road_mat.albedo_color.a if wave2._quarry_road_mat != null else 0.0
+	_assert(q_prog_490 >= 0.99 and q_vis_490 == 10 and q_road_alpha_490 >= 0.95,
+		"Deliverable 4: Sol 490 quarry expanded to 100%% (prog=%.2f, strips=%d/10, rut_alpha=%.2f)" % [q_prog_490, q_vis_490, q_road_alpha_490])
+
+	# --- Deliverable 5: Solar Night Recharge Shift + West Yard Charging Rail + 4 Work-Light Tripods ---
+	wave2.set_sol_override(130.0)
+	wave2.set_night_preview(true)
+	var ms_night: Dictionary = wave2.last_machinery_state
+	var tripods_on: int = 0
+	var tripods_shadow_off: int = 0
+	for td in wave2._work_light_tripods:
+		var om: OmniLight3D = td["omni"] as OmniLight3D
+		if om != null:
+			if om.visible:
+				tripods_on += 1
+			if not om.shadow_enabled:
+				tripods_shadow_off += 1
+	_assert(str(wave2.last_state.get("solar_shift", "")) == "NIGHT_RECHARGE"
+		and str((ms_night["exc_a"] as Dictionary)["state"]) == "CHARGING_RAIL"
+		and str((ms_night["exc_b"] as Dictionary)["state"]) == "CHARGING_RAIL"
+		and str((ms_night["hauler"] as Dictionary)["state"]) == "CHARGING_RAIL"
+		and str((ms_night["crane"] as Dictionary)["state"]) == "CHARGING_RAIL"
+		and str((ms_night["gantry"] as Dictionary)["mode"]) == "NIGHT_PAUSED",
+		"Deliverable 5: Night recharge docks all 4 mobile robots at WestYardChargingRail & pauses Gantry")
+	_assert(tripods_on == 4 and tripods_shadow_off == 4,
+		"Deliverable 2 & 5: All 4 portable WorkLightTripods ON at night with shadow_enabled == false strictly!")
+	wave2.set_night_preview(false)
 
 	# --- Checkpoint 7: Sol 600 (Stage 5 Pressurized Lights ON + HUMAN CREW Dust Cleanout + ZERO Robots Inside!) ---
 	wave2.set_sol_override(600.0)
@@ -281,6 +368,15 @@ func _run() -> void:
 		"Sol 600: Block 2 lights powered ON & Tunnel_NS_45 unsealed")
 	_assert(h5_dust.visible and interior_crew_root.visible and str(cs600["mode"]) == "DUST_CLEANOUT" and (cs600["workers"] as Array).size() == 4,
 		"Sol 600: 4 human construction crew actively sweeping/HEPA-vacuuming visible printing dust inside H5")
+	# Deliverable 3: Verify 4 human crew spread cleanly across 4 zones (min pairwise distance >= 3.0 m) + Exterior South Airlock Pallet!
+	var w600: Array = cs600["workers"] as Array
+	var min_d600: float = 999.0
+	for a in range(w600.size()):
+		for b in range(a + 1, w600.size()):
+			min_d600 = minf(min_d600, ((w600[a] as Dictionary)["pos"] as Vector3).distance_to((w600[b] as Dictionary)["pos"] as Vector3))
+	var h5_ext_pal: Node3D = h5_node.get_node_or_null("ExteriorAirlockStagingPallet") as Node3D
+	_assert(min_d600 >= 3.0 and h5_ext_pal != null and h5_ext_pal.visible,
+		"Deliverable 3: Sol 600 crew spread cleanly across 4 zones (min_dist=%.2f m >= 3.0 m) + Exterior South Airlock Pallet visible" % min_d600)
 	# Verify ZERO robots inside Block 2 habs (all exterior robots parked strictly in West Yard!)
 	_assert(not bool((ms600["exc_a"] as Dictionary)["visible"]) and (static_exc == null or static_exc.visible)
 		and str((ms600["exc_b"] as Dictionary)["state"]) == "STANDBY_PARKED"
@@ -306,6 +402,13 @@ func _run() -> void:
 		"Sol 685: H5 dust 100%% gone, flat-pack crates staged & %d/8 bare furniture rooms hand-installed" % h5_furn)
 	_assert(interior_crew_root.visible and str(cs685["mode"]) == "FURNITURE_FITOUT",
 		"Sol 685: 4 human crew hand-carrying flat-pack boxes into H5 rooms (ZERO robots inside!)")
+	var w685: Array = cs685["workers"] as Array
+	var min_d685: float = 999.0
+	for a in range(w685.size()):
+		for b in range(a + 1, w685.size()):
+			min_d685 = minf(min_d685, ((w685[a] as Dictionary)["pos"] as Vector3).distance_to((w685[b] as Dictionary)["pos"] as Vector3))
+	_assert(min_d685 >= 3.0 and h5_ext_pal != null and h5_ext_pal.visible,
+		"Deliverable 3: Sol 685 fitout crew spread cleanly across 4 zones (min_dist=%.2f m >= 3.0 m) + Exterior Pallet visible" % min_d685)
 	crew._snap_all_to_current_time()
 	_assert(crew.get_crew_activity("mateo").begins_with("Block 2 Fitout"),
 		"Sol 685 daytime: H1 crew Mateo logs '%s'" % crew.get_crew_activity("mateo"))
@@ -325,10 +428,16 @@ func _run() -> void:
 	_assert(south_collar_col != null and not south_collar_col.disabled and absf(south_collar_col.position.y - (-0.25)) < 0.05,
 		"Sol 750: Solid Layer-1 1.60 m annular SouthCollar_Col flush at grade under South-facing EVA airlock ramp")
 
-	# Reset debug override back to live MarsClock (Sol 1) and verify clean reversible reset!
+	# Reset debug override back to live MarsClock (Sol 1) and verify live daytime vs nighttime solar shift!
+	mars_clock.call("set_time", 1, 1300.0) # 21.1 LMST Martian night!
 	wave2.set_sol_override(-1.0)
-	_assert(int(wave2.last_state["stage"]) == 0 and (h4_node.get_node("PitSurfaceCap") as Node3D).visible,
-		"Scrubbing back to live Sol 1 cleanly resets Block 2 to Stage 0 flush surface caps")
+	_assert(str(wave2.last_state.get("solar_shift", "")) == "NIGHT_RECHARGE" and str((wave2.last_machinery_state["exc_a"] as Dictionary)["state"]) == "CHARGING_RAIL",
+		"Deliverable 5: Live MarsClock 21:10 LMST automatically docks fleet at WestYardChargingRail")
+	mars_clock.call("set_time", 1, 540.0) # 08:46 LMST Martian morning!
+	wave2.set_sol_override(-1.0)
+	_assert(int(wave2.last_state["stage"]) == 0 and str(wave2.last_state.get("solar_shift", "")) == "DAY_SOLAR_WORK"
+		and (h4_node.get_node("PitSurfaceCap") as Node3D).visible,
+		"Scrubbing back to live Sol 1 daytime cleanly resumes DAY_SOLAR_WORK with flush surface caps")
 	crew._snap_all_to_current_time()
 	mock_noc.queue_free()
 	mock_cd.queue_free()

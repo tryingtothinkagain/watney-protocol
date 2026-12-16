@@ -659,7 +659,56 @@ func _test_block2_empty_habs_and_tunnels(scene: Node) -> void:
 			unpowered_lit += 1
 	_assert(unpowered_lit == 0, "Unpowered Block 2 hab H5 has 0 energized lights (got %d)" % unpowered_lit)
 
-	# Partial furniture reveal (4/8 stages)
+	# Partial furniture reveal (4/8 stages) & partial curved CHAPEA vaulted roof panel reveal (5/12 West->East)
+	var roof_mat: Material = scene.call("get_roof_print_material") as Material
+	_assert(roof_mat != null, "get_roof_print_material() returns shared CHAPEA lavacrete ShaderMaterial")
+	var panel0_mesh: ArrayMesh = scene.call("build_curved_roof_panel_mesh", 0) as ArrayMesh
+	var panel6_mesh: ArrayMesh = scene.call("build_curved_roof_panel_mesh", 6) as ArrayMesh
+	_assert(panel0_mesh != null and panel0_mesh.get_surface_count() > 0, "build_curved_roof_panel_mesh(0) returns valid non-empty ArrayMesh")
+	if panel0_mesh != null and panel0_mesh.get_surface_count() > 0:
+		var a0 := panel0_mesh.get_aabb()
+		var c0 := a0.get_center()
+		_assert(a0.size.y > 0.60, "Curved roof panel 0 has real vaulted arch height > 0.60 m (got %.2f m)" % a0.size.y)
+		_assert(absf(a0.position.y) < 0.02 and absf(c0.x) < 0.05 and absf(c0.z) < 0.05, "Curved roof panel 0 centered at x=0, z=0, y_min=0 (pos=%s, center=%s)" % [str(a0.position), str(c0)])
+	if panel6_mesh != null and panel6_mesh.get_surface_count() > 0:
+		var a6 := panel6_mesh.get_aabb()
+		_assert(a6.size.y > 1.20, "Center curved roof panel 6 has tall stepped vault crown > 1.20 m (got %.2f m)" % a6.size.y)
+	var wx0_p: float = float(scene.call("get_block2_roof_panel_world_x", 1, 0))
+	var wx11_p: float = float(scene.call("get_block2_roof_panel_world_x", 1, 11))
+	_assert(wx0_p < -9.5 and wx11_p > 9.5, "get_block2_roof_panel_world_x(H5, 0..11) runs World West -> World East (%.2f -> %.2f)" % [wx0_p, wx11_p])
+
+	scene.call("apply_block2_hab_state", 1, true, true, true, false, 0, 5)
+	var h5_roof_root := h5.get_node_or_null("RoofShell/H2_Roof") as Node3D
+	_assert(h5_roof_root != null, "H5 has RoofShell/H2_Roof container")
+	if h5_roof_root != null:
+		var rp_total := 0
+		var rp_vis := 0
+		var rp_col_ok := true
+		for pi in range(12):
+			var rp_n := h5_roof_root.get_node_or_null("RoofPanel_%02d" % pi) as Node3D
+			if rp_n != null:
+				rp_total += 1
+				if rp_n.visible:
+					rp_vis += 1
+				var p_cols: Array[CollisionShape3D] = []
+				_collect_colliders(rp_n, p_cols)
+				var want_en := (pi < 5)
+				for cs: CollisionShape3D in p_cols:
+					if cs.disabled == want_en:
+						rp_col_ok = false
+		_assert(rp_total == 12, "H5 RoofShell sliced into 12 sequential RoofPanel_00..11 nodes (got %d)" % rp_total)
+		_assert(rp_vis == 5, "apply_block2_hab_state(..., roof_panels_installed=5) reveals exactly 5/12 curved roof panels (got %d)" % rp_vis)
+		_assert(rp_col_ok, "Partial roof reveal enables collision strictly on installed 0..4 and disables 5..11")
+		# Verify MarsSun remains ENABLED inside partially roofed H5 living deck (5/12 panels open!)
+		var ext_dir_partial := scene.get_node_or_null("ExteriorDirectionalLights") as Node3D
+		var pcam := Camera3D.new()
+		scene.add_child(pcam)
+		pcam.make_current()
+		pcam.global_position = Vector3(0.0, 1.5, 28.0)
+		scene.call("_update_hab_light_culling", true)
+		_assert(ext_dir_partial != null and ext_dir_partial.visible, "Partially roofed H5 (5/12 panels) keeps ExteriorDirectionalLights ENABLED so sunlight shines inside")
+		pcam.queue_free()
+
 	scene.call("apply_block2_hab_state", 1, true, true, true, true, 4)
 	var h5_furn := h5.get_node_or_null("FurnitureStages") as Node3D
 	_assert(h5_furn != null and h5_furn.get_child_count() == 8, "H5 has 8 sequential FurnitureStages groups")

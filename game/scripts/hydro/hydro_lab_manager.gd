@@ -27,14 +27,16 @@ const EARTH_VISUAL_ACTIVE_DIST_SQ := 28.0 * 28.0
 				remove_child(existing_sink)
 				existing_sink.queue_free()
 
-# Unified H2 B-03+B-04 Executive Suite Agronomy Lab inner wall bounds (x in [0.15..11.00], z in [-5.17..-0.95])
-# Keeps flush clearance off West/South/North walls, BOTH spine doorways (x=2.79 & x=8.36), and far-East CHX dehumidifier (x>10.65)
-const LAB_X0 := 0.35
-const LAB_X1 := 10.65
-const LAB_Z0 := -4.95
-const LAB_Z1 := -1.25
-const LAB_CORNER_CHAMFER := 0.14
-const LAB_CENTER := Vector3(5.50, -1.8, -3.05)
+# Unified H2 B-03+B-04 Executive Suite Agronomy Lab flush inner cleanroom panel bounds:
+# Structural shell x in [0.15..11.00], z in [-5.10..-0.95]; 2.2 cm cleanroom cladding + baseboard
+# gives inner faces at x in [0.172..10.978], z in [-5.078..-0.972] (~4 cm crisp finger clearance).
+# (Note: H2_CHX_Dehumidifier sits outside the lab on the North basement wall at z = +5.18.)
+const LAB_X0 := 0.21
+const LAB_X1 := 10.94
+const LAB_Z0 := -5.04
+const LAB_Z1 := -1.02
+const LAB_CORNER_CHAMFER := 0.08
+const LAB_CENTER := Vector3(5.55, -1.8, -3.05)
 const PREP_BENCH_POS := Vector3(0.56, -1.8, -3.05)
 const LAB_VISUAL_ACTIVE_DIST_SQ := 24.0 * 24.0
 const PC_SCREEN_ACTIVE_DIST_SQ := 12.0 * 12.0
@@ -1698,7 +1700,7 @@ func _floor_pos_clear_for_footprint(hit_p: Vector3, half_x: float, half_z: float
 		return {"ok": false, "reason": "Too close to North lab wall"}
 
 	if not earth_tutorial_mode:
-		# Small 0.14 m corner chamfer clearance ONLY at the 4 actual Mars wall corners
+		# Tight corner cove clearance matching the 0.15 m curved terracotta corner fillets
 		if (x0 - LAB_X0) + (z0 - LAB_Z0) < LAB_CORNER_CHAMFER:
 			return {"ok": false, "reason": "Clips SW wall corner"}
 		if (LAB_X1 - x1) + (z0 - LAB_Z0) < LAB_CORNER_CHAMFER:
@@ -1711,9 +1713,9 @@ func _floor_pos_clear_for_footprint(hit_p: Vector3, half_x: float, half_z: float
 		# Exact Mars H2 B-03+B-04 Executive Suite fixed station & dual spine doorway footprints
 		if _boxes_overlap(x0, x1, z0, z1, 0.18, 0.94, -4.02, -2.08):
 			return {"ok": false, "reason": "Overlaps Agronomist Prep Bench"}
-		if _boxes_overlap(x0, x1, z0, z1, 1.39, 2.17, -5.10, -4.48):
+		if _boxes_overlap(x0, x1, z0, z1, 1.44, 2.12, -5.10, -4.50):
 			return {"ok": false, "reason": "Overlaps Lab Utility Sink"}
-		if _boxes_overlap(x0, x1, z0, z1, 0.38, 1.06, -5.10, -4.48):
+		if _boxes_overlap(x0, x1, z0, z1, 0.40, 1.04, -5.08, -4.52):
 			return {"ok": false, "reason": "Overlaps Steam Autoclave"}
 		if _boxes_overlap(x0, x1, z0, z1, 2.21, 3.37, -1.72, -0.90):
 			return {"ok": false, "reason": "Blocks West Lab Doorway clearance"}

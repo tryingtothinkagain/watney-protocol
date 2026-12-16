@@ -2742,9 +2742,30 @@ func _test_hero_sprout_variance_first_mars_milestone_and_b03_b04_suite(failures:
 		_assert(bool(chk["ok"]), "Expanded B-03+B-04 Executive Suite allows 1.50x0.76m rack at x=%.3f ('%s')" % [test_x, String(chk["reason"])], failures)
 	var blk_w: Dictionary = mgr._floor_pos_clear_for_footprint(Vector3(2.79, mgr.FLOOR_Y, -1.55), 0.25, 0.20)
 	var blk_e: Dictionary = mgr._floor_pos_clear_for_footprint(Vector3(8.36, mgr.FLOOR_Y, -1.55), 0.25, 0.20)
-	var blk_chx: Dictionary = mgr._floor_pos_clear_for_footprint(Vector3(10.60, mgr.FLOOR_Y, -3.10), 0.25, 0.20)
 	_assert(not bool(blk_w["ok"]) and not bool(blk_e["ok"]), "Both B-03 West (2.79) and B-04 East (8.36) doorways block placement cleanly", failures)
-	_assert(not bool(blk_chx["ok"]), "Far-East H2_CHX_Dehumidifier edge (x > 10.65) stays protected", failures)
+
+	# 5B. Flush cleanroom wall & corner-tuck placement across all Executive Suite edges (NW, NE, SE + East/North/South walls)
+	var tuck_nw: Dictionary = mgr._floor_pos_clear_for_footprint(Vector3(0.50, mgr.FLOOR_Y, -1.26), 0.23, 0.18)
+	var tuck_ne: Dictionary = mgr._floor_pos_clear_for_footprint(Vector3(10.65, mgr.FLOOR_Y, -1.26), 0.23, 0.18)
+	var tuck_se: Dictionary = mgr._floor_pos_clear_for_footprint(Vector3(10.65, mgr.FLOOR_Y, -4.80), 0.23, 0.18)
+	var flush_e: Dictionary = mgr._floor_pos_clear_for_footprint(Vector3(10.65, mgr.FLOOR_Y, -3.10), 0.23, 0.18)
+	var flush_n: Dictionary = mgr._floor_pos_clear_for_footprint(Vector3(5.50, mgr.FLOOR_Y, -1.22), 0.23, 0.18)
+	var flush_s: Dictionary = mgr._floor_pos_clear_for_footprint(Vector3(5.50, mgr.FLOOR_Y, -4.84), 0.23, 0.18)
+	_assert(bool(tuck_nw["ok"]) and bool(tuck_ne["ok"]) and bool(tuck_se["ok"]), "Germination tray tucks cleanly into NW (0.50,-1.26), NE (10.65,-1.26) & SE (10.65,-4.80) corners", failures)
+	_assert(bool(flush_e["ok"]) and bool(flush_n["ok"]) and bool(flush_s["ok"]), "Germination tray places flush along East (10.65), North (-1.22) & South (-4.84) cleanroom walls", failures)
+
+	# Actual wall clipping, corner-cove clipping & fixed station overlaps remain strictly blocked with clear reasons
+	var clip_w: Dictionary = mgr._floor_pos_clear_for_footprint(Vector3(0.40, mgr.FLOOR_Y, -1.50), 0.23, 0.18)
+	var clip_n: Dictionary = mgr._floor_pos_clear_for_footprint(Vector3(5.50, mgr.FLOOR_Y, -1.15), 0.23, 0.18)
+	var clip_e: Dictionary = mgr._floor_pos_clear_for_footprint(Vector3(10.75, mgr.FLOOR_Y, -3.10), 0.23, 0.18)
+	var clip_s: Dictionary = mgr._floor_pos_clear_for_footprint(Vector3(5.50, mgr.FLOOR_Y, -4.90), 0.23, 0.18)
+	var clip_nw_cove: Dictionary = mgr._floor_pos_clear_for_footprint(Vector3(0.45, mgr.FLOOR_Y, -1.21), 0.23, 0.18)
+	var blk_bench: Dictionary = mgr._floor_pos_clear_for_footprint(Vector3(0.60, mgr.FLOOR_Y, -3.05), 0.23, 0.18)
+	var blk_auto: Dictionary = mgr._floor_pos_clear_for_footprint(Vector3(0.72, mgr.FLOOR_Y, -4.78), 0.23, 0.18)
+	var blk_sink: Dictionary = mgr._floor_pos_clear_for_footprint(Vector3(1.78, mgr.FLOOR_Y, -4.78), 0.23, 0.18)
+	_assert(not bool(clip_w["ok"]) and not bool(clip_n["ok"]) and not bool(clip_e["ok"]) and not bool(clip_s["ok"]), "Actual West/North/East/South cleanroom wall clips stay blocked", failures)
+	_assert(not bool(clip_nw_cove["ok"]) and String(clip_nw_cove["reason"]).find("NW wall corner") >= 0, "Actual NW corner-cove clip blocked with explicit reason ('%s')" % String(clip_nw_cove["reason"]), failures)
+	_assert(not bool(blk_bench["ok"]) and not bool(blk_auto["ok"]) and not bool(blk_sink["ok"]), "Prep Bench, Steam Autoclave & Lab Utility Sink footprints stay protected", failures)
 
 	# 6. Hero-Pass Botanical Sprout active triangle budget <= 160 tris across all stages & species
 	var fac = HydroMeshFactoryScript.new()
