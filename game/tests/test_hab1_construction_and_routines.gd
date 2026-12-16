@@ -111,6 +111,56 @@ func _run() -> void:
 		"Sol 1: Flush PitSurfaceCap covers cutout cleanly (zero Day-1 black hole)")
 	_assert(not interior_crew_root.visible, "Sol 1: Interior human fitout crew hidden")
 
+	# --- Steering Regression Check: Straightaways MUST have steer_rad == 0.0; Corners MUST turn w/ right physical sign! ---
+	var rect_lap: Array[Vector2] = [
+		Vector2(-36.0, 20.5), Vector2(36.0, 20.5),
+		Vector2(36.0, 22.0), Vector2(-36.0, 22.0), Vector2(-36.0, 20.5),
+	]
+	var ev_mid1: Dictionary = Wave2Ctrl._eval_smooth_path(rect_lap, 0.65, 0.25)
+	var ev_mid2: Dictionary = Wave2Ctrl._eval_smooth_path(rect_lap, 0.65, 0.75)
+	_assert(absf(float(ev_mid1["steer_rad"])) < 0.0001 and absf(float(ev_mid2["steer_rad"])) < 0.0001,
+		"Smooth path straightaway steering strictly 0.0000 rad (mid1=%.5f, mid2=%.5f)" % [float(ev_mid1["steer_rad"]), float(ev_mid2["steer_rad"])])
+	# Scan around corner 1 (+36, 20.5 -> +36, 22.0, turning RIGHT from +X toward +Z => negative steer_rad!)
+	var min_corner_steer: float = 0.0
+	for ci in range(470, 515):
+		var ev_c: Dictionary = Wave2Ctrl._eval_smooth_path(rect_lap, 0.65, float(ci) / 1000.0)
+		min_corner_steer = minf(min_corner_steer, float(ev_c["steer_rad"]))
+	_assert(min_corner_steer < -0.05,
+		"Smooth path corner arc steers smoothly into RIGHT turn (min_steer=%.3f rad < -0.05)" % min_corner_steer)
+	# Verify live CON-EXC-01A wheel steer nodes on Stage 0 mid-straightaway (Sol 1.0025 -> gu = 0.225!)
+	wave2.set_sol_override(1.0025)
+	var exc_a_node: Node3D = wave2.get_node_or_null("CON_EXC_01A_GradingExcavator") as Node3D
+	var exc_b_node: Node3D = wave2.get_node_or_null("CON_EXC_01_ActiveExcavator") as Node3D
+	var max_straight_wheel_y: float = 0.0
+	for sn in ["WheelSteer_FL", "WheelSteer_FR", "WheelSteer_RL", "WheelSteer_RR"]:
+		var st_n: Node3D = exc_a_node.find_child(sn, true, false) as Node3D
+		if st_n != null:
+			max_straight_wheel_y = maxf(max_straight_wheel_y, absf(st_n.rotation.y))
+	_assert(max_straight_wheel_y < 0.001,
+		"Stage 0 mid-straightaway: CON-EXC-01A all 4 WheelSteer nodes dead straight (max |rot.y|=%.5f rad)" % max_straight_wheel_y)
+
+	# --- Dedicated West Topsoil Quarry (-104, +68) Verification (Zero Ugly Cone!) ---
+	_assert(wave2.get_node_or_null("WestBorrowMound") == null,
+		"Old ugly WestBorrowMound CylinderMesh cone completely DELETED")
+	var quarry_root: Node3D = wave2.get_node_or_null("WestTopsoilQuarry") as Node3D
+	_assert(quarry_root != null
+		and quarry_root.get_node_or_null("QuarryScrapedBench") != null
+		and quarry_root.get_node_or_null("QuarryCollectionWindrow") != null
+		and quarry_root.get_node_or_null("QuarryHaulTrack") != null
+		and quarry_root.get_node_or_null("QuarrySiteSign") != null,
+		"WestTopsoilQuarry (-104, +68) built with scraped bench, sculpted windrow, haul track & site sign")
+	# At Sol 1.0025 (fposmod(1.0025*64, 1) = 0.16 -> mid-straight 24 m scrape lane inside quarry!), check CON-EXC-01B!
+	var exc_b_s0_pos: Vector3 = (wave2.last_machinery_state["exc_b"] as Dictionary)["pos"] as Vector3
+	var max_q_wheel_y: float = 0.0
+	for sn in ["WheelSteer_FL", "WheelSteer_FR", "WheelSteer_RL", "WheelSteer_RR"]:
+		var st_n: Node3D = exc_b_node.find_child(sn, true, false) as Node3D
+		if st_n != null:
+			max_q_wheel_y = maxf(max_q_wheel_y, absf(st_n.rotation.y))
+	_assert(exc_b_s0_pos.x < -90.0 and exc_b_s0_pos.x > -120.0 and exc_b_s0_pos.z > 58.0 and exc_b_s0_pos.z < 78.0,
+		"Sol 1: CON-EXC-01B actually scrapes inside Dedicated West Topsoil Quarry (pos=(%.1f, %.1f))" % [exc_b_s0_pos.x, exc_b_s0_pos.z])
+	_assert(max_q_wheel_y < 0.001,
+		"Sol 1 Quarry straight lane: CON-EXC-01B all 4 WheelSteer nodes dead straight (max |rot.y|=%.5f rad)" % max_q_wheel_y)
+
 	# --- Checkpoint 2: Sol 60 (Stage 1A Oversized 3.85 m Permafrost Pit + CON-EXC-01B inside!) ---
 	wave2.set_sol_override(60.0)
 	var st60: Dictionary = wave2.last_state
@@ -143,6 +193,19 @@ func _run() -> void:
 	wave2.set_sol_override(130.002)
 	var hop_r2: float = hop_wheel.rotation.z if hop_wheel != null else 0.0
 	_assert(absf(hop_r2 - hop_r1) > 0.1, "Sol 130: Hopper_SupportWheel_Roll rolls cleanly with GantryBridge_X")
+
+	# Verify Stage 1B (Sol 130) CON-EXC-01B scrapes/loads at WestTopsoilQuarry & CON-HAUL-01 hauls full Quarry -> Block 2 run!
+	var q_cyc_len: float = 1.0 / Wave2Ctrl.HAUL_CYCLE_FREQ
+	var q_base: float = floor(130.0 * Wave2Ctrl.HAUL_CYCLE_FREQ) * q_cyc_len
+	wave2.set_sol_override(q_base + 0.12 * q_cyc_len) # WAIT_LOAD at Quarry Loading Bay (-86, +64)
+	var h_at_quarry: Vector3 = (wave2.last_machinery_state["hauler"] as Dictionary)["pos"] as Vector3
+	var eb_at_quarry: Vector3 = (wave2.last_machinery_state["exc_b"] as Dictionary)["pos"] as Vector3
+	wave2.set_sol_override(q_base + 0.65 * q_cyc_len) # DUMP_52DEG at Block 2 active pit!
+	var h_at_b2: Vector3 = (wave2.last_machinery_state["hauler"] as Dictionary)["pos"] as Vector3
+	_assert(eb_at_quarry.x < -80.0 and eb_at_quarry.z > 58.0,
+		"Sol 130: CON-EXC-01B loads dry topsoil at WestTopsoilQuarry (pos=(%.1f, %.1f))" % [eb_at_quarry.x, eb_at_quarry.z])
+	_assert(h_at_quarry.x < -80.0 and h_at_b2.x > -45.0,
+		"Sol 130: CON-HAUL-01 travels full Quarry (x=%.1f) -> Block 2 (x=%.1f) haul road" % [h_at_quarry.x, h_at_b2.x])
 
 	# --- Checkpoint 4: Sol 230 (Stage 2 Real BasementShells inside lined pit + 1.60 m Annular Backfill + E-W Tunnels) ---
 	wave2.set_sol_override(230.0)

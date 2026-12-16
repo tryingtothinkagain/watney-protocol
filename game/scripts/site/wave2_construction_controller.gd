@@ -79,7 +79,10 @@ const HAB_CENTERS_XZ: Array[Vector2] = [
 	Vector2(30.0, BLOCK2_CENTER_Z),
 ]
 const CASTING_APRON_XZ: Vector2 = Vector2(-52.0, 30.0)
-const BORROW_PILE_XZ: Vector2 = Vector2(-48.0, 22.5)
+const QUARRY_CENTER_XZ: Vector2 = Vector2(-104.0, 68.0)
+const QUARRY_LOAD_DOCK_XZ: Vector2 = Vector2(-86.0, 64.0)
+const QUARRY_EXC_POUR_XZ: Vector2 = Vector2(-86.0, 66.65)
+const STAGE1A_SPOIL_DOCK_XZ: Vector2 = Vector2(-60.0, 26.0)
 
 const HAULER_BARREL_LEN: float = 0.460
 const HAULER_BELLOWS_REST_LEN: float = 0.120295
@@ -89,16 +92,15 @@ const CRANE_WHEEL_RADIUS: float = 0.350
 const CRANE_STOWED_XZ: Vector2 = Vector2(-45.5, 31.5)
 const EXC_B_STANDBY_XZ: Vector2 = Vector2(-54.8, 18.0)
 const HAULER_STANDBY_XZ: Vector2 = Vector2(-49.5, 15.0)
-const BORROW_DOCK_XZ: Vector2 = Vector2(-44.6, 20.2)
-const EXC_POUR_DOCK_XZ: Vector2 = Vector2(-44.6, 22.85)
 const CASTING_BIN_DOCK_XZ: Vector2 = Vector2(-44.8, 27.6)
 
-# Synchronized deterministic cycle frequencies (pure O(1) from continuous sol)
-const HAUL_CYCLE_FREQ: float = 240.0
+# Synchronized deterministic cycle frequencies (pure O(1) from continuous sol;
+# calibrated for realistic ~0.4-0.9 m/s autonomous Mars ground speeds along the ~100 m quarry haul road!)
+const HAUL_CYCLE_FREQ: float = 80.0
 const SINTER_CYCLE_FREQ: float = 72.0
 const PRINT_CYCLE_FREQ: float = 96.0
 const CRANE_HOIST_FREQ: float = 96.0
-const EXC_PHASE01_FREQ: float = 180.0
+const EXC_QUARRY_FREQ: float = 64.0
 const CREW_SWEEP_FREQ: float = 160.0
 
 const GANTRY_SUPPORT_WHEEL_RADIUS: float = 0.340
@@ -129,7 +131,8 @@ var last_countdown_text: String = ""
 # Dynamic visual node references
 var _hab_nodes: Array[Dictionary] = []
 var _tunnel_trenches: Array[Node3D] = []
-var _borrow_mound: Node3D = null
+var _quarry_root: Node3D = null
+var _quarry_windrow: Node3D = null
 var _survey_root: Node3D = null
 var _interior_crew_root: Node3D = null
 var _interior_workers: Array[Dictionary] = []
@@ -524,16 +527,18 @@ func _apply_visuals(sol: float) -> void:
 	if _survey_root != null:
 		_survey_root.visible = (stage <= 1)
 
-	# 3. West Borrow Mound grows during Stage 1A pit excavation, then shrinks as dry topsoil & binder are hauled
-	if _borrow_mound != null:
-		var mound_s: float = 0.60
-		if stage == 1:
-			mound_s = lerpf(0.65, 1.35, clampf((sol - SOL_STAGE1A_START) / 95.0, 0.0, 1.0))
+	# 3. West Topsoil Quarry collection windrow grows as excavators strip topsoil & fluctuates with haulage
+	if _quarry_windrow != null:
+		var wr_s: float = 0.72
+		if stage == 0:
+			wr_s = lerpf(0.65, 0.92, clampf(sol / SOL_STAGE1A_START, 0.0, 1.0))
+		elif stage == 1:
+			wr_s = 0.95
 		elif stage == 2:
-			mound_s = lerpf(1.35, 0.95, clampf((sol - SOL_STAGE1B_START) / 65.0, 0.0, 1.0))
+			wr_s = lerpf(1.15, 0.88, clampf((sol - SOL_STAGE1B_START) / 65.0, 0.0, 1.0))
 		elif stage >= 3:
-			mound_s = maxf(0.42, 0.95 - clampf((sol - SOL_STAGE2_START) / 360.0, 0.0, 0.53))
-		_borrow_mound.scale = Vector3(1.0, mound_s, 1.0)
+			wr_s = maxf(0.55, 0.92 - clampf((sol - SOL_STAGE2_START) / 380.0, 0.0, 0.37))
+		_quarry_windrow.scale = Vector3(1.0, wr_s, 1.0)
 
 	# 4. Surface tunnel trenches visible during Stage 1B & early Stage 2 before backfill covers them
 	for t_node in _tunnel_trenches:
@@ -806,39 +811,103 @@ static func _lerp_angle_shortest(a: float, b: float, t: float) -> float:
 	return a + diff * clampf(t, 0.0, 1.0)
 
 
+static func _sample_path_tangent_yaw(
+	sampled: Array[Vector2],
+	cum: PackedFloat32Array,
+	total_len: float,
+	d_query: float,
+	is_closed: bool
+) -> float:
+	var n_segs: int = sampled.size() - 1
+	if n_segs <= 0 or total_len < 1e-4:
+		return 0.0
+	var d: float = fposmod(d_query, total_len) if is_closed else clampf(d_query, 0.0, total_len)
+	var lo: int = 0
+	var hi: int = n_segs - 1
+	while lo < hi:
+		var mid: int = (lo + hi) >> 1
+		if d <= cum[mid + 1]:
+			hi = mid
+		else:
+			lo = mid + 1
+	var dv: Vector2 = sampled[lo + 1] - sampled[lo]
+	if dv.length_squared() <= 1e-10:
+		# Fallback scan to nearest non-degenerate segment
+		for k in range(1, n_segs):
+			var fwd_i: int = (lo + k) % n_segs if is_closed else mini(n_segs - 1, lo + k)
+			dv = sampled[fwd_i + 1] - sampled[fwd_i]
+			if dv.length_squared() > 1e-10:
+				break
+	return atan2(dv.x, dv.y) if dv.length_squared() > 1e-10 else 0.0
+
+
 static func _eval_smooth_path(pts: Array[Vector2], corner_r: float, t_norm: float) -> Dictionary:
 	if pts.is_empty():
 		return {"pos": Vector2.ZERO, "dir": Vector2(0.0, 1.0), "yaw": 0.0, "dist_m": 0.0, "total_len": 0.0, "steer_rad": 0.0}
 	if pts.size() == 1:
 		return {"pos": pts[0], "dir": Vector2(0.0, 1.0), "yaw": 0.0, "dist_m": 0.0, "total_len": 0.0, "steer_rad": 0.0}
 
-	var sampled: Array[Vector2] = [pts[0]]
 	var n_pts: int = pts.size()
-	for i in range(1, n_pts - 1):
-		var p_prev: Vector2 = pts[i - 1]
-		var p_cur: Vector2 = pts[i]
-		var p_next: Vector2 = pts[i + 1]
-		var v_in: Vector2 = p_cur - p_prev
-		var v_out: Vector2 = p_next - p_cur
-		var l_in: float = v_in.length()
-		var l_out: float = v_out.length()
-		if l_in < 0.01 or l_out < 0.01:
-			sampled.append(p_cur)
-			continue
-		var d: float = minf(corner_r, minf(l_in * 0.42, l_out * 0.42))
-		var u_in: Vector2 = v_in / l_in
-		var u_out: Vector2 = v_out / l_out
-		var p_a: Vector2 = p_cur - u_in * d
-		var p_b: Vector2 = p_cur + u_out * d
-		sampled.append(p_a)
-		const ARC_SUBS: int = 6
-		for s_i in range(1, ARC_SUBS):
-			var u: float = float(s_i) / float(ARC_SUBS)
-			var omt: float = 1.0 - u
-			var q: Vector2 = (omt * omt) * p_a + (2.0 * omt * u) * p_cur + (u * u) * p_b
-			sampled.append(q)
-		sampled.append(p_b)
-	sampled.append(pts[n_pts - 1])
+	var is_closed: bool = (n_pts >= 4 and pts[0].distance_to(pts[n_pts - 1]) < 0.05)
+	var sampled: Array[Vector2] = []
+	const ARC_SUBS: int = 6
+
+	if is_closed:
+		# Fillet ALL unique loop vertices (0 .. n_uniq - 1) so closed laps have zero wrap kink at t=0/1!
+		var n_uniq: int = n_pts - 1
+		var loop_start: Vector2 = pts[0]
+		for i in range(n_uniq):
+			var p_prev: Vector2 = pts[(i - 1 + n_uniq) % n_uniq]
+			var p_cur: Vector2 = pts[i]
+			var p_next: Vector2 = pts[(i + 1) % n_uniq]
+			var v_in: Vector2 = p_cur - p_prev
+			var v_out: Vector2 = p_next - p_cur
+			var l_in: float = v_in.length()
+			var l_out: float = v_out.length()
+			if l_in < 0.01 or l_out < 0.01:
+				if i == 0:
+					loop_start = p_cur
+				sampled.append(p_cur)
+				continue
+			var d: float = minf(corner_r, minf(l_in * 0.42, l_out * 0.42))
+			var u_in: Vector2 = v_in / l_in
+			var u_out: Vector2 = v_out / l_out
+			var p_a: Vector2 = p_cur - u_in * d
+			var p_b: Vector2 = p_cur + u_out * d
+			if i == 0:
+				loop_start = p_a
+			sampled.append(p_a)
+			for s_i in range(1, ARC_SUBS):
+				var u: float = float(s_i) / float(ARC_SUBS)
+				var omt: float = 1.0 - u
+				sampled.append((omt * omt) * p_a + (2.0 * omt * u) * p_cur + (u * u) * p_b)
+			sampled.append(p_b)
+		sampled.append(loop_start)
+	else:
+		sampled.append(pts[0])
+		for i in range(1, n_pts - 1):
+			var p_prev: Vector2 = pts[i - 1]
+			var p_cur: Vector2 = pts[i]
+			var p_next: Vector2 = pts[i + 1]
+			var v_in: Vector2 = p_cur - p_prev
+			var v_out: Vector2 = p_next - p_cur
+			var l_in: float = v_in.length()
+			var l_out: float = v_out.length()
+			if l_in < 0.01 or l_out < 0.01:
+				sampled.append(p_cur)
+				continue
+			var d: float = minf(corner_r, minf(l_in * 0.42, l_out * 0.42))
+			var u_in: Vector2 = v_in / l_in
+			var u_out: Vector2 = v_out / l_out
+			var p_a: Vector2 = p_cur - u_in * d
+			var p_b: Vector2 = p_cur + u_out * d
+			sampled.append(p_a)
+			for s_i in range(1, ARC_SUBS):
+				var u: float = float(s_i) / float(ARC_SUBS)
+				var omt: float = 1.0 - u
+				sampled.append((omt * omt) * p_a + (2.0 * omt * u) * p_cur + (u * u) * p_b)
+			sampled.append(p_b)
+		sampled.append(pts[n_pts - 1])
 
 	var cum: PackedFloat32Array = PackedFloat32Array()
 	cum.resize(sampled.size())
@@ -864,14 +933,21 @@ static func _eval_smooth_path(pts: Array[Vector2], corner_r: float, t_norm: floa
 	var dir: Vector2 = dv.normalized() if dv.length_squared() > 1e-8 else Vector2(0.0, 1.0)
 	var yaw: float = atan2(dir.x, dir.y)
 
-	var prev_i: int = maxi(0, seg_i - 1)
-	var next_i: int = mini(sampled.size() - 2, seg_i + 1)
-	var dv_prev: Vector2 = sampled[prev_i + 1] - sampled[prev_i]
-	var dv_next: Vector2 = sampled[next_i + 1] - sampled[next_i]
-	var yaw_prev: float = atan2(dv_prev.x, dv_prev.y) if dv_prev.length_squared() > 1e-8 else yaw
-	var yaw_next: float = atan2(dv_next.x, dv_next.y) if dv_next.length_squared() > 1e-8 else yaw
-	var dyaw: float = fposmod(yaw_next - yaw_prev + PI, TAU) - PI
-	var steer_rad: float = clampf(dyaw * 0.85, -0.40, 0.40)
+	# True arc-length local tangent sampling (+/- 0.55 m):
+	# On any straightaway > 0.55 m from a corner arc, yaw_ahead == yaw_behind -> steer_rad == 0.0000!
+	# Through corners, computes exact 4WS Ackermann steering angle atan(half_wheelbase * kappa).
+	const STEER_LOOK_DS: float = 0.55
+	const HALF_WHEELBASE_M: float = 1.15
+	var d_behind: float = target_d - STEER_LOOK_DS
+	var d_ahead: float = target_d + STEER_LOOK_DS
+	var span_ds: float = (2.0 * STEER_LOOK_DS) if is_closed else maxf(0.10, minf(total_len, d_ahead) - maxf(0.0, d_behind))
+	var yaw_behind: float = _sample_path_tangent_yaw(sampled, cum, total_len, d_behind, is_closed)
+	var yaw_ahead: float = _sample_path_tangent_yaw(sampled, cum, total_len, d_ahead, is_closed)
+	var dyaw: float = fposmod(yaw_ahead - yaw_behind + PI, TAU) - PI
+	var steer_rad: float = 0.0
+	if absf(dyaw) > 1e-5:
+		var kappa: float = dyaw / span_ds
+		steer_rad = clampf(atan(HALF_WHEELBASE_M * kappa), -0.40, 0.40)
 
 	return {
 		"pos": pos,
@@ -881,6 +957,20 @@ static func _eval_smooth_path(pts: Array[Vector2], corner_r: float, t_norm: floa
 		"total_len": total_len,
 		"steer_rad": steer_rad,
 	}
+
+
+func _terrain_basis_with_yaw(pos_xz: Vector2, yaw_rad: float, flat_override: bool = false) -> Basis:
+	var fwd_flat := Vector3(sin(yaw_rad), 0.0, cos(yaw_rad))
+	if flat_override:
+		return Basis(Vector3.UP, yaw_rad)
+	var hl: float = _sample_ground(pos_xz.x - 1.2, pos_xz.y)
+	var hr: float = _sample_ground(pos_xz.x + 1.2, pos_xz.y)
+	var hd: float = _sample_ground(pos_xz.x, pos_xz.y - 1.2)
+	var hu: float = _sample_ground(pos_xz.x, pos_xz.y + 1.2)
+	var up_n := Vector3((hl - hr) / 2.4, 1.0, (hd - hu) / 2.4).normalized()
+	var right_v := up_n.cross(fwd_flat).normalized()
+	var fwd_v := right_v.cross(up_n).normalized()
+	return Basis(right_v, up_n, fwd_v)
 
 
 func _apply_excavator_pose(
@@ -910,9 +1000,10 @@ func _apply_excavator_pose(
 	if not vis:
 		return {"visible": false, "state": state_name}
 
-	var gy: float = override_y if override_y > -500.0 else _sample_ground(pos_xz.x, pos_xz.y)
+	var is_pit_floor: bool = (override_y > -500.0)
+	var gy: float = override_y if is_pit_floor else _sample_ground(pos_xz.x, pos_xz.y)
 	rig.position = Vector3(pos_xz.x, gy, pos_xz.y)
-	rig.rotation.y = yaw_rad
+	rig.basis = _terrain_basis_with_yaw(pos_xz, yaw_rad, is_pit_floor)
 
 	var arm_f: Node3D = exc.get("arm_f") as Node3D
 	var arm_r: Node3D = exc.get("arm_r") as Node3D
@@ -955,6 +1046,7 @@ func _apply_excavator_pose(
 		"front_arm_deg": front_arm_deg,
 		"rear_arm_deg": rear_arm_deg,
 		"wheel_rot": wheel_rot,
+		"steer_rad": steer_rad,
 		"pouring": pour_vis,
 		"pos": Vector3(pos_xz.x, gy, pos_xz.y),
 	}
@@ -1173,7 +1265,8 @@ func _update_machinery(
 			}
 		else:
 			var h_state_name: String = "WAIT_LOAD"
-			var cur_xz: Vector2 = BORROW_DOCK_XZ
+			var load_dock_xz: Vector2 = STAGE1A_SPOIL_DOCK_XZ if stage == 1 else QUARRY_LOAD_DOCK_XZ
+			var cur_xz: Vector2 = load_dock_xz
 			var cur_y: float = PAD_Y
 			var yaw_rad: float = PI * 0.5
 			var travel_m: float = 0.0
@@ -1186,62 +1279,122 @@ func _update_machinery(
 			var dock_xz: Vector2 = Vector2.ZERO
 			var dock_approach_xz: Vector2 = Vector2.ZERO
 			var dock_yaw: float = -PI * 0.5
-			var ramp_start_x: float = active_xz.x - 9.5
-			var ramp_end_x: float = active_xz.x + 1.5
+			var ramp_start_x: float = active_xz.x - 12.2
+			var ramp_end_x: float = active_xz.x - 1.5
 			var down_into_pit: bool = (stage == 1 or stage == 2)
 
-			if stage == 1 or stage == 2:
-				# Hauling spoil out of pit (Stage 1A) OR hauling bright dry topsoil into pit (Stage 1B)!
-				dock_xz = Vector2(active_xz.x + 3.2, 26.2)
-				dock_approach_xz = Vector2(active_xz.x + 1.5, 25.4)
+			if stage == 1:
+				# Stage 1A: Haul excavated permafrost spoil between active pit ramp & West spoil dump (-60, +26)
+				dock_xz = Vector2(active_xz.x + 1.2, 26.2)
+				dock_approach_xz = Vector2(active_xz.x - 1.5, 25.4)
 				dock_yaw = -PI * 0.5
 				haul_pts = [
-					BORROW_DOCK_XZ,
-					Vector2(ramp_start_x, 19.2),
+					STAGE1A_SPOIL_DOCK_XZ,
+					Vector2(-48.0, 20.4),
+					Vector2(ramp_start_x, 20.4),
 					Vector2(ramp_start_x, 25.2),
 					dock_approach_xz,
 				]
 				return_pts = [
 					dock_xz,
 					Vector2(ramp_start_x, 25.2),
-					Vector2(ramp_start_x, 19.2),
-					BORROW_DOCK_XZ,
+					Vector2(ramp_start_x, 20.4),
+					Vector2(-48.0, 20.4),
+					STAGE1A_SPOIL_DOCK_XZ,
+				]
+			elif stage == 2:
+				# Stage 1B: Haul bright dry topsoil down full ~100 m Quarry Haul Road (-86,+64) -> active pit thermal liner!
+				dock_xz = Vector2(active_xz.x + 1.2, 26.2)
+				dock_approach_xz = Vector2(active_xz.x - 1.5, 25.4)
+				dock_yaw = -PI * 0.5
+				haul_pts = [
+					QUARRY_LOAD_DOCK_XZ,
+					Vector2(-74.0, 53.0),
+					Vector2(-62.0, 41.0),
+					Vector2(-54.0, 32.0),
+					Vector2(-48.0, 20.4),
+					Vector2(ramp_start_x, 20.4),
+					Vector2(ramp_start_x, 25.2),
+					dock_approach_xz,
+				]
+				return_pts = [
+					dock_xz,
+					Vector2(ramp_start_x, 25.2),
+					Vector2(ramp_start_x, 20.4),
+					Vector2(-48.0, 20.4),
+					Vector2(-54.0, 32.0),
+					Vector2(-62.0, 41.0),
+					Vector2(-74.0, 53.0),
+					QUARRY_LOAD_DOCK_XZ,
 				]
 			elif stage == 5:
-				# Stage 4 (Roof Hoisting): haul aggregate to West Roof Casting Apron bin
+				# Stage 4 (Roof Hoisting): Haul dry aggregate from West Quarry (-86,+64) -> West Roof Casting Apron bin
 				dock_xz = CASTING_BIN_DOCK_XZ
 				dock_approach_xz = Vector2(-42.4, 27.6)
 				dock_yaw = PI * 0.5
-				haul_pts = [BORROW_DOCK_XZ, Vector2(-42.0, 20.2), Vector2(-41.8, 24.4), dock_approach_xz]
-				return_pts = [dock_approach_xz, Vector2(-41.8, 24.4), Vector2(-42.0, 20.2), Vector2(-44.0, 19.6), BORROW_DOCK_XZ]
+				haul_pts = [
+					QUARRY_LOAD_DOCK_XZ,
+					Vector2(-74.0, 53.0),
+					Vector2(-62.0, 41.0),
+					Vector2(-54.0, 32.0),
+					Vector2(-48.0, 21.0),
+					Vector2(-41.8, 21.0),
+					Vector2(-41.8, 25.2),
+					dock_approach_xz,
+				]
+				return_pts = [
+					dock_approach_xz,
+					Vector2(-41.8, 25.2),
+					Vector2(-41.8, 21.0),
+					Vector2(-48.0, 21.0),
+					Vector2(-54.0, 32.0),
+					Vector2(-62.0, 41.0),
+					Vector2(-74.0, 53.0),
+					QUARRY_LOAD_DOCK_XZ,
+				]
 			else:
-				# Stage 2 (Annular Backfill) & Stage 3 (Living Shell Print):
-				# Route South of completed South-facing airlock ramp toes (z = 17.8 m!) then swing to silo!
-				var silo_x: float = maxf(BORROW_DOCK_XZ.x + 4.0, gantry_world_x - 3.60)
+				# Stage 2 (1.60 m Annular Backfill) & Stage 3 (Living Shell Print):
+				# Drive full ~100-130 m Quarry Haul Road -> North Street (z=17.8 clear of South airlocks!) -> silo/collar!
+				var silo_x: float = maxf(-40.5, gantry_world_x - 3.60)
 				dock_xz = Vector2(silo_x, 20.2) if stage == 4 else Vector2(active_xz.x - 11.8, 22.0)
 				dock_approach_xz = Vector2(dock_xz.x - 1.8, 18.2)
 				dock_yaw = -PI * 0.5
-				var mid_x: float = lerpf(BORROW_DOCK_XZ.x, dock_approach_xz.x, 0.5)
 				var lane_z: float = 17.8 if stage == 4 else 19.2
-				haul_pts = [BORROW_DOCK_XZ, Vector2(mid_x, lane_z), Vector2(dock_approach_xz.x - 1.4, lane_z), dock_approach_xz]
-				return_pts = [dock_xz, Vector2(mid_x, lane_z + 0.4), Vector2(BORROW_DOCK_XZ.x + 1.8, 19.2), BORROW_DOCK_XZ]
+				haul_pts = [
+					QUARRY_LOAD_DOCK_XZ,
+					Vector2(-74.0, 53.0),
+					Vector2(-62.0, 41.0),
+					Vector2(-54.0, 32.0),
+					Vector2(-48.0, lane_z),
+					Vector2(dock_approach_xz.x - 1.4, lane_z),
+					dock_approach_xz,
+				]
+				return_pts = [
+					dock_xz,
+					Vector2(dock_approach_xz.x - 1.4, lane_z + 0.4),
+					Vector2(-48.0, lane_z + 0.4),
+					Vector2(-54.0, 32.0),
+					Vector2(-62.0, 41.0),
+					Vector2(-74.0, 53.0),
+					QUARRY_LOAD_DOCK_XZ,
+				]
 
-			var out_info: Dictionary = _eval_smooth_path(haul_pts, 1.8, 1.0)
-			var ret_info: Dictionary = _eval_smooth_path(return_pts, 1.8, 1.0)
+			var out_info: Dictionary = _eval_smooth_path(haul_pts, 3.2, 1.0)
+			var ret_info: Dictionary = _eval_smooth_path(return_pts, 3.2, 1.0)
 			var out_len: float = float(out_info["total_len"])
 			var ret_len: float = float(ret_info["total_len"])
 			var cyc_base_dist: float = float(haul_cyc_idx) * (out_len + ret_len + 4.0)
 
-			if cyc_u < 0.24:
+			if cyc_u < 0.22:
 				h_state_name = "WAIT_LOAD"
-				cur_xz = BORROW_DOCK_XZ
+				cur_xz = load_dock_xz
 				yaw_rad = PI * 0.5
 				travel_m = cyc_base_dist
-				fill_frac = _smoothstep01((cyc_u - 0.06) / 0.13)
+				fill_frac = _smoothstep01((cyc_u - 0.05) / 0.13)
 			elif cyc_u < 0.54:
 				h_state_name = "HAUL_LOADED"
-				var f: float = _smoothstep01((cyc_u - 0.24) / 0.30)
-				var ev: Dictionary = _eval_smooth_path(haul_pts, 1.8, f)
+				var f: float = _smoothstep01((cyc_u - 0.22) / 0.32)
+				var ev: Dictionary = _eval_smooth_path(haul_pts, 3.2, f)
 				cur_xz = ev["pos"] as Vector2
 				yaw_rad = float(ev["yaw"])
 				travel_m = cyc_base_dist + float(ev["dist_m"])
@@ -1270,25 +1423,27 @@ func _update_machinery(
 			elif cyc_u < 0.96:
 				h_state_name = "RETURN_EMPTY"
 				var f: float = _smoothstep01((cyc_u - 0.70) / 0.26)
-				var ev: Dictionary = _eval_smooth_path(return_pts, 1.8, f)
+				var ev: Dictionary = _eval_smooth_path(return_pts, 3.2, f)
 				cur_xz = ev["pos"] as Vector2
 				yaw_rad = float(ev["yaw"])
 				travel_m = cyc_base_dist + out_len + 1.8 + float(ev["dist_m"])
 			else:
 				h_state_name = "ALIGN_BORROW"
 				var f: float = _smoothstep01((cyc_u - 0.96) / 0.04)
-				cur_xz = BORROW_DOCK_XZ
+				cur_xz = load_dock_xz
 				yaw_rad = _lerp_angle_shortest(float(ret_info["yaw"]), PI * 0.5, f)
 				travel_m = cyc_base_dist + out_len + ret_len + 2.2 + f * 1.8
 
-			# Compute smooth ramp elevation when driving down into the active oversized pit in Stage 1A/1B!
+			# Compute smooth terrain elevation (and ramp descent inside active pit in Stage 1A/1B!)
 			cur_y = _sample_ground(cur_xz.x, cur_xz.y)
-			if down_into_pit and cur_xz.y > 23.0 and absf(cur_xz.x - active_xz.x) < B2_PIT_HALF_X:
+			var on_pit_ramp: bool = false
+			if down_into_pit and cur_xz.y > 22.8 and cur_xz.y < 36.5 and absf(cur_xz.x - active_xz.x) < B2_PIT_HALF_X:
+				on_pit_ramp = true
 				var ramp_t: float = clampf((cur_xz.x - ramp_start_x) / maxf(1.0, ramp_end_x - ramp_start_x), 0.0, 1.0)
 				cur_y = lerpf(PAD_Y, act_pit_y, ramp_t)
 
 			_hauler_rig.position = Vector3(cur_xz.x, cur_y, cur_xz.y)
-			_hauler_rig.rotation.y = yaw_rad
+			_hauler_rig.basis = _terrain_basis_with_yaw(cur_xz, yaw_rad, on_pit_ramp)
 			var wheel_rot: float = travel_m / HAULER_WHEEL_RADIUS
 			for hw in _haul_wheels:
 				hw.rotation.x = wheel_rot
@@ -1313,7 +1468,9 @@ func _update_machinery(
 		exc_a_state = _apply_excavator_pose(_exc_a, false, Vector2.ZERO, 0.0, 9.2, -9.2, 0.0, 0.0, 0.0, 0.0, true, false, sol, "RETURNED_H1_YARD")
 		exc_b_state = _apply_excavator_pose(_exc_b, true, EXC_B_STANDBY_XZ, 0.25, 9.2, -9.2, 0.0, 0.0, 0.0, 0.0, false, false, sol, "STANDBY_PARKED")
 	elif stage == 0:
-		# Stage 0: Unit A grades Block 2 pad apron w/ LANCE blade; Unit B works West borrow cut
+		# Stage 0: Unit A grades Block 2 pad apron (long dead-straight E-W passes);
+		# Unit B works out at Dedicated West Topsoil Quarry (-104, +68) scraping 24 m straight parallel lanes
+		# and pouring onto the quarry collection windrow!
 		var grade_pts_0: Array[Vector2] = [
 			Vector2(-36.0, 20.5), Vector2(36.0, 20.5),
 			Vector2(36.0, 22.0), Vector2(-36.0, 22.0), Vector2(-36.0, 20.5),
@@ -1326,8 +1483,14 @@ func _update_machinery(
 			9.2, -14.0, 0.0, 0.0, g_dist / EXCAVATOR_WHEEL_RADIUS, float(g_ev["steer_rad"]),
 			true, false, sol, "GRADE_BLOCK2_APRON"
 		)
-		var dp0: Array[Vector2] = [Vector2(-55.8, 20.6), Vector2(-55.8, 24.6), Vector2(-53.4, 24.4), Vector2(-52.2, 22.5)]
-		exc_b_state = _update_excavator_dig_pour_loop(_exc_b, sol, EXC_PHASE01_FREQ, dp0, Vector2(-52.2, 22.5), PI * 0.5, false, "BORROW_DIG_POUR")
+		var q_lane: int = int(floor(sol * EXC_QUARRY_FREQ)) % 3
+		var qz: float = 63.0 + float(q_lane) * 5.0 # 63.0, 68.0, 73.0 -> 24 m straight parallel scrape strips!
+		var dp0: Array[Vector2] = [
+			Vector2(-116.0, qz),
+			Vector2(-92.0, qz),
+			Vector2(-90.8, 68.0),
+		]
+		exc_b_state = _update_excavator_dig_pour_loop(_exc_b, sol, EXC_QUARRY_FREQ, dp0, Vector2(-90.8, 68.0), PI * 0.5, false, "QUARRY_TOPSOIL_SCRAPE")
 	elif stage == 1:
 		# Stage 1A (Oversized Permafrost Pit Dig):
 		# Unit B physically descends down into the active oversized pit spinning dual drums on permafrost floor!
@@ -1793,13 +1956,15 @@ func _update_excavator_synchronized_loader(
 	is_active_loader: bool,
 	is_unit_a: bool
 ) -> Dictionary:
+	# Dedicated West Topsoil Quarry (-104, +68) 22 m straight parallel scraping lanes!
+	# Unit A works North quarry lanes (z = 71.5..74.5); Unit B works South quarry lanes (z = 61.5..64.5) -> ZERO overlap!
 	var dig_pts: Array[Vector2] = []
 	if is_unit_a:
-		dig_pts = [Vector2(-52.2, 26.2), Vector2(-45.8, 26.2), Vector2(-44.6, 24.4)]
+		dig_pts = [Vector2(-116.0, 73.2), Vector2(-93.0, 73.2), Vector2(-88.5, 69.2)]
 	else:
-		dig_pts = [Vector2(-55.2, 20.4), Vector2(-55.0, 24.8), Vector2(-48.4, 24.6)]
+		dig_pts = [Vector2(-116.0, 62.6), Vector2(-93.0, 62.6), Vector2(-88.5, 66.2)]
 	var stage_xz: Vector2 = dig_pts[dig_pts.size() - 1]
-	var out_len: float = float(_eval_smooth_path(dig_pts, 1.1, 1.0)["total_len"])
+	var out_len: float = float(_eval_smooth_path(dig_pts, 2.0, 1.0)["total_len"])
 	var base_dist: float = float(haul_cyc_idx) * (out_len * 2.0 + 6.0)
 
 	var pos_xz: Vector2 = stage_xz
@@ -1811,39 +1976,40 @@ func _update_excavator_synchronized_loader(
 	var dist_m: float = base_dist
 	var steer_rad: float = 0.0
 	var pour_on: bool = false
-	var st_name: String = "STAGE_READY"
+	var st_name: String = "QUARRY_STAGE_READY"
 
 	if is_active_loader:
-		if cyc_u < 0.06:
-			st_name = "APPROACH_HIGH_POUR"
-			var f: float = _smoothstep01(cyc_u / 0.06)
-			pos_xz = stage_xz.lerp(EXC_POUR_DOCK_XZ, f)
+		if cyc_u < 0.05:
+			st_name = "QUARRY_APPROACH_POUR"
+			var f: float = _smoothstep01(cyc_u / 0.05)
+			pos_xz = stage_xz.lerp(QUARRY_EXC_POUR_XZ, f)
 			yaw_rad = PI
 			front_arm = lerpf(9.2, -68.0, f)
-			dist_m = base_dist + f * stage_xz.distance_to(EXC_POUR_DOCK_XZ)
-		elif cyc_u < 0.19:
-			st_name = "HIGH_POUR_LOAD"
-			pos_xz = EXC_POUR_DOCK_XZ
+			dist_m = base_dist + f * stage_xz.distance_to(QUARRY_EXC_POUR_XZ)
+		elif cyc_u < 0.18:
+			st_name = "QUARRY_HIGH_POUR_LOAD"
+			pos_xz = QUARRY_EXC_POUR_XZ
 			yaw_rad = PI
 			front_arm = -68.0
 			front_drum = -sol * 320.0
 			pour_on = true
-			dist_m = base_dist + stage_xz.distance_to(EXC_POUR_DOCK_XZ)
-		elif cyc_u < 0.28:
-			st_name = "BACKOFF_AFTER_POUR"
-			var f: float = _smoothstep01((cyc_u - 0.19) / 0.09)
-			pos_xz = EXC_POUR_DOCK_XZ.lerp(stage_xz, f)
+			dist_m = base_dist + stage_xz.distance_to(QUARRY_EXC_POUR_XZ)
+		elif cyc_u < 0.26:
+			st_name = "QUARRY_BACKOFF_POUR"
+			var f: float = _smoothstep01((cyc_u - 0.18) / 0.08)
+			pos_xz = QUARRY_EXC_POUR_XZ.lerp(stage_xz, f)
 			yaw_rad = PI
 			front_arm = lerpf(-68.0, 9.2, minf(1.0, f * 1.5))
-			dist_m = base_dist + (1.0 - f) * stage_xz.distance_to(EXC_POUR_DOCK_XZ)
+			dist_m = base_dist + (1.0 - f) * stage_xz.distance_to(QUARRY_EXC_POUR_XZ)
 		else:
-			st_name = "REFILL_DIG"
-			var f: float = (cyc_u - 0.28) / 0.72
+			st_name = "QUARRY_REFILL_SCRAPE"
+			var f: float = (cyc_u - 0.26) / 0.74
 			var ping: float = 1.0 - absf(f * 2.0 - 1.0)
-			var ev: Dictionary = _eval_smooth_path(dig_pts, 1.1, 1.0 - ping)
+			var ev: Dictionary = _eval_smooth_path(dig_pts, 2.0, 1.0 - ping)
 			pos_xz = ev["pos"] as Vector2
-			yaw_rad = float(ev["yaw"]) + (PI if f < 0.5 else 0.0)
-			steer_rad = float(ev["steer_rad"])
+			var rev_leg: bool = (f < 0.5)
+			yaw_rad = float(ev["yaw"]) + (PI if rev_leg else 0.0)
+			steer_rad = -float(ev["steer_rad"]) if rev_leg else float(ev["steer_rad"])
 			dist_m = base_dist + 4.0 + f * out_len * 2.0
 			var dig_w: float = sin(f * PI)
 			front_arm = lerpf(9.2, 32.0, minf(1.0, dig_w * 2.0))
@@ -1851,12 +2017,13 @@ func _update_excavator_synchronized_loader(
 			front_drum = sol * 280.0
 			rear_drum = -sol * 280.0
 	else:
-		st_name = "TANDEM_BORROW_DIG"
+		st_name = "QUARRY_TANDEM_SCRAPE"
 		var ping: float = 1.0 - absf(cyc_u * 2.0 - 1.0)
-		var ev: Dictionary = _eval_smooth_path(dig_pts, 1.1, ping)
+		var ev: Dictionary = _eval_smooth_path(dig_pts, 2.0, ping)
 		pos_xz = ev["pos"] as Vector2
-		yaw_rad = float(ev["yaw"]) + (0.0 if cyc_u < 0.5 else PI)
-		steer_rad = float(ev["steer_rad"])
+		var rev_leg_t: bool = (cyc_u >= 0.5)
+		yaw_rad = float(ev["yaw"]) + (PI if rev_leg_t else 0.0)
+		steer_rad = -float(ev["steer_rad"]) if rev_leg_t else float(ev["steer_rad"])
 		dist_m = base_dist + cyc_u * out_len * 2.0
 		var in_dig: bool = (cyc_u > 0.12 and cyc_u < 0.85)
 		front_arm = 32.0 if in_dig else 9.2
@@ -1942,22 +2109,9 @@ func _build_site_geometry() -> void:
 				_add_box(_survey_root, Vector3(0.05, 0.90, 0.05), Vector3(wx, gy + 0.42, wz), _mats["steel_slate"], false)
 				_add_box(_survey_root, Vector3(0.28, 0.16, 0.02), Vector3(wx + 0.14, gy + 0.78, wz), _mats["amber_paint"], false)
 
-	# 2. West Regolith Borrow Mound (-48.0, +22.5)
-	_borrow_mound = Node3D.new()
-	_borrow_mound.name = "WestBorrowMound"
-	var bgy: float = _sample_ground(BORROW_PILE_XZ.x, BORROW_PILE_XZ.y)
-	_borrow_mound.position = Vector3(BORROW_PILE_XZ.x, bgy, BORROW_PILE_XZ.y)
-	add_child(_borrow_mound)
-	var mound_cyl := CylinderMesh.new()
-	mound_cyl.top_radius = 1.6
-	mound_cyl.bottom_radius = 4.8
-	mound_cyl.height = 1.85
-	mound_cyl.radial_segments = 14
-	var mound_mi := MeshInstance3D.new()
-	mound_mi.mesh = mound_cyl
-	mound_mi.position = Vector3(0.0, 0.85, 0.0)
-	mound_mi.material_override = _mats["dry_topsoil"]
-	_borrow_mound.add_child(mound_mi)
+	# 2. Dedicated West Dry-Topsoil Quarry (-104.0, +68.0) + Sculpted Windrow + Quarry Haul Track!
+	# (Replaced old ugly CylinderMesh WestBorrowMound cone at (-48.0, +22.5)!)
+	_build_west_topsoil_quarry()
 
 	# 3. Inter-hab Brick Tunnel Trenches (H4-H5 at x=-15, H5-H6 at x=+15)
 	_tunnel_trenches.clear()
@@ -1992,6 +2146,249 @@ func _build_site_geometry() -> void:
 
 	# 8. Stage 5 & 6 Human Construction Crew (Push-Brooms, Wheeled HEPA Shop-Vacs, Flat-Pack Boxes)
 	_build_interior_human_crew()
+
+
+func _build_west_topsoil_quarry() -> void:
+	## Dedicated West Dry-Topsoil Quarry centered at QUARRY_CENTER_XZ (-104.0, +68.0) (40 m x 30 m):
+	##  - Terrain-draped 36 m x 24 m scraped topsoil bench with parallel E-W RASSOR drum-scrape furrows
+	##    & vertex-blended iron-crust troughs / bright dry-ochre windrow ridges (ZERO floating edges!)
+	##  - Organic sculpted dry-topsoil collection windrow along the East loading bay (x ~ -88.5, z in [62..74])
+	##  - Terrain-draped compacted dual-wheel quarry haul track curving to Block 2 & West Casting Apron
+	##  - 6 grounded yellow/black boundary bollards + weathered metal quarry site placard!
+	_quarry_root = Node3D.new()
+	_quarry_root.name = "WestTopsoilQuarry"
+	add_child(_quarry_root)
+
+	var vcol_mat := StandardMaterial3D.new()
+	vcol_mat.vertex_color_use_as_albedo = true
+	vcol_mat.vertex_color_is_srgb = true
+	vcol_mat.roughness = 0.96
+	vcol_mat.metallic = 0.0
+
+	# --- A. TERRAIN-DRAPED 36 m x 24 m SCRAPED DRY-TOPSOIL BENCH WITH PARALLEL RASSOR FURROWS ---
+	var cx: float = QUARRY_CENTER_XZ.x
+	var cz: float = QUARRY_CENTER_XZ.y
+	const NX: int = 36
+	const NZ: int = 24
+	const W_X: float = 36.0
+	const W_Z: float = 24.0
+	var col_outer := Color(0.52, 0.33, 0.21)
+	var col_trough := Color(0.31, 0.20, 0.14)
+	var col_ridge := Color(0.61, 0.41, 0.26)
+
+	var grid_p: Array = []
+	var grid_c: Array = []
+	for iz in range(NZ + 1):
+		var row_p: Array[Vector3] = []
+		var row_c: Array[Color] = []
+		var vz: float = (float(iz) / float(NZ) - 0.5) * W_Z
+		var wz: float = cz + vz
+		var edge_z: float = clampf((W_Z * 0.5 - absf(vz)) / 3.2, 0.0, 1.0)
+		for ix in range(NX + 1):
+			var vx: float = (float(ix) / float(NX) - 0.5) * W_X
+			var wx: float = cx + vx
+			var edge_x: float = clampf((W_X * 0.5 - absf(vx)) / 3.8, 0.0, 1.0)
+			var mask: float = _smoothstep01(minf(edge_x, edge_z))
+			var furrow: float = 0.5 + 0.5 * sin(vz * TAU / 2.45) # ~10 parallel E-W RASSOR drum scrape lanes!
+			var micro: float = 0.5 + 0.5 * sin(wx * 0.65 + vz * 1.15)
+			var dy: float = lerpf(-0.10, lerpf(0.02, 0.15, furrow) + micro * 0.02, mask)
+			var gy: float = _sample_ground(wx, wz)
+			row_p.append(Vector3(wx, gy + dy, wz))
+			var inner_col: Color = col_trough.lerp(col_ridge, furrow * 0.85 + micro * 0.15)
+			row_c.append(col_outer.lerp(inner_col, mask))
+		grid_p.append(row_p)
+		grid_c.append(row_c)
+
+	var st_bench := SurfaceTool.new()
+	st_bench.begin(Mesh.PRIMITIVE_TRIANGLES)
+	st_bench.set_smooth_group(0)
+	for iz in range(NZ):
+		var rp0: Array = grid_p[iz]
+		var rp1: Array = grid_p[iz + 1]
+		var rc0: Array = grid_c[iz]
+		var rc1: Array = grid_c[iz + 1]
+		for ix in range(NX):
+			var p00: Vector3 = rp0[ix]
+			var p10: Vector3 = rp0[ix + 1]
+			var p11: Vector3 = rp1[ix + 1]
+			var p01: Vector3 = rp1[ix]
+			var c00: Color = rc0[ix]
+			var c10: Color = rc0[ix + 1]
+			var c11: Color = rc1[ix + 1]
+			var c01: Color = rc1[ix]
+			# Upward CW winding for +Y normal
+			st_bench.set_color(c00); st_bench.add_vertex(p00)
+			st_bench.set_color(c10); st_bench.add_vertex(p10)
+			st_bench.set_color(c11); st_bench.add_vertex(p11)
+			st_bench.set_color(c00); st_bench.add_vertex(p00)
+			st_bench.set_color(c11); st_bench.add_vertex(p11)
+			st_bench.set_color(c01); st_bench.add_vertex(p01)
+	st_bench.generate_normals()
+	var bench_mi := MeshInstance3D.new()
+	bench_mi.name = "QuarryScrapedBench"
+	bench_mi.mesh = st_bench.commit()
+	bench_mi.material_override = vcol_mat
+	bench_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_quarry_root.add_child(bench_mi)
+
+	# --- B. ORGANIC SCULPTED DRY-TOPSOIL COLLECTION WINDROW ALONG EAST LOADING BAY (x ~ -88.5, z in [62..74]) ---
+	_quarry_windrow = Node3D.new()
+	_quarry_windrow.name = "QuarryCollectionWindrow"
+	var wr_cx: float = -88.5
+	var wr_cz: float = 68.0
+	var wr_base_y: float = _sample_ground(wr_cx, wr_cz)
+	_quarry_windrow.position = Vector3(wr_cx, wr_base_y, wr_cz)
+	_quarry_root.add_child(_quarry_windrow)
+
+	const W_SEGS_X: int = 12
+	const W_SEGS_Z: int = 20
+	const WR_W: float = 4.2
+	const WR_L: float = 13.0
+	var wr_p: Array = []
+	var wr_c: Array = []
+	for iz in range(W_SEGS_Z + 1):
+		var row_p: Array[Vector3] = []
+		var row_c: Array[Color] = []
+		var tz: float = (float(iz) / float(W_SEGS_Z)) * 2.0 - 1.0 # -1 .. +1
+		var lz: float = tz * (WR_L * 0.5)
+		var env_z: float = _smoothstep01(1.0 - absf(tz))
+		for ix in range(W_SEGS_X + 1):
+			var tx: float = (float(ix) / float(W_SEGS_X)) * 2.0 - 1.0
+			var lx: float = tx * (WR_W * 0.5)
+			var env_x: float = maxf(0.0, 1.0 - absf(tx))
+			var profile: float = pow(env_x, 1.35) * env_z
+			var undul: float = 0.88 + 0.14 * sin(lz * 0.95 + 0.6) + 0.08 * cos(lx * 1.6 - lz * 0.5)
+			var h_local: float = lerpf(-0.14, 0.86 * undul, profile)
+			var terrain_rel: float = _sample_ground(wr_cx + lx, wr_cz + lz) - wr_base_y
+			row_p.append(Vector3(lx, terrain_rel + h_local, lz))
+			row_c.append(col_outer.lerp(col_ridge, clampf(profile * 1.4, 0.0, 1.0)))
+		wr_p.append(row_p)
+		wr_c.append(row_c)
+
+	var st_wr := SurfaceTool.new()
+	st_wr.begin(Mesh.PRIMITIVE_TRIANGLES)
+	st_wr.set_smooth_group(0)
+	for iz in range(W_SEGS_Z):
+		var rp0: Array = wr_p[iz]
+		var rp1: Array = wr_p[iz + 1]
+		var rc0: Array = wr_c[iz]
+		var rc1: Array = wr_c[iz + 1]
+		for ix in range(W_SEGS_X):
+			st_wr.set_color(rc0[ix]); st_wr.add_vertex(rp0[ix])
+			st_wr.set_color(rc0[ix + 1]); st_wr.add_vertex(rp0[ix + 1])
+			st_wr.set_color(rc1[ix + 1]); st_wr.add_vertex(rp1[ix + 1])
+			st_wr.set_color(rc0[ix]); st_wr.add_vertex(rp0[ix])
+			st_wr.set_color(rc1[ix + 1]); st_wr.add_vertex(rp1[ix + 1])
+			st_wr.set_color(rc1[ix]); st_wr.add_vertex(rp1[ix])
+	st_wr.generate_normals()
+	var wr_mi := MeshInstance3D.new()
+	wr_mi.name = "SculptedWindrowMesh"
+	wr_mi.mesh = st_wr.commit()
+	wr_mi.material_override = vcol_mat
+	wr_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
+	_quarry_windrow.add_child(wr_mi)
+
+	# --- C. TERRAIN-DRAPED COMPACTED DUAL-WHEEL QUARRY HAUL TRACK (-86,+64 -> -48,+21) ---
+	var road_pts: Array[Vector2] = [
+		Vector2(-86.0, 64.0),
+		Vector2(-74.0, 53.0),
+		Vector2(-62.0, 41.0),
+		Vector2(-54.0, 32.0),
+		Vector2(-48.0, 21.0),
+	]
+	const ROAD_STEPS: int = 34
+	var st_road := SurfaceTool.new()
+	st_road.begin(Mesh.PRIMITIVE_TRIANGLES)
+	st_road.set_smooth_group(0)
+	var lat_offsets: Array[float] = [-2.35, -1.55, -0.75, 0.0, 0.75, 1.55, 2.35]
+	var lat_lifts: Array[float] = [-0.10, 0.04, 0.015, 0.055, 0.015, 0.04, -0.10]
+	var lat_cols: Array[Color] = [
+		col_outer,
+		Color(0.45, 0.28, 0.19),
+		Color(0.31, 0.19, 0.14), # compacted left wheel rut
+		Color(0.51, 0.33, 0.22), # center crown
+		Color(0.31, 0.19, 0.14), # compacted right wheel rut
+		Color(0.45, 0.28, 0.19),
+		col_outer,
+	]
+	var road_rows: Array = []
+	for si in range(ROAD_STEPS + 1):
+		var ev: Dictionary = _eval_smooth_path(road_pts, 4.0, float(si) / float(ROAD_STEPS))
+		var p_c: Vector2 = ev["pos"] as Vector2
+		var dir_v: Vector2 = ev["dir"] as Vector2
+		var right_2d := Vector2(dir_v.y, -dir_v.x).normalized()
+		var row_v: Array[Vector3] = []
+		for li in range(lat_offsets.size()):
+			var wp: Vector2 = p_c + right_2d * lat_offsets[li]
+			row_v.append(Vector3(wp.x, _sample_ground(wp.x, wp.y) + lat_lifts[li], wp.y))
+		road_rows.append(row_v)
+	for si in range(ROAD_STEPS):
+		var r0: Array = road_rows[si]
+		var r1: Array = road_rows[si + 1]
+		for li in range(lat_offsets.size() - 1):
+			# Note: right_2d points right of travel -> verify +Y normal by checking orientation
+			var a0: Vector3 = r0[li]
+			var a1: Vector3 = r0[li + 1]
+			var b1: Vector3 = r1[li + 1]
+			var b0: Vector3 = r1[li]
+			var n_chk: Vector3 = (b1 - a0).cross(a1 - a0)
+			if n_chk.y >= 0.0:
+				st_road.set_color(lat_cols[li]); st_road.add_vertex(a0)
+				st_road.set_color(lat_cols[li + 1]); st_road.add_vertex(a1)
+				st_road.set_color(lat_cols[li + 1]); st_road.add_vertex(b1)
+				st_road.set_color(lat_cols[li]); st_road.add_vertex(a0)
+				st_road.set_color(lat_cols[li + 1]); st_road.add_vertex(b1)
+				st_road.set_color(lat_cols[li]); st_road.add_vertex(b0)
+			else:
+				st_road.set_color(lat_cols[li]); st_road.add_vertex(a0)
+				st_road.set_color(lat_cols[li + 1]); st_road.add_vertex(b1)
+				st_road.set_color(lat_cols[li + 1]); st_road.add_vertex(a1)
+				st_road.set_color(lat_cols[li]); st_road.add_vertex(a0)
+				st_road.set_color(lat_cols[li]); st_road.add_vertex(b0)
+				st_road.set_color(lat_cols[li + 1]); st_road.add_vertex(b1)
+	st_road.generate_normals()
+	var road_mi := MeshInstance3D.new()
+	road_mi.name = "QuarryHaulTrack"
+	road_mi.mesh = st_road.commit()
+	road_mi.material_override = vcol_mat
+	road_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_quarry_root.add_child(road_mi)
+
+	# --- D. 6 GROUNDED YELLOW/BLACK QUARRY BOUNDARY BOLLARDS + WEATHERED SITE PLACARD ---
+	var bollard_pts: Array[Vector2] = [
+		Vector2(cx - 18.5, cz - 12.5),
+		Vector2(cx,        cz - 12.5),
+		Vector2(cx + 19.5, cz - 11.5),
+		Vector2(cx - 18.5, cz + 12.5),
+		Vector2(cx,        cz + 12.5),
+		Vector2(cx + 19.5, cz + 11.5),
+	]
+	for bp in bollard_pts:
+		var b_gy: float = _sample_ground(bp.x, bp.y)
+		_add_box(_quarry_root, Vector3(0.14, 1.45, 0.14), Vector3(bp.x, b_gy + 0.35, bp.y), _mats["steel_slate"], false)
+		_add_box(_quarry_root, Vector3(0.16, 0.24, 0.16), Vector3(bp.x, b_gy + 0.86, bp.y), _mats["amber_paint"], false)
+		_add_box(_quarry_root, Vector3(0.16, 0.12, 0.16), Vector3(bp.x, b_gy + 0.62, bp.y), _mats["epdm_black"], false)
+
+	# Site sign set cleanly beside East Quarry Entrance (offset clear of haul road!)
+	var sign_xz := Vector2(-78.5, 64.5)
+	var s_gy: float = _sample_ground(sign_xz.x, sign_xz.y)
+	var sign_holder := Node3D.new()
+	sign_holder.name = "QuarrySiteSign"
+	sign_holder.position = Vector3(sign_xz.x, s_gy, sign_xz.y)
+	sign_holder.rotation.y = 2.35 # facing SE toward approaching rover / Block 2!
+	_quarry_root.add_child(sign_holder)
+	_add_box(sign_holder, Vector3(0.09, 1.55, 0.09), Vector3(-1.35, 0.55, 0.0), _mats["steel_slate"], false)
+	_add_box(sign_holder, Vector3(0.09, 1.55, 0.09), Vector3(1.35, 0.55, 0.0), _mats["steel_slate"], false)
+	_add_box(sign_holder, Vector3(3.20, 0.84, 0.08), Vector3(0.0, 1.25, 0.0), _mats["steel_slate"], false)
+	_add_box(sign_holder, Vector3(3.26, 0.08, 0.10), Vector3(0.0, 1.70, 0.0), _mats["amber_paint"], false)
+	var qlbl := Label3D.new()
+	qlbl.text = "ARCADIA WEST QUARRY\nDRY TOPSOIL BORROW"
+	qlbl.font_size = 36
+	qlbl.pixel_size = 0.0065
+	qlbl.outline_size = 8
+	qlbl.modulate = Color(0.96, 0.85, 0.48)
+	qlbl.position = Vector3(0.0, 1.25, 0.055)
+	sign_holder.add_child(qlbl)
 
 
 func _build_hab_site(idx: int, hab_name: String, center_xz: Vector2) -> Dictionary:
