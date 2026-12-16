@@ -51,8 +51,11 @@ func _test_default_room_switches_and_night_dimming(scene: Node) -> void:
 		return
 
 	# 0a. Verify default startup switch states across H1, H2_PLAYER, and H3
-	var always_off_zones := ["berth1", "berth2", "berth3", "berth4", "hygiene_w", "hygiene_e", "lab_a", "lab_b", "lab_c"]
-	var always_on_zones := ["common", "hall_w", "hall_e", "basement_spine", "basement_storage", "medical", "storm_haven"]
+	# D-032: All bedrooms, hygiene pods, and NPC labs (including H2/H3 N-01) start OFF by default;
+	# H2_PLAYER's unified double-width B-03+B-04 Agronomy Executive Suite (lab_c + player_lab) starts ON!
+	# H1's MED M-01 Trauma Medbay starts ON.
+	var always_off_zones := ["berth1", "berth2", "berth3", "berth4", "hygiene_w", "hygiene_e", "lab_a", "lab_b"]
+	var always_on_zones := ["common", "hall_w", "hall_e", "basement_spine", "basement_storage", "storm_haven"]
 	for hab: String in ["H1", "H2_PLAYER", "H3"]:
 		for zid: String in always_off_zones:
 			var z: Dictionary = scene.call("get_ambient_zone", hab, zid)
@@ -69,19 +72,35 @@ func _test_default_room_switches_and_night_dimming(scene: Node) -> void:
 				not any_lit and is_equal_approx(max_e, 0.0) and is_equal_approx(rp.ambient_color_energy, 0.0),
 				"%s.%s starts strictly OFF (max_e=%.3f, probe=%.3f)" % [hab, zid, max_e, rp.ambient_color_energy]
 			)
-		# Player Lab starts ON only in H2_PLAYER, OFF in H1 & H3
-		var z_pl: Dictionary = scene.call("get_ambient_zone", hab, "player_lab")
-		var pl_l: Light3D = z_pl["lights"][0][0] as Light3D
-		var pl_rp: ReflectionProbe = z_pl["probes"][0] as ReflectionProbe
-		if hab == "H2_PLAYER":
+		# Unified B-03+B-04 Executive Suite (lab_c + player_lab): BOTH halves start ON in H2_PLAYER, OFF in H1 & H3
+		for suite_zid: String in ["lab_c", "player_lab"]:
+			var z_pl: Dictionary = scene.call("get_ambient_zone", hab, suite_zid)
+			var pl_l: Light3D = z_pl["lights"][0][0] as Light3D
+			var pl_l2: Light3D = z_pl["lights"][1][0] as Light3D
+			var pl_rp: ReflectionProbe = z_pl["probes"][0] as ReflectionProbe
+			if hab == "H2_PLAYER":
+				_assert(
+					pl_l.visible and pl_l2.visible and pl_l.light_energy > 0.5 and pl_l2.light_energy > 0.5 and pl_rp.ambient_color_energy > 0.15,
+					"H2_PLAYER.%s starts ON by default across full Executive Suite (e1=%.3f, e2=%.3f, probe=%.3f)" % [suite_zid, pl_l.light_energy, pl_l2.light_energy, pl_rp.ambient_color_energy]
+				)
+			else:
+				_assert(
+					not pl_l.visible and not pl_l2.visible and is_equal_approx(pl_l.light_energy, 0.0) and is_equal_approx(pl_rp.ambient_color_energy, 0.0),
+					"%s.%s starts OFF by default (e=%.3f, probe=%.3f)" % [hab, suite_zid, pl_l.light_energy, pl_rp.ambient_color_energy]
+				)
+		# N-01 (medical zone_id): ON in H1 (Trauma Medbay M-01), OFF in H2 (Kwame Petrology) & H3 (Elena Human Factors)
+		var z_n01: Dictionary = scene.call("get_ambient_zone", hab, "medical")
+		var n01_l: Light3D = z_n01["lights"][0][0] as Light3D
+		var n01_rp: ReflectionProbe = z_n01["probes"][0] as ReflectionProbe
+		if hab == "H1":
 			_assert(
-				pl_l.visible and pl_l.light_energy > 0.5 and pl_rp.ambient_color_energy > 0.15,
-				"H2_PLAYER.player_lab starts ON by default (e=%.3f, probe=%.3f)" % [pl_l.light_energy, pl_rp.ambient_color_energy]
+				n01_l.visible and n01_l.light_energy > 0.3 and n01_rp.ambient_color_energy > 0.10,
+				"H1.medical (MED M-01) starts ON by default (e=%.3f, probe=%.3f)" % [n01_l.light_energy, n01_rp.ambient_color_energy]
 			)
 		else:
 			_assert(
-				not pl_l.visible and is_equal_approx(pl_l.light_energy, 0.0) and is_equal_approx(pl_rp.ambient_color_energy, 0.0),
-				"%s.player_lab starts OFF by default (e=%.3f, probe=%.3f)" % [hab, pl_l.light_energy, pl_rp.ambient_color_energy]
+				not n01_l.visible and is_equal_approx(n01_l.light_energy, 0.0) and is_equal_approx(n01_rp.ambient_color_energy, 0.0),
+				"%s.medical (N-01 NPC Lab) starts OFF by default (e=%.3f, probe=%.3f)" % [hab, n01_l.light_energy, n01_rp.ambient_color_energy]
 			)
 		for zid: String in always_on_zones:
 			var z_on: Dictionary = scene.call("get_ambient_zone", hab, zid)
@@ -110,6 +129,21 @@ func _test_default_room_switches_and_night_dimming(scene: Node) -> void:
 				h2_pl_sw = ch as StaticBody3D
 				break
 	_assert(h2_pl_sw != null and bool(h2_pl_sw.get("_is_on")), "H2_PLAYER PLAYER LAB physical switch starts ON")
+
+	# Verify dual linked switches in H2_PLAYER unified Executive Suite toggle BOTH halves cleanly
+	var h2_plw_panel := scene.get_node_or_null("H2_PLAYER/InteriorLightsBasement/SwitchPanel_PLAYER_LAB_W")
+	var h2_plw_sw: StaticBody3D = null
+	if h2_plw_panel != null:
+		for ch in h2_plw_panel.get_children():
+			if ch is StaticBody3D and ch.has_method("toggle"):
+				h2_plw_sw = ch as StaticBody3D
+				break
+	_assert(h2_plw_sw != null and bool(h2_plw_sw.get("_is_on")), "H2_PLAYER PLAYER LAB W physical switch starts ON")
+	if h2_pl_sw != null and h2_plw_sw != null:
+		h2_plw_sw.call("toggle")
+		_assert(not bool(h2_plw_sw.get("_is_on")) and not bool(h2_pl_sw.get("_is_on")), "Toggling West Executive Suite switch turns OFF both halves")
+		h2_pl_sw.call("toggle")
+		_assert(bool(h2_plw_sw.get("_is_on")) and bool(h2_pl_sw.get("_is_on")), "Toggling East Executive Suite switch restores ON on both halves")
 
 	# 0b. Automatic 50% night dimming across noon -> civil twilight -> midnight -> switch toggle -> noon
 	mars_clock.call("set_time", 1, 738.0) # Mars solar noon (sun_elev > 15 deg)
@@ -517,22 +551,33 @@ func _test_h1_rev21_interior(scene: Node) -> void:
 	if h1 == null:
 		return
 
-	# 5a. Verify H1 omits ONLY x=+5.575 South-row divider while H2 & H3 preserve theirs (via real physics raycast)
+	# 5a. D-032 Standardized Floorplan: ALL 3 habs (H1, H2_PLAYER, H3) omit x=+5.575 South-row divider
+	#     while preserving x=0.0 B-02|B-03 divider (verified via real physics raycast)
 	var space: PhysicsDirectSpaceState3D = h1.get_world_3d().direct_space_state
-	for entry: Array in [["H1", -30.0, false], ["H2_PLAYER", 0.0, true], ["H3", 30.0, true]]:
+	for entry: Array in [["H1", -30.0], ["H2_PLAYER", 0.0], ["H3", 30.0]]:
 		var hname: String = entry[0]
 		var hx: float = float(entry[1])
-		var expect_wall: bool = bool(entry[2])
-		var q := PhysicsRayQueryParameters3D.create(
+		var q_open := PhysicsRayQueryParameters3D.create(
 			Vector3(hx + 4.5, -1.4, -2.2),
 			Vector3(hx + 6.6, -1.4, -2.2),
 			1
 		)
-		var hit: Dictionary = space.intersect_ray(q)
-		var has_div := not hit.is_empty() and absf((hit["position"] as Vector3).x - (hx + 5.575)) < 0.35
+		var hit_open: Dictionary = space.intersect_ray(q_open)
+		var has_5575 := not hit_open.is_empty() and absf((hit_open["position"] as Vector3).x - (hx + 5.575)) < 0.35
 		_assert(
-			has_div == expect_wall,
-			"%s x=+5.575 South-row divider %s (hit=%s)" % [hname, "preserved" if expect_wall else "omitted for merged NOC/SOC", str(hit.get("position", "none"))]
+			not has_5575,
+			"%s x=+5.575 South-row divider omitted for unified B-03+B-04 Executive Suite (hit=%s)" % [hname, str(hit_open.get("position", "none"))]
+		)
+		var q_mid := PhysicsRayQueryParameters3D.create(
+			Vector3(hx - 1.0, -0.45, -2.2),
+			Vector3(hx + 1.0, -0.45, -2.2),
+			1
+		)
+		var hit_mid: Dictionary = space.intersect_ray(q_mid)
+		var has_0 := not hit_mid.is_empty() and absf((hit_mid["position"] as Vector3).x - hx) < 0.35
+		_assert(
+			has_0,
+			"%s x=0.0 B-02|B-03 divider wall preserved cleanly (hit=%s)" % [hname, str(hit_mid.get("position", "none"))]
 		)
 
 	# 5b. Named telemetry / countdown boards & groups

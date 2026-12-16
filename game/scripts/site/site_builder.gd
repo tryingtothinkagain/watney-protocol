@@ -3749,10 +3749,12 @@ func _build_h2_basement(hab_root: Node3D, has_west_tunnel: bool, has_east_tunnel
 	_wall_z(root, LAB_Z, seg_start, wx1, y0, h)
 
 	# Lab dividers (floor-to-ceiling; embed into SHELL_S and LAB_N centerlines)
-	# H1 Rev 2.1 omits ONLY the x = +5.575 divider so B-03 + B-04 form one 10.85 m NOC / SOC Command Bay.
+	# D-032 Unified Executive-Suite Floorplan: ALL 3 habs (H1, H2_PLAYER, H3) omit the x = +5.575
+	# divider so B-03 + B-04 form one standardized 10.85 m x 4.22 m (~46 m2) double-width suite.
 	var is_h1 := (hab_root.name == "H1")
+	var is_h3 := (hab_root.name == "H3")
 	for div_x: float in LAB_DIVS:
-		if is_h1 and is_equal_approx(div_x, 5.575):
+		if is_equal_approx(div_x, 5.575):
 			continue
 		_wall_x(root, div_x, wz0, LAB_Z, y0, h)
 		_csg_t_into_z(div_x, LAB_Z, y0, h, true) # T:LAB_N|LAB_DIV (/SPINE flat)
@@ -3760,19 +3762,16 @@ func _build_h2_basement(hab_root: Node3D, has_west_tunnel: bool, has_east_tunnel
 	_csg_t_into_x(LAB_Z, wx0, y0, h, false) # T:SHELL_W|LAB_N (/LAB_A + /SPINE)
 	_csg_t_into_x(LAB_Z, wx1, y0, h, true) # T:SHELL_E|LAB_N (/PLAYER_LAB + /SPINE)
 
-	# Player lab closest to stair (east) — sealed cleanroom concrete/resin floors
+	# South labs: B-01, B-02, and unified double-width B-03+B-04 Executive Suite across all 3 habs
 	_lab_bay(root, -11.0, LAB_DIVS[0], -5.1, LAB_Z, y0, h, Color(0.41, 0.44, 0.47), "CREW LAB A")
 	_lab_bay(root, LAB_DIVS[0], LAB_DIVS[1], -5.1, LAB_Z, y0, h, Color(0.43, 0.42, 0.46), "CREW LAB B")
-	if is_h1:
-		_lab_bay(root, LAB_DIVS[1], 11.0, -5.1, LAB_Z, y0, h, Color(0.39, 0.41, 0.45), "NOC / TELEOPS")
-	else:
-		_lab_bay(root, LAB_DIVS[1], LAB_DIVS[2], -5.1, LAB_Z, y0, h, Color(0.46, 0.42, 0.40), "CREW LAB C")
-		_lab_bay(root, LAB_DIVS[2], 11.0, -5.1, LAB_Z, y0, h, Color(0.38, 0.45, 0.41), "AGRONOMY LAB")
+	var suite_floor_col := Color(0.39, 0.41, 0.45) if is_h1 else (Color(0.46, 0.41, 0.38) if is_h3 else Color(0.38, 0.45, 0.41))
+	var suite_title := "MACHINE SHOP" if is_h1 else ("BASALT CERAMICS" if is_h3 else "AGRONOMY SUITE")
+	_lab_bay(root, LAB_DIVS[1], 11.0, -5.1, LAB_Z, y0, h, suite_floor_col, suite_title)
 
 	# Physical anodized door plaques on basement spine walls beside discrete enclosed rooms
 	var b_plaque_y := basement_top + 1.54
 	var b_wall_off := WALL_T * 0.5 + 0.005
-	var is_h3 := (hab_root.name == "H3")
 	var lab_specs: Array
 	if is_h1:
 		lab_specs = [
@@ -3783,17 +3782,17 @@ func _build_h2_basement(hab_root: Node3D, has_west_tunnel: bool, has_east_tunnel
 		]
 	elif is_h3:
 		lab_specs = [
-			[lab_doors[0], "LAB B-01", "HUMAN FACTORS", Color(0.58, 0.40, 0.66)],
-			[lab_doors[1], "LAB B-02", "GEOPHYSICS", Color(0.26, 0.56, 0.72)],
-			[lab_doors[2], "LAB B-03", "BASALT CERAMICS", Color(0.76, 0.44, 0.24)],
-			[lab_doors[3], "LAB B-04", "SUITS & ROBOTICS", Color(0.32, 0.60, 0.54)],
+			[lab_doors[0], "LAB B-01", "GEOPHYSICS", Color(0.26, 0.56, 0.72)],
+			[lab_doors[1], "LAB B-02", "SUITS & ROBOTICS", Color(0.32, 0.60, 0.54)],
+			[lab_doors[2], "FAB B-03", "BASALT CERAMICS", Color(0.76, 0.44, 0.24)],
+			[lab_doors[3], "FAB B-04", "BASALT CERAMICS", Color(0.76, 0.44, 0.24)],
 		]
 	else:
 		lab_specs = [
 			[lab_doors[0], "LAB B-01", "SYNBIO & DMM", Color(0.24, 0.56, 0.36)],
 			[lab_doors[1], "LAB B-02", "ANALYTICAL GEOCHEM", Color(0.32, 0.52, 0.66)],
-			[lab_doors[2], "LAB B-03", "PETROLOGY & CORES", Color(0.62, 0.44, 0.28)],
-			[lab_doors[3], "LAB B-04", "AGRONOMY LAB", Color(0.28, 0.58, 0.42)],
+			[lab_doors[2], "LAB B-03", "AGRONOMY SUITE", Color(0.28, 0.58, 0.42)],
+			[lab_doors[3], "LAB B-04", "AGRONOMY SUITE", Color(0.28, 0.58, 0.42)],
 		]
 	for ls: Array in lab_specs:
 		_add_wall_plaque(root, Vector3(float(ls[0]) - 0.76, b_plaque_y, LAB_Z + b_wall_off), 0.0, String(ls[1]), String(ls[2]), ls[3])
@@ -3864,7 +3863,10 @@ func _build_h2_basement(hab_root: Node3D, has_west_tunnel: bool, has_east_tunnel
 		_cur_hab_doors["medical"] = _add_prefab_door(root, Vector2(med_door_x, NORTH_Z), basement_top, LAB_DOOR_HALF * 2.0, BASEMENT_DOOR_H, "SLIDE", "z", 1.0)
 		_wall_z(root, NORTH_Z, med_door_x + med_jamb, MED_EAST_X, y0, h)
 	_add_wall_plaque(root, Vector3(storm_door_x + 0.76, b_plaque_y, NORTH_Z - b_wall_off), PI, "SHL S-01", "STORM HAVEN", Color(0.76, 0.56, 0.24))
-	_add_wall_plaque(root, Vector3(med_door_x - 0.76, b_plaque_y, NORTH_Z - b_wall_off), PI, "MED M-01", "MEDBAY M-01" if is_h1 else "MEDICAL", Color(0.70, 0.30, 0.28))
+	var n01_code := "MED M-01" if is_h1 else "LAB N-01"
+	var n01_title := "MEDBAY M-01" if is_h1 else ("HUMAN FACTORS" if is_h3 else "PETROLOGY & CORES")
+	var n01_col := Color(0.70, 0.30, 0.28) if is_h1 else (Color(0.58, 0.40, 0.66) if is_h3 else Color(0.62, 0.44, 0.28))
+	_add_wall_plaque(root, Vector3(med_door_x - 0.76, b_plaque_y, NORTH_Z - b_wall_off), PI, n01_code, n01_title, n01_col)
 
 	# North-room vertical partitions (embed into NORTH_Z and SHELL_N)
 	_wall_x(root, NORTH_DIV_X, NORTH_Z, wz1, y0, h)
@@ -3881,8 +3883,9 @@ func _build_h2_basement(hab_root: Node3D, has_west_tunnel: bool, has_east_tunnel
 	_floor(root, H2_X0, NORTH_DIV_X, NORTH_Z, H2_Z1, y0, Color(0.31, 0.33, 0.36), 2)
 	_fillet_room_corners(H2_X0, NORTH_DIV_X, NORTH_Z, H2_Z1, y0, h, false, true, true, false)
 
-	# Medical Room (east of Storm Haven)
-	_floor(root, NORTH_DIV_X, MED_EAST_X, NORTH_Z, H2_Z1, y0, Color(0.51, 0.55, 0.56), 2)
+	# North-West Enclosed Bay N-01 (H1: Trauma Medbay M-01; H2: Kwame Petrology Lab; H3: Elena Human Factors Lab)
+	var n01_floor_col := Color(0.51, 0.55, 0.56) if is_h1 else (Color(0.42, 0.41, 0.46) if is_h3 else Color(0.46, 0.42, 0.40))
+	_floor(root, NORTH_DIV_X, MED_EAST_X, NORTH_Z, H2_Z1, y0, n01_floor_col, 2)
 	_fillet_room_corners(NORTH_DIV_X, MED_EAST_X, NORTH_Z, H2_Z1, y0, h, true, true, true, false)
 
 	# Open storage — spans east of Medical Room and meets spine floor flush at NORTH_Z - t2 (no E-W gap)
@@ -3933,16 +3936,17 @@ func _lab_bay(
 	_fillet_room_corners(x0, x1, z0, z1, y0, h, part_x0, part_x1, part_z0, true)
 
 func _build_player_lab_fitout(parent: Node3D) -> void:
-	## Clean, understated architectural cleanroom envelope for the H2 Player Agronomy Lab.
-	## Keeps walls, ceiling, and floor uncluttered and spacious for denser 3-channel NFT racks
-	## while strictly clearing the entry door (x=7.83..8.89) and light switch (9.20, -1.33, -0.955).
+	## Clean, understated architectural cleanroom envelope for the full double-width H2 Player Agronomy Executive Suite
+	## (unified B-03 + B-04, x in [0.15..11.00], z in [-5.10..-0.95]).
+	## Keeps walls, ceiling, and floor uncluttered and spacious for Build Mode while strictly clearing
+	## BOTH spine doors (x=2.26..3.31 and x=7.84..8.89) and BOTH wall switches (x=3.63 and x=9.20, z=-0.955).
 	var lab_root := Node3D.new()
 	lab_root.name = "PlayerLabFitout"
 	parent.add_child(lab_root)
 
 	var ftop := BASEMENT_Y + FLOOR_T * 0.5 # -2.68 m
 	var ceil_y := BASEMENT_CEIL_Y # -0.15 m
-	var x0 := 5.725
+	var x0 := 0.15
 	var x1 := 11.00
 	var z0 := -5.10
 	var z1 := -0.95
@@ -3962,10 +3966,10 @@ func _build_player_lab_fitout(parent: Node3D) -> void:
 	var s_cx := (x0 + x1) * 0.5
 	_prop_pbr_box(Vector3(s_len, wall_h, p_t), panel_m, Vector3(s_cx, wall_yc, z0 + p_t * 0.5), lab_root, false, false)
 	_prop_pbr_box(Vector3(s_len, 0.085, 0.022), base_m, Vector3(s_cx, ftop + 0.043, z0 + 0.011), lab_root, false, false)
-	for sx: float in [6.80, 8.36, 9.92]:
+	for sx: float in [1.85, 3.65, 5.575, 7.45, 9.25]:
 		_prop_pbr_box(Vector3(0.016, wall_h, 0.020), trim_m, Vector3(sx, wall_yc, z0 + 0.010), lab_root, false, false)
 
-	# West & East cleanroom wall cladding (leaves full depth unobstructed for Prep Bench & 3-channel racks)
+	# West & East cleanroom wall cladding (leaves full 10.85 m x 4.15 m floor unobstructed for Build Mode)
 	var ew_len := (z1 - 0.19) - (z0 + 0.20)
 	var ew_cz := (z0 + z1) * 0.5
 	for side_cfg: Array in [[x0 + p_t * 0.5, 1.0], [x1 - p_t * 0.5, -1.0]]:
@@ -3976,8 +3980,8 @@ func _build_player_lab_fitout(parent: Node3D) -> void:
 		for sz: float in [-3.95, -2.15]:
 			_prop_pbr_box(Vector3(0.020, wall_h, 0.016), trim_m, Vector3(wx + in_s * 0.002, wall_yc, sz), lab_root, false, false)
 
-	# North cleanroom wall cladding flanking entry door (keeps light switch at x=9.20 completely clear)
-	for nw: Array in [[5.92, 7.68], [9.46, 10.80]]:
+	# North cleanroom wall cladding flanking BOTH entry doors & clearing BOTH light switches (x=3.63 and x=9.20)
+	for nw: Array in [[0.35, 2.12], [3.92, 7.68], [9.48, 10.80]]:
 		var nx0: float = float(nw[0])
 		var nx1: float = float(nw[1])
 		var ncx := (nx0 + nx1) * 0.5
@@ -6450,28 +6454,52 @@ func _build_interior_lights(hab_root: Node3D) -> void:
 		{"label": "SPINE W1", "fx": fx_sp1},
 	])
 
-	var fx_lab_a := _ceiling_panel_fixture(down_root, Vector3(-8.36, b_fix_y, -2.95), Vector2(1.40, 0.44), 1.40, 7.2, warm_5500k)
-	var fx_lab_b := _ceiling_panel_fixture(down_root, Vector3(-2.79, b_fix_y, -2.95), Vector2(1.40, 0.44), 1.40, 7.2, warm_5500k)
-	var fx_lab_c := _ceiling_panel_fixture(down_root, Vector3(2.79, b_fix_y, -2.95), Vector2(1.40, 0.44), 1.40, 7.2, warm_5500k)
-	var fx_lab_p := _ceiling_panel_fixture(down_root, Vector3(8.36, b_fix_y, -2.95), Vector2(1.50, 0.46), 1.55, 7.5, par_warm)
-	# All lab lights start OFF by default except H2_PLAYER's Player Lab
 	var is_h1 := (hab_root.name == "H1")
 	var is_h3 := (hab_root.name == "H3")
-	var sw_la := "NOC / TELEOPS" if is_h1 else ("HUMAN FACTORS" if is_h3 else "SYNBIO LAB")
-	var sw_lb := "UTILITIES" if is_h1 else ("GEOPHYSICS" if is_h3 else "GEOCHEM LAB")
-	var sw_lc := "SHOP WEST" if is_h1 else ("BASALT CERAMICS" if is_h3 else "PETROLOGY LAB")
-	var sw_lp := "SHOP EAST" if is_h1 else ("SUITS & ROBOTICS" if is_h3 else "PLAYER LAB")
+	var fx_lab_a := _ceiling_panel_fixture(down_root, Vector3(-8.36, b_fix_y, -2.95), Vector2(1.40, 0.44), 1.40, 7.2, warm_5500k)
+	var fx_lab_b := _ceiling_panel_fixture(down_root, Vector3(-2.79, b_fix_y, -2.95), Vector2(1.40, 0.44), 1.40, 7.2, warm_5500k)
+	var fx_lab_c := _ceiling_panel_fixture(
+		down_root,
+		Vector3(2.79, b_fix_y, -2.95),
+		Vector2(1.50, 0.46) if is_player_hab else Vector2(1.40, 0.44),
+		1.55 if is_player_hab else 1.45,
+		7.8 if is_player_hab else 7.4,
+		par_warm if is_player_hab else warm_5500k
+	)
+	var fx_lab_p := _ceiling_panel_fixture(down_root, Vector3(8.36, b_fix_y, -2.95), Vector2(1.50, 0.46), 1.55, 7.8 if is_player_hab else 7.5, par_warm if is_player_hab else warm_5500k)
+	# All lab lights start OFF by default except H2_PLAYER's unified B-03+B-04 Player Agronomy Executive Suite!
+	var sw_la := "NOC / TELEOPS" if is_h1 else ("GEOPHYSICS" if is_h3 else "SYNBIO LAB")
+	var sw_lb := "UTILITIES" if is_h1 else ("SUITS & ROBOTICS" if is_h3 else "GEOCHEM LAB")
+	var sw_lc := "SHOP WEST" if is_h1 else ("CERAMICS WEST" if is_h3 else "PLAYER LAB W")
+	var sw_lp := "SHOP EAST" if is_h1 else ("CERAMICS EAST" if is_h3 else "PLAYER LAB")
 	var sws_lab_a := _add_switch_panel(down_root, Vector3(-7.50, -1.33, -0.955), PI, sw_la, [{"label": sw_la, "fx": fx_lab_a}], false)
 	var sws_lab_b := _add_switch_panel(down_root, Vector3(-1.95, -1.33, -0.955), PI, sw_lb, [{"label": sw_lb, "fx": fx_lab_b}], false)
-	var sws_lab_c := _add_switch_panel(down_root, Vector3(3.63, -1.33, -0.955), PI, sw_lc, [{"label": sw_lc, "fx": fx_lab_c}], false)
+	var sws_lab_c := _add_switch_panel(down_root, Vector3(3.63, -1.33, -0.955), PI, sw_lc, [{"label": sw_lc, "fx": fx_lab_c}], is_player_hab)
 	var sws_lab_p := _add_switch_panel(down_root, Vector3(9.20, -1.33, -0.955), PI, sw_lp, [{"label": sw_lp, "fx": fx_lab_p}], is_player_hab)
+	# Dual linked doorway switches for the unified double-width B-03+B-04 Executive Suite across all 3 habs:
+	# toggling EITHER spine doorway switch flips both halves of the unified bay together cleanly.
+	if not sws_lab_c.is_empty() and not sws_lab_p.is_empty():
+		var sw_c_node: Node = sws_lab_c[0]
+		var sw_p_node: Node = sws_lab_p[0]
+		sw_c_node.connect("toggled", func(is_on: bool) -> void:
+			if is_instance_valid(sw_p_node):
+				sw_p_node.call("set_manual_on", is_on)
+				_apply_night_dimming()
+		)
+		sw_p_node.connect("toggled", func(is_on: bool) -> void:
+			if is_instance_valid(sw_c_node):
+				sw_c_node.call("set_manual_on", is_on)
+				_apply_night_dimming()
+		)
 
 	var fx_storm := _ceiling_panel_fixture(down_root, Vector3(-8.85, b_fix_y, 2.95), Vector2(0.95, 0.36), 1.15, 6.5, storm_warm)
-	var fx_med := _ceiling_panel_fixture(down_root, Vector3(-4.55, b_fix_y, 2.95), Vector2(1.25, 0.44), 1.50, 6.8, clean_5500k)
+	var fx_med := _ceiling_panel_fixture(down_root, Vector3(-4.55, b_fix_y, 2.95), Vector2(1.25, 0.44), 1.50, 6.8, clean_5500k if is_h1 else warm_5500k)
 	var fx_st_w := _ceiling_panel_fixture(down_root, Vector3(1.80, b_fix_y, 3.15), Vector2(1.35, 0.42), 1.45, 8.0, warm_5500k)
 	var fx_st_e := _ceiling_panel_fixture(down_root, Vector3(8.00, b_fix_y, 3.15), Vector2(1.35, 0.42), 1.45, 8.0, warm_5500k)
 	var sws_storm := _add_switch_panel(down_root, Vector3(-8.05, -1.33, 0.955), 0.0, "STORM HAVEN", [{"label": "STORM HAVEN", "fx": fx_storm}])
-	var sws_med := _add_switch_panel(down_root, Vector3(-3.70, -1.33, 0.955), 0.0, "MEDICAL", [{"label": "MEDICAL", "fx": fx_med}])
+	var sw_n01_lbl := "MEDICAL" if is_h1 else ("HUMAN FACTORS" if is_h3 else "PETROLOGY LAB")
+	# H1 Trauma Medbay M-01 starts ON; H2 (Kwame Petrology) & H3 (Elena Human Factors) N-01 labs start OFF by default
+	var sws_med := _add_switch_panel(down_root, Vector3(-3.70, -1.33, 0.955), 0.0, sw_n01_lbl, [{"label": sw_n01_lbl, "fx": fx_med}], is_h1)
 	var sws_storage := _add_switch_panel(down_root, Vector3(-2.245, -1.33, 2.60), PI * 0.5, "STORAGE", [
 		{"label": "STORAGE W", "fx": fx_st_w},
 		{"label": "STORAGE E", "fx": fx_st_e},
@@ -6604,23 +6632,25 @@ func _build_interior_lights(hab_root: Node3D) -> void:
 		[_add_ambient_probe(down_root, "Amb_LabB", -5.495, -0.08, dn_y0, dn_y1, -5.17, -0.88, amb_lab)],
 		[[fx_lab_b["light"], 1.0]], 0.24, 1.0, true, hab_tag, "lab_b"
 	)
-	var labc_x1 := 5.575 if is_h1 else 5.495
-	var plab_x0 := 5.575 if is_h1 else 5.655
+	# Unified double-width B-03+B-04 Executive Suite across ALL 3 habs (seamless 6 cm probe overlap at x=5.575, zero seam!)
+	var suite_amb_col := amb_player if is_player_hab else amb_lab
+	var suite_amb_max := 0.28 if is_player_hab else 0.26
+	var suite_lights := [[fx_lab_c["light"], 1.0], [fx_lab_p["light"], 1.0]]
 	var z_lab_c := _register_ambient_zone(
-		[_add_ambient_probe(down_root, "Amb_LabC", 0.08, labc_x1, dn_y0, dn_y1, -5.17, -0.88, amb_lab)],
-		[[fx_lab_c["light"], 1.0]], 0.24, 1.0, true, hab_tag, "lab_c"
+		[_add_ambient_probe(down_root, "Amb_LabC", 0.08, 5.635, dn_y0, dn_y1, -5.17, -0.88, suite_amb_col)],
+		suite_lights, suite_amb_max, 1.0, true, hab_tag, "lab_c"
 	)
 	var z_player_lab := _register_ambient_zone(
-		[_add_ambient_probe(down_root, "Amb_PlayerLab", plab_x0, 11.07, dn_y0, dn_y1, -5.17, -0.88, amb_player)],
-		[[fx_lab_p["light"], 1.0]], 0.28, 1.0, true, hab_tag, "player_lab"
+		[_add_ambient_probe(down_root, "Amb_PlayerLab", 5.515, 11.07, dn_y0, dn_y1, -5.17, -0.88, suite_amb_col)],
+		suite_lights, suite_amb_max, 1.0, true, hab_tag, "player_lab"
 	)
 	var z_storm := _register_ambient_zone(
 		[_add_ambient_probe(down_root, "Amb_StormHaven", -11.07, -6.78, dn_y0, dn_y1, 0.88, 5.57, amb_storm)],
 		[[fx_storm["light"], 1.0]], 0.22, 1.0, true, hab_tag, "storm_haven"
 	)
 	var z_med := _register_ambient_zone(
-		[_add_ambient_probe(down_root, "Amb_Medical", -6.62, -2.48, dn_y0, dn_y1, 0.88, 5.57, amb_med)],
-		[[fx_med["light"], 1.0]], 0.28, 1.0, true, hab_tag, "medical"
+		[_add_ambient_probe(down_root, "Amb_Medical", -6.62, -2.48, dn_y0, dn_y1, 0.88, 5.57, amb_med if is_h1 else amb_lab)],
+		[[fx_med["light"], 1.0]], 0.28 if is_h1 else 0.24, 1.0, true, hab_tag, "medical"
 	)
 
 	# Open main basement zone: Spine + Open Shared Storage (gradual scaling across switches)
@@ -6693,12 +6723,11 @@ func _build_interior_lights(hab_root: Node3D) -> void:
 
 	_add_spill_link(z_lab_a, z_spine, d_laba, "slide", SPILL)
 	_add_spill_link(z_lab_b, z_spine, d_labb, "slide", SPILL)
+	# Unified 10.85 m B-03+B-04 Executive Suite across ALL 3 habs: BOTH spine doors spill cleanly across the full bay!
 	_add_spill_link(z_lab_c, z_spine, d_labc, "slide", SPILL)
+	_add_spill_link(z_lab_c, z_spine, d_plab, "slide", SPILL)
 	_add_spill_link(z_player_lab, z_spine, d_plab, "slide", SPILL)
-	if is_h1:
-		# Merged 10.85 m H1 NOC / SOC bay: open ambient cross-fill between west & east halves
-		_add_spill_link(z_lab_c, z_player_lab, null, "open", 0.72)
-		_add_spill_link(z_player_lab, z_lab_c, null, "open", 0.72)
+	_add_spill_link(z_player_lab, z_spine, d_labc, "slide", SPILL)
 	_add_spill_link(z_storm, z_spine, d_storm, "slide", SPILL)
 	_add_spill_link(z_med, z_spine, d_med, "slide", SPILL)
 
@@ -6722,15 +6751,11 @@ func _build_interior_lights(hab_root: Node3D) -> void:
 	_register_occupancy_room(hab_tag, "common", hx_o, Vector3(-11.0, -0.10, 0.30), Vector3(11.0, 3.60, 5.50), [], [], sws_common, true)
 	_register_occupancy_room(hab_tag, "lab_a", hx_o, Vector3(-11.0, -3.00, -5.1), Vector3(-5.575, -0.10, -0.80), [d_laba], [Vector3(hx_o - 8.36, -1.5, -0.80)], sws_lab_a, false)
 	_register_occupancy_room(hab_tag, "lab_b", hx_o, Vector3(-5.575, -3.00, -5.1), Vector3(0.0, -0.10, -0.80), [d_labb], [Vector3(hx_o - 2.79, -1.5, -0.80)], sws_lab_b, false)
-	if is_h1:
-		# H1 merged B-03 + B-04 NOC/SOC bay: opening EITHER door or entering either half lights the merged bay!
-		var h1_noc_doors := [d_labc, d_plab]
-		var h1_noc_dpos := [Vector3(hx_o + 2.79, -1.5, -0.80), Vector3(hx_o + 8.36, -1.5, -0.80)]
-		_register_occupancy_room(hab_tag, "lab_c", hx_o, Vector3(0.0, -3.00, -5.1), Vector3(11.0, -0.10, -0.80), h1_noc_doors, h1_noc_dpos, sws_lab_c, false, [hab_tag + ":player_lab"])
-		_register_occupancy_room(hab_tag, "player_lab", hx_o, Vector3(0.0, -3.00, -5.1), Vector3(11.0, -0.10, -0.80), h1_noc_doors, h1_noc_dpos, sws_lab_p, false, [hab_tag + ":lab_c"])
-	else:
-		_register_occupancy_room(hab_tag, "lab_c", hx_o, Vector3(0.0, -3.00, -5.1), Vector3(5.575, -0.10, -0.80), [d_labc], [Vector3(hx_o + 2.79, -1.5, -0.80)], sws_lab_c, false)
-		_register_occupancy_room(hab_tag, "player_lab", hx_o, Vector3(5.575, -3.00, -5.1), Vector3(11.0, -0.10, -0.80), [d_plab], [Vector3(hx_o + 8.36, -1.5, -0.80)], sws_lab_p, false)
+	# Unified double-width B-03+B-04 Executive Suite across ALL 3 habs: opening EITHER door or entering either half lights the unified bay!
+	var suite_doors := [d_labc, d_plab]
+	var suite_dpos := [Vector3(hx_o + 2.79, -1.5, -0.80), Vector3(hx_o + 8.36, -1.5, -0.80)]
+	_register_occupancy_room(hab_tag, "lab_c", hx_o, Vector3(0.0, -3.00, -5.1), Vector3(11.0, -0.10, -0.80), suite_doors, suite_dpos, sws_lab_c, false, [hab_tag + ":player_lab"])
+	_register_occupancy_room(hab_tag, "player_lab", hx_o, Vector3(0.0, -3.00, -5.1), Vector3(11.0, -0.10, -0.80), suite_doors, suite_dpos, sws_lab_p, false, [hab_tag + ":lab_c"])
 	_register_occupancy_room(hab_tag, "storm_haven", hx_o, Vector3(-11.0, -3.00, 0.80), Vector3(-6.7, -0.10, 5.50), [d_storm], [Vector3(hx_o - 8.85, -1.5, 0.80)], sws_storm, false)
 	_register_occupancy_room(hab_tag, "medical", hx_o, Vector3(-6.7, -3.00, 0.80), Vector3(-2.4, -0.10, 5.50), [d_med], [Vector3(hx_o - 4.55, -1.5, 0.80)], sws_med, false, [], is_h1)
 	_register_occupancy_room(hab_tag, "basement_spine", hx_o, Vector3(-11.0, -3.00, -0.80), Vector3(11.0, -0.10, 0.80), [], [], sws_spine, true)

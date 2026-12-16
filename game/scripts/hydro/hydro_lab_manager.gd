@@ -26,16 +26,17 @@ const EARTH_VISUAL_ACTIVE_DIST_SQ := 28.0 * 28.0
 				remove_child(existing_sink)
 				existing_sink.queue_free()
 
-# H2 Player Lab accurate inner wall bounds (with small 0.14 m corner fillet clearance only at actual corners)
-const LAB_X0 := 5.78
-const LAB_X1 := 10.94
-const LAB_Z0 := -5.04
-const LAB_Z1 := -1.04
+# Unified H2 B-03+B-04 Executive Suite Agronomy Lab inner wall bounds (x in [0.15..11.00], z in [-5.17..-0.95])
+# Keeps flush clearance off West/South/North walls, BOTH spine doorways (x=2.79 & x=8.36), and far-East CHX dehumidifier (x>10.65)
+const LAB_X0 := 0.35
+const LAB_X1 := 10.65
+const LAB_Z0 := -4.95
+const LAB_Z1 := -1.25
 const LAB_CORNER_CHAMFER := 0.14
-const LAB_CENTER := Vector3(8.35, -1.8, -3.05)
-const PREP_BENCH_POS := Vector3(6.14, -1.8, -3.05)
-const LAB_VISUAL_ACTIVE_DIST_SQ := 16.0 * 16.0
-const PC_SCREEN_ACTIVE_DIST_SQ := 10.0 * 10.0
+const LAB_CENTER := Vector3(5.50, -1.8, -3.05)
+const PREP_BENCH_POS := Vector3(0.56, -1.8, -3.05)
+const LAB_VISUAL_ACTIVE_DIST_SQ := 24.0 * 24.0
+const PC_SCREEN_ACTIVE_DIST_SQ := 12.0 * 12.0
 
 var sim: HydroSimScript = null
 var factory: HydroMeshFactoryScript = null
@@ -97,6 +98,8 @@ func _ready() -> void:
 	if not earth_tutorial_mode and get_parent() != null and get_parent().name == "EarthTutorialRoot":
 		earth_tutorial_mode = true
 	sim = HydroSimScript.new()
+	if earth_tutorial_mode:
+		sim.earth_mode = true
 	factory = HydroMeshFactoryScript.new()
 
 	_hardware_root = Node3D.new()
@@ -319,7 +322,7 @@ func _build_fixed_lab_stations() -> void:
 	#    solid decoration in Mars H2 Lab with zero HydroInteractable / hover glow / modal.)
 	if not earth_tutorial_mode:
 		var sink := factory.build_lab_utility_sink(self, _get_prompt, _on_interact)
-		sink.position = Vector3(7.35, FLOOR_Y, -5.084)
+		sink.position = Vector3(1.78, FLOOR_Y, -5.084)
 		sink.rotation_degrees = Vector3.ZERO
 		for sc in sink.get_children():
 			if sc is HydroInteractableScript:
@@ -335,10 +338,10 @@ func _build_fixed_lab_stations() -> void:
 				sc.queue_free()
 				sink.add_child(solid_decor)
 
-	# 2. Agronomist Prep Bench against the West wall of H2 Player Lab (4 stock jugs, full-size 24" PC workstation, calibration buffers, handheld probe)
+	# 2. Agronomist Prep Bench against the West wall of H2 B-03+B-04 Executive Suite (4 stock jugs, 24" PC workstation, calibration buffers, handheld probe)
 	_pc_visuals = factory.build_prep_bench(self, _get_prompt, _on_interact)
 	var bench: Node3D = _pc_visuals["root"]
-	bench.position = Vector3(6.14, FLOOR_Y, -3.05)
+	bench.position = Vector3(0.56, FLOOR_Y, -3.05)
 	bench.rotation_degrees = Vector3(0.0, 90.0, 0.0)
 
 	# Refine Prep Bench upper-left collider to cover rear 4-jug strip (z in [-0.34, +0.02]) + front-left
@@ -392,7 +395,7 @@ func _build_fixed_lab_stations() -> void:
 	# 3. Sculpted Cylindrical Benchtop Steam Autoclave (121 C / 15 psi) in SW lab work triangle beside Prep Bench & Utility Sink
 	_autoclave_visuals = factory.build_lab_autoclave(self, _get_prompt, _on_interact)
 	var auto_root: Node3D = _autoclave_visuals["root"]
-	auto_root.position = Vector3(6.30, FLOOR_Y, -4.82)
+	auto_root.position = Vector3(0.72, FLOOR_Y, -4.82)
 	auto_root.rotation_degrees = Vector3.ZERO
 	_disable_shadow_recursive(_autoclave_visuals.get("needle", null))
 	_disable_shadow_recursive(_autoclave_visuals.get("handwheel", null))
@@ -981,16 +984,18 @@ func _sync_all_visuals(dt: float) -> void:
 			var plug_vis := st != "empty"
 			if plug_n.visible != plug_vis:
 				plug_n.visible = plug_vis
-			var sp: Node3D = sn["sprout"]
-			var sp_vis := st in ["sprouting", "rooted"]
-			if sp.visible != sp_vis:
-				sp.visible = sp_vis
-			if sp.visible:
-				var sc := 1.25 if st == "rooted" else 0.78
-				var base_sc: Vector3 = sn.get("base_scale_v", Vector3.ONE)
-				var target_sc := base_sc * sc
-				if sp.scale.distance_squared_to(target_sc) > 0.000004:
-					sp.scale = target_sc
+			if sn.has("dormant_seed") and sn["dormant_seed"] != null:
+				var dseed: Node3D = sn["dormant_seed"]
+				var dseed_vis := (st == "dormant")
+				if dseed.visible != dseed_vis:
+					dseed.visible = dseed_vis
+			if sn.has("sprout_rig") and factory != null:
+				factory.update_hero_sprout_rig(sn["sprout_rig"], sd)
+			else:
+				var sp: Node3D = sn["sprout"]
+				var sp_vis := st in ["sprouting", "rooted"]
+				if sp.visible != sp_vis:
+					sp.visible = sp_vis
 			var roots_n: Node3D = sn["roots"]
 			var roots_vis := st == "rooted"
 			if roots_n.visible != roots_vis:
@@ -1576,15 +1581,17 @@ func _floor_pos_clear_for_footprint(hit_p: Vector3, half_x: float, half_z: float
 		if (LAB_X1 - x1) + (LAB_Z1 - z1) < LAB_CORNER_CHAMFER:
 			return {"ok": false, "reason": "Clips NE wall corner"}
 
-		# Exact Mars H2 fixed station footprints
-		if _boxes_overlap(x0, x1, z0, z1, 5.76, 6.52, -4.02, -2.08):
+		# Exact Mars H2 B-03+B-04 Executive Suite fixed station & dual spine doorway footprints
+		if _boxes_overlap(x0, x1, z0, z1, 0.18, 0.94, -4.02, -2.08):
 			return {"ok": false, "reason": "Overlaps Agronomist Prep Bench"}
-		if _boxes_overlap(x0, x1, z0, z1, 6.96, 7.74, -5.10, -4.48):
+		if _boxes_overlap(x0, x1, z0, z1, 1.39, 2.17, -5.10, -4.48):
 			return {"ok": false, "reason": "Overlaps Lab Utility Sink"}
-		if _boxes_overlap(x0, x1, z0, z1, 5.96, 6.64, -5.10, -4.48):
+		if _boxes_overlap(x0, x1, z0, z1, 0.38, 1.06, -5.10, -4.48):
 			return {"ok": false, "reason": "Overlaps Steam Autoclave"}
+		if _boxes_overlap(x0, x1, z0, z1, 2.21, 3.37, -1.72, -0.90):
+			return {"ok": false, "reason": "Blocks West Lab Doorway clearance"}
 		if _boxes_overlap(x0, x1, z0, z1, 7.78, 8.94, -1.72, -0.90):
-			return {"ok": false, "reason": "Blocks Lab Doorway clearance"}
+			return {"ok": false, "reason": "Blocks East Lab Doorway clearance"}
 
 	# Existing floor-placed hardware footprints
 	for rid: String in sim.racks:

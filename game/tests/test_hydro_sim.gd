@@ -43,6 +43,7 @@ func _init() -> void:
 	_test_rack_bulk_multi_harvest_tomato_and_sticky_notes(failures)
 	_test_earth_showcase_mix_countdown_and_mars_cost(failures)
 	_test_1tier_545_layout_and_eco_pump(failures)
+	_test_hero_sprout_variance_first_mars_milestone_and_b03_b04_suite(failures)
 
 	if failures.is_empty():
 		print("PASS: all HydroSim verification checks succeeded.")
@@ -720,13 +721,19 @@ func _test_mini_dwc_germination_bath_and_transplant(failures: Array[String]) -> 
 	_assert(sown == 15, "Sowed all 15 rockwool plugs in Mini-DWC bath", failures)
 	_assert(int(sim.count_bath_stages()["dormant"]) == 15, "Newly sown plugs start in Dormant stage", failures)
 
-	# 3. Advance 30 hours -> Sprouting (cotyledons)
+	# 3. Advance 30 hours -> Realistic staggered emergence (Hero + early runners sprouting, slower siblings still dormant!)
 	for _h in range(30):
 		sim.step_hour(1.0)
-	_assert(int(sim.count_bath_stages()["sprouting"]) == 15, "Plugs advance to Sprouting (cotyledons) after 30h", failures)
+	var sp30: int = int(sim.count_bath_stages()["sprouting"])
+	_assert(sp30 >= 1 and sp30 < 15, "Biological germination stagger produces non-uniform emergence at 30h (%d/15 sprouting)" % sp30, failures)
 
-	# 4. Advance another 48 hours (78h total) -> Rooted (ready for NFT)
-	for _h in range(48):
+	# Advance another 18 hours (48h total) -> All 15 plugs visibly sprouting
+	for _h in range(18):
+		sim.step_hour(1.0)
+	_assert(int(sim.count_bath_stages()["sprouting"]) == 15, "All 15 staggered plugs advance to Sprouting by 48h", failures)
+
+	# 4. Advance another 30 hours (78h total) -> Rooted (ready for NFT)
+	for _h in range(30):
 		sim.step_hour(1.0)
 	_assert(sim.count_rooted_bath_plugs() == 15, "Plugs advance to Rooted (white root tips) after 78h", failures)
 
@@ -1867,16 +1874,18 @@ func _test_wave2_pc_os_build_ux_nomagic_and_sops(failures: Array[String]) -> voi
 					rack_inter_y_bot = sub.position.y - (sub.shape as BoxShape3D).size.y * 0.5
 	_assert(rack_inter_y_bot >= 0.60, "Rack layer-2 interactable box sits above sump bay (y_bot=%.2f >= 0.60)" % rack_inter_y_bot, failures)
 
-	# 7. Corner floor placement works in open corners + explicit _ghost_block_reason on obstacles
+	# 7. Corner floor placement works in open B-03+B-04 Executive Suite corners + explicit _ghost_block_reason on obstacles
 	sim.remove_germination_bath(bath_id)
-	var nw_ok: Dictionary = mgr._floor_pos_clear_for_footprint(Vector3(6.10, mgr.FLOOR_Y, -1.30), 0.23, 0.18)
-	var ne_ok: Dictionary = mgr._floor_pos_clear_for_footprint(Vector3(10.60, mgr.FLOOR_Y, -1.30), 0.23, 0.18)
-	var se_ok: Dictionary = mgr._floor_pos_clear_for_footprint(Vector3(10.60, mgr.FLOOR_Y, -4.75), 0.23, 0.18)
-	_assert(bool(nw_ok["ok"]) and bool(ne_ok["ok"]) and bool(se_ok["ok"]), "Open lab corners (NW, NE, SE) cleanly allow 0.46x0.36m tray stand placement", failures)
-	var bench_blk: Dictionary = mgr._floor_pos_clear_for_footprint(Vector3(6.15, mgr.FLOOR_Y, -3.00), 0.23, 0.18)
-	var door_blk: Dictionary = mgr._floor_pos_clear_for_footprint(Vector3(8.36, mgr.FLOOR_Y, -1.30), 0.23, 0.18)
+	var nw_ok: Dictionary = mgr._floor_pos_clear_for_footprint(Vector3(0.80, mgr.FLOOR_Y, -1.55), 0.23, 0.18)
+	var ne_ok: Dictionary = mgr._floor_pos_clear_for_footprint(Vector3(10.30, mgr.FLOOR_Y, -1.55), 0.23, 0.18)
+	var se_ok: Dictionary = mgr._floor_pos_clear_for_footprint(Vector3(10.30, mgr.FLOOR_Y, -4.65), 0.23, 0.18)
+	_assert(bool(nw_ok["ok"]) and bool(ne_ok["ok"]) and bool(se_ok["ok"]), "Open B-03+B-04 lab corners (NW, NE, SE) cleanly allow 0.46x0.36m tray stand placement", failures)
+	var bench_blk: Dictionary = mgr._floor_pos_clear_for_footprint(Vector3(0.65, mgr.FLOOR_Y, -3.00), 0.23, 0.18)
+	var door_w_blk: Dictionary = mgr._floor_pos_clear_for_footprint(Vector3(2.79, mgr.FLOOR_Y, -1.50), 0.23, 0.18)
+	var door_e_blk: Dictionary = mgr._floor_pos_clear_for_footprint(Vector3(8.36, mgr.FLOOR_Y, -1.50), 0.23, 0.18)
 	_assert(not bool(bench_blk["ok"]) and String(bench_blk["reason"]).find("Prep Bench") >= 0, "Prep Bench overlap reports explicit block reason ('%s')" % String(bench_blk["reason"]), failures)
-	_assert(not bool(door_blk["ok"]) and String(door_blk["reason"]).find("Doorway") >= 0, "Lab Doorway overlap reports explicit block reason ('%s')" % String(door_blk["reason"]), failures)
+	_assert(not bool(door_w_blk["ok"]) and String(door_w_blk["reason"]).find("Doorway") >= 0, "West Lab Doorway overlap reports explicit block reason ('%s')" % String(door_w_blk["reason"]), failures)
+	_assert(not bool(door_e_blk["ok"]) and String(door_e_blk["reason"]).find("Doorway") >= 0, "East Lab Doorway overlap reports explicit block reason ('%s')" % String(door_e_blk["reason"]), failures)
 
 	# 8. Strict No-Magic DWC UI + concise hover prompts (zero '[Click / F]', zero 'OVERFILLED', zero 'rot', zero '>=')
 	var dwc_id: String = sim.add_dwc_bucket("dwc_20l", Vector3(8.5, mgr.FLOOR_Y, -3.5), 0.0)
@@ -2628,6 +2637,135 @@ func _test_1tier_545_layout_and_eco_pump(failures: Array[String]) -> void:
 	var p1_big_w: float = sim1_big.current_power_w
 	_assert(p1_w < p1_big_w - 8.5, "20L Eco Sump saves exact 9 W continuous pump power vs 30L Bench Sump (%.1f W vs %.1f W)" % [p1_w, p1_big_w], failures)
 	_assert(sim1.total_energy_kwh < sim1_big.total_energy_kwh, "1-tier eco sump records strictly lower cumulative kWh than 30L sump (%.4f vs %.4f kWh)" % [sim1.total_energy_kwh, sim1_big.total_energy_kwh], failures)
+
+
+func _count_mesh_tris(m: Mesh) -> int:
+	if m == null:
+		return 0
+	var total := 0
+	for si in range(m.get_surface_count()):
+		var arrays := m.surface_get_arrays(si)
+		var idxs: Variant = arrays[Mesh.ARRAY_INDEX]
+		if idxs is PackedInt32Array and (idxs as PackedInt32Array).size() > 0:
+			total += (idxs as PackedInt32Array).size() / 3
+		else:
+			var verts: Variant = arrays[Mesh.ARRAY_VERTEX]
+			if verts is PackedVector3Array:
+				total += (verts as PackedVector3Array).size() / 3
+	return total
+
+
+func _count_visible_rig_tris(rig: Dictionary) -> int:
+	var n_tris := 0
+	for k in ["hook_mi", "testa_mi", "stem_mi", "coty_l", "coty_r", "plumule_mi", "true_mi"]:
+		var mi := rig.get(k, null) as MeshInstance3D
+		if mi != null and mi.is_visible_in_tree():
+			n_tris += _count_mesh_tris(mi.mesh)
+	return n_tris
+
+
+func _test_hero_sprout_variance_first_mars_milestone_and_b03_b04_suite(failures: Array[String]) -> void:
+	print("[Test 35] Hero-pass dry-seed germination variance, FIRST_MARS_SPROUT milestone, save round-trip & B-03+B-04 Suite...")
+
+	# 1. Per-slot biological variance & definite ONE earliest Hero sprout (>= 4h ahead of #2!)
+	var sim = HydroSimScript.new()
+	var bid: String = sim.add_germination_bath(Vector3(4.5, -2.68, -3.0), 0.0, "floor", "", -1, 2.8)
+	sim.set_bath_aerator(true, bid)
+	sim.set_bath_light(true, bid)
+	var sown: int = sim.sow_bath_count(15, bid, "lettuce")
+	_assert(sown == 15, "Sowed 15 dry lettuce seeds into Mars germination tray", failures)
+
+	var offsets: Array[float] = []
+	var yaws := {}
+	var h_min := 999.0
+	var h_max := 0.0
+	var t_min := 999.0
+	var t_max := 0.0
+	var hero_slot_idx := -1
+	var earliest_off := 999.0
+	for s: Dictionary in sim.germination_baths[bid]["slots"]:
+		var off := float(s["germ_offset_h"])
+		offsets.append(off)
+		if off < earliest_off:
+			earliest_off = off
+			hero_slot_idx = int(s["idx"])
+		yaws[int(round(float(s["yaw_rad"]) * 100.0))] = true
+		h_min = minf(h_min, float(s["height_scale"]))
+		h_max = maxf(h_max, float(s["height_scale"]))
+		t_min = minf(t_min, float(s["tilt_deg"]))
+		t_max = maxf(t_max, float(s["tilt_deg"]))
+	offsets.sort()
+	var lead_gap_h := offsets[1] - offsets[0]
+	var tail_span_h := offsets[offsets.size() - 1] - offsets[1]
+	_assert(lead_gap_h >= 4.0, "Definite single earliest Hero sprout leads #2 runner-up by %.2f h (>= 4.0h)" % lead_gap_h, failures)
+	_assert(tail_span_h >= 12.0, "Remaining siblings stagger organically across %.2f h (>= 12.0h)" % tail_span_h, failures)
+	_assert(yaws.size() >= 10 and h_min >= 0.87 and h_max <= 1.15 and t_min >= 1.9 and t_max <= 8.1, "Per-slot yaw/height/tilt variance populated organically (yaws=%d, h=%.2f..%.2f, tilt=%.1f..%.1f deg)" % [yaws.size(), h_min, h_max, t_min, t_max], failures)
+
+	# 2. FIRST_MARS_SPROUT milestone signal + bunk-skip interrupt stopping right on historic emergence!
+	var signal_events: Array[Dictionary] = []
+	sim.first_mars_sprout.connect(func(ev: Dictionary): signal_events.append(ev))
+	var skip_res: Dictionary = sim.bunk_skip(48.0)
+	_assert(bool(skip_res["interrupted"]) and String(skip_res["reason"]).find("First terrestrial plant ever germinated on Mars") >= 0, "bunk_skip interrupted right on FIRST_MARS_SPROUT milestone ('%s')" % String(skip_res["reason"]), failures)
+	_assert(sim.first_mars_sprout_logged and sim.first_mars_sprout_unit_id == bid and sim.first_mars_sprout_slot_idx == hero_slot_idx and sim.first_mars_sprout_crop == "lettuce" and sim.first_mars_sprout_sol >= 1 and sim.first_mars_sprout_hour > 10.0, "FIRST_MARS_SPROUT logged exact Hero slot #%d at Sol %d (%.1fh)" % [sim.first_mars_sprout_slot_idx, sim.first_mars_sprout_sol, sim.first_mars_sprout_hour], failures)
+	_assert(signal_events.size() == 1 and String(signal_events[0].get("code", "")) == "FIRST_MARS_SPROUT", "first_mars_sprout signal fired exactly once", failures)
+	var sp_now: int = int(sim.count_bath_stages(bid)["sprouting"])
+	_assert(sp_now == 1, "At exact FIRST_MARS_SPROUT interrupt moment, ONLY the ONE Hero sprout has visibly emerged (sprouting=%d, dormant=%d)" % [sp_now, int(sim.count_bath_stages(bid)["dormant"])], failures)
+
+	# 3. Earth-mode suppression: Earth Training Bay NEVER triggers FIRST_MARS_SPROUT
+	var sim_earth = HydroSimScript.new()
+	sim_earth.earth_mode = true
+	var ebid: String = sim_earth.add_germination_bath(Vector3.ZERO, 0.0, "floor", "", -1, 2.8)
+	sim_earth.set_bath_aerator(true, ebid)
+	sim_earth.set_bath_light(true, ebid)
+	sim_earth.sow_bath_count(15, ebid, "lettuce")
+	var earth_skip: Dictionary = sim_earth.bunk_skip(48.0)
+	_assert(not sim_earth.first_mars_sprout_logged and not bool(earth_skip["interrupted"]), "Earth mode cleanly suppresses FIRST_MARS_SPROUT milestone & bunk-skip interrupt", failures)
+
+	# 4. Lossless JSON serialize_state / deserialize_state round-trip preserves variance & milestone fields
+	var json_str := JSON.stringify(sim.serialize_state())
+	var parsed: Dictionary = JSON.parse_string(json_str)
+	var sim_rt = HydroSimScript.new()
+	_assert(sim_rt.deserialize_state(parsed), "deserialize_state restored JSON round-trip cleanly", failures)
+	_assert(sim_rt.first_mars_sprout_logged == sim.first_mars_sprout_logged and sim_rt.first_mars_sprout_slot_idx == sim.first_mars_sprout_slot_idx and absf(sim_rt.first_mars_sprout_hour - sim.first_mars_sprout_hour) < 0.001 and sim_rt.first_mars_sprout_crop == "lettuce", "Round-trip preserved all first_mars_sprout_* milestone fields", failures)
+	var orig_s0: Dictionary = sim.germination_baths[bid]["slots"][hero_slot_idx]
+	var rt_s0: Dictionary = sim_rt.germination_baths[bid]["slots"][hero_slot_idx]
+	_assert(absf(float(rt_s0["germ_offset_h"]) - float(orig_s0["germ_offset_h"])) < 0.001 and int(rt_s0["visual_seed"]) == int(orig_s0["visual_seed"]) and absf(float(rt_s0["yaw_rad"]) - float(orig_s0["yaw_rad"])) < 0.001 and absf(float(rt_s0["tilt_deg"]) - float(orig_s0["tilt_deg"])) < 0.001 and absf(float(rt_s0["leaf_spread"]) - float(orig_s0["leaf_spread"])) < 0.001, "Round-trip preserved exact per-slot biological germination variance fields", failures)
+
+	# 5. Expanded H2 B-03+B-04 Executive Suite bounds (x in 1.5..9.5 valid including removed x=5.575 wall, both doors blocked!)
+	var mgr = HydroLabManagerScript.new()
+	root.add_child(mgr)
+	if mgr.sim == null:
+		mgr._ready()
+	for test_x: float in [1.8, 3.8, 5.575, 7.2, 9.5]:
+		var chk: Dictionary = mgr._floor_pos_clear_for_footprint(Vector3(test_x, mgr.FLOOR_Y, -3.10), 0.75, 0.38)
+		_assert(bool(chk["ok"]), "Expanded B-03+B-04 Executive Suite allows 1.50x0.76m rack at x=%.3f ('%s')" % [test_x, String(chk["reason"])], failures)
+	var blk_w: Dictionary = mgr._floor_pos_clear_for_footprint(Vector3(2.79, mgr.FLOOR_Y, -1.55), 0.25, 0.20)
+	var blk_e: Dictionary = mgr._floor_pos_clear_for_footprint(Vector3(8.36, mgr.FLOOR_Y, -1.55), 0.25, 0.20)
+	var blk_chx: Dictionary = mgr._floor_pos_clear_for_footprint(Vector3(10.60, mgr.FLOOR_Y, -3.10), 0.25, 0.20)
+	_assert(not bool(blk_w["ok"]) and not bool(blk_e["ok"]), "Both B-03 West (2.79) and B-04 East (8.36) doorways block placement cleanly", failures)
+	_assert(not bool(blk_chx["ok"]), "Far-East H2_CHX_Dehumidifier edge (x > 10.65) stays protected", failures)
+
+	# 6. Hero-Pass Botanical Sprout active triangle budget <= 160 tris across all stages & species
+	var fac = HydroMeshFactoryScript.new()
+	var test_root := Node3D.new()
+	root.add_child(test_root)
+	var rig: Dictionary = fac.build_hero_sprout_rig(test_root)
+	var max_tris := 0
+	for spec_case in [
+		{"crop_key": "lettuce", "state": "sprouting", "germ_progress": 0.16},
+		{"crop_key": "lettuce", "state": "sprouting", "germ_progress": 0.48},
+		{"crop_key": "lettuce", "state": "rooted", "germ_progress": 1.0},
+		{"crop_key": "tomato", "state": "sprouting", "germ_progress": 0.16},
+		{"crop_key": "tomato", "state": "rooted", "germ_progress": 1.0},
+		{"crop_key": "potato", "state": "rooted", "germ_progress": 1.0},
+	]:
+		fac.update_hero_sprout_rig(rig, spec_case)
+		var tc := _count_visible_rig_tris(rig)
+		max_tris = maxi(max_tris, tc)
+	_assert(max_tris > 40 and max_tris <= 160, "Hero-pass botanical sprouts stay within <= 160 tri/sprout 144 Hz budget (max=%d tris)" % max_tris, failures)
+	test_root.queue_free()
+	mgr.queue_free()
+
 
 
 

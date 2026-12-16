@@ -6,10 +6,10 @@ extends Node3D
 ## Preserves 100% backward compatibility with class_name Hab1CrewRoutines, node name
 ## "Hab1CrewRoutines", group "hab1_crew_routines", H1 waypoint IDs, and test_hab1_construction_and_routines.gd.
 ##
-## Roster (11 Non-Player Crewmembers — Player's H2 B-04 Agronomy Lab & H2 Berth 4 strictly reserved!):
-##   H1 (x = -30): Nadya Koroleva, Cal MacLeod, Mateo Delgado, Dr. Samira Al-Mansoor
-##   H2 (x =   0): Dr. Keiko Takahashi (B-01), Dr. Tessa Lindholm (B-02), Dr. Kwame Mensah (B-03)
-##   H3 (x = +30): Dr. Elena Reyes (B-01), Dr. Lukas Weber (B-02), Lin Mei-Hua "Mei" (B-03), Owen "Ollie" Halvorsen (B-04)
+## Roster (11 Non-Player Crewmembers — Player's H2 B-03+B-04 Executive Agronomy Suite & H2 Berth 4 strictly reserved!):
+##   H1 (x = -30): Nadya Koroleva (B-03+B-04 + NOC), Cal MacLeod (NOC + B-02), Mateo Delgado (B-02), Dr. Samira Al-Mansoor (MED M-01)
+##   H2 (x =   0): Dr. Keiko Takahashi (B-01), Dr. Tessa Lindholm (B-02), Dr. Kwame Mensah (N-01 Petrology)
+##   H3 (x = +30): Dr. Elena Reyes (N-01 Human Factors), Dr. Lukas Weber (B-01 Geophysics), Owen "Ollie" Halvorsen (B-02 Suits/Robotics), Lin Mei-Hua "Mei" (B-03+B-04 Ceramics Hall)
 
 const WALK_SPEED_REAL_MPS: float = 1.25
 const SNAP_JUMP_THRESHOLD_MIN: float = 45.0
@@ -83,7 +83,7 @@ const CREW_DEFS: Array[Dictionary] = [
 		"shift2_wp": "bsmt_med_bench",
 		"shift2_lbl": "Medbay Assay Bench",
 	},
-	# --- HAB 2 (x = 0.0 m) — Life Sciences & Geology (Wave 2; Player owns H2 Berth 4 & H2 B-04!) ---
+	# --- HAB 2 (x = 0.0 m) — Life Sciences & Geology (Wave 2; Player owns H2 Berth 4 & H2 B-03+B-04 Executive Suite!) ---
 	{
 		"id": "keiko",
 		"name": "Dr. Keiko",
@@ -127,10 +127,10 @@ const CREW_DEFS: Array[Dictionary] = [
 		"bed_base_min": 1350.0, # 22:30
 		"berth_wp": "h2_berth_kwame",
 		"galley_wp": "h2_galley_seat_2",
-		"shift1_wp": "h2_lab_c",
-		"shift1_lbl": "H2 B-03 Petrology Lab",
-		"shift2_wp": "h2_lab_c",
-		"shift2_lbl": "H2 B-03 Core Samples",
+		"shift1_wp": "h2_lab_n01",
+		"shift1_lbl": "H2 N-01 Petrology Lab",
+		"shift2_wp": "h2_lab_n01",
+		"shift2_lbl": "H2 N-01 Core Samples",
 	},
 	# --- HAB 3 (x = +30.0 m) — Applied Frontier Engineering (Wave 2) ---
 	{
@@ -144,10 +144,10 @@ const CREW_DEFS: Array[Dictionary] = [
 		"bed_base_min": 1325.0, # 22:05
 		"berth_wp": "h3_berth_elena",
 		"galley_wp": "h3_galley_seat_0",
-		"shift1_wp": "h3_lab_a",
-		"shift1_lbl": "H3 B-01 Human Factors",
-		"shift2_wp": "h3_lab_a",
-		"shift2_lbl": "H3 B-01 Psych/Sleep",
+		"shift1_wp": "h3_lab_n01",
+		"shift1_lbl": "H3 N-01 Human Factors",
+		"shift2_wp": "h3_lab_n01",
+		"shift2_lbl": "H3 N-01 Psych/Sleep",
 	},
 	{
 		"id": "lukas",
@@ -160,10 +160,10 @@ const CREW_DEFS: Array[Dictionary] = [
 		"bed_base_min": 1310.0, # 21:50
 		"berth_wp": "h3_berth_lukas",
 		"galley_wp": "h3_galley_seat_1",
-		"shift1_wp": "h3_lab_b",
-		"shift1_lbl": "H3 B-02 Geophysics/GPR",
-		"shift2_wp": "h3_lab_b",
-		"shift2_lbl": "H3 B-02 Space Weather",
+		"shift1_wp": "h3_lab_a",
+		"shift1_lbl": "H3 B-01 Geophysics/GPR",
+		"shift2_wp": "h3_lab_a",
+		"shift2_lbl": "H3 B-01 Space Weather",
 	},
 	{
 		"id": "mei",
@@ -177,9 +177,9 @@ const CREW_DEFS: Array[Dictionary] = [
 		"berth_wp": "h3_berth_mei",
 		"galley_wp": "h3_galley_seat_2",
 		"shift1_wp": "h3_lab_c",
-		"shift1_lbl": "H3 B-03 Basalt Ceramics",
-		"shift2_wp": "h3_lab_c",
-		"shift2_lbl": "H3 B-03 Rockwool Kiln",
+		"shift1_lbl": "H3 B-03/04 Basalt Kiln",
+		"shift2_wp": "h3_lab_d",
+		"shift2_lbl": "H3 B-03/04 Annealing Hall",
 	},
 	{
 		"id": "ollie",
@@ -192,10 +192,10 @@ const CREW_DEFS: Array[Dictionary] = [
 		"bed_base_min": 1380.0, # 23:00
 		"berth_wp": "h3_berth_ollie",
 		"galley_wp": "h3_galley_seat_3",
-		"shift1_wp": "h3_lab_d",
-		"shift1_lbl": "H3 B-04 Suits/Robotics",
-		"shift2_wp": "h3_lab_d",
-		"shift2_lbl": "H3 B-04 SMD & Controls",
+		"shift1_wp": "h3_lab_b",
+		"shift1_lbl": "H3 B-02 Suits/Robotics",
+		"shift2_wp": "h3_lab_b",
+		"shift2_lbl": "H3 B-02 SMD & Controls",
 	},
 ]
 
@@ -642,7 +642,7 @@ static func build_sol_schedule(sol_index: int) -> Dictionary:
 			visit_wp = "h2_common_center"
 			visit_lbl = "H2 Crew Wellness Check"
 		elif cid == "samira" and collab_mode == 1:
-			visit_wp = "h3_lab_a"
+			visit_wp = "h3_lab_n01"
 			visit_lbl = "H3 Med Sync (Dr. Elena)"
 		elif cid == "mateo" and collab_mode != 1:
 			visit_wp = "h2_bsmt_chx"
@@ -885,7 +885,7 @@ func _build_waypoint_graph() -> void:
 	_connect("bsmt_gym_entry", "bsmt_gym_bike")
 	_connect("bsmt_gym_entry", "bsmt_gym_rack")
 
-	# --- HAB 2 (x = 0.0 m; H2 Berth 4 & H2 B-04 Player Lab STRICTLY EXCLUDED!) ---
+	# --- HAB 2 (x = 0.0 m; H2 Berth 4 & ENTIRE H2 B-03+B-04 Player Executive Suite STRICTLY EXCLUDED!) ---
 	_build_hab_living_graph(h2_x, "h2_", ["h2_berth_tessa", "h2_berth_keiko", "h2_berth_kwame", ""])
 	_build_hab_stair_graph(h2_x, "h2_")
 	_build_standard_basement_labs_graph(h2_x, "h2_", false)
@@ -893,7 +893,7 @@ func _build_waypoint_graph() -> void:
 	_add_wp_at(h2_x, "h2_bsmt_chx", 7.50, BASEMENT_FLOOR_Y, 4.20)
 	_connect("h2_bsmt_spine_d", "h2_bsmt_chx")
 
-	# --- HAB 3 (x = +30.0 m; all 4 berths & all 4 labs B-01..B-04!) ---
+	# --- HAB 3 (x = +30.0 m; all 4 berths, N-01 Elena, B-01 Lukas, B-02 Ollie, unified B-03+B-04 Mei!) ---
 	_build_hab_living_graph(h3_x, "h3_", ["h3_berth_elena", "h3_berth_lukas", "h3_berth_mei", "h3_berth_ollie"])
 	_build_hab_stair_graph(h3_x, "h3_")
 	_build_standard_basement_labs_graph(h3_x, "h3_", true)
@@ -1001,18 +1001,26 @@ func _build_hab_stair_graph(hx: float, pfx: String) -> void:
 	_connect(pfx + "stair_mid", pfx + "stair_foot")
 
 
-func _build_standard_basement_labs_graph(hx: float, pfx: String, include_lab_d: bool) -> void:
+func _build_standard_basement_labs_graph(hx: float, pfx: String, include_exec_suite: bool) -> void:
 	_add_wp_at(hx, pfx + "bsmt_spine_a", -8.36, BASEMENT_FLOOR_Y, 0.00)
+	_add_wp_at(hx, pfx + "bsmt_spine_n01", -4.55, BASEMENT_FLOOR_Y, 0.00)
 	_add_wp_at(hx, pfx + "bsmt_spine_b", -2.79, BASEMENT_FLOOR_Y, 0.00)
 	_add_wp_at(hx, pfx + "bsmt_spine_c", 1.55, BASEMENT_FLOOR_Y, 0.00)
 	_add_wp_at(hx, pfx + "bsmt_spine_c2", 2.79, BASEMENT_FLOOR_Y, 0.00)
 	_add_wp_at(hx, pfx + "bsmt_spine_d", 8.36, BASEMENT_FLOOR_Y, 0.00)
 
 	_connect(pfx + "stair_foot", pfx + "bsmt_spine_c")
-	_connect(pfx + "bsmt_spine_a", pfx + "bsmt_spine_b")
+	_connect(pfx + "bsmt_spine_a", pfx + "bsmt_spine_n01")
+	_connect(pfx + "bsmt_spine_n01", pfx + "bsmt_spine_b")
 	_connect(pfx + "bsmt_spine_b", pfx + "bsmt_spine_c")
 	_connect(pfx + "bsmt_spine_c", pfx + "bsmt_spine_c2")
 	_connect(pfx + "bsmt_spine_c2", pfx + "bsmt_spine_d")
+
+	# North-West Enclosed Bay N-01 (H2: Dr. Kwame Petrology; H3: Dr. Elena Human Factors)
+	_add_wp_at(hx, pfx + "door_lab_n01", -4.55, BASEMENT_FLOOR_Y, 0.80)
+	_add_wp_at(hx, pfx + "lab_n01", -4.55, BASEMENT_FLOOR_Y, 3.25)
+	_connect(pfx + "bsmt_spine_n01", pfx + "door_lab_n01")
+	_connect(pfx + "door_lab_n01", pfx + "lab_n01")
 
 	_add_wp_at(hx, pfx + "door_lab_a", -8.36, BASEMENT_FLOOR_Y, -0.80)
 	_add_wp_at(hx, pfx + "lab_a", -8.36, BASEMENT_FLOOR_Y, -3.10)
@@ -1024,16 +1032,19 @@ func _build_standard_basement_labs_graph(hx: float, pfx: String, include_lab_d: 
 	_connect(pfx + "bsmt_spine_b", pfx + "door_lab_b")
 	_connect(pfx + "door_lab_b", pfx + "lab_b")
 
-	_add_wp_at(hx, pfx + "door_lab_c", 2.79, BASEMENT_FLOOR_Y, -0.80)
-	_add_wp_at(hx, pfx + "lab_c", 2.79, BASEMENT_FLOOR_Y, -3.10)
-	_connect(pfx + "bsmt_spine_c2", pfx + "door_lab_c")
-	_connect(pfx + "door_lab_c", pfx + "lab_c")
-
-	if include_lab_d:
+	# Unified Double-Width B-03+B-04 Executive Suite (strictly OMITTED for H2_PLAYER so ZERO NPCs ever enter Player's Suite!)
+	if include_exec_suite:
+		_add_wp_at(hx, pfx + "door_lab_c", 2.79, BASEMENT_FLOOR_Y, -0.80)
+		_add_wp_at(hx, pfx + "lab_c", 2.79, BASEMENT_FLOOR_Y, -2.65)
+		_add_wp_at(hx, pfx + "lab_cd_aisle", 5.60, BASEMENT_FLOOR_Y, -1.62)
 		_add_wp_at(hx, pfx + "door_lab_d", 8.36, BASEMENT_FLOOR_Y, -0.80)
-		_add_wp_at(hx, pfx + "lab_d", 8.36, BASEMENT_FLOOR_Y, -3.10)
+		_add_wp_at(hx, pfx + "lab_d", 8.36, BASEMENT_FLOOR_Y, -2.65)
+		_connect(pfx + "bsmt_spine_c2", pfx + "door_lab_c")
+		_connect(pfx + "door_lab_c", pfx + "lab_c")
 		_connect(pfx + "bsmt_spine_d", pfx + "door_lab_d")
 		_connect(pfx + "door_lab_d", pfx + "lab_d")
+		_connect(pfx + "lab_c", pfx + "lab_cd_aisle")
+		_connect(pfx + "lab_cd_aisle", pfx + "lab_d")
 
 
 func _add_wp(wp_id: String, lx: float, ly: float, lz: float) -> void:

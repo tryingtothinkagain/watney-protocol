@@ -88,7 +88,7 @@ const CAM_CROUCH_Y := 1.08
 const SPAWN_LIVING := Vector3(0.0, 0.4, 2.8)
 const SPAWN_BASEMENT := Vector3(0.0, -2.5, 0.2)
 const SPAWN_STAIR_TOP := Vector3(-1.55, 0.45, 1.35)
-const SPAWN_PLAYER_LAB := Vector3(8.36, -2.55, -1.65)
+const SPAWN_PLAYER_LAB := Vector3(2.79, -2.55, -1.70) # West entrance of unified H2 B-03+B-04 Executive Suite
 const INTERACT_RANGE := 3.6
 
 

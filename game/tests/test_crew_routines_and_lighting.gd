@@ -97,6 +97,7 @@ func _run() -> void:
 		_assert(p.x >= 18.0 and p.x <= 42.0, "H3 crew '%s' in Hab 3 at 09:00 (x=%.2f)" % [cid, p.x])
 
 	# Strict Player-Space Exclusion Sweep across multiple sols & key times of day
+	# D-032: ZERO NPCs ever enter Player Bedroom (H2 berth4) OR ANY half of Player's unified B-03+B-04 Executive Suite!
 	var player_space_violations: int = 0
 	for sol_i in [1, 2, 3, 7, 14]:
 		for min_t in [120.0, 360.0, 410.0, 540.0, 740.0, 900.0, 1110.0, 1210.0, 1300.0, 1400.0]:
@@ -104,10 +105,19 @@ func _run() -> void:
 			crew._snap_all_to_current_time()
 			for cid in expected_ids:
 				var rkey: String = crew.get_crew_room(cid)
-				if rkey == "H2_PLAYER:berth4" or rkey == "H2_PLAYER:player_lab":
+				if rkey == "H2_PLAYER:berth4" or rkey == "H2_PLAYER:lab_c" or rkey == "H2_PLAYER:player_lab":
 					player_space_violations += 1
 					push_error("Violation: %s in %s at Sol %d %.0f min" % [cid, rkey, sol_i, min_t])
-	_assert(player_space_violations == 0, "ZERO NPCs ever enter Player Bedroom (H2 berth4) or Player Agronomy Lab (H2 B-04)")
+	_assert(player_space_violations == 0, "ZERO NPCs ever enter Player Bedroom (H2 berth4) or ENTIRE Player Agronomy Executive Suite (H2 B-03+B-04)")
+
+	# Verify D-032 relocated crew work bay assignments at 09:00 (Sol 1)
+	clock.call("set_time", 1, 540.0)
+	crew._snap_all_to_current_time()
+	_assert(crew.get_crew_room("kwame") == "H2_PLAYER:medical", "Dr. Kwame works in H2 N-01 Petrology Lab (got %s)" % crew.get_crew_room("kwame"))
+	_assert(crew.get_crew_room("elena") == "H3:medical", "Dr. Elena works in H3 N-01 Human Factors Suite (got %s)" % crew.get_crew_room("elena"))
+	_assert(crew.get_crew_room("lukas") == "H3:lab_a", "Dr. Lukas works in H3 B-01 Geophysics Lab (got %s)" % crew.get_crew_room("lukas"))
+	_assert(crew.get_crew_room("ollie") == "H3:lab_b", "Ollie works in H3 B-02 Suits & Robotics Lab (got %s)" % crew.get_crew_room("ollie"))
+	_assert(crew.get_crew_room("mei") == "H3:lab_c" or crew.get_crew_room("mei") == "H3:player_lab", "Mei works in H3 unified B-03+B-04 Basalt Ceramics Hall (got %s)" % crew.get_crew_room("mei"))
 
 	# =========================================================================
 	# TEST 2: Full Daily Lifecycle, Cross-Hab Brick Tunnel Transit, Shared Gym & Cards
@@ -131,22 +141,22 @@ func _run() -> void:
 			saw_cross_hab_visit = true
 	_assert(saw_cross_hab_visit, "Afternoon cross-hab collaboration schedules visits across H1 <-> H2 <-> H3")
 
-	# Explicit brick-tunnel pathfinding check: H2 -> H3 & H3 -> H1 Gym
-	crew.force_crew_walk_test("kwame", "h2_lab_c", "h3_lab_c")
+	# Explicit brick-tunnel pathfinding check: H2 N-01 -> H3 B-03+B-04 & H3 N-01 -> H1 Gym
+	crew.force_crew_walk_test("kwame", "h2_lab_n01", "h3_lab_c")
 	var kw_path: Array = (crew._crew_state["kwame"] as Dictionary)["path"] as Array
-	_assert(kw_path.has("tunnel_h2_h3_mid"), "Kwame H2->H3 path routes cleanly through tunnel_h2_h3_mid (path=%s)" % [str(kw_path)])
+	_assert(kw_path.has("tunnel_h2_h3_mid"), "Kwame H2 N-01->H3 Mei Ceramics path routes cleanly through tunnel_h2_h3_mid (path=%s)" % [str(kw_path)])
 
-	crew.force_crew_walk_test("elena", "h3_lab_a", "bsmt_gym_treadmill")
+	crew.force_crew_walk_test("elena", "h3_lab_n01", "bsmt_gym_treadmill")
 	var el_path: Array = (crew._crew_state["elena"] as Dictionary)["path"] as Array
 	_assert(el_path.has("tunnel_h2_h3_mid") and el_path.has("tunnel_h1_h2_mid"),
-		"Elena H3->H1 Gym path routes cleanly through BOTH brick tunnels (tunnel_h2_h3_mid & tunnel_h1_h2_mid)")
+		"Elena H3 N-01->H1 Gym path routes cleanly through BOTH brick tunnels (tunnel_h2_h3_mid & tunnel_h1_h2_mid)")
 
 	# Real-time speed test under 60x clock scale for H2 crewmember (kwame)
 	var orig_scale: float = float(clock.get("time_scale_min_per_sec"))
 	clock.set("time_scale_min_per_sec", 3.3 * 60.0)
 	clock.call("set_time", 1, 540.0)
 	crew._snap_all_to_current_time()
-	crew.force_crew_walk_test("kwame", "h2_berth_kwame", "h2_lab_c")
+	crew.force_crew_walk_test("kwame", "h2_berth_kwame", "h2_lab_n01")
 	var kw_node: Node3D = crew.get_crew_node("kwame")
 	var total_dist_m: float = 0.0
 	var dt_real: float = 1.0 / 30.0
@@ -385,10 +395,10 @@ func _run() -> void:
 		_assert(h_chk.find_child("UnderStair_LFP_UPS_20kWh", true, false) != null and h_chk.find_child("UnderStair_Glycol_IFHX_15kW", true, false) != null,
 			"%s has Common Spine 20 kWh LFP UPS & 15 kWth Glycol IFHX" % h_chk.name)
 
-	_assert(h2_node.find_child("H2_LabB01_Keiko", true, false) != null and h2_node.find_child("H2_LabB02_Tessa", true, false) != null and h2_node.find_child("H2_LabB03_Kwame", true, false) != null and h2_node.find_child("H2_GrowLightSubPanel", true, false) != null,
-		"H2 specialized labs (Keiko SynBio, Tessa Geochem, Kwame Petrology) & Grow-Light Sub-Panel present")
-	_assert(h3_node.find_child("H3_LabB01_Elena", true, false) != null and h3_node.find_child("H3_LabB02_Lukas", true, false) != null and h3_node.find_child("H3_Mei_KilnGlycolJacket", true, false) != null and h3_node.find_child("H3_Ollie_LiIonVault", true, false) != null and h3_node.find_child("H3_Ollie_PLSSManifold", true, false) != null and h3_node.find_child("H3_EastRF_ColdplateRack", true, false) != null,
-		"H3 specialized labs (Elena Acoustic, Lukas SPE/Glovebox, Mei 12kW Kiln Glycol Jacket, Ollie Vented Li-Ion Vault & PLSS, East RF Coldplate) present")
+	_assert(h2_node.find_child("H2_LabB01_Keiko", true, false) != null and h2_node.find_child("H2_LabB02_Tessa", true, false) != null and h2_node.find_child("H2_LabN01_Kwame", true, false) != null and h2_node.find_child("H2_LabB03_Kwame", true, false) == null and h2_node.find_child("H2_GrowLightSubPanel", true, false) != null,
+		"H2 specialized labs (B-01 Keiko, B-02 Tessa, N-01 Kwame Petrology; B-03+B-04 cleared for Player Executive Suite) & Grow-Light Sub-Panel present")
+	_assert(h3_node.find_child("H3_LabN01_Elena", true, false) != null and h3_node.find_child("H3_LabB01_Lukas", true, false) != null and h3_node.find_child("H3_LabB02_Ollie", true, false) != null and h3_node.find_child("H3_LabB34_Mei", true, false) != null and h3_node.find_child("H3_Mei_KilnGlycolJacket", true, false) != null and h3_node.find_child("H3_Mei_WoolSpinner", true, false) != null and h3_node.find_child("H3_Mei_RockCrusher", true, false) != null and h3_node.find_child("H3_Ollie_LiIonVault", true, false) != null and h3_node.find_child("H3_Ollie_PLSSManifold", true, false) != null and h3_node.find_child("H3_EastRF_ColdplateRack", true, false) != null,
+		"H3 D-032 labs (N-01 Elena, B-01 Lukas, B-02 Ollie Li-Ion Vault & PLSS, unified B-03+B-04 Mei Kiln/Spinner/Crusher Hall, East RF Coldplate) present")
 
 	# 4d. Carryable Personal Props (Director Note #3: Mateo's acoustic guitar + wall mount sync, mugs, tablets!)
 	clock.call("set_time", 1, 540.0) # 09:00 Work shift

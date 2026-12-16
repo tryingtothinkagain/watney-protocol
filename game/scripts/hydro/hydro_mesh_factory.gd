@@ -34,6 +34,19 @@ var _potato_eyes_mesh: ArrayMesh = null
 var _potato_lenticels_mesh: ArrayMesh = null
 var _potato_seed_tuber_mesh: ArrayMesh = null
 
+# Cached museum-grade Hero-Pass Botanical Sprout meshes & translucent chlorophyll materials (<= 140 tris/sprout)
+var _sprout_hook_mesh: ArrayMesh = null
+var _sprout_testa_mesh: ArrayMesh = null
+var _sprout_stem_mesh: ArrayMesh = null
+var _sprout_coty_lettuce_mesh: ArrayMesh = null
+var _sprout_coty_tomato_mesh: ArrayMesh = null
+var _sprout_plumule_mesh: ArrayMesh = null
+var _sprout_true_lettuce_mesh: ArrayMesh = null
+var _sprout_true_tomato_mesh: ArrayMesh = null
+var _sprout_true_potato_mesh: ArrayMesh = null
+var _sprout_potato_shoot_mesh: ArrayMesh = null
+var _sprout_mats: Dictionary = {}
+
 # Static caches for standalone static prop builders (rockwool pack stack, ion photometer & sticky notes)
 static var _static_mats: Dictionary = {}
 static var _static_tex: Dictionary = {}
@@ -2937,8 +2950,14 @@ func build_germination_bath_visual(parent: Node3D, bath_data: Dictionary, prompt
 	var stone_mat := pbr_mat("hdpe", Color(0.24, 0.54, 0.86))
 	var pump_mat := pbr_mat("hdpe", Color(0.22, 0.25, 0.29))
 	var airline_mat := glass_mat(Color(0.88, 0.94, 0.98), 0.55)
-	var plug_mat := pbr_mat("rubber", Color(0.46, 0.41, 0.32))
-	var sprout_mat := pbr_mat("leaf", Color(0.38, 0.78, 0.24))
+	var plug_mat := pbr_mat("concrete", Color(0.38, 0.34, 0.25))
+	plug_mat.roughness = 0.96
+	var plug_damp_mat := pbr_mat("concrete", Color(0.22, 0.19, 0.13))
+	plug_damp_mat.roughness = 0.78
+	var plug_cavity_mat := pbr_mat("rubber", Color(0.08, 0.07, 0.05))
+	plug_cavity_mat.roughness = 0.72
+	var seed_speck_mat := pbr_mat("hdpe", Color(0.28, 0.16, 0.08))
+	seed_speck_mat.roughness = 0.38
 	var root_mat := pbr_mat("hdpe", Color(0.95, 0.95, 0.90))
 	var bubble_mat := glass_mat(Color(0.88, 0.97, 1.0), 0.65)
 
@@ -2972,7 +2991,8 @@ func build_germination_bath_visual(parent: Node3D, bath_data: Dictionary, prompt
 		bath.add_child(bm)
 		bubbles.append(bm)
 
-	# 4. Perforated Floating / Suspended 5x3 Propagation Tray + 15 Dynamic Plug Visuals
+	# 4. Perforated Floating / Suspended 5x3 Propagation Tray + 15 Dynamic Plug & Hero Sprout Visuals
+	_ensure_hero_sprout_meshes()
 	var tray_y := tub_h - 0.014
 	add_extrusion(bath, Vector3(tub_w - 0.024, 0.012, tub_d - 0.024), Vector3(0.0, tray_y, 0.0), tray_mat)
 	var slot_nodes: Array[Dictionary] = []
@@ -2981,25 +3001,32 @@ func build_germination_bath_visual(parent: Node3D, bath_data: Dictionary, prompt
 			var px := -0.132 + float(ix) * 0.066
 			var pz := -0.070 + float(iz) * 0.070
 			add_cyl(bath, 0.020, 0.018, 0.014, Vector3(px, tray_y + 0.002, pz), pbr_mat("rubber", Color(0.10, 0.11, 0.13)), Vector3.ZERO, 12)
-			var plug := add_cyl(bath, 0.016, 0.014, 0.028, Vector3(px, tray_y + 0.011, pz), plug_mat, Vector3.ZERO, 10)
+			# Basalt rockwool plug with flush damp moisture halo ring & recessed dark seed dibble cavity
+			var plug := Node3D.new()
+			plug.position = Vector3(px, tray_y + 0.011, pz)
+			bath.add_child(plug)
+			add_cyl(plug, 0.0165, 0.0145, 0.028, Vector3.ZERO, plug_mat, Vector3.ZERO, 12)
+			add_cyl(plug, 0.0110, 0.0110, 0.0005, Vector3(0.0, 0.0141, 0.0), plug_damp_mat, Vector3.ZERO, 12)
+			add_cyl(plug, 0.0046, 0.0038, 0.0006, Vector3(0.0, 0.0143, 0.0), plug_cavity_mat, Vector3.ZERO, 10)
+			var dormant_seed := add_cyl(plug, 0.0017, 0.0013, 0.0026, Vector3(0.0, 0.0148, 0.0), seed_speck_mat, Vector3(24, 15, 18), 6)
+			dormant_seed.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+
 			var cell_key := "%s_cell_%d_%d" % [bath_id, ix, iz]
 			var sp_yaw := _pheno_hash01(cell_key, 0) * TAU
-			var sp_tx := lerpf(-0.14, 0.14, _pheno_hash01(cell_key, 1))
-			var sp_tz := lerpf(-0.14, 0.14, _pheno_hash01(cell_key, 2))
-			var sp_sx := lerpf(0.86, 1.14, _pheno_hash01(cell_key, 3))
-			var sp_sy := lerpf(0.84, 1.18, _pheno_hash01(cell_key, 4))
-			var sp_sz := lerpf(0.86, 1.14, _pheno_hash01(cell_key, 5))
-			var sprout := Node3D.new()
+			var sp_tx := lerpf(-0.10, 0.10, _pheno_hash01(cell_key, 1))
+			var sp_tz := lerpf(-0.10, 0.10, _pheno_hash01(cell_key, 2))
+			var sp_sx := lerpf(0.90, 1.12, _pheno_hash01(cell_key, 3))
+			var sp_sy := lerpf(0.88, 1.14, _pheno_hash01(cell_key, 4))
+			var sp_sz := lerpf(0.90, 1.12, _pheno_hash01(cell_key, 5))
+			var sprout_rig := build_hero_sprout_rig(bath)
+			var sprout: Node3D = sprout_rig["root"]
 			sprout.position = Vector3(
-				px + lerpf(-0.0025, 0.0025, _pheno_hash01(cell_key, 6)),
-				tray_y + 0.026,
-				pz + lerpf(-0.0025, 0.0025, _pheno_hash01(cell_key, 7))
+				px + lerpf(-0.0018, 0.0018, _pheno_hash01(cell_key, 6)),
+				tray_y + 0.0245,
+				pz + lerpf(-0.0018, 0.0018, _pheno_hash01(cell_key, 7))
 			)
 			sprout.rotation = Vector3(sp_tx, sp_yaw, sp_tz)
-			bath.add_child(sprout)
-			add_cyl(sprout, 0.0022, 0.0025, 0.014, Vector3(0.0, 0.007, 0.0), sprout_mat, Vector3.ZERO, 6)
-			add_extrusion(sprout, Vector3(0.016, 0.003, 0.009), Vector3(-0.008, 0.015, 0.0), sprout_mat, Vector3(0, 12, 22))
-			add_extrusion(sprout, Vector3(0.016, 0.003, 0.009), Vector3(0.008, 0.015, 0.0), sprout_mat, Vector3(0, -12, -22))
+
 			var roots := Node3D.new()
 			roots.position = Vector3(px, tray_y - 0.012, pz)
 			roots.rotation.y = _pheno_hash01(cell_key, 8) * TAU
@@ -3007,11 +3034,20 @@ func build_germination_bath_visual(parent: Node3D, bath_data: Dictionary, prompt
 			for ri_t in range(3):
 				var rx := (float(ri_t) - 1.0) * 0.005
 				var rz := 0.004 if ri_t == 1 else -0.003
-				add_cyl(roots, 0.0014, 0.0007, 0.032, Vector3(rx, -0.016, rz), root_mat, Vector3(0, 0, (ri_t - 1) * 8), 6)
+				var r_cyl := add_cyl(roots, 0.0014, 0.0007, 0.032, Vector3(rx, -0.016, rz), root_mat, Vector3(0, 0, (ri_t - 1) * 8), 6)
+				r_cyl.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 			plug.visible = false
+			dormant_seed.visible = false
 			sprout.visible = false
 			roots.visible = false
-			slot_nodes.append({"plug": plug, "sprout": sprout, "roots": roots, "base_scale_v": Vector3(sp_sx, sp_sy, sp_sz)})
+			slot_nodes.append({
+				"plug": plug,
+				"dormant_seed": dormant_seed,
+				"sprout": sprout,
+				"sprout_rig": sprout_rig,
+				"roots": roots,
+				"base_scale_v": Vector3(sp_sx, sp_sy, sp_sz),
+			})
 
 	# 5. Compact Micro Air-Pump beside rear-left corner of tub + clear airline tubing over rim
 	var pump_pos := Vector3(-0.145, 0.028, -0.178)
@@ -4960,3 +4996,631 @@ func build_led_bar_visual(parent: Node3D, led: Dictionary, rack_width: float, ga
 		"cables": cables,
 		"gantry_y": gantry_y,
 	}
+
+
+# ==============================================================================
+# HERO-PASS BOTANICAL SPROUTS (<= 145 TRIS/SPROUT · TRANSLUCENT CHLOROPHYLL)
+# ==============================================================================
+
+func _make_sprout_mat(albedo: Color, backlight_col: Color, rough: float = 0.44, double_sided: bool = true, use_vcol: bool = true) -> StandardMaterial3D:
+	var m := StandardMaterial3D.new()
+	m.albedo_color = albedo
+	m.roughness = rough
+	m.metallic = 0.0
+	m.vertex_color_use_as_albedo = use_vcol
+	m.vertex_color_is_srgb = use_vcol
+	if double_sided:
+		m.cull_mode = BaseMaterial3D.CULL_DISABLED
+	if backlight_col.a > 0.01:
+		m.backlight_enabled = true
+		m.backlight = Color(backlight_col.r, backlight_col.g, backlight_col.b, 1.0)
+	return m
+
+
+static func _st_add_curved_tube_colored(
+	st: SurfaceTool,
+	pts: Array[Vector3],
+	radii: Array[float],
+	colors: Array[Color],
+	segs: int = 5,
+	cap_tip: bool = true
+) -> void:
+	## Smooth curved botanical stem/hook tube with parallel-transport frames and
+	## guaranteed outward CW winding + smooth analytic radial normals (zero dark creases!).
+	if pts.size() < 2:
+		return
+	var rings: Array = []
+	var nrings: Array = []
+	var prev_u := Vector3.ZERO
+	for pi in range(pts.size()):
+		var p: Vector3 = pts[pi]
+		var tang: Vector3
+		if pi == 0:
+			tang = (pts[1] - pts[0]).normalized()
+		elif pi == pts.size() - 1:
+			tang = (pts[pi] - pts[pi - 1]).normalized()
+		else:
+			tang = (pts[pi + 1] - pts[pi - 1]).normalized()
+		if tang.length_squared() < 1e-6:
+			tang = Vector3.UP
+		var u_vec: Vector3
+		if pi == 0 or prev_u.length_squared() < 0.01:
+			var ref := Vector3.FORWARD if absf(tang.dot(Vector3.FORWARD)) < 0.90 else Vector3.RIGHT
+			u_vec = tang.cross(ref).normalized()
+		else:
+			# Parallel transport keeps ring seam aligned cleanly along curved hooks with zero twist
+			u_vec = (prev_u - tang * prev_u.dot(tang))
+			if u_vec.length_squared() < 1e-6:
+				u_vec = tang.cross(Vector3.FORWARD).normalized()
+			else:
+				u_vec = u_vec.normalized()
+		prev_u = u_vec
+		var v_vec := tang.cross(u_vec).normalized()
+		var r := radii[mini(pi, radii.size() - 1)]
+		var ring: Array[Vector3] = []
+		var nring: Array[Vector3] = []
+		for si in range(segs):
+			var ang := (float(si) / float(segs)) * TAU
+			var dir := (u_vec * cos(ang) + v_vec * sin(ang)).normalized()
+			ring.append(p + dir * r)
+			nring.append(dir)
+		rings.append(ring)
+		nrings.append(nring)
+
+	# Set smooth group on vertices so SurfaceTool.generate_normals() produces silky-smooth welded shading
+	# (never mixes normal sign with triangle winding!)
+	for pi in range(pts.size() - 1):
+		var ra: Array = rings[pi]
+		var rb: Array = rings[pi + 1]
+		var na: Array = nrings[pi]
+		var nb: Array = nrings[pi + 1]
+		var ca: Color = colors[mini(pi, colors.size() - 1)]
+		var cb: Color = colors[mini(pi + 1, colors.size() - 1)]
+		for si in range(segs):
+			var ni := (si + 1) % segs
+			var p0: Vector3 = ra[si]
+			var p1: Vector3 = ra[ni]
+			var p2: Vector3 = rb[ni]
+			var p3: Vector3 = rb[si]
+			var n0: Vector3 = na[si]
+			var n1: Vector3 = na[ni]
+			var n2: Vector3 = nb[ni]
+			var n3: Vector3 = nb[si]
+			var avg_n := (n0 + n1 + n2 + n3).normalized()
+			# Godot 4 front-face CW check: front normal = (c - a).cross(b - a)
+			var tri_n := (p2 - p0).cross(p1 - p0)
+			st.set_smooth_group(0)
+			if tri_n.dot(avg_n) >= 0.0:
+				st.set_color(ca); st.add_vertex(p0)
+				st.set_color(ca); st.add_vertex(p1)
+				st.set_color(cb); st.add_vertex(p2)
+				st.set_color(ca); st.add_vertex(p0)
+				st.set_color(cb); st.add_vertex(p2)
+				st.set_color(cb); st.add_vertex(p3)
+			else:
+				st.set_color(ca); st.add_vertex(p0)
+				st.set_color(cb); st.add_vertex(p2)
+				st.set_color(ca); st.add_vertex(p1)
+				st.set_color(ca); st.add_vertex(p0)
+				st.set_color(cb); st.add_vertex(p3)
+				st.set_color(cb); st.add_vertex(p2)
+	if cap_tip:
+		var last_r: Array = rings[rings.size() - 1]
+		var tip_p: Vector3 = pts[pts.size() - 1]
+		var tip_c: Color = colors[colors.size() - 1]
+		var tip_n := (pts[pts.size() - 1] - pts[pts.size() - 2]).normalized()
+		for si in range(segs):
+			var ni := (si + 1) % segs
+			var a: Vector3 = tip_p
+			var b: Vector3 = last_r[si]
+			var c: Vector3 = last_r[ni]
+			var tri_n := (c - a).cross(b - a)
+			st.set_smooth_group(1)
+			st.set_color(tip_c)
+			if tri_n.dot(tip_n) >= 0.0:
+				st.add_vertex(a); st.add_vertex(b); st.add_vertex(c)
+			else:
+				st.add_vertex(a); st.add_vertex(c); st.add_vertex(b)
+
+
+static func _st_add_sculpted_blade(
+	st: SurfaceTool,
+	xform: Transform3D,
+	length_m: float,
+	half_w_m: float,
+	cup_h: float,
+	arch_drop: float,
+	midrib_dip: float,
+	ruffle_amp: float,
+	serration_amp: float,
+	bilobe_notch: float,
+	col_base: Color,
+	col_mid: Color,
+	col_tip: Color,
+	u_steps: int = 3,
+	v_steps: int = 4
+) -> void:
+	## Sculpted curved botanical blade extending along local +X from petiole (0,0,0)
+	## with organic outline, central midrib V-crease, transverse cupping, longitudinal droop,
+	## optional bi-lobed cotyledon notch, ruffled lettuce margins, or serrated tomato teeth!
+	var grid: Array = []
+	var cgrid: Array = []
+	for iu in range(u_steps + 1):
+		var u := float(iu) / float(u_steps) # 0 = petiole base, 1 = blade tip
+		# Natural obovate / ovate width envelope
+		var env := sin(pow(u, 0.72) * PI)
+		if u < 0.12:
+			env = maxf(env, 0.14)
+		if bilobe_notch > 0.0 and u > 0.78:
+			env = maxf(env, 0.56 * (1.0 - (u - 0.78) * 1.4))
+		var row: Array[Vector3] = []
+		var crow: Array[Color] = []
+		for iv in range(v_steps + 1):
+			var vn := (float(iv) / float(v_steps)) * 2.0 - 1.0 # -1..+1 across width
+			var abs_v := absf(vn)
+			var tooth := 1.0
+			if serration_amp > 0.0 and abs_v > 0.75 and u > 0.18 and u < 0.92:
+				tooth += serration_amp * sin(u * PI * 5.0)
+			var x_pos := u * length_m
+			if bilobe_notch > 0.0 and u > 0.85:
+				x_pos -= bilobe_notch * length_m * (1.0 - abs_v) * ((u - 0.85) / 0.15)
+			var z_pos := vn * half_w_m * env * tooth
+			# Transverse concave cup + central midrib valley + longitudinal graceful arch
+			var y_pos := cup_h * (abs_v * abs_v) * sin(u * PI)
+			y_pos -= midrib_dip * (1.0 - abs_v) * sin(u * PI)
+			y_pos += arch_drop * (u * (1.0 - u) * 3.2 - u * u * 0.55)
+			if ruffle_amp > 0.0 and abs_v > 0.65:
+				y_pos += ruffle_amp * sin(u * PI * 4.5 + vn * 2.2) * abs_v
+			row.append(xform * Vector3(x_pos, y_pos, z_pos))
+			# Smooth luminous chlorophyll gradient: pale lime-chartreuse base/midrib -> rich emerald margins
+			var c_long := col_base.lerp(col_mid, clampf(u * 1.5, 0.0, 1.0)).lerp(col_tip, clampf((u - 0.45) * 1.6, 0.0, 1.0))
+			var c_final := c_long.lerp(col_base.lightened(0.18), (1.0 - abs_v) * 0.28)
+			crow.append(c_final)
+		grid.append(row)
+		cgrid.append(crow)
+
+	for iu in range(u_steps):
+		for iv in range(v_steps):
+			var p00: Vector3 = grid[iu][iv]
+			var p10: Vector3 = grid[iu + 1][iv]
+			var p11: Vector3 = grid[iu + 1][iv + 1]
+			var p01: Vector3 = grid[iu][iv + 1]
+			var c00: Color = cgrid[iu][iv]
+			var c10: Color = cgrid[iu + 1][iv]
+			var c11: Color = cgrid[iu + 1][iv + 1]
+			var c01: Color = cgrid[iu][iv + 1]
+			st.set_color(c00); st.add_vertex(p00)
+			st.set_color(c10); st.add_vertex(p10)
+			st.set_color(c11); st.add_vertex(p11)
+			st.set_color(c00); st.add_vertex(p00)
+			st.set_color(c11); st.add_vertex(p11)
+			st.set_color(c01); st.add_vertex(p01)
+
+
+func _ensure_hero_sprout_meshes() -> void:
+	if _sprout_hook_mesh != null:
+		return
+
+	# Shared translucent chlorophyll PBR materials (sRGB vertex gradients + subtle warm chlorophyll backlight!)
+	_sprout_mats["hook"] = _make_sprout_mat(Color(1.0, 1.0, 1.0), Color(0.24, 0.36, 0.08), 0.46, true, true)
+	_sprout_mats["testa"] = _make_sprout_mat(Color(0.26, 0.14, 0.07), Color(0.0, 0.0, 0.0, 0.0), 0.40, true, false)
+	_sprout_mats["stem_lettuce"] = _make_sprout_mat(Color(0.95, 1.0, 0.90), Color(0.20, 0.34, 0.07), 0.48, true, true)
+	_sprout_mats["stem_tomato"] = _make_sprout_mat(Color(0.76, 0.86, 0.68), Color(0.16, 0.28, 0.06), 0.66, true, true)
+	_sprout_mats["stem_potato"] = _make_sprout_mat(Color(0.96, 0.92, 0.96), Color(0.14, 0.10, 0.14), 0.56, true, true)
+	_sprout_mats["coty_lettuce"] = _make_sprout_mat(Color(1.0, 1.0, 1.0), Color(0.22, 0.40, 0.07), 0.42, true, true)
+	_sprout_mats["coty_tomato"] = _make_sprout_mat(Color(0.94, 1.0, 0.90), Color(0.16, 0.32, 0.05), 0.50, true, true)
+	_sprout_mats["plumule"] = _make_sprout_mat(Color(0.46, 0.78, 0.14), Color(0.32, 0.50, 0.08), 0.36, false, false)
+	_sprout_mats["true_lettuce"] = _make_sprout_mat(Color(1.0, 1.0, 1.0), Color(0.24, 0.42, 0.07), 0.44, true, true)
+	_sprout_mats["true_tomato"] = _make_sprout_mat(Color(1.0, 1.0, 1.0), Color(0.14, 0.28, 0.04), 0.54, true, true)
+	_sprout_mats["true_potato"] = _make_sprout_mat(Color(1.0, 1.0, 1.0), Color(0.12, 0.26, 0.05), 0.50, true, true)
+
+	# 1. Stage A — Curved Pale-Chartreuse/Ivory Hypocotyl Apical Hook (~55 tris)
+	var st_hook := SurfaceTool.new()
+	st_hook.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var hook_pts: Array[Vector3] = [
+		Vector3(0.0, 0.0000, 0.0),
+		Vector3(-0.0006, 0.0042, 0.0),
+		Vector3(-0.0002, 0.0086, 0.0),
+		Vector3(0.0018, 0.0118, 0.0),
+		Vector3(0.0046, 0.0114, 0.0),
+		Vector3(0.0062, 0.0084, 0.0),
+	]
+	var hook_r: Array[float] = [0.0018, 0.0016, 0.00145, 0.00135, 0.00125, 0.0011]
+	var hook_c: Array[Color] = [
+		Color(0.74, 0.78, 0.52),
+		Color(0.66, 0.76, 0.40),
+		Color(0.56, 0.74, 0.30),
+		Color(0.46, 0.70, 0.22),
+		Color(0.36, 0.66, 0.18),
+		Color(0.28, 0.62, 0.14),
+	]
+	_st_add_curved_tube_colored(st_hook, hook_pts, hook_r, hook_c, 5, true)
+	st_hook.generate_normals()
+	_sprout_hook_mesh = st_hook.commit()
+
+	# 2. Stage A — Split Brown Seed-Coat Hull (Testa, ~16 tris) clinging to emerging tip
+	var st_testa := SurfaceTool.new()
+	st_testa.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var t_col := Color(0.26, 0.14, 0.07)
+	for side_s in [-1.0, 1.0]:
+		var xf_t := Transform3D(Basis.from_euler(Vector3(0.0, 0.0, side_s * 0.26)), Vector3(0.0, 0.0, side_s * 0.0006))
+		_st_add_sculpted_blade(st_testa, xf_t, 0.0056, 0.0021, -0.0014 * side_s, 0.0008, 0.0, 0.0, 0.0, 0.0, t_col, t_col, t_col.darkened(0.22), 2, 2)
+	st_testa.generate_normals()
+	_sprout_testa_mesh = st_testa.commit()
+
+	# 3. Stage B & C — Gently Curved Upright Hypocotyl Stem (~40 tris)
+	var st_stem := SurfaceTool.new()
+	st_stem.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var stem_pts: Array[Vector3] = [
+		Vector3(0.0, 0.0000, 0.0),
+		Vector3(0.0005, 0.0044, 0.0002),
+		Vector3(0.0008, 0.0092, 0.0004),
+		Vector3(0.0004, 0.0135, 0.0002),
+		Vector3(0.0000, 0.0170, 0.0000),
+	]
+	var stem_r: Array[float] = [0.00165, 0.00145, 0.00130, 0.00118, 0.00108]
+	var stem_c: Array[Color] = [
+		Color(0.72, 0.76, 0.50),
+		Color(0.58, 0.72, 0.34),
+		Color(0.44, 0.68, 0.24),
+		Color(0.32, 0.62, 0.18),
+		Color(0.24, 0.56, 0.14),
+	]
+	_st_add_curved_tube_colored(st_stem, stem_pts, stem_r, stem_c, 5, false)
+	st_stem.generate_normals()
+	_sprout_stem_mesh = st_stem.commit()
+
+	# 4. Stage B & C — Bi-Lobed Cupped Cotyledon Blade (Lettuce: rounded emarginate spoon, 24 tris/blade)
+	var st_cl := SurfaceTool.new()
+	st_cl.begin(Mesh.PRIMITIVE_TRIANGLES)
+	_st_add_sculpted_blade(
+		st_cl, Transform3D.IDENTITY,
+		0.0155, 0.0070, 0.0022, 0.0026, 0.0013,
+		0.0, 0.0, 0.12,
+		Color(0.48, 0.74, 0.20), Color(0.28, 0.62, 0.14), Color(0.18, 0.50, 0.10),
+		3, 4
+	)
+	st_cl.generate_normals()
+	_sprout_coty_lettuce_mesh = st_cl.commit()
+
+	# 4B. Tomato Cotyledon Blade (slender lance-ovate pointed, 24 tris/blade)
+	var st_ct := SurfaceTool.new()
+	st_ct.begin(Mesh.PRIMITIVE_TRIANGLES)
+	_st_add_sculpted_blade(
+		st_ct, Transform3D.IDENTITY,
+		0.0165, 0.0038, 0.0016, 0.0022, 0.0010,
+		0.0, 0.0, 0.0,
+		Color(0.36, 0.60, 0.16), Color(0.20, 0.48, 0.12), Color(0.14, 0.38, 0.09),
+		3, 4
+	)
+	st_ct.generate_normals()
+	_sprout_coty_tomato_mesh = st_ct.commit()
+
+	# 5. Stage B — Bright-Lime Central Apical Plumule Bud (8 tris)
+	var st_pl := SurfaceTool.new()
+	st_pl.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var pb := Vector3(0.0, 0.0, 0.0)
+	var pt := Vector3(0.0, 0.0052, 0.0)
+	var pr := 0.0017
+	var pm: Array[Vector3] = [
+		Vector3(pr, 0.0022, 0.0),
+		Vector3(0.0, 0.0022, pr * 0.85),
+		Vector3(-pr, 0.0022, 0.0),
+		Vector3(0.0, 0.0022, -pr * 0.85),
+	]
+	for pi in range(4):
+		var ni := (pi + 1) % 4
+		_st_add_tri(st_pl, pb, pm[ni], pm[pi], ((pm[pi] + pm[ni]) * 0.5 + Vector3(0, -0.003, 0)).normalized(), false)
+		_st_add_tri(st_pl, pt, pm[pi], pm[ni], ((pm[pi] + pm[ni]) * 0.5 + Vector3(0, 0.003, 0)).normalized(), false)
+	st_pl.generate_normals()
+	_sprout_plumule_mesh = st_pl.commit()
+
+	# 6A. Stage C True Leaves — Buttercrunch Lettuce (decussate softly cupped ruffled tender pair, 36 tris)
+	var st_tl := SurfaceTool.new()
+	st_tl.begin(Mesh.PRIMITIVE_TRIANGLES)
+	for side_l in [-1.0, 1.0]:
+		var yaw_l := (PI * 0.5) if side_l > 0.0 else (-PI * 0.5)
+		var xf_l := Transform3D(Basis.from_euler(Vector3(0.0, yaw_l, 0.62)), Vector3(0.0, 0.0022, side_l * 0.0010))
+		_st_add_sculpted_blade(
+			st_tl, xf_l,
+			0.0185, 0.0094, 0.0030, 0.0026, 0.0015,
+			0.0013, 0.0, 0.0,
+			Color(0.46, 0.74, 0.18), Color(0.24, 0.60, 0.12), Color(0.16, 0.48, 0.09),
+			3, 3
+		)
+	st_tl.generate_normals()
+	_sprout_true_lettuce_mesh = st_tl.commit()
+
+	# 6B. Stage C True Leaves — Red Robin Dwarf Tomato (distinctly serrated/feathery compound juvenile leaflets, 40 tris)
+	var st_tt := SurfaceTool.new()
+	st_tt.begin(Mesh.PRIMITIVE_TRIANGLES)
+	for side_t in [-1.0, 1.0]:
+		var yaw_t := (PI * 0.5) if side_t > 0.0 else (-PI * 0.5)
+		var base_b := Basis.from_euler(Vector3(0.0, yaw_t, 0.36))
+		# Terminal serrated leaflet
+		var xf_term := Transform3D(base_b, Vector3(0.0, 0.0016, side_t * 0.0022))
+		_st_add_sculpted_blade(
+			st_tt, xf_term,
+			0.0195, 0.0056, 0.0016, 0.0024, 0.0012,
+			0.0006, 0.36, 0.0,
+			Color(0.28, 0.54, 0.14), Color(0.16, 0.44, 0.10), Color(0.10, 0.34, 0.08),
+			3, 2
+		)
+		# Pair of feathery serrated lateral leaflets angling off the petiole
+		for lat in [-1.0, 1.0]:
+			var xf_lat := Transform3D(
+				Basis.from_euler(Vector3(0.0, yaw_t + lat * 0.88, 0.42)),
+				Vector3(lat * 0.0020, 0.0022, side_t * 0.0055)
+			)
+			_st_add_sculpted_blade(
+				st_tt, xf_lat,
+				0.0108, 0.0036, 0.0010, 0.0014, 0.0007,
+				0.0004, 0.32, 0.0,
+				Color(0.26, 0.52, 0.13), Color(0.15, 0.42, 0.09), Color(0.09, 0.32, 0.07),
+				2, 1
+			)
+	st_tt.generate_normals()
+	_sprout_true_tomato_mesh = st_tt.commit()
+
+	# 6C. Norland Potato — Sturdy Purple-Blushed Emergent Eye Shoot (~44 tris) + Compound Dark-Green Leaflets (~48 tris)
+	var st_ps := SurfaceTool.new()
+	st_ps.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var p_pts: Array[Vector3] = [
+		Vector3(0.0, 0.0000, 0.0),
+		Vector3(0.0007, 0.0052, -0.0004),
+		Vector3(0.0011, 0.0110, -0.0002),
+		Vector3(0.0005, 0.0175, 0.0002),
+		Vector3(0.0000, 0.0220, 0.0000),
+	]
+	var p_rad: Array[float] = [0.0030, 0.0026, 0.0022, 0.0019, 0.0015]
+	var p_col: Array[Color] = [
+		Color(0.32, 0.13, 0.26), # Deep aubergine/rose-purple tuber eye base
+		Color(0.30, 0.15, 0.28),
+		Color(0.26, 0.22, 0.26),
+		Color(0.22, 0.34, 0.18),
+		Color(0.18, 0.42, 0.14),
+	]
+	_st_add_curved_tube_colored(st_ps, p_pts, p_rad, p_col, 5, true)
+	st_ps.generate_normals()
+	_sprout_potato_shoot_mesh = st_ps.commit()
+
+	var st_tp := SurfaceTool.new()
+	st_tp.begin(Mesh.PRIMITIVE_TRIANGLES)
+	# Compound crown: 1 prominent terminal ovate leaflet + 2 paired lateral ovate leaflets + 1 opposite young leaflet
+	var p_leaf_specs := [
+		[0.0, 0.24, 0.0205, 0.0086, Vector3(0.0, 0.0014, 0.0)],
+		[2.05, 0.30, 0.0165, 0.0072, Vector3(-0.0010, 0.0006, 0.0012)],
+		[-2.05, 0.30, 0.0165, 0.0072, Vector3(-0.0010, 0.0006, -0.0012)],
+		[PI, 0.38, 0.0135, 0.0058, Vector3(-0.0014, -0.0004, 0.0)],
+	]
+	for ls in p_leaf_specs:
+		var xf_p := Transform3D(Basis.from_euler(Vector3(0.0, float(ls[0]), float(ls[1]))), ls[4] as Vector3)
+		_st_add_sculpted_blade(
+			st_tp, xf_p,
+			float(ls[2]), float(ls[3]), 0.0020, 0.0040, 0.0016,
+			0.0005, 0.0, 0.0,
+			Color(0.26, 0.48, 0.15), Color(0.14, 0.38, 0.11), Color(0.09, 0.28, 0.08),
+			3, 3
+		)
+	st_tp.generate_normals()
+	_sprout_true_potato_mesh = st_tp.commit()
+
+
+func build_hero_sprout_rig(parent: Node3D) -> Dictionary:
+	## Instantiates one lightweight procedural Hero-Pass Botanical Sprout rig (<= 142 active tris,
+	## zero extra shadow lights, zero per-frame mesh rebuilds) supporting Stage A (hook + seed coat),
+	## Stage B (cupped backlit cotyledons + plumule bud), and Stage C (species-distinct true leaves).
+	_ensure_hero_sprout_meshes()
+	var root := Node3D.new()
+	root.name = "HeroSprout"
+	parent.add_child(root)
+
+	# Stage A: Curved pale-chartreuse hypocotyl hook + split brown seed-coat (testa)
+	var hook_mi := MeshInstance3D.new()
+	hook_mi.mesh = _sprout_hook_mesh
+	hook_mi.material_override = _sprout_mats["hook"]
+	hook_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	root.add_child(hook_mi)
+
+	var testa_mi := MeshInstance3D.new()
+	testa_mi.mesh = _sprout_testa_mesh
+	testa_mi.material_override = _sprout_mats["testa"]
+	testa_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	testa_mi.position = Vector3(0.0060, 0.0082, 0.0)
+	testa_mi.rotation = Vector3(0.0, 0.0, -1.25)
+	hook_mi.add_child(testa_mi)
+
+	# Stage B & C: Upright stem + twin hinged cotyledons + apical plumule + species true leaves
+	var stem_mi := MeshInstance3D.new()
+	stem_mi.mesh = _sprout_stem_mesh
+	stem_mi.material_override = _sprout_mats["stem_lettuce"]
+	stem_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	root.add_child(stem_mi)
+
+	var crown := Node3D.new()
+	crown.name = "Crown"
+	crown.position = Vector3(0.0, 0.0168, 0.0)
+	root.add_child(crown)
+
+	var coty_l := MeshInstance3D.new()
+	coty_l.mesh = _sprout_coty_lettuce_mesh
+	coty_l.material_override = _sprout_mats["coty_lettuce"]
+	coty_l.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	crown.add_child(coty_l)
+
+	var coty_r := MeshInstance3D.new()
+	coty_r.mesh = _sprout_coty_lettuce_mesh
+	coty_r.material_override = _sprout_mats["coty_lettuce"]
+	coty_r.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	coty_r.rotation.y = PI
+	crown.add_child(coty_r)
+
+	var plumule_mi := MeshInstance3D.new()
+	plumule_mi.mesh = _sprout_plumule_mesh
+	plumule_mi.material_override = _sprout_mats["plumule"]
+	plumule_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	plumule_mi.position = Vector3(0.0, 0.0004, 0.0)
+	crown.add_child(plumule_mi)
+
+	var true_mi := MeshInstance3D.new()
+	true_mi.mesh = _sprout_true_lettuce_mesh
+	true_mi.material_override = _sprout_mats["true_lettuce"]
+	true_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	true_mi.position = Vector3(0.0, 0.0008, 0.0)
+	crown.add_child(true_mi)
+
+	root.visible = false
+	return {
+		"root": root,
+		"hook_mi": hook_mi,
+		"testa_mi": testa_mi,
+		"stem_mi": stem_mi,
+		"crown": crown,
+		"coty_l": coty_l,
+		"coty_r": coty_r,
+		"plumule_mi": plumule_mi,
+		"true_mi": true_mi,
+		"last_crop": "",
+	}
+
+
+func update_hero_sprout_rig(rig: Dictionary, slot_data: Dictionary) -> void:
+	## Smoothly updates a Hero-Pass Botanical Sprout rig from HydroSim slot/plant data.
+	if rig.is_empty():
+		return
+	var root: Node3D = rig["root"]
+	var st := String(slot_data.get("state", "empty"))
+	var gp := float(slot_data.get("germ_progress", -1.0))
+	if gp < 0.0:
+		gp = 1.0 if st == "rooted" else (0.48 if st == "sprouting" else 0.0)
+	if st == "empty" or gp < 0.04:
+		root.visible = false
+		return
+
+	root.visible = true
+	var crop_key := String(slot_data.get("crop_key", "lettuce")).to_lower()
+	if crop_key == "":
+		crop_key = "lettuce"
+
+	var hook_mi: MeshInstance3D = rig["hook_mi"]
+	var testa_mi: MeshInstance3D = rig["testa_mi"]
+	var stem_mi: MeshInstance3D = rig["stem_mi"]
+	var crown: Node3D = rig["crown"]
+	var coty_l: MeshInstance3D = rig["coty_l"]
+	var coty_r: MeshInstance3D = rig["coty_r"]
+	var plumule_mi: MeshInstance3D = rig["plumule_mi"]
+	var true_mi: MeshInstance3D = rig["true_mi"]
+
+	# Swap species meshes & materials only when crop_key changes
+	if String(rig.get("last_crop", "")) != crop_key:
+		rig["last_crop"] = crop_key
+		match crop_key:
+			"tomato":
+				stem_mi.mesh = _sprout_stem_mesh
+				stem_mi.material_override = _sprout_mats["stem_tomato"]
+				coty_l.mesh = _sprout_coty_tomato_mesh
+				coty_r.mesh = _sprout_coty_tomato_mesh
+				coty_l.material_override = _sprout_mats["coty_tomato"]
+				coty_r.material_override = _sprout_mats["coty_tomato"]
+				true_mi.mesh = _sprout_true_tomato_mesh
+				true_mi.material_override = _sprout_mats["true_tomato"]
+			"potato":
+				stem_mi.mesh = _sprout_potato_shoot_mesh
+				stem_mi.material_override = _sprout_mats["stem_potato"]
+				true_mi.mesh = _sprout_true_potato_mesh
+				true_mi.material_override = _sprout_mats["true_potato"]
+			_:
+				stem_mi.mesh = _sprout_stem_mesh
+				stem_mi.material_override = _sprout_mats["stem_lettuce"]
+				coty_l.mesh = _sprout_coty_lettuce_mesh
+				coty_r.mesh = _sprout_coty_lettuce_mesh
+				coty_l.material_override = _sprout_mats["coty_lettuce"]
+				coty_r.material_override = _sprout_mats["coty_lettuce"]
+				true_mi.mesh = _sprout_true_lettuce_mesh
+				true_mi.material_override = _sprout_mats["true_lettuce"]
+
+	# Apply deterministic per-slot orientation & organic variance from HydroSim
+	var h_scale := clampf(float(slot_data.get("height_scale", 1.0)), 0.78, 1.25)
+	var yaw_rad := float(slot_data.get("yaw_rad", 0.0))
+	var tilt_deg := clampf(float(slot_data.get("tilt_deg", 4.0)), 0.0, 12.0)
+	var leaf_spread := clampf(float(slot_data.get("leaf_spread", 1.0)), 0.78, 1.25)
+	var vseed := int(slot_data.get("visual_seed", 0))
+	var az := (float(vseed & 0x3FF) / 1024.0) * TAU
+	var tilt_r := deg_to_rad(tilt_deg)
+	root.rotation = Vector3(cos(az) * tilt_r, yaw_rad, sin(az) * tilt_r)
+	root.scale = Vector3(leaf_spread, h_scale, leaf_spread)
+
+	# Norland Potato: sturdy purple-blushed emergent eye shoot -> dark-green compound leaflets (no epigeal seed coat!)
+	if crop_key == "potato":
+		hook_mi.visible = false
+		coty_l.visible = false
+		coty_r.visible = false
+		stem_mi.visible = true
+		var shoot_t := clampf((gp - 0.04) / 0.56, 0.15, 1.12)
+		stem_mi.scale = Vector3(0.85 + shoot_t * 0.22, shoot_t, 0.85 + shoot_t * 0.22)
+		crown.position.y = 0.0225 * shoot_t
+		plumule_mi.visible = gp < 0.42
+		plumule_mi.scale = Vector3.ONE * clampf(shoot_t * 1.15, 0.4, 1.1)
+		var leaf_t := clampf((gp - 0.30) / 0.68, 0.0, 1.14)
+		true_mi.visible = leaf_t > 0.02
+		true_mi.scale = Vector3(leaf_t, leaf_t * 0.92, leaf_t)
+		return
+
+	# Dicots (Lettuce & Tomato): Stage A (Cracking Hook + Testa) -> Stage B (Cupped Cotyledons + Plumule) -> Stage C (True Leaves)
+	var in_stage_a := gp < 0.34
+	hook_mi.visible = in_stage_a
+	if in_stage_a:
+		var a_t := clampf((gp - 0.04) / 0.30, 0.0, 1.0)
+		var h_sc := lerpf(0.45, 1.08, a_t)
+		hook_mi.scale = Vector3(h_sc, h_sc, h_sc)
+		# Split brown seed-coat clings on tip of emerging hook, tilting as it prepares to shed
+		testa_mi.visible = gp < 0.32
+		testa_mi.position = Vector3(0.0060, 0.0082, 0.0)
+		testa_mi.rotation = Vector3(0.0, 0.0, lerpf(-1.35, -0.55, a_t))
+		testa_mi.scale = Vector3.ONE * lerpf(1.05, 0.94, a_t)
+
+		# Tiny emerging green cotyledon tips peeking out from inside the split seed coat late in Stage A
+		var peek := clampf((gp - 0.18) / 0.16, 0.0, 1.0)
+		stem_mi.visible = false
+		coty_l.visible = peek > 0.05
+		coty_r.visible = peek > 0.05
+		plumule_mi.visible = false
+		true_mi.visible = false
+		if peek > 0.05:
+			crown.position = Vector3(0.0050 * h_sc, 0.0095 * h_sc, 0.0)
+			var c_sc := lerpf(0.24, 0.48, peek)
+			coty_l.scale = Vector3.ONE * c_sc
+			coty_r.scale = Vector3.ONE * c_sc
+			coty_l.rotation = Vector3(0.0, 0.0, deg_to_rad(lerpf(72.0, 56.0, peek)))
+			coty_r.rotation = Vector3(0.0, PI, deg_to_rad(lerpf(72.0, 56.0, peek)))
+		return
+
+	# Stage B & C (gp >= 0.34): Upright stem, smoothly unfurling cupped cotyledons, luminous plumule, species true leaves!
+	stem_mi.visible = true
+	coty_l.visible = true
+	coty_r.visible = true
+	var b_t := clampf((gp - 0.34) / 0.34, 0.0, 1.0) # 0..1 across Stage B
+	var stem_h := lerpf(0.62, 1.08, b_t) + clampf((gp - 0.68) * 0.22, 0.0, 0.16)
+	stem_mi.scale = Vector3(lerpf(0.88, 1.04, b_t), stem_h, lerpf(0.88, 1.04, b_t))
+	crown.position = Vector3(0.0, 0.0168 * stem_h, 0.0)
+
+	# Cotyledons unfurl smoothly from folded upright (54 deg) to natural open cup (~10-20 deg)
+	var open_deg := lerpf(54.0, lerpf(18.0, 10.0, clampf((leaf_spread - 0.86) / 0.30, 0.0, 1.0)), _smoothstep01(b_t))
+	var coty_sc := lerpf(0.54, 1.06, _smoothstep01(b_t))
+	coty_l.rotation = Vector3(0.0, 0.0, deg_to_rad(open_deg))
+	coty_r.rotation = Vector3(0.0, PI, deg_to_rad(open_deg))
+	coty_l.scale = Vector3(coty_sc, coty_sc, coty_sc)
+	coty_r.scale = Vector3(coty_sc, coty_sc, coty_sc)
+
+	# Bright-lime apical plumule bud swells in Stage B, then gives way to true leaves in Stage C
+	plumule_mi.visible = true
+	var plum_sc := lerpf(0.55, 1.25, b_t) * (1.0 - clampf((gp - 0.72) * 1.4, 0.0, 0.55))
+	plumule_mi.scale = Vector3.ONE * maxf(0.40, plum_sc)
+
+	# Stage C: Species-distinct early true leaves unfurl between cotyledons (gp >= 0.56)
+	var c_t := clampf((gp - 0.56) / 0.44, 0.0, 1.18)
+	true_mi.visible = c_t > 0.03
+	if true_mi.visible:
+		var tc := _smoothstep01(minf(c_t, 1.0)) * (1.0 + maxf(0.0, c_t - 1.0) * 0.55)
+		true_mi.scale = Vector3(tc, tc * 0.96, tc)
+

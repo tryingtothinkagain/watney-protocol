@@ -1346,9 +1346,10 @@ static func build_h1_specialized_utilities(sb: Node, parent: Node3D) -> void:
 
 
 static func build_h2_lab_fitouts(sb: Node, parent: Node3D) -> void:
-	## Customized Hab 2 Basement Labs (B-01 Keiko, B-02 Tessa, B-03 Kwame) + H2 Spine Grow-Light Sub-Panel.
-	## STRICTLY leaves Player's H2 B-04 Agronomy Lab interior floor & grid 100% untouched!
-	## Clears all doors, light switches (-7.50, -1.95, 3.63, z=-0.955), and NPC waypoints (x=-8.36/-2.79/2.79, z=-3.10).
+	## Customized Hab 2 Basement Labs (B-01 Keiko, B-02 Tessa, N-01 Kwame) + H2 Spine Grow-Light Sub-Panel.
+	## D-032: STRICTLY leaves Player's ENTIRE unified B-03+B-04 Agronomy Executive Suite (x in [0.15..11.00])
+	## spotless and unobstructed for Build Mode!
+	## Clears all doors, light switches (-7.50, -1.95, -3.70), and NPC waypoints.
 	var root := Node3D.new()
 	root.name = "H2_LabFitouts"
 	parent.add_child(root)
@@ -1459,34 +1460,36 @@ static func build_h2_lab_fitouts(sb: Node, parent: Node3D) -> void:
 		"DR. TESSA · GEOCHEM ASSAYS\nH2-RES-B Ca2+ / pH CHECK\nMEI WOOL #2 LEACH: pH 8.9\nLOCAL GYPSUM + KIESERITE OK")
 
 	# =========================================================================
-	# H2 B-03 (x in [0.0..5.575]): DR. KWAME MENSAH — PETROLOGY & CORE LAB
+	# H2 N-01 (x in [-6.55..-2.55], z in [+0.95..+5.50]): DR. KWAME MENSAH — PETROLOGY & CORE LAB
+	# Door at (-4.55, 0.80), switch at (-3.70, 0.955); center working aisle (-4.55, 3.25) wide open!
 	# =========================================================================
-	var b3 := Node3D.new()
-	b3.name = "H2_LabB03_Kwame"
-	root.add_child(b3)
-	# South wall: Heavy Core-Splitting Bench + Wet Diamond Rock Saw + 30 L Slurry Catch + HEPA Dust Hood
-	sb.call("_prop_pbr_box", Vector3(3.40, 0.86, 0.78), frame_m, Vector3(2.79, ftop + 0.43, -4.62), b3, true, true)
-	sb.call("_prop_pbr_box", Vector3(3.46, 0.048, 0.82), steel_m, Vector3(2.79, ftop + 0.88, -4.62), b3, false, false)
-	# Wet diamond rock saw shroud + spinning diamond blade disc + closed 30 L slurry tank underneath
-	sb.call("_prop_pbr_box", Vector3(0.76, 0.42, 0.54), cab_lt_m, Vector3(1.85, ftop + 1.11, -4.60), b3, false, true)
-	sb.call("_prop_cyl", 0.14, 0.14, 0.012, steel_m, Vector3(1.85, ftop + 1.12, -4.52), b3, Vector3(PI * 0.5, 0.0, 0.0), false, 18)
-	sb.call("_prop_cyl", 0.20, 0.20, 0.46, argon_blu_m, Vector3(1.85, ftop + 0.28, -4.42), b3, Vector3.ZERO, false, 14)
+	var n1 := Node3D.new()
+	n1.name = "H2_LabN01_Kwame"
+	root.add_child(n1)
+	# North wall: Heavy Core-Splitting Bench + Wet Diamond Rock Saw + 30 L Slurry Catch + HEPA Dust Hood
+	sb.call("_prop_pbr_box", Vector3(3.10, 0.86, 0.78), frame_m, Vector3(-4.55, ftop + 0.43, 5.02), n1, true, true)
+	sb.call("_prop_pbr_box", Vector3(3.16, 0.048, 0.82), steel_m, Vector3(-4.55, ftop + 0.88, 5.02), n1, false, false)
+	# Wet diamond rock saw shroud + spinning diamond blade disc + closed 30 L slurry drum cleanly beside bench front
+	sb.call("_prop_pbr_box", Vector3(0.76, 0.42, 0.54), cab_lt_m, Vector3(-5.45, ftop + 1.11, 5.00), n1, false, true)
+	sb.call("_prop_cyl", 0.14, 0.14, 0.012, steel_m, Vector3(-5.45, ftop + 1.12, 4.92), n1, Vector3(PI * 0.5, 0.0, 0.0), false, 18)
+	sb.call("_prop_cyl", 0.18, 0.18, 0.48, argon_blu_m, Vector3(-5.88, ftop + 0.24, 4.44), n1, Vector3.ZERO, true, 16)
+	sb.call("_prop_cyl", 0.19, 0.19, 0.032, frame_m, Vector3(-5.88, ftop + 0.49, 4.44), n1, Vector3.ZERO, false, 16)
 	# Overhead 350 m3/hr basalt-dust HEPA capture hood over rock saw
-	sb.call("_prop_pbr_box", Vector3(1.04, 0.24, 0.68), steel_dk_m, Vector3(1.85, ftop + 1.98, -4.60), b3, false, false)
-	sb.call("_prop_cyl", 0.10, 0.10, 0.46, steel_m, Vector3(1.85, ceil_y - 0.23, -4.60), b3, Vector3.ZERO, false, 12)
-	# Polarizing Petrographic Microscope + colorful mineral crystal monitor on East half of South bench
-	sb.call("_prop_pbr_box", Vector3(0.24, 0.36, 0.24), bezel_m, Vector3(3.45, ftop + 1.08, -4.56), b3, false, false)
-	sb.call("_prop_pbr_box", Vector3(0.46, 0.30, 0.04), bezel_m, Vector3(3.98, ftop + 1.14, -4.72), b3, false, false)
-	sb.call("_emissive_box", Vector3(0.40, 0.24, 0.012), Color(0.54, 0.26, 0.48), Color(0.84, 0.48, 0.72), 0.85, Vector3(3.98, ftop + 1.14, -4.69), b3)
-	# West wall: Vertical Core-Tube Storage Rack + Basalt Core Crates tagged FOR MEI / PLAYER WOOL
-	_build_industrial_rack(sb, b3, Vector3(0.48, ftop, -2.95), 1.68, 0.52, 1.90, [0.16, 0.74, 1.32], PI * 0.5, frame_m, cab_lt_m)
+	sb.call("_prop_pbr_box", Vector3(1.04, 0.24, 0.68), steel_dk_m, Vector3(-5.45, ftop + 1.98, 5.00), n1, false, false)
+	sb.call("_prop_cyl", 0.10, 0.10, 0.46, steel_m, Vector3(-5.45, ceil_y - 0.23, 5.00), n1, Vector3.ZERO, false, 12)
+	# Polarizing Petrographic Microscope + colorful mineral crystal monitor (East half of North bench, facing South)
+	sb.call("_prop_pbr_box", Vector3(0.24, 0.36, 0.24), bezel_m, Vector3(-3.88, ftop + 1.08, 4.96), n1, false, false)
+	sb.call("_prop_pbr_box", Vector3(0.46, 0.30, 0.04), bezel_m, Vector3(-3.36, ftop + 1.14, 5.14), n1, false, false)
+	sb.call("_emissive_box", Vector3(0.40, 0.24, 0.012), Color(0.54, 0.26, 0.48), Color(0.84, 0.48, 0.72), 0.85, Vector3(-3.36, ftop + 1.14, 5.11), n1)
+	# West wall (x=-6.20): Vertical Core-Tube Storage Rack stocked with 5 upright basalt drill cores
+	_build_industrial_rack(sb, n1, Vector3(-6.20, ftop, 3.05), 1.68, 0.52, 1.90, [0.16, 0.74, 1.32], PI * 0.5, frame_m, cab_lt_m)
 	for ci in range(5):
-		sb.call("_prop_cyl", 0.055, 0.055, 0.46, basalt_m, Vector3(0.48, ftop + 0.98, -3.55 + float(ci) * 0.28), b3, Vector3.ZERO, false, 12)
-	# Stacked basalt feedstock crates by East wall (x=5.04, z=-2.50)
+		sb.call("_prop_cyl", 0.055, 0.055, 0.46, basalt_m, Vector3(-6.20, ftop + 0.98, 2.45 + float(ci) * 0.28), n1, Vector3.ZERO, false, 12)
+	# East wall (x=-2.92): Stacked basalt feedstock crates tagged FOR MEI WOOL / BASALT FLUX + Petrology whiteboard
 	for lay in range(2):
-		sb.call("_prop_pbr_box", Vector3(0.58, 0.34, 0.78), wood_m, Vector3(5.06, ftop + 0.18 + float(lay) * 0.36, -2.55), b3, true, true)
-	_add_decal_quad(b3, Vector2(0.46, 0.18), _mat_stencil("H2_MEI_WOOL", Color(0.92, 0.90, 0.84), Color(0.76, 0.44, 0.24), "FOR MEI WOOL", "BASALT FLUX"), Vector3(4.76, ftop + 0.54, -2.55), -PI * 0.5)
-	_add_board_label(b3, Vector3(5.38, ftop + 1.56, -2.95), -PI * 0.5, Vector2(1.06, 0.60),
+		sb.call("_prop_pbr_box", Vector3(0.58, 0.34, 0.78), wood_m, Vector3(-2.92, ftop + 0.18 + float(lay) * 0.36, 2.65), n1, true, true)
+	_add_decal_quad(n1, Vector2(0.46, 0.18), _mat_stencil("H2_MEI_WOOL", Color(0.92, 0.90, 0.84), Color(0.76, 0.44, 0.24), "FOR MEI WOOL", "BASALT FLUX"), Vector3(-3.22, ftop + 0.54, 2.65), -PI * 0.5)
+	_add_board_label(n1, Vector3(-2.59, ftop + 1.56, 3.25), -PI * 0.5, Vector2(1.06, 0.60),
 		Color(0.94, 0.93, 0.90), Color(0.24, 0.18, 0.14),
 		"DR. KWAME · PETROLOGY CORES\nBASALT WOOL FEEDSTOCK\nHIGH-PLAGIOCLASE + CaCO3\n-> H3 MEI & PLAYER ROCKWOOL")
 
@@ -1500,8 +1503,12 @@ static func build_h2_lab_fitouts(sb: Node, parent: Node3D) -> void:
 
 
 static func build_h3_lab_fitouts(sb: Node, parent: Node3D) -> void:
-	## Customized Hab 3 Basement Labs (B-01 Elena, B-02 Lukas, B-03 Mei, B-04 Ollie) + East RF Coldplate Rack.
-	## Includes Mei's Direct 12 kWth Kiln Glycol Jacket + Basalt-Fiber HEPA Hood and Ollie's Vented Li-Ion Vault!
+	## D-032 Standardized Hab 3 Basement Labs:
+	##   - N-01 (x in [-6.55..-2.55], z in [+0.95..+5.50]): Dr. Elena Reyes — Human Factors & Psych Suite (NC-25)
+	##   - B-01 (x in [-11.0..-5.725]): Dr. Lukas Weber — Geophysics & Space Weather
+	##   - B-02 (x in [-5.425..-0.15]): Owen "Ollie" Halvorsen — Suits, Robotics & SMD Bench
+	##   - B-03+B-04 (Unified 10.85 m x 4.15 m Executive Hall): Lin Mei-Hua (Mei) — High-Temp Basalt Ceramics & Kiln Hall
+	##   + H3 East Bulkhead RF / Optical Baseband Coldplate Transceiver Rack
 	var root := Node3D.new()
 	root.name = "H3_LabFitouts"
 	parent.add_child(root)
@@ -1516,6 +1523,7 @@ static func build_h3_lab_fitouts(sb: Node, parent: Node3D) -> void:
 	var bezel_m: Material = sb.call("_pbr_mat", "powdercoat", Color(0.13, 0.14, 0.17))
 	var wood_m: Material = sb.call("_pbr_mat", "wood", Color(0.56, 0.44, 0.32))
 	var felt_m: Material = sb.call("_pbr_mat", "knit", Color(0.34, 0.36, 0.40))
+	var cushion_m: Material = sb.call("_pbr_mat", "knit", Color(0.46, 0.38, 0.44))
 	var glycol_blu_m: Material = sb.call("_pbr_mat", "powdercoat", Color(0.18, 0.44, 0.72))
 	var glycol_ret_m: Material = sb.call("_pbr_mat", "powdercoat", Color(0.72, 0.36, 0.20))
 	var fire_red_m: Material = sb.call("_pbr_mat", "powdercoat", Color(0.74, 0.18, 0.16))
@@ -1524,6 +1532,8 @@ static func build_h3_lab_fitouts(sb: Node, parent: Node3D) -> void:
 	var o2_grn_m: Material = sb.call("_pbr_mat", "powdercoat", Color(0.20, 0.56, 0.34))
 	var esd_m: Material = sb.call("_pbr_mat", "rubber", Color(0.18, 0.34, 0.48))
 	var refractory_m: Material = sb.call("_pbr_mat", "ceramic", Color(0.84, 0.76, 0.66))
+	var wool_m: Material = sb.call("_pbr_mat", "knit", Color(0.62, 0.60, 0.48))
+	var basalt_m: Material = sb.call("_pbr_mat", "powdercoat", Color(0.26, 0.24, 0.24))
 	var brass_m: Material = sb.call("_pbr_mat", "brushed_brass", Color(0.76, 0.60, 0.26))
 	var glass_m := StandardMaterial3D.new()
 	glass_m.albedo_color = Color(0.72, 0.90, 0.94, 0.30)
@@ -1531,124 +1541,87 @@ static func build_h3_lab_fitouts(sb: Node, parent: Node3D) -> void:
 	glass_m.roughness = 0.08
 
 	# =========================================================================
-	# H3 B-01 (x in [-11.0..-5.575]): DR. ELENA REYES — HUMAN FACTORS & PSYCH LAB
+	# H3 N-01 (x in [-6.55..-2.55], z in [+0.95..+5.50]): DR. ELENA REYES — HUMAN FACTORS & PSYCH SUITE
+	# Acoustically isolated enclosed bay; door at (-4.55, 0.80), switch at (-3.70, 0.955).
 	# =========================================================================
 	var e1 := Node3D.new()
-	e1.name = "H3_LabB01_Elena"
+	e1.name = "H3_LabN01_Elena"
 	root.add_child(e1)
 	# Acoustic-isolated (NC-25) ribbed felt wall baffle slats along West & East walls
-	for bi in range(6):
-		var bz := -4.35 + float(bi) * 0.54
-		sb.call("_prop_pbr_box", Vector3(0.05, 1.72, 0.34), felt_m, Vector3(-10.94, ftop + 1.24, bz), e1, false, false)
-		sb.call("_prop_pbr_box", Vector3(0.05, 1.72, 0.34), felt_m, Vector3(-5.76, ftop + 1.24, bz), e1, false, false)
+	for bi in range(5):
+		var bz := 1.70 + float(bi) * 0.60
+		sb.call("_prop_pbr_box", Vector3(0.05, 1.72, 0.34), felt_m, Vector3(-6.51, ftop + 1.24, bz), e1, false, false)
+		sb.call("_prop_pbr_box", Vector3(0.05, 1.72, 0.34), felt_m, Vector3(-2.59, ftop + 1.24, bz), e1, false, false)
 	# Silenced laminar ceiling diffuser
-	sb.call("_prop_pbr_box", Vector3(1.10, 0.09, 0.64), cab_wht_m, Vector3(-8.36, ceil_y - 0.05, -2.10), e1, false, false)
-	# South wall: PVT Cognitive Desk + Circadian LED Spectrum Hemisphere Dome + Cortisol ELISA Reader
-	sb.call("_prop_pbr_box", Vector3(3.30, 0.80, 0.74), wood_m, Vector3(-8.35, ftop + 0.78, -4.64), e1, true, true)
-	for lx: float in [-9.85, -8.35, -6.85]:
-		sb.call("_prop_pbr_box", Vector3(0.06, 0.76, 0.66), frame_m, Vector3(lx, ftop + 0.38, -4.64), e1, false, true)
+	sb.call("_prop_pbr_box", Vector3(1.10, 0.09, 0.64), cab_wht_m, Vector3(-4.55, ceil_y - 0.05, 2.35), e1, false, false)
+	# North wall: PVT Cognitive Desk + Circadian LED Spectrum Hemisphere Dome + Cortisol ELISA Reader
+	sb.call("_prop_pbr_box", Vector3(3.00, 0.046, 0.74), wood_m, Vector3(-4.55, ftop + 0.78, 5.02), e1, true, true)
+	for lx: float in [-5.90, -4.55, -3.20]:
+		sb.call("_prop_pbr_box", Vector3(0.06, 0.76, 0.66), frame_m, Vector3(lx, ftop + 0.38, 5.02), e1, false, true)
 	# Glowing circadian tunable spectrum dome (purely emissive shell, zero OmniLight3D)
 	var dome_m := StandardMaterial3D.new()
 	dome_m.albedo_color = Color(0.96, 0.90, 0.80)
 	dome_m.emission_enabled = true
 	dome_m.emission = Color(0.95, 0.84, 0.66)
 	dome_m.emission_energy_multiplier = 1.10
-	sb.call("_prop_mesh", _sphere_mesh(0.24, 16, 10), dome_m, Vector3(-9.15, ftop + 1.06, -4.58), e1, Vector3.ZERO, false)
-	sb.call("_prop_cyl", 0.26, 0.28, 0.06, frame_m, Vector3(-9.15, ftop + 0.84, -4.58), e1, Vector3.ZERO, false, 16)
-	# Dual PVT cognitive monitors + benchtop salivary-cortisol ELISA reader
-	sb.call("_prop_pbr_box", Vector3(0.58, 0.34, 0.04), bezel_m, Vector3(-8.20, ftop + 1.08, -4.76), e1, false, false)
-	sb.call("_emissive_box", Vector3(0.52, 0.28, 0.012), Color(0.10, 0.22, 0.30), Color(0.22, 0.62, 0.78), 0.80, Vector3(-8.20, ftop + 1.08, -4.73), e1)
-	sb.call("_prop_pbr_box", Vector3(0.42, 0.24, 0.36), cab_wht_m, Vector3(-7.25, ftop + 0.94, -4.56), e1, false, true)
-	_add_board_label(e1, Vector3(-10.88, ftop + 1.54, -2.95), PI * 0.5, Vector2(1.16, 0.62),
+	sb.call("_prop_mesh", _sphere_mesh(0.24, 16, 10), dome_m, Vector3(-5.32, ftop + 1.06, 4.96), e1, Vector3.ZERO, false)
+	sb.call("_prop_cyl", 0.26, 0.28, 0.06, frame_m, Vector3(-5.32, ftop + 0.84, 4.96), e1, Vector3.ZERO, false, 16)
+	# PVT cognitive monitor (facing South) + benchtop salivary-cortisol ELISA reader
+	sb.call("_prop_pbr_box", Vector3(0.58, 0.34, 0.04), bezel_m, Vector3(-4.45, ftop + 1.08, 5.16), e1, false, false)
+	sb.call("_emissive_box", Vector3(0.52, 0.28, 0.012), Color(0.10, 0.22, 0.30), Color(0.22, 0.62, 0.78), 0.80, Vector3(-4.45, ftop + 1.08, 5.13), e1)
+	sb.call("_prop_pbr_box", Vector3(0.42, 0.24, 0.36), cab_wht_m, Vector3(-3.55, ftop + 0.94, 4.96), e1, false, true)
+	# East wall quiet psych/interview seating nook (upholstered lounge chair + low wood side table)
+	sb.call("_prop_pbr_box", Vector3(0.68, 0.36, 0.72), cushion_m, Vector3(-3.04, ftop + 0.26, 2.75), e1, true, true)
+	sb.call("_prop_pbr_box", Vector3(0.16, 0.52, 0.72), cushion_m, Vector3(-2.76, ftop + 0.64, 2.75), e1, false, true)
+	sb.call("_prop_pbr_box", Vector3(0.42, 0.44, 0.42), wood_m, Vector3(-3.00, ftop + 0.22, 3.45), e1, true, true)
+	# North wall Human Factors board centered cleanly above PVT desk (keeps all 5 West & East felt baffles symmetrical!)
+	_add_board_label(e1, Vector3(-4.55, ftop + 1.82, 5.45), PI, Vector2(1.36, 0.66),
 		Color(0.94, 0.93, 0.90), Color(0.24, 0.18, 0.28),
 		"DR. ELENA · HUMAN FACTORS\nACOUSTIC SUITE: NC-25 (<38 dBA)\nCIRCADIAN & PVT STUDY LOG\nBIOPHILIA & COGNITIVE METRICS")
 
 	# =========================================================================
-	# H3 B-02 (x in [-5.575..0.0]): DR. LUKAS WEBER — GEOPHYSICS & SPACE WEATHER
+	# H3 B-01 (x in [-11.0..-5.725]): DR. LUKAS WEBER — GEOPHYSICS & SPACE WEATHER
 	# =========================================================================
-	var l2 := Node3D.new()
-	l2.name = "H3_LabB02_Lukas"
-	root.add_child(l2)
+	var l1 := Node3D.new()
+	l1.name = "H3_LabB01_Lukas"
+	root.add_child(l1)
 	# South wall: Dual-Screen GPR Buried-Ice Mapping Desk + Glowing 48-HR SPE STORM ALERT Wall!
-	sb.call("_prop_pbr_box", Vector3(3.30, 0.048, 0.76), frame_m, Vector3(-2.79, ftop + 0.80, -4.64), l2, true, true)
-	for lx: float in [-4.30, -2.79, -1.28]:
-		sb.call("_prop_pbr_box", Vector3(0.06, 0.78, 0.68), frame_m, Vector3(lx, ftop + 0.39, -4.64), l2, false, true)
-	for mx: float in [-3.40, -2.20]:
-		sb.call("_prop_pbr_box", Vector3(0.76, 0.44, 0.04), bezel_m, Vector3(mx, ftop + 1.12, -4.80), l2, false, false)
-		sb.call("_emissive_box", Vector3(0.70, 0.38, 0.012), Color(0.06, 0.18, 0.30), Color(0.16, 0.58, 0.88), 0.90, Vector3(mx, ftop + 1.12, -4.77), l2)
-	_add_board_label(l2, Vector3(-2.79, ftop + 1.82, -5.02), 0.0, Vector2(2.30, 0.74),
+	sb.call("_prop_pbr_box", Vector3(3.30, 0.048, 0.76), frame_m, Vector3(-8.36, ftop + 0.80, -4.64), l1, true, true)
+	for lx: float in [-9.87, -8.36, -6.85]:
+		sb.call("_prop_pbr_box", Vector3(0.06, 0.78, 0.68), frame_m, Vector3(lx, ftop + 0.39, -4.64), l1, false, true)
+	for mx: float in [-8.97, -7.77]:
+		sb.call("_prop_pbr_box", Vector3(0.76, 0.44, 0.04), bezel_m, Vector3(mx, ftop + 1.12, -4.80), l1, false, false)
+		sb.call("_emissive_box", Vector3(0.70, 0.38, 0.012), Color(0.06, 0.18, 0.30), Color(0.16, 0.58, 0.88), 0.90, Vector3(mx, ftop + 1.12, -4.77), l1)
+	_add_board_label(l1, Vector3(-8.36, ftop + 1.82, -5.02), 0.0, Vector2(2.30, 0.74),
 		Color(0.08, 0.10, 0.14), Color(0.96, 0.72, 0.24),
 		"DR. LUKAS · SPACE WEATHER & GPR AQUIFER\n48-HR SPE STORM ALERT: GREEN (QUIET)\nDUST TAU: 0.42 · ARCADIA ICE: 25m DEPTH\nMET MAST (+56,-12) TELEMETRY LIVE",
 		true, "H3_Lukas_SPE_AlertWall")
 	# West wall: Dirty Ice-Core / Regolith Glovebox + Perchlorate Wash Slurry Carboy
-	var gb_x := -5.04
+	var gb_x := -10.56
 	var gb_z := -2.85
-	sb.call("_prop_pbr_box", Vector3(0.74, 0.86, 1.50), frame_m, Vector3(gb_x, ftop + 0.43, gb_z), l2, true, true)
-	sb.call("_prop_pbr_box", Vector3(0.72, 0.86, 1.48), steel_m, Vector3(gb_x, ftop + 1.29, gb_z), l2, true, true)
-	var gb_g: MeshInstance3D = sb.call("_prop_pbr_box", Vector3(0.024, 0.54, 1.32), glass_m, Vector3(gb_x + 0.37, ftop + 1.34, gb_z), l2, false, false)
+	sb.call("_prop_pbr_box", Vector3(0.74, 0.86, 1.50), frame_m, Vector3(gb_x, ftop + 0.43, gb_z), l1, true, true)
+	sb.call("_prop_pbr_box", Vector3(0.72, 0.86, 1.48), steel_m, Vector3(gb_x, ftop + 1.29, gb_z), l1, true, true)
+	var gb_g: MeshInstance3D = sb.call("_prop_pbr_box", Vector3(0.024, 0.54, 1.32), glass_m, Vector3(gb_x + 0.37, ftop + 1.34, gb_z), l1, false, false)
 	gb_g.set_meta("no_batch", true)
 	for gpz: float in [gb_z - 0.28, gb_z + 0.28]:
-		sb.call("_prop_cyl", 0.09, 0.09, 0.05, bezel_m, Vector3(gb_x + 0.38, ftop + 1.22, gpz), l2, Vector3(0.0, 0.0, PI * 0.5), false, 14)
-	sb.call("_prop_pbr_box", Vector3(0.28, 0.40, 0.28), haz_m, Vector3(gb_x + 0.12, ftop + 0.22, gb_z + 0.96), l2, false, false)
+		sb.call("_prop_cyl", 0.09, 0.09, 0.05, bezel_m, Vector3(gb_x + 0.38, ftop + 1.22, gpz), l1, Vector3(0.0, 0.0, PI * 0.5), false, 14)
+	sb.call("_prop_pbr_box", Vector3(0.28, 0.40, 0.28), haz_m, Vector3(gb_x + 0.12, ftop + 0.22, gb_z + 0.96), l1, false, false)
 	# East wall: -30 C Glacial Ice-Core Cryo-Chest
-	sb.call("_prop_pbr_box", Vector3(0.74, 0.94, 1.44), cab_wht_m, Vector3(-0.52, ftop + 0.47, -2.95), l2, true, true)
-	sb.call("_prop_pbr_box", Vector3(0.76, 0.06, 1.46), argon_blu_m, Vector3(-0.52, ftop + 0.96, -2.95), l2, false, false)
-	_add_decal_quad(l2, Vector2(0.46, 0.16), _mat_stencil("H3_ICE_CHEST", Color(0.92, 0.94, 0.96), Color(0.18, 0.48, 0.64), "-30C ICE CORE", "GLACIAL CHEST"), Vector3(-0.90, ftop + 0.60, -2.95), -PI * 0.5)
+	sb.call("_prop_pbr_box", Vector3(0.74, 0.94, 1.44), cab_wht_m, Vector3(-6.12, ftop + 0.47, -2.95), l1, true, true)
+	sb.call("_prop_pbr_box", Vector3(0.76, 0.06, 1.46), argon_blu_m, Vector3(-6.12, ftop + 0.96, -2.95), l1, false, false)
+	_add_decal_quad(l1, Vector2(0.46, 0.16), _mat_stencil("H3_ICE_CHEST", Color(0.92, 0.94, 0.96), Color(0.18, 0.48, 0.64), "-30C ICE CORE", "GLACIAL CHEST"), Vector3(-6.50, ftop + 0.60, -2.95), -PI * 0.5)
 
 	# =========================================================================
-	# H3 B-03 (x in [0.0..5.575]): LIN MEI-HUA ("MEI") — HIGH-TEMP BASALT CERAMICS
+	# H3 B-02 (x in [-5.425..-0.15]): OWEN "OLLIE" HALVORSEN — SUITS, ROBOTICS & SMD
 	# =========================================================================
-	var m3 := Node3D.new()
-	m3.name = "H3_LabB03_Mei"
-	root.add_child(m3)
-	# South-West: 1,350 C Basalt-Melting Crucible wrapped in DIRECT 12 kWth PROPYLENE-GLYCOL COOLING JACKET!
-	var kiln := Node3D.new()
-	kiln.name = "H3_Mei_KilnGlycolJacket"
-	m3.add_child(kiln)
-	var kx := 1.65
-	var kz := -4.35
-	# Heavy steel furnace plinth + refractory kiln drum + insulated stainless/glycol cooling jacket
-	sb.call("_prop_pbr_box", Vector3(1.24, 0.68, 1.06), frame_m, Vector3(kx, ftop + 0.34, kz), kiln, true, true)
-	sb.call("_prop_cyl", 0.36, 0.38, 0.78, refractory_m, Vector3(kx, ftop + 1.08, kz), kiln, Vector3.ZERO, true, 20)
-	# Wrapped direct 12 kWth propylene-glycol cooling jacket bands (blue supply / terracotta return + manifold)
-	for jy: float in [0.84, 1.00, 1.16, 1.32]:
-		var jm: Material = glycol_blu_m if int(roundi(jy * 100.0)) % 32 == 20 else glycol_ret_m
-		sb.call("_prop_cyl", 0.415, 0.415, 0.065, jm, Vector3(kx, ftop + jy, kz), kiln, Vector3.ZERO, false, 20)
-	# Glowing amber molten-basalt crucible sight viewport + vertical glycol risers to ceiling radiator loop
-	sb.call("_emissive_box", Vector3(0.18, 0.10, 0.020), Color(0.88, 0.36, 0.08), Color(1.0, 0.54, 0.14), 1.45, Vector3(kx, ftop + 1.12, kz + 0.41), kiln)
-	sb.call("_prop_cyl", 0.028, 0.028, 1.48, glycol_blu_m, Vector3(kx - 0.50, ftop + 1.76, kz - 0.24), kiln, Vector3.ZERO, false, 12)
-	sb.call("_prop_cyl", 0.028, 0.028, 1.48, glycol_ret_m, Vector3(kx - 0.38, ftop + 1.76, kz - 0.24), kiln, Vector3.ZERO, false, 12)
-	_add_decal_quad(kiln, Vector2(0.56, 0.18), _mat_stencil("H3_KILN_12KW", Color(0.16, 0.18, 0.22), Color(0.82, 0.42, 0.16), "1350C KILN", "12KW PG JACKET"), Vector3(kx, ftop + 0.44, kz + 0.535), 0.0)
-	# Overhead 400 m3/hr High-Temp Basalt-Fiber HEPA Capture Hood directly above crucible
-	sb.call("_prop_pbr_box", Vector3(1.42, 0.28, 1.18), steel_dk_m, Vector3(kx, ftop + 2.02, kz), kiln, false, false)
-	sb.call("_prop_cyl", 0.14, 0.14, 0.40, steel_m, Vector3(kx, ceil_y - 0.20, kz), kiln, Vector3.ZERO, false, 14)
-	# Ar / N2 Annealing Purge Bottles beside kiln (x=0.52, z=-4.55)
-	for ai in range(2):
-		var ax := 0.44 + float(ai) * 0.26
-		sb.call("_prop_cyl", 0.10, 0.10, 1.12, argon_blu_m if ai == 0 else steel_dk_m, Vector3(ax, ftop + 0.56, -4.65), m3, Vector3.ZERO, true, 14)
-		sb.call("_prop_cyl", 0.020, 0.020, 0.10, brass_m, Vector3(ax, ftop + 1.17, -4.65), m3, Vector3.ZERO, false, 10)
-	# South-East Bench: Backlit Translucent Martian Glass Coupons + BATCH #1-3 Rockwool Iteration Tray!
-	sb.call("_prop_pbr_box", Vector3(2.20, 0.86, 0.76), frame_m, Vector3(3.95, ftop + 0.43, -4.62), m3, true, true)
-	sb.call("_prop_pbr_box", Vector3(2.26, 0.044, 0.80), steel_m, Vector3(3.95, ftop + 0.88, -4.62), m3, false, false)
-	sb.call("_emissive_box", Vector3(0.76, 0.34, 0.03), Color(0.62, 0.74, 0.68), Color(0.84, 0.94, 0.88), 0.75, Vector3(3.45, ftop + 1.10, -4.84), m3)
-	for bi in range(3):
-		var bx := 4.18 + float(bi) * 0.28
-		sb.call("_prop_pbr_box", Vector3(0.22, 0.08, 0.34), refractory_m if bi == 2 else cab_lt_m, Vector3(bx, ftop + 0.94, -4.52), m3, false, false)
-	_add_board_label(m3, Vector3(5.38, ftop + 1.54, -2.95), -PI * 0.5, Vector2(1.12, 0.64),
-		Color(0.94, 0.92, 0.88), Color(0.22, 0.16, 0.12),
-		"MEI · BASALT CERAMICS & WOOL\nBATCH #1: GLASS SHOT - FAIL\nBATCH #2: HIGH pH - TESSA\nBATCH #3: +8% CaCO3 -> PLAYER!")
-
-	# =========================================================================
-	# H3 B-04 (x in [5.575..11.0]): OWEN "OLLIE" HALVORSEN — SUITS & CONTROLS
-	# =========================================================================
-	var o4 := Node3D.new()
-	o4.name = "H3_LabB04_Ollie"
-	root.add_child(o4)
+	var o2 := Node3D.new()
+	o2.name = "H3_LabB02_Ollie"
+	root.add_child(o2)
 	# West wall: Exterior-Vented Intumescent Li-Ion Battery Fire-Containment Charging Vault!
 	var vault := Node3D.new()
 	vault.name = "H3_Ollie_LiIonVault"
-	o4.add_child(vault)
-	var vx := 6.18
+	o2.add_child(vault)
+	var vx := -4.97
 	var vz := -3.65
 	sb.call("_prop_pbr_box", Vector3(0.74, 1.88, 1.24), fire_red_m, Vector3(vx, ftop + 0.94, vz), vault, true, true)
 	sb.call("_prop_pbr_box", Vector3(0.03, 0.10, 1.20), haz_m, Vector3(vx + 0.38, ftop + 1.76, vz), vault, false, false)
@@ -1661,40 +1634,141 @@ static func build_h3_lab_fitouts(sb: Node, parent: Node3D) -> void:
 	# South-West: 300-bar xEMU PLSS Service Umbilical Manifold + Mounted xEMU Suit Torso/Bearing Jig!
 	var plss := Node3D.new()
 	plss.name = "H3_Ollie_PLSSManifold"
-	o4.add_child(plss)
-	var px := 7.25
+	o2.add_child(plss)
+	var px := -3.90
 	var pz := -4.78
 	sb.call("_prop_pbr_box", Vector3(1.16, 1.56, 0.38), frame_m, Vector3(px, ftop + 0.78, pz), plss, true, true)
 	for gx: float in [px - 0.34, px, px + 0.34]:
 		sb.call("_prop_cyl", 0.056, 0.056, 0.032, cab_wht_m, Vector3(gx, ftop + 1.32, pz + 0.20), plss, Vector3(PI * 0.5, 0.0, 0.0), false, 14)
 		sb.call("_prop_cyl", 0.016, 0.016, 0.62, o2_grn_m if gx < px else argon_blu_m, Vector3(gx, ftop + 0.90, pz + 0.22), plss, Vector3.ZERO, false, 10)
 	_add_decal_quad(plss, Vector2(0.54, 0.16), _mat_stencil("H3_PLSS_300B", Color(0.16, 0.20, 0.24), Color(0.20, 0.56, 0.34), "XEMU PLSS", "300 BAR O2 H2O"), Vector3(px, ftop + 1.50, pz + 0.20), 0.0)
-	# Mounted xEMU Spacesuit Hard Upper Torso & Waist Bearing Maintenance Stand (x=8.70, z=-4.25)
-	var sx := 8.70
+	# Mounted xEMU Spacesuit Hard Upper Torso & Waist Bearing Maintenance Stand (x=-2.45, z=-4.25)
+	var sx := -2.45
 	var sz := -4.25
-	sb.call("_prop_pbr_box", Vector3(0.64, 0.06, 0.64), steel_dk_m, Vector3(sx, ftop + 0.03, sz), o4, true, true)
-	sb.call("_prop_cyl", 0.036, 0.042, 1.06, steel_m, Vector3(sx, ftop + 0.56, sz), o4, Vector3.ZERO, false, 12)
-	sb.call("_prop_mesh", _torus_mesh(0.22, 0.028), steel_m, Vector3(sx, ftop + 1.06, sz), o4, Vector3.ZERO, false)
-	sb.call("_prop_pbr_box", Vector3(0.46, 0.52, 0.34), cab_wht_m, Vector3(sx, ftop + 1.36, sz), o4, true, true)
-	sb.call("_prop_mesh", _sphere_mesh(0.15, 14, 8), glass_m, Vector3(sx, ftop + 1.72, sz), o4, Vector3.ZERO, false)
+	sb.call("_prop_pbr_box", Vector3(0.64, 0.06, 0.64), steel_dk_m, Vector3(sx, ftop + 0.03, sz), o2, true, true)
+	sb.call("_prop_cyl", 0.036, 0.042, 1.06, steel_m, Vector3(sx, ftop + 0.56, sz), o2, Vector3.ZERO, false, 12)
+	sb.call("_prop_mesh", _torus_mesh(0.22, 0.028), steel_m, Vector3(sx, ftop + 1.06, sz), o2, Vector3.ZERO, false)
+	sb.call("_prop_pbr_box", Vector3(0.46, 0.52, 0.34), cab_wht_m, Vector3(sx, ftop + 1.36, sz), o2, true, true)
+	sb.call("_prop_mesh", _sphere_mesh(0.15, 14, 8), glass_m, Vector3(sx, ftop + 1.72, sz), o2, Vector3.ZERO, false)
 
 	# East wall: Grounded ESD SMD Rework Bench + Oscilloscope + Open-Chassis Player 4-Head Doser v2.0 Breadboard!
-	var ex := 10.48
+	var ex := -0.66
 	var ez := -3.05
-	sb.call("_prop_pbr_box", Vector3(0.78, 0.86, 2.30), frame_m, Vector3(ex, ftop + 0.43, ez), o4, true, true)
-	sb.call("_prop_pbr_box", Vector3(0.82, 0.044, 2.34), esd_m, Vector3(ex - 0.02, ftop + 0.88, ez), o4, false, false)
+	sb.call("_prop_pbr_box", Vector3(0.78, 0.86, 2.30), frame_m, Vector3(ex, ftop + 0.43, ez), o2, true, true)
+	sb.call("_prop_pbr_box", Vector3(0.82, 0.044, 2.34), esd_m, Vector3(ex - 0.02, ftop + 0.88, ez), o2, false, false)
 	# 4-channel digital oscilloscope
-	sb.call("_prop_pbr_box", Vector3(0.32, 0.24, 0.40), bezel_m, Vector3(ex + 0.08, ftop + 1.02, ez - 0.65), o4, false, true)
-	sb.call("_emissive_box", Vector3(0.012, 0.16, 0.24), Color(0.06, 0.24, 0.18), Color(0.18, 0.88, 0.58), 0.95, Vector3(ex - 0.085, ftop + 1.02, ez - 0.65), o4)
+	sb.call("_prop_pbr_box", Vector3(0.32, 0.24, 0.40), bezel_m, Vector3(ex + 0.08, ftop + 1.02, ez - 0.65), o2, false, true)
+	sb.call("_emissive_box", Vector3(0.012, 0.16, 0.24), Color(0.06, 0.24, 0.18), Color(0.18, 0.88, 0.58), 0.95, Vector3(ex - 0.085, ftop + 1.02, ez - 0.65), o2)
 	# Open-chassis Player 4-Head Peristaltic Doser v2.0 breadboard + OLED
-	sb.call("_prop_pbr_box", Vector3(0.36, 0.04, 0.48), o2_grn_m, Vector3(ex - 0.08, ftop + 0.92, ez + 0.24), o4, false, false)
+	sb.call("_prop_pbr_box", Vector3(0.36, 0.04, 0.48), o2_grn_m, Vector3(ex - 0.08, ftop + 0.92, ez + 0.24), o2, false, false)
 	for hi in range(4):
-		sb.call("_prop_cyl", 0.032, 0.032, 0.06, haz_m, Vector3(ex - 0.08, ftop + 0.96, ez + 0.08 + float(hi) * 0.10), o4, Vector3.ZERO, false, 12)
-	sb.call("_emissive_box", Vector3(0.012, 0.05, 0.12), Color(0.10, 0.28, 0.38), Color(0.24, 0.78, 0.96), 1.15, Vector3(ex - 0.24, ftop + 0.97, ez + 0.24), o4)
-	_add_board_label(o4, Vector3(10.88, ftop + 1.56, -3.05), -PI * 0.5, Vector2(1.24, 0.62),
+		sb.call("_prop_cyl", 0.032, 0.032, 0.06, haz_m, Vector3(ex - 0.08, ftop + 0.96, ez + 0.08 + float(hi) * 0.10), o2, Vector3.ZERO, false, 12)
+	sb.call("_emissive_box", Vector3(0.012, 0.05, 0.12), Color(0.10, 0.28, 0.38), Color(0.24, 0.78, 0.96), 1.15, Vector3(ex - 0.24, ftop + 0.97, ez + 0.24), o2)
+	_add_board_label(o2, Vector3(-0.22, ftop + 1.56, -3.05), -PI * 0.5, Vector2(1.24, 0.62),
 		Color(0.10, 0.13, 0.16), Color(0.94, 0.76, 0.34),
 		"OLLIE · SUITS & EMBEDDED SMD\nH2 PLAYER DOSER v2.0 BREADBOARD\nPHASE-AWARE PART A/B + SPE SAFE\nXEMU BEARING CHECK: 16 SUITS",
 		true)
+
+	# =========================================================================
+	# H3 B-03 + B-04 (Unified 10.85 m x 4.15 m Executive Hall, x in [0.15..11.00]):
+	# LIN MEI-HUA ("MEI") — HEAVY BASALT CERAMICS, MINERAL-WOOL & KILN HALL
+	# Generous thermal/safety clearances; clears BOTH doors (2.79 & 8.36) and switches (3.63 & 9.20)!
+	# =========================================================================
+	var m34 := Node3D.new()
+	m34.name = "H3_LabB34_Mei"
+	root.add_child(m34)
+	# 1. West Thermal Zone: 1,350 C Basalt-Melting Crucible wrapped in DIRECT 12 kWth PROPYLENE-GLYCOL COOLING JACKET
+	var kiln := Node3D.new()
+	kiln.name = "H3_Mei_KilnGlycolJacket"
+	m34.add_child(kiln)
+	var kx := 1.95
+	var kz := -4.25
+	# Floor safety hazard perimeter apron around hot kiln plinth
+	sb.call("_prop_pbr_box", Vector3(1.80, 0.012, 1.56), haz_m, Vector3(kx, ftop + 0.006, kz), kiln, false, false)
+	sb.call("_prop_pbr_box", Vector3(1.64, 0.014, 1.40), steel_dk_m, Vector3(kx, ftop + 0.007, kz), kiln, false, false)
+	# Heavy steel furnace plinth + refractory kiln drum + insulated stainless/glycol cooling jacket
+	sb.call("_prop_pbr_box", Vector3(1.24, 0.68, 1.06), frame_m, Vector3(kx, ftop + 0.34, kz), kiln, true, true)
+	sb.call("_prop_cyl", 0.36, 0.38, 0.78, refractory_m, Vector3(kx, ftop + 1.08, kz), kiln, Vector3.ZERO, true, 20)
+	for jy: float in [0.84, 1.00, 1.16, 1.32]:
+		var jm: Material = glycol_blu_m if int(roundi(jy * 100.0)) % 32 == 20 else glycol_ret_m
+		sb.call("_prop_cyl", 0.415, 0.415, 0.065, jm, Vector3(kx, ftop + jy, kz), kiln, Vector3.ZERO, false, 20)
+	sb.call("_emissive_box", Vector3(0.18, 0.10, 0.020), Color(0.88, 0.36, 0.08), Color(1.0, 0.54, 0.14), 1.45, Vector3(kx, ftop + 1.12, kz + 0.41), kiln)
+	sb.call("_prop_cyl", 0.028, 0.028, 1.48, glycol_blu_m, Vector3(kx - 0.50, ftop + 1.76, kz - 0.24), kiln, Vector3.ZERO, false, 12)
+	sb.call("_prop_cyl", 0.028, 0.028, 1.48, glycol_ret_m, Vector3(kx - 0.38, ftop + 1.76, kz - 0.24), kiln, Vector3.ZERO, false, 12)
+	_add_decal_quad(kiln, Vector2(0.56, 0.18), _mat_stencil("H3_KILN_12KW", Color(0.16, 0.18, 0.22), Color(0.82, 0.42, 0.16), "1350C KILN", "12KW PG JACKET"), Vector3(kx, ftop + 0.44, kz + 0.535), 0.0)
+	# Overhead 400 m3/hr High-Temp Basalt-Fiber HEPA Capture Hood directly above crucible
+	sb.call("_prop_pbr_box", Vector3(1.56, 0.28, 1.24), steel_dk_m, Vector3(kx, ftop + 2.02, kz), kiln, false, false)
+	sb.call("_prop_cyl", 0.14, 0.14, 0.40, steel_m, Vector3(kx, ceil_y - 0.20, kz), kiln, Vector3.ZERO, false, 14)
+	# Ar / N2 Annealing Purge Bottles west of kiln (x=0.52..0.80, z=-4.62)
+	for ai in range(2):
+		var ax := 0.54 + float(ai) * 0.26
+		sb.call("_prop_cyl", 0.10, 0.10, 1.12, argon_blu_m if ai == 0 else steel_dk_m, Vector3(ax, ftop + 0.56, -4.62), m34, Vector3.ZERO, true, 14)
+		sb.call("_prop_cyl", 0.020, 0.020, 0.10, brass_m, Vector3(ax, ftop + 1.17, -4.62), m34, Vector3.ZERO, false, 10)
+
+	# 2. Mineral-Wool Centrifuge Spinner & Fiber Catch Chamber (east of kiln: x=3.95, z=-4.36)
+	var spin := Node3D.new()
+	spin.name = "H3_Mei_WoolSpinner"
+	m34.add_child(spin)
+	var spx := 3.95
+	var spz := -4.36
+	sb.call("_prop_pbr_box", Vector3(1.42, 0.72, 0.96), frame_m, Vector3(spx, ftop + 0.36, spz), spin, true, true)
+	sb.call("_prop_cyl", 0.28, 0.28, 0.46, steel_m, Vector3(spx - 0.32, ftop + 0.95, spz), spin, Vector3(0.0, 0.0, PI * 0.5), true, 18)
+	# Insulated stainless melt-feed chute bridging from kiln direction + fiber batting catch hood
+	sb.call("_prop_pbr_box", Vector3(0.76, 0.62, 0.80), cab_lt_m, Vector3(spx + 0.28, ftop + 1.03, spz), spin, true, true)
+	var sp_gls: MeshInstance3D = sb.call("_prop_pbr_box", Vector3(0.58, 0.36, 0.024), glass_m, Vector3(spx + 0.28, ftop + 1.06, spz + 0.40), spin, false, false)
+	sp_gls.set_meta("no_batch", true)
+	# Spun mineral-wool batting pad visible inside catch chamber + flush exhaust riser seated into hood top
+	sb.call("_prop_pbr_box", Vector3(0.54, 0.14, 0.52), wool_m, Vector3(spx + 0.28, ftop + 0.84, spz + 0.04), spin, false, false)
+	var sp_duct_h := ceil_y - (ftop + 1.32)
+	sb.call("_prop_cyl", 0.10, 0.10, sp_duct_h, steel_m, Vector3(spx + 0.28, ceil_y - sp_duct_h * 0.5, spz), spin, Vector3.ZERO, false, 12)
+	_add_decal_quad(spin, Vector2(0.58, 0.16), _mat_stencil("H3_WOOL_SPIN", Color(0.16, 0.18, 0.22), Color(0.28, 0.58, 0.42), "BASALT WOOL", "SPINNER UNIT"), Vector3(spx, ftop + 0.44, spz + 0.485), 0.0)
+
+	# 3. Heavy Basalt Jaw-Crusher & Sieve Shaker Station (South-Center: x=6.05, z=-4.52)
+	var crush := Node3D.new()
+	crush.name = "H3_Mei_RockCrusher"
+	m34.add_child(crush)
+	var crx := 6.05
+	var crz := -4.52
+	sb.call("_prop_pbr_box", Vector3(1.10, 0.88, 0.82), frame_m, Vector3(crx, ftop + 0.44, crz), crush, true, true)
+	# Tapered feedstock hopper + dust-tight sieve shroud + crushed basalt collection bin
+	sb.call("_prop_cyl", 0.28, 0.16, 0.42, steel_dk_m, Vector3(crx - 0.22, ftop + 1.09, crz), crush, Vector3.ZERO, true, 14)
+	sb.call("_prop_pbr_box", Vector3(0.42, 0.44, 0.44), cab_lt_m, Vector3(crx + 0.26, ftop + 1.10, crz), crush, false, true)
+	sb.call("_prop_pbr_box", Vector3(0.46, 0.34, 0.46), basalt_m, Vector3(crx - 0.22, ftop + 0.20, crz + 0.20), crush, false, false)
+	_add_decal_quad(crush, Vector2(0.54, 0.16), _mat_stencil("H3_CRUSHER", Color(0.16, 0.18, 0.22), Color(0.84, 0.56, 0.16), "JAW CRUSHER", "REGOLITH FEED"), Vector3(crx, ftop + 0.62, crz + 0.415), 0.0)
+
+	# 4. Central Glazing & Inspection Island Table (x=5.60, z=-2.62; clears BOTH doorways 2.79 & 8.36!)
+	sb.call("_prop_pbr_box", Vector3(2.20, 0.86, 0.90), frame_m, Vector3(5.60, ftop + 0.43, -2.62), m34, true, true)
+	sb.call("_prop_pbr_box", Vector3(2.26, 0.048, 0.94), steel_m, Vector3(5.60, ftop + 0.88, -2.62), m34, false, false)
+	# Backlit translucent Martian glass inspection panel + Batch #1..#3 rockwool iteration trays
+	sb.call("_emissive_box", Vector3(0.74, 0.024, 0.48), Color(0.62, 0.74, 0.68), Color(0.84, 0.94, 0.88), 0.75, Vector3(5.05, ftop + 0.92, -2.62), m34)
+	for bi in range(3):
+		var bx := 5.75 + float(bi) * 0.30
+		sb.call("_prop_pbr_box", Vector3(0.24, 0.08, 0.36), wool_m if bi == 2 else (refractory_m if bi == 1 else cab_lt_m), Vector3(bx, ftop + 0.94, -2.58), m34, false, false)
+
+	# 5. East Annealing Lehr / Curing Oven Bench (x=8.85, z=-4.56)
+	sb.call("_prop_pbr_box", Vector3(2.40, 0.86, 0.80), frame_m, Vector3(8.85, ftop + 0.43, -4.56), m34, true, true)
+	sb.call("_prop_pbr_box", Vector3(2.46, 0.046, 0.84), steel_m, Vector3(8.85, ftop + 0.88, -4.56), m34, false, false)
+	sb.call("_prop_pbr_box", Vector3(1.18, 0.64, 0.68), refractory_m, Vector3(8.40, ftop + 1.22, -4.56), m34, true, true)
+	sb.call("_emissive_box", Vector3(0.32, 0.04, 0.016), Color(0.82, 0.38, 0.10), Color(1.0, 0.58, 0.20), 1.10, Vector3(8.40, ftop + 1.44, -4.21), m34)
+	_add_decal_quad(m34, Vector2(0.56, 0.16), _mat_stencil("H3_ANNEAL_OVEN", Color(0.16, 0.18, 0.22), Color(0.76, 0.44, 0.24), "ANNEAL LEHR", "650C CURE"), Vector3(8.40, ftop + 1.18, -4.21), 0.0)
+	# Stack of freshly glazed basalt ceramic tiles cooling beside oven
+	for ti in range(4):
+		sb.call("_prop_pbr_box", Vector3(0.32, 0.032, 0.32), refractory_m if ti % 2 == 0 else basalt_m, Vector3(9.48, ftop + 0.92 + float(ti) * 0.036, -4.52), m34, false, false)
+
+	# 6. East Wall Heavy Curing & Finished-Ware Storage Rack (x=10.56, z=-3.05, 2.30 m along Z)
+	_build_industrial_rack(sb, m34, Vector3(10.56, ftop, -3.05), 2.30, 0.54, 1.94, [0.16, 0.72, 1.28, 1.82], -PI * 0.5, frame_m, cab_lt_m)
+	for ri in range(4):
+		var rz_b := -3.80 + float(ri) * 0.48
+		# Lower shelf: sintered basalt floor bricks & crucibles
+		sb.call("_prop_pbr_box", Vector3(0.36, 0.22, 0.36), refractory_m if ri % 2 == 0 else basalt_m, Vector3(10.54, ftop + 0.30, rz_b), m34, false, false)
+		# Middle shelf: packaged rockwool grow-plug bales ready for H2 Agronomy!
+		sb.call("_prop_pbr_box", Vector3(0.38, 0.24, 0.38), wool_m, Vector3(10.54, ftop + 0.87, rz_b), m34, false, false)
+	_add_decal_quad(m34, Vector2(0.48, 0.16), _mat_stencil("H3_ROCKWOOL_BALES", Color(0.92, 0.92, 0.86), Color(0.28, 0.58, 0.42), "ROCKWOOL BALES", "FOR H2 AGRONOMY"), Vector3(10.28, ftop + 1.44, -3.05), -PI * 0.5)
+
+	# Mei's Process Whiteboard mounted cleanly on West wall facing East (+PI*0.5)
+	_add_board_label(m34, Vector3(0.22, ftop + 1.54, -2.85), PI * 0.5, Vector2(1.24, 0.66),
+		Color(0.94, 0.92, 0.88), Color(0.22, 0.16, 0.12),
+		"MEI · HEAVY BASALT CERAMICS HALL\nBATCH #1: GLASS SHOT - FAIL\nBATCH #2: HIGH pH - TESSA\nBATCH #3: +8% CaCO3 -> H2 PLAYER!")
 
 	# H3 East Bulkhead RF / Optical Baseband Coldplate Transceiver Rack (North open utility wall x=7.50, z=5.14)
 	var rf := Node3D.new()

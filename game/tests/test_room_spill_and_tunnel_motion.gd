@@ -73,11 +73,12 @@ func _test_doorway_ambient_spill(sb: Node) -> void:
 			var z: Dictionary = sb.call("get_ambient_zone", hab, zid)
 			_assert(not z.is_empty() and bool(z.get("is_small_room", false)), "%s.%s registered as enclosed small room" % [hab, zid])
 
-		# Test representative small rooms (living + basement) in every hab
+		# Test representative small rooms (living + basement, including BOTH doors of unified B-03+B-04 Executive Suite & N-01)
 		for pair: Array in [
 			["berth1", "hall_w"],
 			["hygiene_w", "hall_w"],
 			["lab_a", "basement_spine"],
+			["lab_c", "basement_spine"],
 			["player_lab", "basement_spine"],
 			["medical", "basement_spine"],
 			["storm_haven", "basement_spine"],

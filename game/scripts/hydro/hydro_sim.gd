@@ -5,9 +5,12 @@ extends RefCounted
 ## Reference chemistry: NASA BPC modified 1/2-strength Hoagland/Arnon (Wheeler 2020) via 3-jug stocks.
 
 signal state_changed
+signal first_mars_sprout(event: Dictionary)
 
 const SAVE_SCHEMA := "watney.hydro_sim"
 const SAVE_VERSION := 1
+const GERM_BASE_EMERGE_H := 28.0 # Median dry-seed emergence (~28h); vigorous outlier emerges ~7-10h earlier!
+const GERM_BASE_ROOTED_H := 70.0 # Median radicle rooting (~70h; all staggered siblings rooted by ~75h)
 
 const ELEMENTS: Array[String] = ["N", "P", "K", "Ca", "Mg", "S", "Fe"]
 const ION_ASSAY_SAMPLE_L: float = 0.015 # 15 mL physical water draw per benchtop Multi-Ion Photometer assay
@@ -400,8 +403,17 @@ var autoclave: Dictionary = {}         # benchtop 121 C / 15 psi steam autoclave
 
 var _next_id: int = 1
 var _bath_seq: int = 1
+var _germ_batch_seq: int = 1
 var alerts: Array[Dictionary] = []
 var active_alert: Dictionary = {}
+
+# Historic "First Sprout on Mars" milestone (strictly Mars only; suppressed in Earth training bay)
+var first_mars_sprout_logged: bool = false
+var first_mars_sprout_sol: int = 0
+var first_mars_sprout_hour: float = -1.0
+var first_mars_sprout_unit_id: String = ""
+var first_mars_sprout_slot_idx: int = -1
+var first_mars_sprout_crop: String = ""
 
 # University Sponsor Protocol tracker
 var protocols: Array[Dictionary] = []
@@ -467,6 +479,13 @@ func add_germination_bath(
 			"cultivar": "Waldmann's Green Lettuce",
 			"age_h": 0.0,
 			"progress_h": 0.0,
+			"germ_offset_h": 0.0,
+			"germ_progress": 0.0,
+			"visual_seed": 0,
+			"height_scale": 1.0,
+			"yaw_rad": 0.0,
+			"tilt_deg": 4.0,
+			"leaf_spread": 1.0,
 			"sown_sol": 0,
 			"sown_clock": "",
 			"sown_date": "",
@@ -1870,6 +1889,8 @@ func seed_site(ch_id: String, site_idx: int, crop_key: String = "lettuce", note_
 	var stem_f := 0.04 if ck == "lettuce" else (0.22 if ck == "tomato" else 0.34)
 	var cur_sol := get_current_sol()
 	var cur_date := format_short_date()
+	var p_vseed := _sim_hash_int("%s_%s_%d" % [ch_id, pid, site_idx], 17)
+	var p_germ_off := lerpf(-8.5, 10.0, _sim_hash01(pid, 31))
 	plants[pid] = {
 		"id": pid,
 		"channel_id": ch_id,
@@ -1878,6 +1899,13 @@ func seed_site(ch_id: String, site_idx: int, crop_key: String = "lettuce", note_
 		"cultivar": String(spec["cultivar"]),
 		"alive": true,
 		"age_h": 0.0,
+		"germ_offset_h": p_germ_off,
+		"germ_progress": 0.0,
+		"visual_seed": p_vseed,
+		"height_scale": lerpf(0.88, 1.14, _sim_hash01(pid, 37)),
+		"yaw_rad": _sim_hash01(pid, 41) * TAU,
+		"tilt_deg": lerpf(2.0, 8.0, _sim_hash01(pid, 43)),
+		"leaf_spread": lerpf(0.86, 1.16, _sim_hash01(pid, 47)),
 		"flush_age_h": 0.0,         # Hours elapsed in current tomato fruiting flush
 		"harvest_count": 0,         # Number of completed harvest flushes (multi-harvest tomatoes up to 4)
 		"total_harvested_g": 0.0,   # Cumulative fresh yield harvested from this plant (g)
@@ -2437,6 +2465,83 @@ func _refresh_bath_started_meta(gb: Dictionary) -> void:
 	gb["started_date"] = earliest_date
 
 
+static func _sim_hash_int(key: String, salt: int = 0) -> int:
+	var h: int = 2166136261 ^ (salt * 16777619)
+	for i in range(key.length()):
+		h = int(((h ^ key.unicode_at(i)) * 16777619) & 0x7FFFFFFF)
+	h = int(((h ^ (h >> 13)) * 1274126177) & 0x7FFFFFFF)
+	return h
+
+
+static func _sim_hash01(key: String, salt: int = 0) -> float:
+	return float(_sim_hash_int(key, salt) & 0xFFFF) / 65535.0
+
+
+func _apply_slot_bio_variance(s: Dictionary, batch_key: String, slot_idx: int, germ_offset_h: float) -> void:
+	var skey := "%s_s%d" % [batch_key, slot_idx]
+	s["germ_offset_h"] = germ_offset_h
+	s["germ_progress"] = 0.0
+	s["visual_seed"] = _sim_hash_int(skey, 11)
+	s["height_scale"] = lerpf(0.88, 1.14, _sim_hash01(skey, 23))
+	s["yaw_rad"] = _sim_hash01(skey, 29) * TAU
+	s["tilt_deg"] = lerpf(2.0, 8.0, _sim_hash01(skey, 37))
+	s["leaf_spread"] = lerpf(0.86, 1.16, _sim_hash01(skey, 43))
+
+
+func _record_first_mars_sprout(unit_id: String, slot_idx: int, crop_key: String) -> void:
+	## Triggered once on the exact tick the very first dry seed visibly breaks emergence on Mars.
+	## Strictly skipped in Earth TIST Training Bay (earth_mode == true).
+	if earth_mode or first_mars_sprout_logged:
+		return
+	var ck := _normalize_crop_key(crop_key)
+	var spec: Dictionary = CROP_SPECS.get(ck, CROP_SPECS["lettuce"])
+	var crop_name := String(spec.get("cultivar", ck.capitalize()))
+	first_mars_sprout_logged = true
+	first_mars_sprout_sol = get_current_sol()
+	first_mars_sprout_hour = sim_hours
+	first_mars_sprout_unit_id = unit_id
+	first_mars_sprout_slot_idx = slot_idx
+	first_mars_sprout_crop = ck
+
+	var unit_label := unit_id
+	if germination_baths.has(unit_id):
+		unit_label = String(germination_baths[unit_id].get("label", unit_id))
+	elif channels.has(unit_id):
+		unit_label = String(channels[unit_id].get("label", unit_id))
+
+	var msg := "Sol %d · %s (%s, Cell #%d): First terrestrial plant ever germinated on Mars!" % [
+		first_mars_sprout_sol, crop_name, unit_label, slot_idx + 1
+	]
+	_append_sample_log(
+		"milestone",
+		unit_label,
+		msg,
+		0.0,
+		0.0,
+		cabin_temp_c,
+		{
+			"code": "FIRST_MARS_SPROUT",
+			"unit_id": unit_id,
+			"slot_idx": slot_idx,
+			"crop_key": ck,
+			"sol": first_mars_sprout_sol,
+			"sim_h": first_mars_sprout_hour,
+		}
+	)
+	_push_alert("FIRST_MARS_SPROUT", msg, true, unit_id)
+	first_mars_sprout.emit({
+		"code": "FIRST_MARS_SPROUT",
+		"sol": first_mars_sprout_sol,
+		"hour": first_mars_sprout_hour,
+		"unit_id": unit_id,
+		"unit_label": unit_label,
+		"slot_idx": slot_idx,
+		"crop_key": ck,
+		"cultivar": crop_name,
+		"message": msg,
+	})
+
+
 func sow_bath_slot(slot_idx: int, bath_id: String = "", crop_key: String = "lettuce") -> bool:
 	var gb := _resolve_bath(bath_id)
 	if gb.is_empty() or sterile_rockwool_plugs <= 0:
@@ -2460,6 +2565,16 @@ func sow_bath_slot(slot_idx: int, bath_id: String = "", crop_key: String = "lett
 	s["sown_clock"] = format_clock()
 	s["sown_date"] = format_short_date()
 	s["sown_sim_h"] = sim_hours
+	# Assign deterministic biological variance; ensure single-click sowing still has one vigorous early pioneer
+	var has_hero := false
+	for other: Dictionary in slots:
+		if other != s and String(other.get("state", "empty")) != "empty" and float(other.get("germ_offset_h", 0.0)) <= -7.0:
+			has_hero = true
+			break
+	_germ_batch_seq += 1
+	var bkey := "%s_single_%d" % [String(gb["id"]), _germ_batch_seq]
+	var off_h := lerpf(-10.0, -8.4, _sim_hash01(bkey, 7)) if not has_hero else lerpf(-1.0, 15.5, _sim_hash01(bkey, 13))
+	_apply_slot_bio_variance(s, bkey, slot_idx, off_h)
 	_refresh_bath_started_meta(gb)
 	return true
 
@@ -2467,19 +2582,44 @@ func sow_bath_slot(slot_idx: int, bath_id: String = "", crop_key: String = "lett
 func sow_bath_count(count: int, bath_id: String = "", crop_key: String = "lettuce") -> int:
 	## Manually load and sow N sterile rockwool plugs (1..15), clamped cleanly to both
 	## empty cells in the tray and available sterile_rockwool_plugs inventory.
+	## For batches of 2+ seeds, shapes biological germination offsets so ONE vigorous outlier
+	## seed emerges noticeably FIRST (~7-10h ahead of #2), with siblings staggering organically!
 	var gb := _resolve_bath(bath_id)
 	if gb.is_empty():
 		return 0
 	var target := clampi(count, 0, int(gb.get("slot_count", 15)))
-	var sown := 0
+	var sown_indices: Array[int] = []
 	var slots: Array = gb.get("slots", [])
 	for i in range(slots.size()):
-		if sown >= target or sterile_rockwool_plugs <= 0:
+		if sown_indices.size() >= target or sterile_rockwool_plugs <= 0:
 			break
 		if String((slots[i] as Dictionary).get("state", "empty")) == "empty":
 			if sow_bath_slot(i, String(gb["id"]), crop_key):
-				sown += 1
-	return sown
+				sown_indices.append(i)
+	if sown_indices.size() >= 2:
+		_germ_batch_seq += 1
+		var bkey := "%s_batch_%d" % [String(gb["id"]), _germ_batch_seq]
+		# Pick one definite vigorous Hero pioneer index across the sown batch
+		var hero_rank := int(floor(_sim_hash01(bkey, 99) * float(sown_indices.size()))) % sown_indices.size()
+		var hero_slot_idx := sown_indices[hero_rank]
+		var sib_entries: Array[Dictionary] = []
+		for idx in sown_indices:
+			if idx == hero_slot_idx:
+				continue
+			sib_entries.append({"idx": idx, "k": _sim_hash01(bkey, 200 + idx)})
+		sib_entries.sort_custom(func(a: Dictionary, b: Dictionary) -> bool: return float(a["k"]) < float(b["k"]))
+		# Assign Hero: -10.5..-8.5 h (emerges ~17.5-19.5h -> 7.0-9.5h strictly before runner-up #2!)
+		var hero_off := lerpf(-10.5, -8.5, _sim_hash01(bkey, 101))
+		_apply_slot_bio_variance(slots[hero_slot_idx], bkey, hero_slot_idx, hero_off)
+		# Assign remaining siblings stratified across -1.2..+16.0 h (staggering naturally over ~17h)
+		var n_sib := sib_entries.size()
+		for r in range(n_sib):
+			var s_idx := int(sib_entries[r]["idx"])
+			var t := float(r) / float(maxi(1, n_sib - 1)) if n_sib > 1 else 0.25
+			var jitter := lerpf(-0.35, 0.35, _sim_hash01(bkey, 300 + s_idx))
+			var sib_off := maxf(-1.4, lerpf(-1.1, 15.8, t) + jitter)
+			_apply_slot_bio_variance(slots[s_idx], bkey, s_idx, sib_off)
+	return sown_indices.size()
 
 
 func sow_all_empty_bath_slots(bath_id: String = "", crop_key: String = "lettuce") -> int:
@@ -2499,6 +2639,13 @@ func clear_bath_slot(slot_idx: int, bath_id: String = "", return_used_plug: bool
 	s["state"] = "empty"
 	s["age_h"] = 0.0
 	s["progress_h"] = 0.0
+	s["germ_offset_h"] = 0.0
+	s["germ_progress"] = 0.0
+	s["visual_seed"] = 0
+	s["height_scale"] = 1.0
+	s["yaw_rad"] = 0.0
+	s["tilt_deg"] = 4.0
+	s["leaf_spread"] = 1.0
 	s["sown_sol"] = 0
 	s["sown_clock"] = ""
 	s["sown_date"] = ""
@@ -2657,8 +2804,16 @@ func take_rooted_plug_from_bath(preferred_bath_id: String = "", required_crop_ke
 				if required_crop_key != "" and ck != _normalize_crop_key(required_crop_key):
 					continue
 				# Moving plug into channel/DWC preserves physical plug (do not add to used_rockwool_plugs)
+				var h_sc := float(s.get("height_scale", 1.0))
+				var y_rad := float(s.get("yaw_rad", 0.0))
+				var t_deg := float(s.get("tilt_deg", 4.0))
+				var l_spr := float(s.get("leaf_spread", 1.0))
 				clear_bath_slot(i, bid, false)
-				return {"ok": true, "bath_id": bid, "bath_label": String(gb["label"]), "slot_idx": i, "cultivar": cult, "crop_key": ck}
+				return {
+					"ok": true, "bath_id": bid, "bath_label": String(gb["label"]),
+					"slot_idx": i, "cultivar": cult, "crop_key": ck,
+					"height_scale": h_sc, "yaw_rad": y_rad, "tilt_deg": t_deg, "leaf_spread": l_spr,
+				}
 	return {"ok": false}
 
 
@@ -2678,6 +2833,17 @@ func transplant_from_bath(ch_id: String, site_idx: int, preferred_bath_id: Strin
 		}
 	var ck := String(plug.get("crop_key", "lettuce"))
 	var pid := seed_site(ch_id, site_idx, ck, note_side)
+	if pid != "" and plants.has(pid):
+		# Transplanted plug is already rooted & emerged (transfer biological visual traits cleanly!)
+		plants[pid]["germ_progress"] = 1.0
+		if plug.has("height_scale"):
+			plants[pid]["height_scale"] = float(plug["height_scale"])
+		if plug.has("yaw_rad"):
+			plants[pid]["yaw_rad"] = float(plug["yaw_rad"])
+		if plug.has("tilt_deg"):
+			plants[pid]["tilt_deg"] = float(plug["tilt_deg"])
+		if plug.has("leaf_spread"):
+			plants[pid]["leaf_spread"] = float(plug["leaf_spread"])
 	return {
 		"ok": pid != "",
 		"plant_id": pid,
@@ -2786,13 +2952,22 @@ func _step_germination_bath(dt_h: float) -> float:
 			if rate > 0.0:
 				var prog := float(s.get("progress_h", 0.0)) + dt_h * rate
 				s["progress_h"] = prog
-				# 0..24h Dormant -> 24..72h Sprouting (Cotyledons) -> >=72h Rooted (Ready for NFT)
-				if prog >= 72.0:
+				var off_h := float(s.get("germ_offset_h", 0.0))
+				var emerge_h := maxf(6.0, GERM_BASE_EMERGE_H + off_h)
+				var rooted_h := maxf(emerge_h + 18.0, GERM_BASE_ROOTED_H + clampf(off_h * 0.30, -7.0, 4.5))
+				var gp := 0.0
+				if prog >= emerge_h:
+					gp = clampf(0.05 + ((prog - emerge_h) / maxf(18.0, rooted_h - emerge_h)) * 0.95, 0.05, 1.25)
+				s["germ_progress"] = gp
+				# Biological staggered germination: Dormant -> Sprouting (cracking -> cotyledons -> true leaves) -> Rooted
+				if prog >= rooted_h:
 					s["state"] = "rooted"
-				elif prog >= 24.0:
+				elif prog >= emerge_h:
 					s["state"] = "sprouting"
 				else:
 					s["state"] = "dormant"
+				if gp >= 0.05 and not earth_mode and not first_mars_sprout_logged:
+					_record_first_mars_sprout(bid, int(s.get("idx", 0)), String(s.get("crop_key", "lettuce")))
 	return total_w
 
 
@@ -4227,8 +4402,17 @@ func _step_plant(p: Dictionary, ch: Dictionary, r: Dictionary, dt_h: float, ph_a
 	if not bool(p["alive"]):
 		return
 
-	p["age_h"] = float(p["age_h"]) + dt_h
-	var age_days := float(p["age_h"]) / 24.0
+	var age_h := float(p["age_h"]) + dt_h
+	p["age_h"] = age_h
+	var age_days := age_h / 24.0
+	var p_gp := float(p.get("germ_progress", 0.0))
+	if p_gp < 1.0:
+		var p_emerge_h := maxf(8.0, GERM_BASE_EMERGE_H + float(p.get("germ_offset_h", 0.0)))
+		if age_h >= p_emerge_h:
+			p_gp = clampf(0.05 + ((age_h - p_emerge_h) / 48.0) * 0.95, 0.05, 1.0)
+			p["germ_progress"] = p_gp
+			if p_gp >= 0.05 and not earth_mode and not first_mars_sprout_logged:
+				_record_first_mars_sprout(String(ch["id"]), int(p.get("site_idx", 0)), String(p.get("crop_key", "lettuce")))
 	p["last_ppfd"] = ppfd
 
 	# Rolling 24h Daily Light Integral (mol/m2/d)
@@ -5095,8 +5279,15 @@ func reset_state() -> void:
 	plants.clear()
 	_next_id = 1
 	_bath_seq = 1
+	_germ_batch_seq = 1
 	alerts.clear()
 	active_alert = {}
+	first_mars_sprout_logged = false
+	first_mars_sprout_sol = 0
+	first_mars_sprout_hour = -1.0
+	first_mars_sprout_unit_id = ""
+	first_mars_sprout_slot_idx = -1
+	first_mars_sprout_crop = ""
 	_init_autoclave()
 	_init_germination_bath()
 	_init_protocols()
@@ -5131,6 +5322,13 @@ func serialize_state() -> Dictionary:
 		"world_time_scale_min_per_sec": world_time_scale_min_per_sec,
 		"next_id": _next_id,
 		"bath_seq": _bath_seq,
+		"germ_batch_seq": _germ_batch_seq,
+		"first_mars_sprout_logged": first_mars_sprout_logged,
+		"first_mars_sprout_sol": first_mars_sprout_sol,
+		"first_mars_sprout_hour": first_mars_sprout_hour,
+		"first_mars_sprout_unit_id": first_mars_sprout_unit_id,
+		"first_mars_sprout_slot_idx": first_mars_sprout_slot_idx,
+		"first_mars_sprout_crop": first_mars_sprout_crop,
 		"cabin_temp_c": cabin_temp_c,
 		"cabin_rh": cabin_rh,
 		"cabin_co2_ppm": cabin_co2_ppm,
@@ -5198,6 +5396,13 @@ func deserialize_state(data: Dictionary) -> bool:
 	world_time_scale_min_per_sec = maxf(0.0, float(data.get("world_time_scale_min_per_sec", 3.3)))
 	_next_id = maxi(1, int(data.get("next_id", 1)))
 	_bath_seq = maxi(1, int(data.get("bath_seq", 1)))
+	_germ_batch_seq = maxi(1, int(data.get("germ_batch_seq", 1)))
+	first_mars_sprout_logged = bool(data.get("first_mars_sprout_logged", false))
+	first_mars_sprout_sol = int(data.get("first_mars_sprout_sol", 0))
+	first_mars_sprout_hour = float(data.get("first_mars_sprout_hour", -1.0))
+	first_mars_sprout_unit_id = String(data.get("first_mars_sprout_unit_id", ""))
+	first_mars_sprout_slot_idx = int(data.get("first_mars_sprout_slot_idx", -1))
+	first_mars_sprout_crop = String(data.get("first_mars_sprout_crop", ""))
 
 	cabin_temp_c = clampf(float(data.get("cabin_temp_c", 23.0)), 12.0, 36.0)
 	cabin_rh = clampf(float(data.get("cabin_rh", 0.65)), 0.20, 0.98)
@@ -5391,6 +5596,13 @@ func deserialize_state(data: Dictionary) -> bool:
 			src["flush_age_h"] = maxf(0.0, float(src.get("flush_age_h", 0.0)))
 			src["planted_sol"] = maxi(1, int(src.get("planted_sol", 1)))
 			src["planted_date"] = String(src.get("planted_date", "Sol 1"))
+			src["germ_offset_h"] = float(src.get("germ_offset_h", 0.0))
+			src["germ_progress"] = float(src.get("germ_progress", 1.0 if String(src.get("stage", "germinating")) != "germinating" else 0.5))
+			src["visual_seed"] = int(src.get("visual_seed", _sim_hash_int(pid, 17)))
+			src["height_scale"] = float(src.get("height_scale", 1.0))
+			src["yaw_rad"] = float(src.get("yaw_rad", 0.0))
+			src["tilt_deg"] = float(src.get("tilt_deg", 4.0))
+			src["leaf_spread"] = float(src.get("leaf_spread", 1.0))
 			var pnuts: Dictionary = {}
 			var raw_pn: Variant = src.get("nutrients_mol", {})
 			for e in ELEMENTS:
@@ -5421,6 +5633,13 @@ func deserialize_state(data: Dictionary) -> bool:
 					if sd_v is Dictionary:
 						var sd: Dictionary = (sd_v as Dictionary).duplicate(true)
 						sd["idx"] = int(sd.get("idx", si))
+						sd["germ_offset_h"] = float(sd.get("germ_offset_h", 0.0))
+						sd["germ_progress"] = float(sd.get("germ_progress", 1.0 if String(sd.get("state", "empty")) == "rooted" else (0.45 if String(sd.get("state", "empty")) == "sprouting" else 0.0)))
+						sd["visual_seed"] = int(sd.get("visual_seed", _sim_hash_int("%s_r%d" % [bid, si], 11)))
+						sd["height_scale"] = float(sd.get("height_scale", 1.0))
+						sd["yaw_rad"] = float(sd.get("yaw_rad", 0.0))
+						sd["tilt_deg"] = float(sd.get("tilt_deg", 4.0))
+						sd["leaf_spread"] = float(sd.get("leaf_spread", 1.0))
 						sd["sown_sol"] = int(sd.get("sown_sol", 0))
 						sd["sown_clock"] = String(sd.get("sown_clock", ""))
 						sd["sown_date"] = String(sd.get("sown_date", ""))
@@ -5821,6 +6040,8 @@ func seed_earth_tutorial_showcase(station_positions: Dictionary = {}) -> Diction
 		sl["cultivar"] = String(CROP_SPECS["lettuce"]["cultivar"])
 		sl["age_h"] = 96.0
 		sl["progress_h"] = 96.0
+		_apply_slot_bio_variance(sl, "earth_starter_tray", i, lerpf(-8.0, 12.0, float(i) / 14.0))
+		sl["germ_progress"] = 1.0
 		sl["sown_sol"] = cur_sol
 		sl["sown_clock"] = cur_clk
 		sl["sown_date"] = cur_date
