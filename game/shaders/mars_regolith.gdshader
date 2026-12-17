@@ -61,6 +61,19 @@ uniform sampler2D silt_rah_tex : filter_linear_mipmap_anisotropic, repeat_enable
 
 uniform bool has_pbr_detail = false;
 
+// Promoted NASA Mars Comfy-Tatami PBR Sets (1024x1024, BC1 basecolor/RAH + BC5/RGTC normal):
+//  - mars_arcadia_regolith_dust (NASA PIA19677 — fine ochre Martian regolith/dust micro-grain)
+//  - mars_layered_bedrock       (NASA PIA25659 — finely stratified Mars bedrock for crater walls & gullies)
+uniform sampler2D tatami_dust_albedo_tex : source_color, filter_linear_mipmap_anisotropic, repeat_enable;
+uniform sampler2D tatami_dust_normal_tex : hint_normal, filter_linear_mipmap_anisotropic, repeat_enable;
+uniform sampler2D tatami_dust_rah_tex : filter_linear_mipmap_anisotropic, repeat_enable;
+uniform bool has_tatami_dust = false;
+
+uniform sampler2D tatami_bedrock_albedo_tex : source_color, filter_linear_mipmap_anisotropic, repeat_enable;
+uniform sampler2D tatami_bedrock_normal_tex : hint_normal, filter_linear_mipmap_anisotropic, repeat_enable;
+uniform sampler2D tatami_bedrock_rah_tex : filter_linear_mipmap_anisotropic, repeat_enable;
+uniform bool has_tatami_bedrock = false;
+
 // Seamless Martian atmospheric dust haze (compatible with site_builder.gd & MarsClock)
 uniform float day_t : hint_range(0.0, 1.0) = 1.0;
 uniform float twilight_t : hint_range(0.0, 1.0) = 0.0;
@@ -243,13 +256,17 @@ void sample_hex_pbr(
 	out_rah = r1 * h.w.x + r2 * h.w.y + r3 * h.w.z;
 
 	// Inverse-rotate tangent-space normal XY back into consistent world XZ orientation!
-	vec3 tn1 = textureGrad(norm_tex, uv1, dx1, dy1).rgb * 2.0 - 1.0;
-	vec3 tn2 = textureGrad(norm_tex, uv2, dx2, dy2).rgb * 2.0 - 1.0;
-	vec3 tn3 = textureGrad(norm_tex, uv3, dx3, dy3).rgb * 2.0 - 1.0;
+	// Reconstruct Z from XY so both 2-channel BC5/RGTC and 3-channel RGB normal maps unpack identically.
+	vec2 tn1_xy = textureGrad(norm_tex, uv1, dx1, dy1).rg * 2.0 - 1.0;
+	vec2 tn2_xy = textureGrad(norm_tex, uv2, dx2, dy2).rg * 2.0 - 1.0;
+	vec2 tn3_xy = textureGrad(norm_tex, uv3, dx3, dy3).rg * 2.0 - 1.0;
+	float tn1_z = sqrt(max(0.04, 1.0 - dot(tn1_xy, tn1_xy)));
+	float tn2_z = sqrt(max(0.04, 1.0 - dot(tn2_xy, tn2_xy)));
+	float tn3_z = sqrt(max(0.04, 1.0 - dot(tn3_xy, tn3_xy)));
 	// OpenGL tangent normal (+X right, +Y up/-Z in texture V): convert to slope in UV space before inverse-rot
-	vec2 s1 = transpose(h.rot1) * (vec2(tn1.x, -tn1.y) / max(tn1.z, 0.30));
-	vec2 s2 = transpose(h.rot2) * (vec2(tn2.x, -tn2.y) / max(tn2.z, 0.30));
-	vec2 s3 = transpose(h.rot3) * (vec2(tn3.x, -tn3.y) / max(tn3.z, 0.30));
+	vec2 s1 = transpose(h.rot1) * (vec2(tn1_xy.x, -tn1_xy.y) / max(tn1_z, 0.30));
+	vec2 s2 = transpose(h.rot2) * (vec2(tn2_xy.x, -tn2_xy.y) / max(tn2_z, 0.30));
+	vec2 s3 = transpose(h.rot3) * (vec2(tn3_xy.x, -tn3_xy.y) / max(tn3_z, 0.30));
 	out_nxy = s1 * h.w.x + s2 * h.w.y + s3 * h.w.z;
 }
 
@@ -423,6 +440,25 @@ void fragment() {
 			sample_hex_pbr(gravel_albedo_tex, gravel_normal_tex, gravel_rah_tex, xz_p * sc_g, dx_w * sc_g, dy_w * sc_g, hg, alb_g, nxy_g, rah_g);
 		}
 
+		// Promoted NASA PIA19677 fine ochre regolith dust micro-grain blended cleanly into close-range sand & pads
+		// (harmonized to Arcadia HiRISE macro albedo -> rich micro-normals/AO/height, zero macro washout, zero shine!)
+		float dust_micro_fade = 1.0 - smoothstep(28.0, 125.0, cam_dist);
+		if (has_tatami_dust && dust_micro_fade > 0.002 && w_sand > 0.02) {
+			const float sc_d = 0.82; // ~1.22 m Curiosity MAHLI millimeter-grain fine Martian regolith dust
+			HexTileInfo hd = compute_hex_tile(xz_p * sc_d * 0.52);
+			vec3 alb_d;
+			vec2 nxy_d;
+			vec3 rah_d;
+			sample_hex_pbr(tatami_dust_albedo_tex, tatami_dust_normal_tex, tatami_dust_rah_tex, xz_p * sc_d, dx_w * sc_d, dy_w * sc_d, hd, alb_d, nxy_d, rah_d);
+			float dust_w = (0.46 + any_pad_mask * 0.24) * dust_micro_fade;
+			// Preserve wind-ripple macro height & orientation while layering authentic NASA regolith grain relief
+			alb_s = mix(alb_s, alb_d, dust_w);
+			nxy_s = nxy_s * mix(1.0, 0.78, dust_w * 0.5) + nxy_d * (0.62 * dust_micro_fade * (0.72 + any_pad_mask * 0.28));
+			rah_s.r = max(rah_s.r, mix(rah_s.r, clamp(0.88 + rah_d.r * 0.10, 0.88, 0.97), dust_w));
+			rah_s.g = mix(rah_s.g, clamp(0.62 + rah_d.g * 0.38, 0.62, 1.0), dust_w);
+			rah_s.b = mix(rah_s.b, rah_d.b, dust_w * 0.38);
+		}
+
 		// Distance-adaptive height-blend transition:
 		//  - Razor-sharp (0.14) at 0..30 m so dark basalt pebbles poke crisply through sand around your boots!
 		//  - Silky seamless (0.58) at 120..460 m so 300 m Cam 01 orbit NEVER shows sharp camo-patch edges!
@@ -462,8 +498,8 @@ void fragment() {
 
 		col = mix(col, blended_alb, detail_fade * 0.94);
 		pbr_nxy = blended_nxy * detail_fade * micro_normal_strength;
-		// Bone-dry dusty Martian regolith is strictly ultra-matte (0.86..0.97 — ZERO plastic specular glare!)
-		float dry_rough = clamp(0.86 + blended_rah.r * 0.11 - bg * 0.03, 0.85, 0.97);
+		// Bone-dry dusty Martian regolith is strictly ultra-matte (0.89..0.96 — ZERO plastic specular glare!)
+		float dry_rough = clamp(0.89 + blended_rah.r * 0.08 - bg * 0.02, 0.88, 0.97);
 		pbr_rough = mix(0.94, dry_rough, detail_fade);
 		pbr_ao = mix(1.0, clamp(0.54 + blended_rah.g * 0.46, 0.54, 1.0), detail_fade);
 	}
@@ -548,6 +584,34 @@ void fragment() {
 	cliff_col = mix(cliff_col, hardpan_pale * 0.90, smoothstep(0.72, 0.92, strata_mix) * 0.55);
 	cliff_col = mix(cliff_col, regolith_mid * 0.88, smoothstep(0.42, 0.68, band_a) * 0.25);
 
+	// 4a-bis. Promoted NASA PIA25659 finely stratified Mars bedrock on steep crater walls, rims & gullies!
+	// Sampled in horizontal-bedding slope coordinates so sedimentary/volcanic layers wrap crater walls cleanly.
+	vec3 bedrock_n_world = vec3(0.0);
+	float bedrock_fade = 1.0 - smoothstep(260.0, 980.0, cam_dist);
+	if (has_tatami_bedrock && crater_slope > 0.01 && bedrock_fade > 0.002) {
+		float br_u = dot(xz, vec2(-slope_dir.y, slope_dir.x)) * 0.17 + fbm2(rot_b * xz * 0.035) * 0.45;
+		float br_v = strata_y * 0.24;
+		vec2 br_uv = vec2(br_u, br_v);
+		vec3 br_alb = texture(tatami_bedrock_albedo_tex, br_uv).rgb;
+		vec3 br_rah = texture(tatami_bedrock_rah_tex, br_uv).rgb;
+		vec2 br_nxy = texture(tatami_bedrock_normal_tex, br_uv).rg * 2.0 - 1.0;
+		float br_nz = sqrt(max(0.04, 1.0 - dot(br_nxy, br_nxy)));
+		vec2 br_slope = br_nxy / max(br_nz, 0.35);
+
+		// Color-harmonize NASA Bettys Rock bedrock cleanly to Arcadia Planitia ochre/dark-basalt crater strata
+		float br_lum = dot(br_alb, vec3(0.299, 0.587, 0.114));
+		vec3 arcadia_bedrock = mix(bedrock_dark * 0.88, mix(macro_mars_col * 0.94, hardpan_pale * 0.92, 0.42), smoothstep(0.16, 0.78, br_lum));
+		arcadia_bedrock = mix(arcadia_bedrock, br_alb * vec3(0.72, 0.66, 0.62), 0.30);
+
+		float br_w = clamp(crater_slope * 0.72 + cliff_mask * 0.45, 0.0, 0.90) * bedrock_fade;
+		cliff_col = mix(cliff_col, arcadia_bedrock, br_w);
+		pbr_ao *= mix(1.0, clamp(0.60 + br_rah.g * 0.40, 0.60, 1.0), br_w * 0.68);
+		pbr_rough = mix(pbr_rough, clamp(0.86 + br_rah.r * 0.10, 0.86, 0.96), br_w * 0.55);
+
+		vec3 wall_tangent = normalize(vec3(-slope_dir.y, 0.0, slope_dir.x));
+		bedrock_n_world = (wall_tangent * br_slope.x + vec3(0.0, -br_slope.y, 0.0)) * (0.48 * br_w);
+	}
+
 	// 4a. Dark volcanic basalt scree, ejecta wall dark rings & exposed bedrock on crater walls & escarpments
 	float wall_dark_w = clamp(crater_slope * (0.48 + 0.52 * crater_excav) + steep_mask * 0.36, 0.0, 0.92);
 	col = mix(col, dark_scree_col * 0.86, wall_dark_w * 0.74);
@@ -566,26 +630,27 @@ void fragment() {
 	// OpenGL tangent convention: +R = East (+X), +G = North (-Z), +B = Up (+Y), neutral [128,128,255] outside swath.
 	float sfs_slope_mag = 0.0;
 	if (has_hirise_sfs_normal && hirise_domain > 0.001) {
-		vec3 sfs_tn = texture(hirise_sfs_normal_tex, hirise_uv).rgb * 2.0 - 1.0;
-		vec3 sfs_delta = vec3(sfs_tn.x, 0.0, -sfs_tn.y) / max(sfs_tn.z, 0.30);
+		vec2 sfs_xy = texture(hirise_sfs_normal_tex, hirise_uv).rg * 2.0 - 1.0;
+		float sfs_z = sqrt(max(0.04, 1.0 - dot(sfs_xy, sfs_xy)));
+		vec3 sfs_delta = vec3(sfs_xy.x, 0.0, -sfs_xy.y) / max(sfs_z, 0.30);
 		float sfs_dist_fade = 1.0 - smoothstep(1800.0, 4400.0, cam_dist);
 		float sfs_w = hirise_domain * (1.0 - any_pad_mask) * sfs_normal_strength * sfs_dist_fade;
 		perturbed_wn = normalize(perturbed_wn + sfs_delta * sfs_w);
-		sfs_slope_mag = length(sfs_tn.xy) * hirise_domain * (1.0 - any_pad_mask);
+		sfs_slope_mag = length(sfs_xy) * hirise_domain * (1.0 - any_pad_mask);
 		// Subtle slope-reactive albedo darkening on steep SfS gully/ripple faces -> razor-sharp mid-ground relief!
 		col *= mix(1.0, 0.88, clamp(sfs_slope_mag * 1.4, 0.0, 0.65) * sfs_dist_fade);
 	}
 
-	// 5b. Photographed CC0 PBR micro-relief + mid-to-far macro scree normals (zero procedural lattice!)
+	// 5b. Photographed CC0 + NASA Tatami regolith PBR micro-relief + mid-to-far macro scree normals
 	if ((detail_fade > 0.002 || macro_pbr_fade > 0.002) && up_mask > 0.01) {
 		perturbed_wn = normalize(perturbed_wn + vec3(pbr_nxy.x + macro_nxy.x, 0.0, pbr_nxy.y + macro_nxy.y) * up_mask);
 	}
 
-	// 5c. Sedimentary & impact-ejecta cliff ledge normal perturbation on crater/scarp escarpments
+	// 5c. Sedimentary & NASA PIA25659 layered bedrock cliff normal perturbation on crater/scarp escarpments
 	if (crater_slope > 0.01) {
 		float ledge_deriv = cos(strata_y * 0.85) * 0.30 + cos(strata_y * 2.25 + 1.4) * 0.22;
 		vec3 ledge_n = vec3(0.0, ledge_deriv * crater_slope * (0.45 + 0.55 * far_detail), 0.0);
-		perturbed_wn = normalize(perturbed_wn + ledge_n);
+		perturbed_wn = normalize(perturbed_wn + ledge_n + bedrock_n_world);
 	}
 
 	// --- 6. REAL ARCADIA PLANITIA TERRACED WATER-ICE / SULFATE FROST INSIDE BULLSEYE CRATER ---

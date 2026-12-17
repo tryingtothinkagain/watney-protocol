@@ -17,12 +17,12 @@ uniform bool has_baked_normal = false;
 uniform sampler2D baked_orm_tex : filter_linear_mipmap_anisotropic, repeat_enable;
 uniform bool has_baked_orm = false;
 
-// Shared CC0 photographed volcanic basalt micro-detail (Poly Haven dark_rock_02)
+// Shared NASA PIA24728 pitted Martian vesicular basalt micro-detail (Comfy-Tatami BC1/BC5 PBR)
 uniform sampler2D micro_basalt_albedo : source_color, filter_linear_mipmap_anisotropic, repeat_enable;
 uniform sampler2D micro_basalt_normal : hint_normal, filter_linear_mipmap_anisotropic, repeat_enable;
 uniform sampler2D micro_basalt_rah : filter_linear_mipmap_anisotropic, repeat_enable;
 uniform bool has_micro_basalt = false;
-uniform float micro_scale = 1.65;
+uniform float micro_scale = 1.45;
 
 // Co-registered NASA HiRISE albedo so settled rock dust matches exact local Martian dirt
 uniform sampler2D hirise_albedo_tex : source_color, filter_linear_mipmap_anisotropic, repeat_disable;
@@ -77,7 +77,7 @@ void vertex() {
 void fragment() {
 	vec3 view_pos = (VIEW_MATRIX * vec4(v_world_pos, 1.0)).xyz;
 	float cam_dist = length(view_pos);
-	float micro_fade = 1.0 - smoothstep(8.0, 32.0, cam_dist);
+	float micro_fade = 1.0 - smoothstep(10.0, 42.0, cam_dist);
 
 	// 1. Sample 2048^2 Cycles-baked hi-to-lo rock maps (per-rock sculpted facets, flutes, pits & cavity AO)
 	vec3 rock_col = basalt_base_tint;
@@ -97,7 +97,8 @@ void fragment() {
 	// Subtle per-instance geological mineral variation (dark fractured basalt -> oxidized rusty brown)
 	rock_col *= mix(vec3(0.84, 0.80, 0.78), vec3(1.16, 1.05, 0.96), clamp(v_inst_color, vec3(0.0), vec3(1.0)));
 
-	// 2. Layer triplanar CC0 volcanic basalt micro-detail up close (crisp at 30 cm!)
+	// 2. Layer triplanar NASA PIA24728 pitted Martian vesicular basalt micro-detail up close
+	//    (BC5/RGTC Z-reconstructed normals + vesicular pit AO + authentic Mars volcanic mineral patina!)
 	vec3 wn = normalize(v_world_normal);
 	vec3 tri_w = pow(abs(wn), vec3(4.0));
 	tri_w /= max(tri_w.x + tri_w.y + tri_w.z, 1e-5);
@@ -106,41 +107,55 @@ void fragment() {
 	vec2 uv_z = v_world_pos.xy * micro_scale;
 
 	vec3 micro_n_world = vec3(0.0);
+	float vesicular_pit = 0.0;
 	if (has_micro_basalt && micro_fade > 0.002) {
 		vec3 ma = texture(micro_basalt_albedo, uv_x).rgb * tri_w.x
 			+ texture(micro_basalt_albedo, uv_y).rgb * tri_w.y
 			+ texture(micro_basalt_albedo, uv_z).rgb * tri_w.z;
 		float ma_lum = dot(ma, vec3(0.299, 0.587, 0.114));
-		rock_col *= mix(1.0, clamp(0.68 + ma_lum * 1.45, 0.62, 1.32), 0.65 * micro_fade);
+		// Blend genuine NASA vesicular basalt chromaticity (dark gray-brown volcanic stone + ochre pit flecks)
+		// alongside micro-luminance relief so rocks read as authentic Martian vesicular basalt, not generic gray Earth stone!
+		vec3 ves_col = mix(rock_col * clamp(0.64 + ma_lum * 1.15, 0.58, 1.32), ma * 0.78, 0.42);
+		rock_col = mix(rock_col, ves_col, 0.76 * micro_fade);
 
 		vec3 mrah = texture(micro_basalt_rah, uv_x).rgb * tri_w.x
 			+ texture(micro_basalt_rah, uv_y).rgb * tri_w.y
 			+ texture(micro_basalt_rah, uv_z).rgb * tri_w.z;
-		baked_rough = mix(baked_rough, clamp(mrah.r * 0.92, 0.62, 0.94), 0.45 * micro_fade);
-		baked_ao *= mix(1.0, clamp(0.65 + mrah.g * 0.35, 0.65, 1.0), 0.55 * micro_fade);
+		baked_rough = mix(baked_rough, clamp(0.74 + mrah.r * 0.22, 0.74, 0.96), 0.52 * micro_fade);
+		baked_ao *= mix(1.0, clamp(0.56 + mrah.g * 0.44, 0.56, 1.0), 0.62 * micro_fade);
+		vesicular_pit = (1.0 - clamp(mrah.g, 0.0, 1.0)) * micro_fade;
 
-		vec2 nx = texture(micro_basalt_normal, uv_x).rg * 2.0 - 1.0;
-		vec2 ny = texture(micro_basalt_normal, uv_y).rg * 2.0 - 1.0;
-		vec2 nz = texture(micro_basalt_normal, uv_z).rg * 2.0 - 1.0;
+		// Reconstruct tangent-space Z cleanly from XY so 2-channel BC5/RGTC and 3-channel RGB normals match identically
+		vec2 nx_xy = texture(micro_basalt_normal, uv_x).rg * 2.0 - 1.0;
+		float nx_z = sqrt(max(0.04, 1.0 - dot(nx_xy, nx_xy)));
+		vec2 nx = nx_xy / max(nx_z, 0.35);
+
+		vec2 ny_xy = texture(micro_basalt_normal, uv_y).rg * 2.0 - 1.0;
+		float ny_z = sqrt(max(0.04, 1.0 - dot(ny_xy, ny_xy)));
+		vec2 ny = ny_xy / max(ny_z, 0.35);
+
+		vec2 nz_xy = texture(micro_basalt_normal, uv_z).rg * 2.0 - 1.0;
+		float nz_z = sqrt(max(0.04, 1.0 - dot(nz_xy, nz_xy)));
+		vec2 nz = nz_xy / max(nz_z, 0.35);
+
 		micro_n_world = (vec3(0.0, nx.y, nx.x) * tri_w.x
 			+ vec3(ny.x, 0.0, -ny.y) * tri_w.y
-			+ vec3(nz.x, nz.y, 0.0) * tri_w.z) * 0.42 * micro_fade;
+			+ vec3(nz.x, nz.y, 0.0) * tri_w.z) * 0.52 * micro_fade;
 	}
 
-	// Combine 2048^2 Cycles-baked tangent normal map + subtle close-up triplanar micro-basalt grain (UDN blend!)
+	// Combine 2048^2 Cycles-baked tangent normal map + triplanar NASA vesicular basalt relief (UDN blend!)
 	vec3 world_n_final = wn;
 	if (has_baked_normal) {
 		vec2 bn_xy = texture(baked_normal_tex, UV).rg * 2.0 - 1.0;
 		// Reconstruct tangent-space Z cleanly from XY so both 2-channel BC5/RGTC and 3-channel RGB normals match identically
 		float bn_z = sqrt(max(0.04, 1.0 - dot(bn_xy, bn_xy)));
-		// Project world-space micro-basalt grain into tangent space without drowning out 2048^2 Cycles facets
 		vec3 wt = normalize((INV_VIEW_MATRIX * vec4(TANGENT, 0.0)).xyz);
 		vec3 wb = normalize((INV_VIEW_MATRIX * vec4(BINORMAL, 0.0)).xyz);
 		vec2 micro_ts = vec2(dot(micro_n_world, wt), dot(micro_n_world, wb));
-		vec3 combined_ts = normalize(vec3(bn_xy * 1.12 + micro_ts * 0.58, max(bn_z, 0.22)));
+		vec3 combined_ts = normalize(vec3(bn_xy * 1.10 + micro_ts * 0.72, max(bn_z, 0.22)));
 		NORMAL_MAP = combined_ts * 0.5 + 0.5;
 		NORMAL_MAP_DEPTH = 1.12;
-		world_n_final = normalize(wn + micro_n_world * 0.65 + wt * bn_xy.x * 0.55 + wb * bn_xy.y * 0.55);
+		world_n_final = normalize(wn + micro_n_world * 0.72 + wt * bn_xy.x * 0.55 + wb * bn_xy.y * 0.55);
 	} else {
 		world_n_final = normalize(wn + micro_n_world);
 		NORMAL = normalize((VIEW_MATRIX * vec4(world_n_final, 0.0)).xyz);
@@ -164,8 +179,8 @@ void fragment() {
 	//    while preserving sharp dark volcanic basalt facets & micro-chipped edges!
 	float dust_break = vnoise(v_world_pos.xz * 3.6 + vec2(v_world_pos.y * 4.2, 4.7));
 	float up_dust = smoothstep(0.54, 0.88, world_n_final.y) * (0.48 + 0.52 * dust_break) * top_dust_strength;
-	// Dusty ferric ochre collects naturally inside deep cavities & vesicular pits (low baked_ao)
-	float pit_dust = (1.0 - baked_ao) * 0.52 * smoothstep(-0.20, 0.50, world_n_final.y);
+	// Dusty ferric ochre collects naturally inside deep cavities & vesicular basalt pits
+	float pit_dust = ((1.0 - baked_ao) * 0.48 + vesicular_pit * 0.34) * smoothstep(-0.20, 0.52, world_n_final.y);
 	// Low base regolith-skirt dust blend anchors rock into surrounding sand without coating thin <10 cm cobbles
 	float skirt_h = 0.08 + (dust_break - 0.5) * 0.04;
 	float skirt_dust = (1.0 - smoothstep(-0.025, skirt_h, v_local_y)) * skirt_dust_strength;

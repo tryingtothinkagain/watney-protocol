@@ -931,13 +931,46 @@ static func _build_solar_propellant_carpet(
 	var lane_w: float = 16.40 # leaves 2.77 m dusty rover maintenance alley between lanes!
 	var tile_l: float = (Z_MAX - Z_MIN) / float(N_TILES_Z) # 10.0 m
 
-	# Custom lightweight IMM3J rolled blanket material reusing cached solar_pv texture (0 extra VRAM!)
-	var base_pv := mats["solar_pv"] as StandardMaterial3D
-	var carpet_mat := base_pv.duplicate(false) as StandardMaterial3D
-	carpet_mat.albedo_color = Color(0.16, 0.21, 0.34)
-	carpet_mat.metallic = 0.56
-	carpet_mat.roughness = 0.28
-	carpet_mat.uv1_scale = Vector3(8.0, 5.0, 1.0)
+	# Promoted Tatami 1K PBR Pack: 16_isru_solar_imm3j_rollout_cells (S3TC BC1 albedo/ORM + BC5/RGTC normal via GlbAssetCache!)
+	# Each texture tile contains 4 x 4 triple-junction IMM3J cells with silver busbars & amber Kapton flex gaps.
+	# On a 16.40 m x 9.94 m BoxMesh tile, integer UV repeats (41, 25) give exact 10.0 cm x 9.94 cm aerospace cells
+	# with zero half-cell clipping at tile borders and crisp anisotropic mipmap filtering across all 240 instances.
+	const IMM3J_BASE_PATH := "res://assets/textures/tatami/isru_solar_imm3j_cells_basecolor.png"
+	const IMM3J_NRM_PATH := "res://assets/textures/tatami/isru_solar_imm3j_cells_normal.png"
+	const IMM3J_ORM_PATH := "res://assets/textures/tatami/isru_solar_imm3j_cells_rough_ao_height.png"
+	var imm3j_albedo: Texture2D = GlbAssetCacheScript.load_compressed_texture(IMM3J_BASE_PATH, 1024, false, false)
+	var imm3j_normal: Texture2D = GlbAssetCacheScript.load_compressed_texture(IMM3J_NRM_PATH, 1024, true, false)
+	var imm3j_orm: Texture2D = GlbAssetCacheScript.load_compressed_texture(IMM3J_ORM_PATH, 1024, false, false)
+
+	var carpet_mat := StandardMaterial3D.new()
+	carpet_mat.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS_ANISOTROPIC
+	carpet_mat.uv1_triplanar = false
+	if imm3j_albedo != null:
+		carpet_mat.albedo_color = Color.WHITE
+		carpet_mat.albedo_texture = imm3j_albedo
+		carpet_mat.metallic = 0.22
+		carpet_mat.metallic_specular = 0.65
+		carpet_mat.roughness = 1.0
+		carpet_mat.uv1_scale = Vector3(41.0, 25.0, 1.0)
+		if imm3j_normal != null:
+			carpet_mat.normal_enabled = true
+			carpet_mat.normal_texture = imm3j_normal
+			carpet_mat.normal_scale = 0.75
+		if imm3j_orm != null:
+			carpet_mat.roughness_texture = imm3j_orm
+			carpet_mat.roughness_texture_channel = BaseMaterial3D.TEXTURE_CHANNEL_RED
+			carpet_mat.ao_enabled = true
+			carpet_mat.ao_texture = imm3j_orm
+			carpet_mat.ao_texture_channel = BaseMaterial3D.TEXTURE_CHANNEL_GREEN
+			carpet_mat.ao_light_affect = 0.55
+	else:
+		# Defensive fallback to procedural solar_pv if Tatami pack is ever absent
+		var base_pv := mats["solar_pv"] as StandardMaterial3D
+		carpet_mat = base_pv.duplicate(false) as StandardMaterial3D
+		carpet_mat.albedo_color = Color(0.16, 0.21, 0.34)
+		carpet_mat.metallic = 0.56
+		carpet_mat.roughness = 0.28
+		carpet_mat.uv1_scale = Vector3(8.0, 5.0, 1.0)
 
 	# Single BoxMesh tile (16.4 m W x 0.28 m thick anchor skirt x 9.94 m L) instanced 240x
 	var tile_mesh := BoxMesh.new()

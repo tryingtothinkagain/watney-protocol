@@ -12,7 +12,7 @@ const MarsLandscapeBuilder := preload("res://scripts/site/mars_landscape_builder
 const MarsSurfaceInfraBuilder := preload("res://scripts/site/mars_surface_infra_builder.gd")
 const HydroLabManagerScript := preload("res://scripts/hydro/hydro_lab_manager.gd")
 const MarsClockScript := preload("res://scripts/world/mars_clock.gd")
-const LavacreteShader := preload("res://shaders/lavacrete.gdshader")
+const LavacreteShader := preload("res://shaders/lavacrete_wall.gdshader")
 const HabFloorShader := preload("res://shaders/hab_floor.gdshader")
 const TunnelBrickShader := preload("res://shaders/tunnel_brick.gdshader")
 const MarsRegolithShader := preload("res://shaders/mars_regolith.gdshader")
@@ -345,6 +345,15 @@ func _ensure_print_mat() -> Material:
 		var sm := ShaderMaterial.new()
 		sm.shader = LavacreteShader
 		sm.set_shader_parameter("roof_mode", 0)
+		sm.set_shader_parameter("base_color", Color(0.58, 0.41, 0.31))
+		sm.set_shader_parameter("dust_color", Color(0.45, 0.30, 0.22))
+		sm.set_shader_parameter("groove_color", Color(0.28, 0.18, 0.13))
+		sm.set_shader_parameter("layer_height", 0.045)
+		sm.set_shader_parameter("pom_depth", 0.022)
+		sm.set_shader_parameter("bead_depth", 0.92)
+		sm.set_shader_parameter("grain_strength", 0.22)
+		sm.set_shader_parameter("ao_strength", 0.72)
+		sm.set_shader_parameter("roughness_base", 0.91)
 		_print_mat = sm
 	return _print_mat
 
@@ -356,8 +365,13 @@ func _ensure_roof_print_mat() -> Material:
 		# Slightly lighter warm lavacrete so vaulted ceiling reflects localized cabin light gracefully
 		sm.set_shader_parameter("base_color", Color(0.62, 0.46, 0.36))
 		sm.set_shader_parameter("dust_color", Color(0.50, 0.35, 0.27))
-		sm.set_shader_parameter("groove_color", Color(0.34, 0.23, 0.18))
-		sm.set_shader_parameter("bead_depth", 0.46)
+		sm.set_shader_parameter("groove_color", Color(0.30, 0.20, 0.15))
+		sm.set_shader_parameter("layer_height", 0.045)
+		sm.set_shader_parameter("pom_depth", 0.018)
+		sm.set_shader_parameter("bead_depth", 0.78)
+		sm.set_shader_parameter("grain_strength", 0.20)
+		sm.set_shader_parameter("ao_strength", 0.62)
+		sm.set_shader_parameter("roughness_base", 0.90)
 		_roof_print_mat = sm
 	return _roof_print_mat
 

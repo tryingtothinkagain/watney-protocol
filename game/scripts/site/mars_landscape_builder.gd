@@ -28,6 +28,7 @@ const NASA_META_PATH: String = "res://assets/terrain/arcadia_hirise_meta.json"
 const ROCK_GLB_PATH: String = "res://assets/terrain/rocks/mars_basalt_rocks.glb"
 const ROCK_SHADER_PATH: String = "res://shaders/mars_rock.gdshader"
 const PBR_DIR: String = "res://assets/terrain/pbr/"
+const TATAMI_DIR: String = "res://assets/textures/tatami/"
 
 const SCULPTED_ROCK_NAMES: Array[String] = [
 	"Rock_Angular_01",
@@ -247,22 +248,37 @@ static func _load_nasa_sfs_normal_texture() -> Texture2D:
 	return _sfs_normal_tex
 
 
-## Deduplicated, S3TC-compressed + mipmapped texture loader shared with MarsBermBuilder.
-static func _load_image_texture_direct(res_path: String) -> Texture2D:
-	if _pbr_tex_cache.has(res_path):
-		return _pbr_tex_cache[res_path]
+## Deduplicated, S3TC/RGTC-compressed + mipmapped texture loader shared with MarsBermBuilder.
+static func _load_image_texture_direct(
+	res_path: String,
+	max_dim: int = 4096,
+	is_normal: bool = false
+) -> Texture2D:
+	var cache_key := "%s|m%d|n%d" % [res_path, max_dim, 1 if is_normal else 0]
+	if _pbr_tex_cache.has(cache_key):
+		return _pbr_tex_cache[cache_key]
 	var glb_cache := preload("res://scripts/core/glb_asset_cache.gd")
-	var tex: Texture2D = glb_cache.load_compressed_texture(res_path, 4096, false, false)
-	_pbr_tex_cache[res_path] = tex
+	var tex: Texture2D = glb_cache.load_compressed_texture(res_path, max_dim, is_normal, false)
+	_pbr_tex_cache[cache_key] = tex
 	return tex
 
 
 ## Loads a photographed CC0 PBR set ({albedo, normal, rah}) from game/assets/terrain/pbr/.
 static func _load_pbr_set(prefix: String) -> Dictionary:
 	return {
-		"albedo": _load_image_texture_direct(PBR_DIR + prefix + "_albedo.jpg"),
-		"normal": _load_image_texture_direct(PBR_DIR + prefix + "_normal.png"),
-		"rah": _load_image_texture_direct(PBR_DIR + prefix + "_rough_ao_height.png"),
+		"albedo": _load_image_texture_direct(PBR_DIR + prefix + "_albedo.jpg", 4096, false),
+		"normal": _load_image_texture_direct(PBR_DIR + prefix + "_normal.png", 4096, false),
+		"rah": _load_image_texture_direct(PBR_DIR + prefix + "_rough_ao_height.png", 4096, false),
+	}
+
+
+## Loads a promoted public-domain NASA Mars Comfy-Tatami PBR set ({albedo, normal, rah})
+## from game/assets/textures/tatami/ with mandatory BC1/S3TC basecolor+ORM & BC5/RGTC normal compression.
+static func _load_tatami_pbr_set(prefix: String) -> Dictionary:
+	return {
+		"albedo": _load_image_texture_direct(TATAMI_DIR + prefix + "_basecolor.png", 1024, false),
+		"normal": _load_image_texture_direct(TATAMI_DIR + prefix + "_normal.png", 1024, true),
+		"rah": _load_image_texture_direct(TATAMI_DIR + prefix + "_rough_ao_height.png", 1024, false),
 	}
 
 
@@ -538,15 +554,33 @@ static func build_landscape(parent: Node3D, regolith_mat: ShaderMaterial) -> Dic
 	var sand_pbr := _load_pbr_set("sand_ripples")
 	var gravel_pbr := _load_pbr_set("gravel_regolith")
 	var silt_pbr := _load_pbr_set("silt_crust")
-	var basalt_pbr := _load_pbr_set("basalt_rock")
+	# Promoted NASA Mars Comfy-Tatami PBR sets (1024x1024, BC1 basecolor/RAH + BC5/RGTC normal via GlbAssetCache):
+	#  - mars_arcadia_regolith_dust (PIA19677) -> close-range fine Martian regolith grain/dust detail
+	#  - mars_layered_bedrock       (PIA25659) -> steep crater wall / gully stratified Mars bedrock
+	#  - mars_vesicular_basalt      (PIA24728) -> pitted vesicular volcanic basalt on scattered boulders (replaces basalt_rock)
+	var tatami_dust_pbr := _load_tatami_pbr_set("mars_arcadia_regolith_dust")
+	var tatami_bedrock_pbr := _load_tatami_pbr_set("mars_layered_bedrock")
+	var basalt_pbr := _load_tatami_pbr_set("mars_vesicular_basalt")
+	if basalt_pbr["albedo"] == null or basalt_pbr["normal"] == null or basalt_pbr["rah"] == null:
+		basalt_pbr = _load_pbr_set("basalt_rock")
 
 	var has_pbr_detail: bool = (
 		sand_pbr["albedo"] != null and sand_pbr["normal"] != null and sand_pbr["rah"] != null
 		and gravel_pbr["albedo"] != null and gravel_pbr["normal"] != null and gravel_pbr["rah"] != null
 		and silt_pbr["albedo"] != null and silt_pbr["normal"] != null and silt_pbr["rah"] != null
 	)
+	var has_tatami_dust: bool = (
+		tatami_dust_pbr["albedo"] != null
+		and tatami_dust_pbr["normal"] != null
+		and tatami_dust_pbr["rah"] != null
+	)
+	var has_tatami_bedrock: bool = (
+		tatami_bedrock_pbr["albedo"] != null
+		and tatami_bedrock_pbr["normal"] != null
+		and tatami_bedrock_pbr["rah"] != null
+	)
 
-	# Bind genuine 4K NASA HiRISE albedo + SfS normals + 3 photographed CC0 ground PBR sets
+	# Bind genuine 4K NASA HiRISE albedo + SfS normals + CC0 ground PBR + promoted NASA Tatami PBR sets
 	if regolith_mat != null:
 		if albedo_tex != null:
 			regolith_mat.set_shader_parameter("hirise_albedo_tex", albedo_tex)
@@ -572,6 +606,20 @@ static func build_landscape(parent: Node3D, regolith_mat: ShaderMaterial) -> Dic
 			regolith_mat.set_shader_parameter("has_pbr_detail", true)
 		else:
 			regolith_mat.set_shader_parameter("has_pbr_detail", false)
+		if has_tatami_dust:
+			regolith_mat.set_shader_parameter("tatami_dust_albedo_tex", tatami_dust_pbr["albedo"])
+			regolith_mat.set_shader_parameter("tatami_dust_normal_tex", tatami_dust_pbr["normal"])
+			regolith_mat.set_shader_parameter("tatami_dust_rah_tex", tatami_dust_pbr["rah"])
+			regolith_mat.set_shader_parameter("has_tatami_dust", true)
+		else:
+			regolith_mat.set_shader_parameter("has_tatami_dust", false)
+		if has_tatami_bedrock:
+			regolith_mat.set_shader_parameter("tatami_bedrock_albedo_tex", tatami_bedrock_pbr["albedo"])
+			regolith_mat.set_shader_parameter("tatami_bedrock_normal_tex", tatami_bedrock_pbr["normal"])
+			regolith_mat.set_shader_parameter("tatami_bedrock_rah_tex", tatami_bedrock_pbr["rah"])
+			regolith_mat.set_shader_parameter("has_tatami_bedrock", true)
+		else:
+			regolith_mat.set_shader_parameter("has_tatami_bedrock", false)
 		regolith_mat.set_shader_parameter("pad_x_center", PAD_CX)
 		regolith_mat.set_shader_parameter("pad_x_half", PAD_HX)
 		regolith_mat.set_shader_parameter("pad_z_min", PAD_Z_MIN)
