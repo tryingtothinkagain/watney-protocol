@@ -19,6 +19,7 @@ extends CharacterBody3D
 const SETTINGS_PATH := "user://settings.cfg"
 const HOVER_OUTLINE_SHADER := preload("res://shaders/hover_outline.gdshader")
 const EvaSuitControllerScript := preload("res://scripts/core/eva_suit_controller.gd")
+const MarsLandscapeBuilderScript := preload("res://scripts/site/mars_landscape_builder.gd")
 const BASE_LOOK_SENS := 0.0012
 const DEFAULT_SENS_SCALE := 0.75
 const MIN_SENS_SCALE := 0.05
@@ -26,6 +27,9 @@ const MAX_SENS_SCALE := 2.00
 const HYPERSPEED_MULT := 5.0
 const DEFAULT_FLOOR_SNAP_LENGTH := 0.35
 const HYPERSPEED_FLOOR_SNAP_LENGTH := 1.25
+const MARS_EXPLORE_MAX_RADIUS := 9200.0
+const OUTDOOR_FLOOR_CLAMP_MARGIN := 0.45
+const PAD_VOID_RESCUE_Y := -12.0
 
 const DEFAULT_SOL_LENGTH_MIN := 1477.0
 const DEFAULT_TIME_SCALE_MIN_PER_SEC := 3.3
@@ -89,9 +93,13 @@ var _time_btn_style_active: StyleBoxFlat = null
 var _const_section_box: VBoxContainer = null
 var _const_stage_opt: OptionButton = null
 var _const_value_label: Label = null
+var _ssao_ssil_enabled: bool = false
+var _ssao_ssil_btn: Button = null
+var _ssao_ssil_value_label: Label = null
 var _toast_box: PanelContainer = null
 var _toast_label: Label = null
 var _toast_timer: float = 0.0
+var _perimeter_toast_cooldown: float = 0.0
 var _cached_gravity: float = 3.71
 var _hover_ray_query: PhysicsRayQueryParameters3D = null
 var _vehicle_ray_query: PhysicsRayQueryParameters3D = null
@@ -112,7 +120,13 @@ const VEHICLE_TELEMETRY_RANGE := 16.0
 
 
 func _ready() -> void:
+	# Decouple look pivot/camera from 60 Hz physics interpolation so raw mouse look has 0-frame lag
+	# and zero "[Physics interpolation] Interpolated Camera3D" warnings while body walking stays
+	# smoothly interpolated at 144 Hz via get_global_transform_interpolated() in _process().
+	_pivot.physics_interpolation_mode = Node.PHYSICS_INTERPOLATION_MODE_OFF
+	_camera.top_level = true
 	_camera.current = true
+	set_notify_transform(true)
 	floor_snap_length = DEFAULT_FLOOR_SNAP_LENGTH
 	floor_max_angle = deg_to_rad(70.0)
 	floor_constant_speed = true
@@ -147,8 +161,10 @@ func _bind_hydro_manager() -> void:
 		if np is Object and (np as Object).has_signal("modal_changed") and not (np as Object).is_connected("modal_changed", _on_hydro_modal_changed):
 			(np as Object).connect("modal_changed", _on_hydro_modal_changed)
 	_ensure_mars_clock()
+	_apply_ssao_ssil_setting()
 	_refresh_time_speed_ui()
 	_refresh_construction_scrubber_ui()
+	_refresh_ssao_ssil_ui()
 	_append_hyperspeed_to_bottom_left_hint()
 	if eva_suit != null:
 		eva_suit.set_enabled(not _is_earth_tutorial())
@@ -240,11 +256,11 @@ func deserialize_player_state(state: Dictionary) -> void:
 		_pitch = clampf(float(state["pitch"]), -1.35, 1.35)
 	if _pivot != null:
 		_pivot.rotation = Vector3(_pitch, _yaw, 0.0)
-		_pivot.reset_physics_interpolation()
 	if state.has("crouching"):
 		_crouching = bool(state["crouching"])
 		_apply_crouch()
 	reset_physics_interpolation()
+	_sync_camera_transform(false)
 	if eva_suit != null and not bool(state.get("skip_eva_sync", false)):
 		var eva_v: Variant = state.get("eva_suit", null)
 		if eva_v is Dictionary and not (eva_v as Dictionary).is_empty():
@@ -478,8 +494,10 @@ func _load_settings() -> void:
 	var cfg := ConfigFile.new()
 	if cfg.load(SETTINGS_PATH) == OK:
 		_sens_scale = clampf(float(cfg.get_value("controls", "mouse_sensitivity", DEFAULT_SENS_SCALE)), MIN_SENS_SCALE, MAX_SENS_SCALE)
+		_ssao_ssil_enabled = bool(cfg.get_value("graphics", "ssao_ssil_enabled", false))
 	else:
 		_sens_scale = DEFAULT_SENS_SCALE
+		_ssao_ssil_enabled = false
 	look_sens = BASE_LOOK_SENS * _sens_scale
 
 
@@ -487,7 +505,45 @@ func _save_settings() -> void:
 	var cfg := ConfigFile.new()
 	cfg.load(SETTINGS_PATH)
 	cfg.set_value("controls", "mouse_sensitivity", snappedf(_sens_scale, 0.01))
+	cfg.set_value("graphics", "ssao_ssil_enabled", _ssao_ssil_enabled)
 	cfg.save(SETTINGS_PATH)
+
+
+func _apply_ssao_ssil_setting() -> void:
+	var p := get_parent()
+	if p != null and p.has_method("set_ssao_ssil_enabled"):
+		p.call("set_ssao_ssil_enabled", _ssao_ssil_enabled)
+		return
+	if p != null:
+		var we := p.get_node_or_null("WorldEnvironment") as WorldEnvironment
+		if we == null:
+			for ch in p.get_children():
+				if ch is WorldEnvironment:
+					we = ch as WorldEnvironment
+					break
+		if we != null and we.environment != null:
+			we.environment.ssao_enabled = _ssao_ssil_enabled
+			we.environment.ssil_enabled = _ssao_ssil_enabled
+
+
+func set_ssao_ssil_enabled(enabled: bool, show_toast: bool = false) -> void:
+	_ssao_ssil_enabled = enabled
+	_apply_ssao_ssil_setting()
+	_refresh_ssao_ssil_ui()
+	_save_settings()
+	if show_toast:
+		_show_toast("SSAO / SSIL GI: %s" % ("ON (Ultra Quality)" if _ssao_ssil_enabled else "OFF (144 Hz Performance)"))
+
+
+func _refresh_ssao_ssil_ui() -> void:
+	if _ssao_ssil_btn != null:
+		_ssao_ssil_btn.text = "SSAO / SSIL GI: ON (Click for 144 Hz OFF)" if _ssao_ssil_enabled else "SSAO / SSIL GI: OFF (144 Hz Default · Click to Enable)"
+	if _ssao_ssil_value_label != null:
+		_ssao_ssil_value_label.text = "ON (Ultra)" if _ssao_ssil_enabled else "OFF (144 Hz)"
+		_ssao_ssil_value_label.add_theme_color_override(
+			"font_color",
+			Color(0.96, 0.78, 0.36) if _ssao_ssil_enabled else Color(0.56, 0.92, 0.68)
+		)
 
 
 func set_sensitivity_scale(new_scale: float, show_toast: bool = false) -> void:
@@ -534,6 +590,7 @@ func set_settings_open(open: bool) -> void:
 			_prompt_box.visible = false
 		_refresh_time_speed_ui()
 		_refresh_construction_scrubber_ui()
+		_refresh_ssao_ssil_ui()
 	else:
 		if not _is_modal_open():
 			_captured = true
@@ -585,9 +642,9 @@ func _build_settings_ui() -> void:
 	_settings_panel.anchor_right = 0.5
 	_settings_panel.anchor_bottom = 0.5
 	_settings_panel.offset_left = -285
-	_settings_panel.offset_top = -270
+	_settings_panel.offset_top = -310
 	_settings_panel.offset_right = 285
-	_settings_panel.offset_bottom = 270
+	_settings_panel.offset_bottom = 310
 	_settings_panel.visible = false
 	var psb := StyleBoxFlat.new()
 	psb.bg_color = Color(0.08, 0.09, 0.12, 0.94)
@@ -782,8 +839,37 @@ func _build_settings_ui() -> void:
 	const_hint.add_theme_color_override("font_color", Color(0.72, 0.74, 0.78))
 	_const_section_box.add_child(const_hint)
 
+	# Graphics: 144 Hz Native vs Ultra SSAO/SSIL Screen-Space GI live toggle
+	vbox.add_child(HSeparator.new())
+	var gfx_hdr := HBoxContainer.new()
+	vbox.add_child(gfx_hdr)
+	var gfx_lbl := Label.new()
+	gfx_lbl.text = "Screen-Space AO / GI (SSAO + SSIL)"
+	gfx_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	gfx_lbl.add_theme_font_size_override("font_size", 14)
+	gfx_hdr.add_child(gfx_lbl)
+	_ssao_ssil_value_label = Label.new()
+	_ssao_ssil_value_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	_ssao_ssil_value_label.add_theme_font_size_override("font_size", 12)
+	gfx_hdr.add_child(_ssao_ssil_value_label)
+
+	_ssao_ssil_btn = Button.new()
+	_ssao_ssil_btn.name = "SsaoSsilToggleButton"
+	_ssao_ssil_btn.focus_mode = Control.FOCUS_NONE
+	_ssao_ssil_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_ssao_ssil_btn.add_theme_font_size_override("font_size", 13)
+	_ssao_ssil_btn.pressed.connect(func() -> void: set_ssao_ssil_enabled(not _ssao_ssil_enabled, true))
+	vbox.add_child(_ssao_ssil_btn)
+
+	var gfx_hint := Label.new()
+	gfx_hint.text = "OFF (Default) keeps native 1440p locked at 144 Hz (~5.7 ms indoors) · ON adds ~5 ms screen-space GI"
+	gfx_hint.add_theme_font_size_override("font_size", 11)
+	gfx_hint.add_theme_color_override("font_color", Color(0.72, 0.74, 0.78))
+	vbox.add_child(gfx_hint)
+
 	_refresh_time_speed_ui()
 	_refresh_construction_scrubber_ui()
+	_refresh_ssao_ssil_ui()
 
 
 func _find_wave2_construction_controller() -> Node:
@@ -839,7 +925,23 @@ func _refresh_construction_scrubber_ui() -> void:
 			_const_stage_opt.select(match_idx)
 
 
+func _sync_camera_transform(use_interpolated: bool = true) -> void:
+	if _camera == null or _pivot == null or not is_inside_tree():
+		return
+	var eye_y := CAM_CROUCH_Y if _crouching else CAM_STAND_Y
+	var origin := get_global_transform_interpolated().origin if (use_interpolated and not Engine.is_in_physics_frame()) else global_position
+	_camera.global_transform = Transform3D(_pivot.basis, origin + Vector3(0.0, eye_y, 0.0))
+
+
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_TRANSFORM_CHANGED and not is_processing() and _camera != null and _pivot != null and is_inside_tree():
+		_sync_camera_transform(false)
+
+
 func _process(delta: float) -> void:
+	_sync_camera_transform(true)
+	if _perimeter_toast_cooldown > 0.0:
+		_perimeter_toast_cooldown = maxf(0.0, _perimeter_toast_cooldown - delta)
 	if _toast_timer > 0.0 and _toast_box != null:
 		_toast_timer -= delta
 		if _toast_timer <= 0.0:
@@ -1069,7 +1171,7 @@ func _unhandled_input(event: InputEvent) -> void:
 		_yaw -= event.relative.x * look_sens
 		_pitch = clampf(_pitch - event.relative.y * look_sens, -1.35, 1.35)
 		_pivot.rotation = Vector3(_pitch, _yaw, 0.0)
-		_pivot.reset_physics_interpolation()
+		_sync_camera_transform(true)
 
 
 func _try_interact() -> void:
@@ -1229,6 +1331,7 @@ func _update_interact_hover() -> void:
 		return
 
 	var space := get_world_3d().direct_space_state
+	_sync_camera_transform(false)
 	var origin := _camera.global_position
 	var forward := -_camera.global_transform.basis.z
 	if _hover_ray_query == null:
@@ -1352,6 +1455,50 @@ func compute_horizontal_velocity(current: Vector2, wish_dir: Vector2, target_spe
 	return current.move_toward(target, rate * delta)
 
 
+func _enforce_mars_outdoor_safety() -> void:
+	## Hard anti-tunneling safety floor clamp outdoors + soft 9.2 km Arcadia exploration perimeter.
+	## Strictly skipped on Earth tutorial and strictly bypassed inside the graded Outpost Pad
+	## (so H1-H6 basements, H1-H3 stairs, underground tunnels, and Block 2 excavated pits stay 100% open).
+	if _is_earth_tutorial():
+		return
+	var px := global_position.x
+	var pz := global_position.z
+	if MarsLandscapeBuilderScript.is_inside_outpost_pad(px, pz):
+		# Only rescue extreme below-void catastrophe (well below any basement/tunnel/pit floor at -2.5..-3.8 m)
+		if global_position.y < PAD_VOID_RESCUE_Y:
+			global_position.y = MarsLandscapeBuilderScript.PAD_Y + 0.15
+			velocity.y = maxf(velocity.y, 0.0)
+			reset_physics_interpolation()
+		return
+
+	# Soft outer Mars exploration perimeter (stays comfortably inside the 10 km visual horizon)
+	var r_sq := px * px + pz * pz
+	if r_sq > MARS_EXPLORE_MAX_RADIUS * MARS_EXPLORE_MAX_RADIUS:
+		var r := sqrt(r_sq)
+		var inv_r := 1.0 / r
+		var nx := px * inv_r
+		var nz := pz * inv_r
+		px = nx * MARS_EXPLORE_MAX_RADIUS
+		pz = nz * MARS_EXPLORE_MAX_RADIUS
+		global_position.x = px
+		global_position.z = pz
+		var out_v := velocity.x * nx + velocity.z * nz
+		if out_v > 0.0:
+			velocity.x -= nx * out_v
+			velocity.z -= nz * out_v
+		if _perimeter_toast_cooldown <= 0.0:
+			_perimeter_toast_cooldown = 6.0
+			_show_toast("EVA telemetry perimeter reached (9.2 km from Base)")
+		reset_physics_interpolation()
+
+	# Hard outdoor anti-tunneling floor guard (even at 5x hyperspeed or physics hitch, never fall into void)
+	var ground_y := MarsLandscapeBuilderScript.sample_terrain_height(px, pz)
+	if global_position.y < ground_y - OUTDOOR_FLOOR_CLAMP_MARGIN:
+		global_position.y = ground_y + 0.02
+		velocity.y = maxf(velocity.y, 0.0)
+		reset_physics_interpolation()
+
+
 func step_locked_movement(delta: float) -> void:
 	var grav: float = _cached_gravity
 	if not is_on_floor():
@@ -1362,6 +1509,7 @@ func step_locked_movement(delta: float) -> void:
 	velocity.z = 0.0
 	if not is_on_floor():
 		move_and_slide()
+	_enforce_mars_outdoor_safety()
 
 
 func step_movement(wish: Vector3, sprinting: bool, jumping: bool, delta: float) -> void:
@@ -1396,6 +1544,7 @@ func step_movement(wish: Vector3, sprinting: bool, jumping: bool, delta: float) 
 	velocity.x = horiz.x
 	velocity.z = horiz.y
 	move_and_slide()
+	_enforce_mars_outdoor_safety()
 
 
 func _physics_process(delta: float) -> void:
@@ -1412,6 +1561,7 @@ func _physics_process(delta: float) -> void:
 	if turn != 0.0:
 		_yaw += turn * turn_speed * delta
 		_pivot.rotation = Vector3(_pitch, _yaw, 0.0)
+		_sync_camera_transform(false)
 
 	var wish := Vector3.ZERO
 	var basis := Basis(Vector3.UP, _yaw)
@@ -1446,6 +1596,7 @@ func _apply_crouch() -> void:
 		capsule.height = STAND_HEIGHT
 		_collision.position.y = STAND_HEIGHT * 0.5
 		_pivot.position.y = CAM_STAND_Y
+	_sync_camera_transform(false)
 
 
 func _spawn_living() -> void:
@@ -1459,6 +1610,7 @@ func _spawn_living() -> void:
 	_crouching = false
 	_apply_crouch()
 	reset_physics_interpolation()
+	_sync_camera_transform(false)
 	if eva_suit != null:
 		eva_suit.reset_position_tracking(global_position)
 
@@ -1474,6 +1626,7 @@ func _spawn_basement() -> void:
 	_crouching = false
 	_apply_crouch()
 	reset_physics_interpolation()
+	_sync_camera_transform(false)
 	if eva_suit != null:
 		eva_suit.reset_position_tracking(global_position)
 
@@ -1489,6 +1642,7 @@ func _spawn_stair_top() -> void:
 	_crouching = false
 	_apply_crouch()
 	reset_physics_interpolation()
+	_sync_camera_transform(false)
 	if eva_suit != null:
 		eva_suit.reset_position_tracking(global_position)
 
@@ -1504,5 +1658,6 @@ func _spawn_player_lab() -> void:
 	_crouching = false
 	_apply_crouch()
 	reset_physics_interpolation()
+	_sync_camera_transform(false)
 	if eva_suit != null:
 		eva_suit.reset_position_tracking(global_position)

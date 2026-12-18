@@ -6,6 +6,8 @@ extends SceneTree
 ## 3. Spatial zone detection & smooth ambient crossfading across Hab, H2 Lab, Tunnels, and Mars Outdoor.
 ## 4. Master/Ambient/SFX volume + mute state round-trip via get_audio_settings() / apply_audio_settings().
 ## 5. Duck-typed bind_scene_nodes() cleanly triggers SFX from mock LightSwitch, SlideDoor, and AirlockController.
+## 6. Steady-cadence footstep regression: uniform inter-step intervals (< 0.03 s spread) at
+##    4.2 m/s walk, 6.93 m/s sprint, and 21.0 / 34.65 m/s 5x hyperspeed + idle/teleport guards & L/R pitch.
 
 const AudioManagerScript := preload("res://scripts/core/watney_audio_manager.gd")
 
@@ -69,6 +71,17 @@ class _MockAirlock extends Node3D:
 		openness_changed.emit()
 
 
+class _MockPlayerBody extends CharacterBody3D:
+	var hyperspeed_enabled: bool = false
+	var grounded: bool = true
+
+	func step_movement(_wish: Vector3, _sprinting: bool, _jumping: bool, _delta: float) -> void:
+		pass
+
+	func is_grounded_for_audio_test() -> bool:
+		return grounded
+
+
 var _failures: Array[String] = []
 
 
@@ -106,6 +119,7 @@ func _run_suite() -> void:
 	_test_ambient_zones_and_crossfade(audio)
 	_test_volume_and_mute_roundtrip(audio)
 	_test_duck_typed_scene_binding(audio)
+	_test_footstep_steady_cadence(audio)
 
 	# Free all test nodes cleanly and flush AudioServer's background mix thread before quit()
 	# so 0 AudioStreamPlaybackWAV / AudioStreamWAV instances remain in ObjectDB on exit.
@@ -282,3 +296,102 @@ func _test_duck_typed_scene_binding(audio: Node) -> void:
 	_assert(true, "LightSwitch, SlideDoor & AirlockController signal triggers fired cleanly")
 
 	holder.free()
+
+
+func _simulate_footstep_run(audio: Node, player: _MockPlayerBody, speed_mps: float, is_hyperspeed: bool, hz: float, duration_s: float) -> Dictionary:
+	player.hyperspeed_enabled = is_hyperspeed
+	player.grounded = true
+	player.global_position = Vector3(0.0, 1.5, 2.0)
+	audio.call("set_tracked_player", player)
+
+	var dt := 1.0 / hz
+	var steps := int(round(duration_s * hz))
+	var step_times: Array[float] = []
+	var foot_indices: Array[int] = []
+	var t := 0.0
+	for _i in range(steps):
+		t += dt
+		player.global_position.x += speed_mps * dt
+		if bool(audio.call("_tick_player_footsteps", dt)):
+			step_times.append(t)
+			foot_indices.append(int(audio.get("_step_foot_index")))
+
+	var min_gap := INF
+	var max_gap := 0.0
+	var sum_gap := 0.0
+	var gap_count := maxi(0, step_times.size() - 1)
+	for j in range(1, step_times.size()):
+		var g := step_times[j] - step_times[j - 1]
+		min_gap = minf(min_gap, g)
+		max_gap = maxf(max_gap, g)
+		sum_gap += g
+	var mean_gap := (sum_gap / float(gap_count)) if gap_count > 0 else 0.0
+	var spread := (max_gap - min_gap) if gap_count > 0 else INF
+	return {
+		"count": step_times.size(),
+		"min_gap": min_gap,
+		"max_gap": max_gap,
+		"mean_gap": mean_gap,
+		"spread": spread,
+		"foot_indices": foot_indices,
+	}
+
+
+func _test_footstep_steady_cadence(audio: Node) -> void:
+	print("[Test 6] Steady footstep cadence (walk / sprint / 5x hyperspeed) + idle/teleport guards...")
+	var player := _MockPlayerBody.new()
+	player.name = "MockWalkPlayer"
+	root.add_child(player)
+	audio.call("apply_audio_settings", {"master": 0.85, "ambient": 0.70, "sfx": 0.85, "muted": false})
+
+	# 1. Normal Walk (4.2 m/s) at 144 Hz & 60 Hz -> ~0.417 s metronomic cadence, zero gallop!
+	var r_walk_144 := _simulate_footstep_run(audio, player, 4.2, false, 144.0, 4.0)
+	_assert(int(r_walk_144["count"]) >= 8, "Walk 4.2 m/s @ 144 Hz fired >= 8 steps (got %d)" % int(r_walk_144["count"]))
+	_assert(float(r_walk_144["spread"]) < 0.03, "Walk 4.2 m/s @ 144 Hz uniform cadence spread < 0.03 s (mean=%.3fs, spread=%.4fs)" % [float(r_walk_144["mean_gap"]), float(r_walk_144["spread"])])
+	_assert_near(float(r_walk_144["mean_gap"]), 1.75 / 4.2, 0.015, "Walk 4.2 m/s cadence matches ~0.417 s")
+
+	var r_walk_60 := _simulate_footstep_run(audio, player, 4.2, false, 60.0, 4.0)
+	_assert(float(r_walk_60["spread"]) < 0.03, "Walk 4.2 m/s @ 60 Hz uniform cadence spread < 0.03 s (spread=%.4fs)" % float(r_walk_60["spread"]))
+
+	# Verify strict L/R alternating foot index on consecutive steps
+	var fidx: Array = r_walk_144["foot_indices"]
+	var alt_ok := fidx.size() >= 4
+	for j in range(1, fidx.size()):
+		if int(fidx[j]) == int(fidx[j - 1]):
+			alt_ok = false
+	_assert(alt_ok, "Footsteps strictly alternate L/R foot index for subtle bipedal micro-pitch")
+
+	# 2. Sprint (6.93 m/s) at 144 Hz -> ~0.310 s crisp athletic run
+	var r_sprint := _simulate_footstep_run(audio, player, 6.93, false, 144.0, 3.5)
+	_assert(int(r_sprint["count"]) >= 10, "Sprint 6.93 m/s @ 144 Hz fired >= 10 steps (got %d)" % int(r_sprint["count"]))
+	_assert(float(r_sprint["spread"]) < 0.03, "Sprint 6.93 m/s uniform cadence spread < 0.03 s (mean=%.3fs, spread=%.4fs)" % [float(r_sprint["mean_gap"]), float(r_sprint["spread"])])
+	_assert_near(float(r_sprint["mean_gap"]), 2.15 / 6.93, 0.015, "Sprint 6.93 m/s cadence matches ~0.310 s")
+
+	# 3. 5x Hyperspeed Walk (21.0 m/s) & Sprint (34.65 m/s) -> stays rhythmic, never silenced or machine-gunned!
+	var r_hs_walk := _simulate_footstep_run(audio, player, 21.0, true, 144.0, 3.5)
+	_assert(int(r_hs_walk["count"]) >= 10, "5x Hyperspeed Walk 21.0 m/s fired >= 10 steps (got %d)" % int(r_hs_walk["count"]))
+	_assert(float(r_hs_walk["min_gap"]) >= 0.235, "5x Hyperspeed Walk respects >= 0.24 s cadence floor (min=%.3fs)" % float(r_hs_walk["min_gap"]))
+	_assert(float(r_hs_walk["spread"]) < 0.03, "5x Hyperspeed Walk uniform cadence spread < 0.03 s (mean=%.3fs, spread=%.4fs)" % [float(r_hs_walk["mean_gap"]), float(r_hs_walk["spread"])])
+
+	var r_hs_sprint := _simulate_footstep_run(audio, player, 34.65, true, 144.0, 3.0)
+	_assert(int(r_hs_sprint["count"]) >= 10, "5x Hyperspeed Sprint 34.65 m/s fired >= 10 steps (got %d)" % int(r_hs_sprint["count"]))
+	_assert(float(r_hs_sprint["min_gap"]) >= 0.235, "5x Hyperspeed Sprint respects >= 0.24 s cadence floor (min=%.3fs)" % float(r_hs_sprint["min_gap"]))
+	_assert(float(r_hs_sprint["spread"]) < 0.03, "5x Hyperspeed Sprint uniform cadence spread < 0.03 s (mean=%.3fs, spread=%.4fs)" % [float(r_hs_sprint["mean_gap"]), float(r_hs_sprint["spread"])])
+
+	# 4. Idle reset after >= 0.18 s standing still & single-frame teleport guard
+	player.hyperspeed_enabled = false
+	player.global_position = Vector3(0.0, 1.5, 2.0)
+	audio.call("set_tracked_player", player)
+	player.global_position.x += 1.0 # partial stride
+	audio.call("_tick_player_footsteps", 0.24)
+	_assert(float(audio.get("_step_dist_accum")) > 0.5, "Partial walk distance accumulates before idle")
+	for _k in range(15):
+		audio.call("_tick_player_footsteps", 0.016) # ~0.24 s stationary
+	_assert_near(float(audio.get("_step_dist_accum")), 0.0, 0.0001, "Idle >= 0.18 s resets footstep accumulator to 0.0")
+
+	player.global_position.x += 12.0 # instant spawn teleport
+	var fired_on_tp := bool(audio.call("_tick_player_footsteps", 1.0 / 60.0))
+	_assert(not fired_on_tp and is_equal_approx(float(audio.get("_step_dist_accum")), 0.0), "Instant 12 m teleport suppresses phantom step and resets accumulator")
+
+	audio.call("set_tracked_player", null)
+	player.free()

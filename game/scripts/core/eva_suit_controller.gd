@@ -451,7 +451,7 @@ func _resolve_site_root() -> Node:
 
 
 func _is_block2_hab_pressurized(site: Node, hab_name: String, hab_node: Node3D) -> bool:
-	if not hab_node.visible:
+	if not hab_node.visible and not bool(hab_node.get_meta("pvs_culled", false)):
 		return false
 	var liv_shell := hab_node.get_node_or_null("LivingShell") as Node3D
 	var roof_shell := hab_node.get_node_or_null("RoofShell") as Node3D
@@ -538,7 +538,7 @@ func refresh_environment(world_pos: Vector3) -> int:
 	if site != null:
 		for hab_name: String in HAB_NAMES:
 			var hr := site.get_node_or_null(hab_name) as Node3D
-			if hr == null or not hr.visible:
+			if hr == null or (not hr.visible and not bool(hr.get_meta("pvs_culled", false))):
 				continue
 			if hab_name in BLOCK2_HAB_NAMES and not _is_block2_hab_pressurized(site, hab_name, hr):
 				continue

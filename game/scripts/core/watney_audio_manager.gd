@@ -107,11 +107,26 @@ var _rng: RandomNumberGenerator = RandomNumberGenerator.new()
 var _bound_node_ids: Dictionary = {}     # instance_id -> true
 var _door_states: Dictionary = {}        # instance_id -> {prev_t: float, cooldown: float}
 var _airlock_states: Dictionary = {}     # instance_id -> {prev_state: int, prev_in: float, prev_out: float, hatch_cd: float}
-var _tracked_player: Node3D = null
+var _tracked_player: CharacterBody3D = null
+var _tracked_player_has_hyperspeed: bool = false
+var _tracked_player_has_test_ground: bool = false
 var _last_step_pos: Vector3 = Vector3.ZERO
 var _has_last_step_pos: bool = false
 var _step_dist_accum: float = 0.0
-const FOOTSTEP_STRIDE_M := 1.75
+var _step_idle_time: float = 0.0
+var _step_speed_ema: float = 0.0
+var _step_foot_index: int = 0
+const FOOTSTEP_STRIDE_CROUCH_M := 1.30
+const FOOTSTEP_STRIDE_WALK_M := 1.75
+const FOOTSTEP_STRIDE_SPRINT_M := 2.15
+const FOOTSTEP_CROUCH_SPEED := 2.31
+const FOOTSTEP_WALK_SPEED := 4.20
+const FOOTSTEP_SPRINT_SPEED := 6.93
+const FOOTSTEP_HYPERSPEED_MULT := 5.0
+const FOOTSTEP_HYPERSPEED_STRIDE_MULT := 3.6
+const FOOTSTEP_MIN_INTERVAL_S := 0.24
+const FOOTSTEP_IDLE_RESET_S := 0.18
+const FOOTSTEP_MIN_SPEED := 0.15
 
 
 func _ready() -> void:
@@ -147,6 +162,13 @@ func _exit_tree() -> void:
 	_door_states.clear()
 	_airlock_states.clear()
 	_tracked_player = null
+	_tracked_player_has_hyperspeed = false
+	_tracked_player_has_test_ground = false
+	_has_last_step_pos = false
+	_step_dist_accum = 0.0
+	_step_idle_time = 0.0
+	_step_speed_ema = 0.0
+	_step_foot_index = 0
 
 
 # ==============================================================================
@@ -276,7 +298,7 @@ func _acquire_player_3d() -> AudioStreamPlayer3D:
 # PUBLIC PLAYBACK & VOLUME API
 # ==============================================================================
 
-func play_sfx(sfx_id: String, world_pos: Vector3 = Vector3.ZERO, volume_db: float = 0.0) -> bool:
+func play_sfx(sfx_id: String, world_pos: Vector3 = Vector3.ZERO, volume_db: float = 0.0, pitch_override: float = -1.0) -> bool:
 	if not _streams.has(sfx_id):
 		push_warning("WatneyAudioManager.play_sfx: unknown clip '%s'" % sfx_id)
 		return false
@@ -286,7 +308,13 @@ func play_sfx(sfx_id: String, world_pos: Vector3 = Vector3.ZERO, volume_db: floa
 
 	var eff_linear := 0.0 if _muted else (_master_volume * _sfx_volume)
 	var final_db := MIN_DB if eff_linear <= 0.0001 else clampf(linear_to_db(eff_linear) + volume_db, MIN_DB, 6.0)
-	var pitch := _rng.randf_range(0.95, 1.05) if PITCH_VARIED_CLIPS.has(sfx_id) else 1.0
+	var pitch: float
+	if pitch_override > 0.0:
+		pitch = pitch_override
+	elif PITCH_VARIED_CLIPS.has(sfx_id):
+		pitch = _rng.randf_range(0.95, 1.05)
+	else:
+		pitch = 1.0
 
 	if world_pos == Vector3.ZERO:
 		var p2 := _acquire_player_2d()
@@ -435,29 +463,33 @@ func _apply_ambient_targets_for_zone(zone: String, snap: bool = false) -> void:
 
 
 func _process(delta: float) -> void:
-	# 1. Tick per-door & per-airlock debounce timers
-	for did in _door_states.keys():
+	# 1. Tick per-door & per-airlock debounce timers (zero per-frame key-array allocations)
+	for did in _door_states:
 		var st: Dictionary = _door_states[did]
 		if float(st["cooldown"]) > 0.0:
 			st["cooldown"] = maxf(0.0, float(st["cooldown"]) - delta)
-	for aid in _airlock_states.keys():
+	for aid in _airlock_states:
 		var ast: Dictionary = _airlock_states[aid]
 		if float(ast["hatch_cd"]) > 0.0:
 			ast["hatch_cd"] = maxf(0.0, float(ast["hatch_cd"]) - delta)
 
-	# 2. Lightweight 4 Hz spatial zone detector & optional player footstep cadence
+	# 2. High-resolution per-frame footstep cadence (uses cached _tracked_player; zero tree lookups!)
+	_tick_player_footsteps(delta)
+
+	# 3. Lightweight 4 Hz spatial zone detector (drift-free accumulator) + stale player cache check
 	_zone_poll_accum += delta
 	if _zone_poll_accum >= ZONE_POLL_INTERVAL:
-		_zone_poll_accum = 0.0
+		_zone_poll_accum = fmod(_zone_poll_accum, ZONE_POLL_INTERVAL)
+		if _tracked_player == null or not is_instance_valid(_tracked_player):
+			_resolve_cached_player()
 		var listener_pos := _resolve_listener_position()
 		if not _zone_override_active and listener_pos.is_finite():
 			update_zone_for_position(listener_pos, false)
-		_tick_player_footsteps()
 
-	# 3. Smooth ambient crossfade interpolation
+	# 4. Smooth ambient crossfade interpolation
 	var changed := false
 	var step := clampf(delta * AMBIENT_FADE_SPEED, 0.0, 1.0)
-	for k: String in _ambient_weights.keys():
+	for k: String in _ambient_weights:
 		var cur := float(_ambient_weights[k])
 		var tgt := float(_ambient_targets[k])
 		if absf(cur - tgt) > 0.001:
@@ -577,13 +609,43 @@ func bind_scene_nodes(scan_root: Node = null) -> int:
 
 		# 4. WalkCamera / Player CharacterBody3D (duck-typed via step_movement)
 		if n is CharacterBody3D and n.has_method("step_movement"):
-			_tracked_player = n as Node3D
-			_last_step_pos = _tracked_player.global_position
-			_has_last_step_pos = true
+			set_tracked_player(n as CharacterBody3D)
 			_bound_node_ids[iid] = true
 			newly_bound += 1
 
 	return newly_bound
+
+
+func set_tracked_player(player: CharacterBody3D) -> void:
+	_tracked_player = player
+	_tracked_player_has_hyperspeed = (player != null and is_instance_valid(player) and ("hyperspeed_enabled" in player))
+	_tracked_player_has_test_ground = (player != null and is_instance_valid(player) and player.has_method("is_grounded_for_audio_test"))
+	_step_dist_accum = 0.0
+	_step_idle_time = 0.0
+	_step_speed_ema = 0.0
+	_step_foot_index = 0
+	if player != null and is_instance_valid(player):
+		_last_step_pos = player.global_position
+		_has_last_step_pos = true
+	else:
+		_has_last_step_pos = false
+
+
+func _resolve_cached_player() -> void:
+	## Called only on the 4 Hz tick when _tracked_player is null/invalid (zero per-frame overhead).
+	var tree := get_tree()
+	if tree == null or tree.root == null:
+		return
+	var stack: Array[Node] = [tree.root]
+	while not stack.is_empty():
+		var n: Node = stack.pop_back()
+		if n == null or not is_instance_valid(n):
+			continue
+		if n is CharacterBody3D and n.has_method("step_movement"):
+			set_tracked_player(n as CharacterBody3D)
+			return
+		for c in n.get_children():
+			stack.append(c)
 
 
 func _on_light_switch_toggled(_is_on: bool, sw_node: Node) -> void:
@@ -640,25 +702,78 @@ func _on_airlock_changed(ctrl_node: Node) -> void:
 		play_sfx("sfx_airlock_hatch_slide", pos, -1.0)
 
 
-func _tick_player_footsteps() -> void:
-	if _tracked_player == null or not is_instance_valid(_tracked_player):
-		return
-	if not (_tracked_player is CharacterBody3D):
-		return
-	var body := _tracked_player as CharacterBody3D
+func compute_effective_stride(horiz_speed: float, is_hyperspeed: bool) -> float:
+	## Smooth athletic stride curve across crouch (2.31 m/s -> 1.30 m), walk (4.20 m/s -> 1.75 m),
+	## sprint (6.93 m/s -> 2.15 m), and 5x hyperspeed, bounded cleanly by FOOTSTEP_MIN_INTERVAL_S
+	## so footsteps stay rhythmically even without beat-aliasing or machine-gunning.
+	var base_speed := (horiz_speed / FOOTSTEP_HYPERSPEED_MULT) if is_hyperspeed else horiz_speed
+	var base_stride: float
+	if base_speed <= FOOTSTEP_WALK_SPEED:
+		var t := clampf((base_speed - FOOTSTEP_CROUCH_SPEED) / (FOOTSTEP_WALK_SPEED - FOOTSTEP_CROUCH_SPEED), 0.0, 1.0)
+		base_stride = lerpf(FOOTSTEP_STRIDE_CROUCH_M, FOOTSTEP_STRIDE_WALK_M, t)
+	else:
+		var t := clampf((base_speed - FOOTSTEP_WALK_SPEED) / (FOOTSTEP_SPRINT_SPEED - FOOTSTEP_WALK_SPEED), 0.0, 1.0)
+		base_stride = lerpf(FOOTSTEP_STRIDE_WALK_M, FOOTSTEP_STRIDE_SPRINT_M, t)
+	var stride := (base_stride * FOOTSTEP_HYPERSPEED_STRIDE_MULT) if is_hyperspeed else base_stride
+	return maxf(stride, horiz_speed * FOOTSTEP_MIN_INTERVAL_S)
+
+
+func _is_player_grounded(body: CharacterBody3D) -> bool:
+	if body.is_on_floor():
+		return true
+	if _tracked_player_has_test_ground:
+		return bool(body.call("is_grounded_for_audio_test"))
+	return false
+
+
+func _tick_player_footsteps(delta: float) -> bool:
+	if delta <= 0.0 or _tracked_player == null or not is_instance_valid(_tracked_player):
+		return false
+	var body := _tracked_player
 	var pos := body.global_position
 	if not _has_last_step_pos:
 		_last_step_pos = pos
 		_has_last_step_pos = true
-		return
-	var delta_xz := Vector2(pos.x - _last_step_pos.x, pos.z - _last_step_pos.z).length()
+		return false
+
+	var dx := pos.x - _last_step_pos.x
+	var dz := pos.z - _last_step_pos.z
+	var delta_xz := sqrt(dx * dx + dz * dz)
 	_last_step_pos = pos
-	# Ignore teleports / spawn jumps (> 4.5 m in 0.25 s) or airborne motion
-	if delta_xz > 4.5 or not body.is_on_floor():
+
+	# Speed-aware per-frame teleport guard (allows 34.65 m/s 5x hyperspeed sprint even at low FPS,
+	# while still catching instant spawn / F1-F6 room teleports).
+	var max_frame_jump := maxf(2.0, delta * 60.0)
+	if delta_xz > max_frame_jump or not _is_player_grounded(body):
 		_step_dist_accum = 0.0
-		return
+		_step_idle_time = 0.0
+		_step_speed_ema = 0.0
+		return false
+
+	var horiz_speed := delta_xz / delta
+	if horiz_speed < FOOTSTEP_MIN_SPEED:
+		_step_idle_time += delta
+		if _step_idle_time >= FOOTSTEP_IDLE_RESET_S:
+			_step_dist_accum = 0.0
+			_step_speed_ema = 0.0
+			_step_foot_index = 0
+		return false
+
+	_step_idle_time = 0.0
+	# Short EMA on speed eliminates float32 position jitter & 1-frame slope spikes on stride length
+	_step_speed_ema = horiz_speed if _step_speed_ema <= 0.01 else lerpf(_step_speed_ema, horiz_speed, clampf(delta * 14.0, 0.0, 1.0))
+	var is_hyperspeed := _tracked_player_has_hyperspeed and bool(body.get("hyperspeed_enabled"))
+	var effective_stride := compute_effective_stride(_step_speed_ema, is_hyperspeed)
 	_step_dist_accum += delta_xz
-	if _step_dist_accum >= FOOTSTEP_STRIDE_M:
-		_step_dist_accum = fmod(_step_dist_accum, FOOTSTEP_STRIDE_M)
+	if _step_dist_accum >= effective_stride - 1e-4:
+		_step_dist_accum = maxf(0.0, _step_dist_accum - effective_stride)
+		if _step_dist_accum >= effective_stride:
+			_step_dist_accum = fmod(_step_dist_accum, effective_stride)
+		# Alternating Left/Right bipedal micro-pitch bias (±2% L/R + ±2.5% organic variance -> [0.955..1.046])
+		var lr_bias := 0.98 if _step_foot_index == 0 else 1.02
+		_step_foot_index = 1 - _step_foot_index
+		var step_pitch := lr_bias * _rng.randf_range(0.975, 1.025)
 		var clip := "sfx_footstep_regolith" if _current_zone == "mars_outdoor" else "sfx_footstep_tile"
-		play_sfx(clip, Vector3.ZERO, -9.0)
+		play_sfx(clip, Vector3.ZERO, -9.0, step_pitch)
+		return true
+	return false

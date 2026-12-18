@@ -1592,6 +1592,39 @@ static func _build_wind_dust_particles(root: Node3D) -> GPUParticles3D:
 # 4. WALK-UNTIL-O2-RUNS-OUT DYNAMIC OUTER COLLIDER & STREAMING FAR ROCKS
 # ---------------------------------------------------------------------------
 
+## Returns true when (x, z) lies inside the graded Main Outpost Pad footprint
+## (enclosing Block 1 H1-H3 basements & tunnels and Block 2 H4-H6 excavated pits/basements).
+static func is_inside_outpost_pad(x: float, z: float) -> bool:
+	return x >= PAD_X_MIN and x <= PAD_X_MAX and z >= PAD_Z_MIN and z <= PAD_Z_MAX
+
+
+## Returns true if the square patch [cx - half_span .. cx + half_span] x [cz - half_span .. cz + half_span]
+## overlaps ANY graded or blended zone modified in sample_terrain_height().
+## Keeps fill_heightmap_patch()'s pure-HiRISE fast path 100% mathematically identical to sample_terrain_height().
+static func _patch_overlaps_graded_zones(cx: float, cz: float, half_span: float) -> bool:
+	var x0 := cx - half_span
+	var x1 := cx + half_span
+	var z0 := cz - half_span
+	var z1 := cz + half_span
+	# 1. Main Outpost Pad + 36 m C1 blend (+4 m safety margin)
+	if x1 >= PAD_X_MIN - 40.0 and x0 <= PAD_X_MAX + 40.0 and z1 >= PAD_Z_MIN - 40.0 and z0 <= PAD_Z_MAX + 40.0:
+		return true
+	# 2. East Solar Farm Terrace (ROSA: x in [48..142], z in [-40..46])
+	if x1 >= 44.0 and x0 <= 146.0 and z1 >= -44.0 and z0 <= 50.0:
+		return true
+	# 3. Starship Landing Pad 1 (180, 300) + 62 m blend (+4 m margin)
+	var sp_r := STARSHIP_PAD_BLEND_RADIUS + 4.0
+	if x1 >= STARSHIP_PAD_CX - sp_r and x0 <= STARSHIP_PAD_CX + sp_r and z1 >= STARSHIP_PAD_CZ - sp_r and z0 <= STARSHIP_PAD_CZ + sp_r:
+		return true
+	# 4. Starship Landing Pad 2 (360, 300) + 62 m blend (+4 m margin)
+	if x1 >= STARSHIP_PAD2_CX - sp_r and x0 <= STARSHIP_PAD2_CX + sp_r and z1 >= STARSHIP_PAD2_CZ - sp_r and z0 <= STARSHIP_PAD2_CZ + sp_r:
+		return true
+	# 5. 4.60 ha Solar Propellant Carpet Terrace + 26 m blend (x in [98..392], z in [378..642], +4 m margin)
+	if x1 >= 94.0 and x0 <= 396.0 and z1 >= 374.0 and z0 <= 646.0:
+		return true
+	return false
+
+
 ## Bulk-fills a HeightMapShape3D buffer (scaled by 1/cell_size for uniform CollisionShape3D scale)
 ## with zero per-vertex Callable overhead so dynamic outer collider rebuilds stay under a 144Hz frame!
 static func fill_heightmap_patch(
@@ -1608,10 +1641,10 @@ static func fill_heightmap_patch(
 	var z0 := cz - half_span
 	var inv_scale := 1.0 / cell_size
 
-	# Ultra-fast inlined path for pure NASA HiRISE interior far from graded pads (r > 480 m, edge <= 3,920 m)
+	# Ultra-fast inlined path ONLY for pure unmodified NASA HiRISE interior
+	# (strictly disjoint from ALL graded pads, terraces, solar carpet & blend skirts!)
 	var max_abs := maxf(absf(cx) + half_span, absf(cz) + half_span)
-	var min_r := maxf(sqrt(cx * cx + cz * cz) - half_span * 1.42, 0.0)
-	if _dtm_available and min_r > 460.0 and max_abs <= _dtm_half_size - 176.0:
+	if _dtm_available and not _patch_overlaps_graded_zones(cx, cz, half_span) and max_abs <= _dtm_half_size - 176.0:
 		var raw := _dtm_raw_rgb
 		var w := _dtm_w
 		var h := _dtm_h
@@ -1729,6 +1762,7 @@ class MarsTerrainStreamer extends Node3D:
 	var visual_patch_active: bool = false
 	var mid_patch_active: bool = false
 	var patch_center_xz: Vector2 = Vector2(1e9, 1e9)
+	var visual_patch_center_xz: Vector2 = Vector2(1e9, 1e9)
 	var last_collider_rebuild_usec: int = 0
 	var last_visual_rebuild_usec: int = 0
 	var last_mid_rebuild_usec: int = 0
@@ -1746,6 +1780,7 @@ class MarsTerrainStreamer extends Node3D:
 
 	# Ring 0 (ClipmapInner) buffers
 	var _height_buf: PackedFloat32Array = PackedFloat32Array()
+	var _vis_height_buf: PackedFloat32Array = PackedFloat32Array()
 	var _vis_verts: PackedVector3Array = PackedVector3Array()
 	var _vis_normals: PackedVector3Array = PackedVector3Array()
 	var _vis_uvs: PackedVector2Array = PackedVector2Array()
@@ -1817,7 +1852,10 @@ class MarsTerrainStreamer extends Node3D:
 		_ejecta_fn = ejecta_fn
 		_wind_rng.seed = 904127
 		_height_buf.resize(PATCH_GRID * PATCH_GRID)
+		_vis_height_buf.resize(PATCH_GRID * PATCH_GRID)
 		_mid_height_buf.resize(MID_GRID * MID_GRID)
+		# Run physics collider streaming strictly BEFORE WalkPlayer._physics_process() calls move_and_slide()!
+		process_physics_priority = -10
 
 		_rock_shader_mats.clear()
 		for ra: Dictionary in _rock_assets:
@@ -1843,10 +1881,12 @@ class MarsTerrainStreamer extends Node3D:
 		_far_live_indices = _far_base_indices.duplicate()
 
 		# 1. Dynamic outer terrain HeightMapShape3D (uniform CELL_SIZE scale + h/CELL_SIZE buffer)
+		# Disable physics interpolation so relocating the static heightmap patch NEVER interpolates mid-tick!
 		collider_body = StaticBody3D.new()
 		collider_body.name = "DynamicOuterTerrainCollider"
 		collider_body.collision_layer = 1
 		collider_body.collision_mask = 0
+		collider_body.physics_interpolation_mode = Node.PHYSICS_INTERPOLATION_MODE_OFF
 		add_child(collider_body)
 
 		height_shape = HeightMapShape3D.new()
@@ -1855,6 +1895,7 @@ class MarsTerrainStreamer extends Node3D:
 		collider_shape_node = CollisionShape3D.new()
 		collider_shape_node.shape = height_shape
 		collider_shape_node.scale = Vector3(CELL_SIZE, CELL_SIZE, CELL_SIZE)
+		collider_shape_node.physics_interpolation_mode = Node.PHYSICS_INTERPOLATION_MODE_OFF
 		collider_shape_node.disabled = true
 		collider_body.add_child(collider_shape_node)
 
@@ -1987,12 +2028,22 @@ class MarsTerrainStreamer extends Node3D:
 		far_rocks_mmi = streaming_rock_mmis[5]
 
 
+	func _physics_process(_delta: float) -> void:
+		# Keep DynamicOuterTerrainCollider strictly synchronized with WalkPlayer's physics ticks
+		# BEFORE WalkPlayer._physics_process() runs move_and_slide() (even at 5x hyperspeed or during orbit-cam!).
+		var phys_pos := _resolve_player_position()
+		if phys_pos == Vector3.INF:
+			phys_pos = _resolve_tracking_position()
+		if phys_pos != Vector3.INF:
+			_update_physics_collider_for_position(phys_pos, false)
+
+
 	func _process(delta: float) -> void:
 		_sync_rock_atmospheric_uniforms()
 		_step_wind_gust_envelope(delta)
 		var pos := _resolve_tracking_position()
 		if pos != Vector3.INF:
-			update_for_position(pos, false)
+			_update_visual_and_scatter_for_position(pos, false)
 
 
 	func _step_wind_gust_envelope(delta: float) -> void:
@@ -2064,14 +2115,7 @@ class MarsTerrainStreamer extends Node3D:
 				dust_particles.visible = false
 
 
-	func _resolve_tracking_position() -> Vector3:
-		# Track the active viewport Camera3D first so streaming terrain, crater ejecta rocks,
-		# and wind-dust wisps always match the player's actual viewpoint (EVA, rover, or cinematic cam).
-		var vp := get_viewport()
-		if vp != null:
-			var cam := vp.get_camera_3d()
-			if cam != null and is_instance_valid(cam):
-				return cam.global_position
+	func _resolve_player_position() -> Vector3:
 		if _tracked_player == null or not is_instance_valid(_tracked_player):
 			if _search_cooldown <= 0:
 				_search_cooldown = 30
@@ -2085,6 +2129,17 @@ class MarsTerrainStreamer extends Node3D:
 		if _tracked_player != null and is_instance_valid(_tracked_player):
 			return _tracked_player.global_position
 		return Vector3.INF
+
+
+	func _resolve_tracking_position() -> Vector3:
+		# Track the active viewport Camera3D first so streaming visual clipmap, crater ejecta rocks,
+		# and wind-dust wisps always match the player's actual viewpoint (EVA, rover, or cinematic cam).
+		var vp := get_viewport()
+		if vp != null:
+			var cam := vp.get_camera_3d()
+			if cam != null and is_instance_valid(cam):
+				return cam.global_position
+		return _resolve_player_position()
 
 
 	## Returns a flat array of all currently active deterministic streaming rock records:
@@ -2101,29 +2156,38 @@ class MarsTerrainStreamer extends Node3D:
 		return out
 
 
-	## Updates the dynamic HeightMapShape3D patch, 2-tier 1,024 m visual clipmap,
-	## and unified fixed-slot rock pool for any world position (0 m..10 km).
-	func update_for_position(world_pos: Vector3, force: bool = false) -> bool:
+	func _update_physics_collider_for_position(world_pos: Vector3, force: bool = false) -> bool:
 		var xz := Vector2(world_pos.x, world_pos.z)
 		var r := xz.length()
-		var rebuilt := false
-
-		# 1. Dynamic outer HeightMapShape3D collider (r > 320 m) + 2-tier visual clipmap (Ring 0 > 380 m, Ring 1 > 720 m)
 		var want_phys := r > ACTIVATE_RADIUS or (patch_active and r > DEACTIVATE_RADIUS)
-		var want_vis := r > VISUAL_ACTIVATE_RADIUS or (visual_patch_active and r > VISUAL_DEACTIVATE_RADIUS)
-		var want_mid := want_vis and (r > MID_ACTIVATE_RADIUS or (mid_patch_active and r > MID_DEACTIVATE_RADIUS))
 		if want_phys:
 			var moved_far := force or not patch_active or xz.distance_to(patch_center_xz) > REBUILD_THRESHOLD
-			var vis_toggled := (want_vis != visual_patch_active) or (want_mid != mid_patch_active)
-			if moved_far or vis_toggled:
-				_rebuild_collider_patch(xz, want_vis, want_mid)
-				rebuilt = true
+			if moved_far:
+				_rebuild_physics_collider_only(xz)
+				return true
 		elif patch_active:
 			patch_active = false
 			if collider_shape_node != null:
 				collider_shape_node.disabled = true
-			if visual_patch_active or mid_patch_active:
-				_deactivate_visual_patch()
+		return false
+
+
+	func _update_visual_and_scatter_for_position(world_pos: Vector3, force: bool = false) -> bool:
+		var xz := Vector2(world_pos.x, world_pos.z)
+		var r := xz.length()
+		var rebuilt := false
+
+		# 1. 2-tier visual clipmap (Ring 0 > 380 m, Ring 1 > 660 m)
+		var want_vis := r > VISUAL_ACTIVATE_RADIUS or (visual_patch_active and r > VISUAL_DEACTIVATE_RADIUS)
+		var want_mid := want_vis and (r > MID_ACTIVATE_RADIUS or (mid_patch_active and r > MID_DEACTIVATE_RADIUS))
+		if want_vis:
+			var moved_far := force or not visual_patch_active or xz.distance_to(visual_patch_center_xz) > REBUILD_THRESHOLD
+			var vis_toggled := (want_vis != visual_patch_active) or (want_mid != mid_patch_active)
+			if moved_far or vis_toggled:
+				_rebuild_visual_clipmaps(xz, want_mid)
+				rebuilt = true
+		elif visual_patch_active or mid_patch_active:
+			_deactivate_visual_patch()
 
 		# 2. Unified Fixed Per-Cell Slot-Slice Rock Pool (works EVERYWHERE 0 m..10 km -> ZERO seam, ZERO teleporting!)
 		if not streaming_rock_mmis.is_empty():
@@ -2133,13 +2197,21 @@ class MarsTerrainStreamer extends Node3D:
 
 		# 3. Ultra-subtle ground-hugging Martian saltation dust veils (auto-hidden indoors, underground & high orbit)
 		_update_wind_dust_for_position(world_pos)
-
 		return rebuilt
+
+
+	## Updates the dynamic HeightMapShape3D patch, 2-tier visual clipmap,
+	## and unified fixed-slot rock pool for any world position (0 m..10 km).
+	func update_for_position(world_pos: Vector3, force: bool = false) -> bool:
+		var phys_rebuilt := _update_physics_collider_for_position(world_pos, force)
+		var vis_rebuilt := _update_visual_and_scatter_for_position(world_pos, force)
+		return phys_rebuilt or vis_rebuilt
 
 
 	func _deactivate_visual_patch() -> void:
 		visual_patch_active = false
 		mid_patch_active = false
+		visual_patch_center_xz = Vector2(1e9, 1e9)
 		if visual_patch_mi != null:
 			visual_patch_mi.visible = false
 		if visual_mid_patch_mi != null:
@@ -2147,9 +2219,9 @@ class MarsTerrainStreamer extends Node3D:
 		_restore_culled_polar_quads()
 
 
-	func _rebuild_collider_patch(target_xz: Vector2, enable_visual: bool, enable_mid: bool) -> void:
+	func _rebuild_physics_collider_only(target_xz: Vector2) -> void:
 		var t0 := Time.get_ticks_usec()
-		# Snap patch center to exact MID_CELL_SIZE (8.0 m = 2 * CELL_SIZE) so Ring 0 & Ring 1 align 1:1 on HiRISE!
+		# Snap patch center to exact MID_CELL_SIZE (8.0 m = 2 * CELL_SIZE) so physics & visual clipmaps align 1:1 on HiRISE!
 		var cx := roundf(target_xz.x / MID_CELL_SIZE) * MID_CELL_SIZE
 		var cz := roundf(target_xz.y / MID_CELL_SIZE) * MID_CELL_SIZE
 		patch_center_xz = Vector2(cx, cz)
@@ -2157,21 +2229,24 @@ class MarsTerrainStreamer extends Node3D:
 
 		_fill_patch_fn.call(_height_buf, PATCH_GRID, cx, cz, CELL_SIZE)
 		collider_body.position = Vector3(cx, 0.0, cz)
+		collider_body.reset_physics_interpolation()
 		height_shape.map_data = _height_buf
 		collider_shape_node.disabled = false
 		last_collider_rebuild_usec = Time.get_ticks_usec() - t0
 		collider_rebuild_count += 1
 
-		if enable_visual:
-			if enable_mid:
-				_rebuild_mid_clipmap_patch(cx, cz)
-			elif mid_patch_active:
-				mid_patch_active = false
-				if visual_mid_patch_mi != null:
-					visual_mid_patch_mi.visible = false
-			_rebuild_visual_patch(cx, cz, enable_mid)
-		elif visual_patch_active or mid_patch_active:
-			_deactivate_visual_patch()
+
+	func _rebuild_visual_clipmaps(target_xz: Vector2, enable_mid: bool) -> void:
+		var cx := roundf(target_xz.x / MID_CELL_SIZE) * MID_CELL_SIZE
+		var cz := roundf(target_xz.y / MID_CELL_SIZE) * MID_CELL_SIZE
+		visual_patch_center_xz = Vector2(cx, cz)
+		if enable_mid:
+			_rebuild_mid_clipmap_patch(cx, cz)
+		elif mid_patch_active:
+			mid_patch_active = false
+			if visual_mid_patch_mi != null:
+				visual_mid_patch_mi.visible = false
+		_rebuild_visual_patch(cx, cz, enable_mid)
 
 
 	func _rebuild_mid_clipmap_patch(cx: float, cz: float) -> void:
@@ -2249,7 +2324,12 @@ class MarsTerrainStreamer extends Node3D:
 		if not stitch_to_mid:
 			_update_polar_hole_culling(cx, cz, CULL_QUAD_HALF)
 
-		# Populate 65 x 65 @ 4.0 m visual vertices directly from _height_buf
+		# Populate 65 x 65 @ 4.0 m visual vertices: reuse _height_buf directly if aligned with physics patch!
+		var src_buf: PackedFloat32Array = _height_buf
+		if not patch_active or absf(patch_center_xz.x - cx) > 0.01 or absf(patch_center_xz.y - cz) > 0.01:
+			_fill_patch_fn.call(_vis_height_buf, PATCH_GRID, cx, cz, CELL_SIZE)
+			src_buf = _vis_height_buf
+
 		var x0 := cx - HALF_SPAN
 		var z0 := cz - HALF_SPAN
 		var idx := 0
@@ -2258,7 +2338,7 @@ class MarsTerrainStreamer extends Node3D:
 			var dz_abs := absf(wz - cz)
 			for ix in range(PATCH_GRID):
 				var wx := x0 + float(ix) * CELL_SIZE
-				var h_true := _height_buf[idx] * CELL_SIZE
+				var h_true := src_buf[idx] * CELL_SIZE
 				var py := h_true
 				if not stitch_to_mid:
 					var edge_d := maxf(absf(wx - cx), dz_abs)

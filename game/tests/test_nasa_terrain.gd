@@ -359,12 +359,205 @@ func _run() -> void:
 		"Dynamic outer collider & 2-tier visual clipmap deactivate cleanly when returning to base"
 	)
 
-	print("[7/7] Checking main.tscn Camera3D.far >= 12000.0 for full 10 km Martian horizon...")
+	print("[7/8] Checking main.tscn Camera3D.far >= 12000.0, Solar Carpet & outer terrain physics, 5x hyperspeed & underground clearance...")
+	# Free standalone test landscape & walker before instantiating full main.tscn so physics worlds stay 100% clean!
+	walker.queue_free()
+	host.queue_free()
+	await process_frame
+	await physics_frame
+
 	var main_packed := load("res://scenes/main.tscn") as PackedScene
 	var main_inst := main_packed.instantiate()
+	root.add_child(main_inst)
+	for _f in range(4):
+		await physics_frame
+
 	var cam := main_inst.get_node_or_null("WalkPlayer/Pivot/Camera3D") as Camera3D
 	_assert(cam != null and cam.far >= 12000.0, "main.tscn Camera3D.far >= 12000.0 (got %.1f)" % (cam.far if cam != null else 0.0))
-	main_inst.free()
+
+	var main_player := main_inst.get_node_or_null("WalkPlayer") as CharacterBody3D
+	var main_streamer := main_inst.find_child("MarsTerrainStreamer", true, false)
+	var main_menu := main_inst.get_node_or_null("MainMenuController")
+	_assert(main_player != null and main_streamer != null, "main.tscn provides WalkPlayer and MarsTerrainStreamer")
+	if main_menu != null:
+		main_menu.set("_menu_active", false)
+		main_menu.set("_pause_active", false)
+		main_menu.visible = false
+	if cam != null:
+		cam.make_current()
+	if main_player.get("eva_suit") != null:
+		main_player.get("eva_suit").set("suit_donned", true)
+	main_player.set_physics_process(false)
+
+	var col_body: StaticBody3D = main_streamer.get("collider_body") as StaticBody3D
+	_assert(
+		col_body != null and col_body.physics_interpolation_mode == Node.PHYSICS_INTERPOLATION_MODE_OFF,
+		"DynamicOuterTerrainCollider disables physics interpolation to prevent mid-tick relocation glitches"
+	)
+
+	# 7a. Verify fill_heightmap_patch() matches sample_terrain_height() to < 0.001 m across ALL Solar Carpet & Pad 2 boundaries!
+	var patch_buf := PackedFloat32Array()
+	patch_buf.resize(65 * 65)
+	var patch_check_centers: Array[Vector2] = [
+		Vector2(248.0, 592.0), Vector2(248.0, 608.0), Vector2(248.0, 616.0),
+		Vector2(360.0, 536.0), Vector2(368.0, 608.0), Vector2(360.0, 304.0),
+		Vector2(-280.0, 304.0), Vector2(-720.0, -1192.0),
+	]
+	var worst_patch_err := 0.0
+	for pc: Vector2 in patch_check_centers:
+		MarsLandscapeBuilder.fill_heightmap_patch(patch_buf, 65, pc.x, pc.y, 4.0)
+		for iz in range(65):
+			var wz := pc.y - 128.0 + float(iz) * 4.0
+			for ix in range(65):
+				var wx := pc.x - 128.0 + float(ix) * 4.0
+				var exact_h := MarsLandscapeBuilder.sample_terrain_height(wx, wz)
+				worst_patch_err = maxf(worst_patch_err, absf(patch_buf[iz * 65 + ix] * 4.0 - exact_h))
+	_assert(worst_patch_err < 0.001, "fill_heightmap_patch() matches sample_terrain_height() across Solar Carpet, Pad 2 & Bullseye (max_err=%.6f m)" % worst_patch_err)
+
+	# 7b. Raycast + WalkPlayer ground-support checks at EVERY edge of 4.60 ha Solar Carpet (+0, +50, +250, +600 m N/E/S/W),
+	#     SHIP-05, SHIP-01/02/03, Bullseye Crater, and +-1,250 m outer Mars!
+	var space := main_player.get_world_3d().direct_space_state
+	var probe_pts: Array[Array] = [
+		# Solar Propellant Carpet North edge (Z=610) + 50, +250, +600 m
+		["SolarCarpet_N_edge", 245.0, 610.0], ["SolarCarpet_N_+50m", 245.0, 660.0],
+		["SolarCarpet_N_+250m", 245.0, 860.0], ["SolarCarpet_N_+600m", 245.0, 1210.0],
+		# Solar Propellant Carpet East edge (X=360) + 50, +250, +600 m
+		["SolarCarpet_E_edge", 360.0, 510.0], ["SolarCarpet_E_+50m", 410.0, 510.0],
+		["SolarCarpet_E_+250m", 610.0, 510.0], ["SolarCarpet_E_+600m", 960.0, 510.0],
+		# Solar Propellant Carpet South edge (Z=410) + 50, +250, +600 m
+		["SolarCarpet_S_edge", 245.0, 410.0], ["SolarCarpet_S_+50m", 245.0, 360.0],
+		["SolarCarpet_S_+250m", 245.0, 160.0], ["SolarCarpet_S_+600m", 245.0, -190.0],
+		# Solar Propellant Carpet West edge (X=130) + 50, +250, +600 m
+		["SolarCarpet_W_edge", 130.0, 510.0], ["SolarCarpet_W_+50m", 80.0, 510.0],
+		["SolarCarpet_W_+250m", -120.0, 510.0], ["SolarCarpet_W_+600m", -470.0, 510.0],
+		# Key landmarks & +-1,250 m outer compass points
+		["SHIP05_Pad2_InnerApron", 360.0, 314.0], ["SHIP05_Pad2_OuterApron", 360.0, 348.0],
+		["SHIP01_Precursor_Clear", -196.0, 290.0],
+		["SHIP02_Precursor_Clear", -261.0, 315.0], ["SHIP03_Precursor_Clear", -326.0, 295.0],
+		["Bullseye_Crater_Floor", -717.6, -1189.9],
+		["Outer_East_1250m", 1250.0, 0.0], ["Outer_West_1250m", -1250.0, 0.0],
+		["Outer_North_1250m", 0.0, 1250.0], ["Outer_South_1250m", 0.0, -1250.0],
+	]
+	var probe_failures := 0
+	for item: Array in probe_pts:
+		var lbl: String = str(item[0])
+		var px: float = float(item[1])
+		var pz: float = float(item[2])
+		var ty := MarsLandscapeBuilder.sample_terrain_height(px, pz)
+		main_player.global_position = Vector3(px, ty + 0.35, pz)
+		main_player.velocity = Vector3.ZERO
+		# Let streamer's _physics_process automatically update DynamicOuterTerrainCollider for main_player!
+		await physics_frame
+		await physics_frame
+		var q := PhysicsRayQueryParameters3D.create(Vector3(px, ty + 25.0, pz), Vector3(px, ty - 25.0, pz), 1)
+		q.exclude = [main_player.get_rid()]
+		var hit := space.intersect_ray(q)
+		var ray_ok := not hit.is_empty() and absf(float((hit["position"] as Vector3).y) - ty) < 0.45
+		var settled := false
+		for _s in range(36):
+			main_player.call("step_movement", Vector3.ZERO, false, false, 1.0 / 60.0)
+			await physics_frame
+			if main_player.is_on_floor():
+				settled = true
+				break
+		var pos_err := absf(main_player.global_position.y - ty)
+		if not ray_ok or not settled or pos_err > 0.45:
+			probe_failures += 1
+			print("  PROBE FAIL %s (%.0f, %.0f): ray_ok=%s settled=%s py=%.3f ty=%.3f hit=%s" % [
+				lbl, px, pz, str(ray_ok), str(settled), main_player.global_position.y, ty, str(hit.get("position", "NONE"))
+			])
+	_assert(probe_failures == 0, "All %d raycast + WalkPlayer ground-support probes passed across Solar Carpet edges (+0/+50/+250/+600 m), Starships, Bullseye & +-1,250 m" % probe_pts.size())
+
+	print("[8/8] Verifying 5x hyperspeed sprint across Solar Carpet boundary, outdoor safety clamp & H1-H6 underground clearance...")
+	# 8a. Continuous 5x hyperspeed sprint North across (245, 560) -> (245, 700) AND East across (320, 540) -> (450, 540)
+	main_player.call("set_hyperspeed", true)
+	var sprint_runs: Array[Array] = [
+		["North_across_Z610", Vector2(245.0, 560.0), Vector3(0.0, 0.0, 1.0), 170],
+		["East_across_X360", Vector2(320.0, 540.0), Vector3(1.0, 0.0, 0.0), 160],
+	]
+	for srun: Array in sprint_runs:
+		var sname: String = str(srun[0])
+		var s0: Vector2 = srun[1] as Vector2
+		var sdir: Vector3 = srun[2] as Vector3
+		var steps: int = int(srun[3])
+		var sy0 := MarsLandscapeBuilder.sample_terrain_height(s0.x, s0.y)
+		main_player.global_position = Vector3(s0.x, sy0 + 0.04, s0.y)
+		main_player.velocity = Vector3.ZERO
+		await physics_frame
+		await physics_frame
+		var floor_ticks := 0
+		var worst_drop := 0.0
+		for _st in range(steps):
+			main_player.call("step_movement", sdir, true, false, 1.0 / 60.0)
+			await physics_frame
+			var cur_ty := MarsLandscapeBuilder.sample_terrain_height(main_player.global_position.x, main_player.global_position.z)
+			worst_drop = minf(worst_drop, main_player.global_position.y - cur_ty)
+			if main_player.is_on_floor():
+				floor_ticks += 1
+		var end_dist := Vector2(main_player.global_position.x, main_player.global_position.z).distance_to(s0)
+		_assert(
+			end_dist >= 80.0 and floor_ticks >= int(float(steps) * 0.85) and worst_drop > -0.30,
+			"5x hyperspeed sprint %s covered %.1f m cleanly (on_floor=%d/%d ticks, worst_drop=%.3f m)" % [sname, end_dist, floor_ticks, steps, worst_drop]
+		)
+	main_player.call("set_hyperspeed", false)
+
+	# 8b. Outdoor anti-tunneling safety floor clamp & 9.2 km perimeter guard
+	var test_ox := 820.0
+	var test_oz := 820.0
+	var test_oty := MarsLandscapeBuilder.sample_terrain_height(test_ox, test_oz)
+	main_player.global_position = Vector3(test_ox, test_oty - 3.5, test_oz)
+	main_player.velocity = Vector3(0.0, -8.0, 0.0)
+	main_player.call("step_movement", Vector3.ZERO, false, false, 1.0 / 60.0)
+	_assert(
+		main_player.global_position.y >= test_oty - 0.05 and main_player.velocity.y >= 0.0,
+		"Outdoor anti-tunneling floor clamp rescues below-ground drop (y=%.3f vs ground=%.3f)" % [main_player.global_position.y, test_oty]
+	)
+
+	main_player.global_position = Vector3(9500.0, MarsLandscapeBuilder.sample_terrain_height(9500.0, 0.0) + 0.1, 0.0)
+	main_player.velocity = Vector3(25.0, 0.0, 0.0)
+	main_player.call("step_movement", Vector3(1.0, 0.0, 0.0), true, false, 1.0 / 60.0)
+	var perim_r := Vector2(main_player.global_position.x, main_player.global_position.z).length()
+	_assert(perim_r <= 9200.5, "Soft Mars exploration perimeter holds player inside 9.2 km (r=%.1f m)" % perim_r)
+
+	# 8c. Verify H1-H3 basements, buried tunnels (H1<->H2<->H3), and Block 2 excavated pits (H4-H6) remain 100% unblocked!
+	var underground_zones: Array[Array] = [
+		["H1_Basement", -30.0, -2.55, 0.2],
+		["H2_Basement", 0.0, -2.55, 0.2],
+		["H3_Basement", 30.0, -2.55, 0.2],
+		["Tunnel_H1_H2", -15.0, -2.55, 0.0],
+		["Tunnel_H2_H3", 15.0, -2.55, 0.0],
+		["H4_Block2_Pit", -30.0, -2.60, 30.0],
+		["H5_Block2_Pit", 0.0, -2.60, 30.0],
+		["H6_Block2_Pit", 30.0, -2.60, 30.0],
+	]
+	var ug_blocked := 0
+	for uz: Array in underground_zones:
+		var uname: String = str(uz[0])
+		var ux: float = float(uz[1])
+		var uy: float = float(uz[2])
+		var uz_pos: float = float(uz[3])
+		# Confirm safety clamp does NOT push player up out of basements/tunnels/pits!
+		main_player.global_position = Vector3(ux, uy, uz_pos)
+		main_player.velocity = Vector3.ZERO
+		main_player.call("step_movement", Vector3.ZERO, false, false, 1.0 / 60.0)
+		if main_player.global_position.y > -1.0:
+			ug_blocked += 1
+			print("  UNDERGROUND FAIL %s: player erroneously clamped up to y=%.3f" % [uname, main_player.global_position.y])
+		# Confirm NO PadCollision / TerrainCollisionNear slab blocks the Block 2 pit cutouts at y = -0.02!
+		if uname.ends_with("_Pit"):
+			var pq := PhysicsRayQueryParameters3D.create(Vector3(ux, 0.4, uz_pos), Vector3(ux, -1.5, uz_pos), 1)
+			pq.exclude = [main_player.get_rid()]
+			var phit := space.intersect_ray(pq)
+			if not phit.is_empty():
+				var pcol: Object = phit.get("collider", null)
+				var pname := str((pcol as Node).name) if pcol is Node else ""
+				if pname == "PadCollision" or pname == "TerrainCollisionNear" or pname == "DynamicOuterTerrainCollider":
+					ug_blocked += 1
+					print("  PIT BLOCKED FAIL %s: terrain collider %s hit at y=%.3f" % [uname, pname, float((phit["position"] as Vector3).y)])
+	_assert(ug_blocked == 0, "All 8 underground zones (H1-H3 basements, H1-H2-H3 tunnels, H4-H6 Block 2 pits) remain 100% unblocked & un-clamped")
+
+	main_inst.queue_free()
+	await process_frame
 
 	if _failures == 0:
 		print("PASS: all NASA MRO HiRISE Arcadia Planitia terrain, shader & infinite-walk collider checks succeeded.")

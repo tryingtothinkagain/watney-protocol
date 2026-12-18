@@ -620,6 +620,8 @@ func _build_fixed_lab_stations() -> void:
 
 	# 2. Agronomist Prep Bench against the West wall of H2 B-03+B-04 Executive Suite (4 stock jugs, 24" PC workstation, calibration buffers, handheld probe)
 	_pc_visuals = factory.build_prep_bench(self, _get_prompt, _on_interact)
+	if _pc_visuals.has("pc_viewport") and _pc_visuals["pc_viewport"] is SubViewport:
+		(_pc_visuals["pc_viewport"] as SubViewport).positional_shadow_atlas_size = 0
 	var bench: Node3D = _pc_visuals["root"]
 	bench.position = Vector3(0.56, FLOOR_Y, -3.05)
 	bench.rotation_degrees = Vector3(0.0, 90.0, 0.0)
