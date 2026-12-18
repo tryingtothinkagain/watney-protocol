@@ -40,9 +40,12 @@ from mathutils import Euler, Matrix, Vector
 # ---------------------------------------------------------------------------
 BASE_DIR = r"C:\Users\Samuel\.gemini\antigravity\brain\5cd257d6-8992-49f6-bd17-57ade1d62bb6\scratch\vehicles_stage3\con_exc_01"
 TEX_DIR = os.path.join(BASE_DIR, "textures")
-OUT_GLB = os.path.join(BASE_DIR, "con_exc_01.glb")
+REPO_GLB = r"C:\Users\Samuel\Documents\Mars\Watney-Protocol\game\assets\vehicles\con_exc_01.glb"
+OUT_GLB = REPO_GLB
 MANIFEST_JSON = os.path.join(BASE_DIR, "pivot_manifest.json")
-STENCIL_PS1 = os.path.join(BASE_DIR, "generate_stencils.ps1")
+STENCIL_PS1 = os.path.join(os.path.dirname(os.path.abspath(__file__)), "generate_stencils.ps1")
+if not os.path.exists(STENCIL_PS1):
+    STENCIL_PS1 = os.path.join(BASE_DIR, "generate_stencils.ps1")
 REPO_TERRAIN_PBR = r"C:\Users\Samuel\Documents\Mars\Watney-Protocol\game\assets\terrain\pbr"
 
 os.makedirs(TEX_DIR, exist_ok=True)
@@ -748,6 +751,61 @@ def add_cyl_between(
     return faces
 
 
+def add_beam_between(
+    bm: bmesh.types.BMesh,
+    p0_g: tuple[float, float, float],
+    p1_g: tuple[float, float, float],
+    w_lat: float,
+    h_vert: float,
+    mat_idx: int,
+    uv_box: tuple[float, float, float, float],
+    bevel: float = 0.0,
+    pad_end: float = 0.0,
+    smooth: bool = False,
+):
+    """Creates a crisp aerospace rectangular/chamfered structural box-section beam between p0_g and p1_g."""
+    a = gvec(*p0_g)
+    b = gvec(*p1_g)
+    diff = b - a
+    length = diff.length
+    if length < 1e-6:
+        return []
+    e_z = diff / length
+    if abs(e_z.z) < 0.95:
+        ref = Vector((0.0, 0.0, 1.0))  # Godot +Y up -> e_x is horizontal lateral, e_y is vertical
+        e_x = ref.cross(e_z).normalized()
+        e_y = e_z.cross(e_x).normalized()
+    else:
+        # Vertical post: e_x along +X (lateral width), e_y along fore-aft
+        ref = Vector((0.0, 1.0, 0.0))
+        e_x = ref.cross(e_z).normalized()
+        e_y = e_z.cross(e_x).normalized()
+    mid = (a + b) * 0.5
+    rot = Matrix((
+        (e_x.x, e_y.x, e_z.x, 0.0),
+        (e_x.y, e_y.y, e_z.y, 0.0),
+        (e_x.z, e_y.z, e_z.z, 0.0),
+        (0.0, 0.0, 0.0, 1.0),
+    ))
+    ms = Matrix.Diagonal((float(w_lat), float(h_vert), float(length + 2.0 * pad_end), 1.0))
+    res = bmesh.ops.create_cube(bm, size=1.0, matrix=Matrix.Translation(mid) @ rot @ ms)
+    verts = res["verts"]
+    vset = set(verts)
+    faces = [f for f in bm.faces if all(v in vset for v in f.verts)]
+    if bevel > 0.0:
+        edges = list({e for f in faces for e in f.edges})
+        bev = bmesh.ops.bevel(bm, geom=edges, offset=bevel, segments=1, affect="EDGES", clamp_overlap=True)
+        faces = [f for f in (set(faces) | set(bev.get("faces", []))) if f.is_valid]
+    else:
+        faces = [f for f in faces if f.is_valid]
+    for f in faces:
+        f.material_index = mat_idx
+        f.smooth = smooth
+    bmesh.ops.recalc_face_normals(bm, faces=faces)
+    _set_uv_rect(bm, faces, uv_box)
+    return faces
+
+
 def add_hex_bolt(
     bm: bmesh.types.BMesh,
     pos_g: tuple[float, float, float],
@@ -1155,24 +1213,26 @@ def build_ipex_spiral_drum(
                     q_uvs = [(0.25 + 0.20 * (p[2] / r_max), 0.75 + 0.20 * (p[1] / r_max)) for p in q_pts]
                     add_quad_uv(bm, q_pts, q_uvs, m_drum, smooth=False)
 
-    # --- E. ICONIC NASA IPEx OUTER END-CAP HARDWARE (Perimeter Bolts + Machined Outboard Drive Hub Flange!) ---
+    # --- E. ICONIC NASA IPEx OUTER END-CAP HARDWARE (Perimeter Bolts + Hub Flange + Protruding Coaxial Axle Spindles!) ---
     # (Iconic NASA IPEx double-spiral baffle seam + countersunk rivets are razor-sharp etched & normal-mapped on the flat endplate!)
+    uv_al_spindle = (0.08, 0.50, 0.92, 0.94)
+    uv_gun_seal = (0.04, 0.04, 0.46, 0.46)
     for end_sign, end_si in ((-1.0, 0), (+1.0, n_slices - 1)):
-        x_cap = end_sign * (W_total * 0.5)
+        x_cap = end_sign * (W_total * 0.5)  # ±1.120 m exact drum endcap face
 
-        # Perimeter structural hex bolts (12 around outer endplate)
+        # Perimeter structural hex bolts (12 around outer endplate, protruding +8 mm -> ±1.128 m)
         for bi in range(12):
             ang = bi * math.tau / 12.0
             by, bz = pz(0.305, ang)
             add_hex_bolt(bm, (x_cap, by, bz), (end_sign, 0.0, 0.0), 0.009, 0.008, m_drum, uv_carbide)
 
-        # Machined central outboard drive hub flange (mates flush into rigid arm harmonic drive pod!)
+        # 1. Bolted central outboard drive hub flange on drum endcap (|x| = 1.120 -> 1.136 m)
         add_cyl_between(
             bm,
             (x_cap, 0.0, 0.0),
-            (x_cap + end_sign * 0.022, 0.0, 0.0),
-            0.148,
-            0.138,
+            (x_cap + end_sign * 0.016, 0.0, 0.0),
+            0.142,
+            0.132,
             16,
             m_drum,
             uv_shell,
@@ -1182,8 +1242,50 @@ def build_ipex_spiral_drum(
         # 8 Outboard drive hub lug bolts
         for bi in range(8):
             ang = bi * math.tau / 8.0
-            by, bz = pz(0.112, ang)
-            add_hex_bolt(bm, (x_cap + end_sign * 0.020, by, bz), (end_sign, 0.0, 0.0), 0.011, 0.010, m_drum, uv_carbide)
+            by, bz = pz(0.108, ang)
+            add_hex_bolt(bm, (x_cap + end_sign * 0.015, by, bz), (end_sign, 0.0, 0.0), 0.010, 0.008, m_drum, uv_carbide)
+
+        # 2. Stepped machined bearing shoulder collar (|x| = 1.135 -> 1.147 m)
+        add_cyl_between(
+            bm,
+            (x_cap + end_sign * 0.015, 0.0, 0.0),
+            (x_cap + end_sign * 0.027, 0.0, 0.0),
+            0.086,
+            0.078,
+            16,
+            m_idx["al7075"],
+            uv_al_spindle,
+            cap=True,
+            smooth=True,
+        )
+
+        # 3. Exposed bright machined coaxial drum axle spindle bridging cleanly across the +55 mm air gap
+        #    (|x| = 1.145 -> 1.200 m, seating 25 mm deep inside the outboard pillow-block bearing housing at |x| = 1.175 m!)
+        add_cyl_between(
+            bm,
+            (x_cap + end_sign * 0.025, 0.0, 0.0),
+            (x_cap + end_sign * 0.080, 0.0, 0.0),
+            0.064,
+            0.064,
+            16,
+            m_idx["al7075"],
+            uv_al_spindle,
+            cap=True,
+            smooth=True,
+        )
+        # Crisp dark labyrinth dust-seal ring seated right at the bearing housing bore entrance (|x| = 1.167 -> 1.176 m)
+        add_cyl_between(
+            bm,
+            (x_cap + end_sign * 0.047, 0.0, 0.0),
+            (x_cap + end_sign * 0.056, 0.0, 0.0),
+            0.074,
+            0.074,
+            14,
+            m_idx["gunmetal"],
+            uv_gun_seal,
+            cap=True,
+            smooth=True,
+        )
 
     return finalize_mesh_obj(name, bm, mat_list, parent, loc_g)
 
@@ -1336,7 +1438,7 @@ def build_ti_spring_wheel(
 
 
 # ---------------------------------------------------------------------------
-# 3. SINGLE-PIECE RIGID 1.15m FLARED OPEN-TRUSS EXCAVATOR ARM (ZERO ELBOW!)
+# 3. SINGLE-PIECE RIGID 1.15m OUTBOARD FLARED CLEVIS/FORK TRUSS ARM (NASA RASSOR / IPEx!)
 # ---------------------------------------------------------------------------
 def build_rigid_drum_arm(
     name: str,
@@ -1348,13 +1450,22 @@ def build_rigid_drum_arm(
     m_idx: dict,
 ) -> bpy.types.Object:
     """
-    ONE-PIECE RIGID welded 7075-Al open-truss excavator arm (L = 1.150 m, ZERO mid-arm elbow/bellows!).
-      - Pivots strictly on ONE sealed harmonic shoulder drive at (0, 0.62, ±0.86).
-      - Runs inboard of wheels (x = ±0.755 m) from s = 0.00 -> 0.44 m (90+ mm wheel clearance across -32..+68 deg!),
-        then flares cleanly & rigidly outward ahead of wheels (s = 0.44 -> 1.08 m) to x = ±1.175 m to grip
-        the continuous 2.24 m-wide NASA IPEx drum via sealed outboard harmonic drum-drive pods!
-      - Tied together by a heavy machined torque cross-beam at s = 0.45 m for rock-solid zero-rack stiffness!
-      - Features bold open Warren-truss triangular lightening bays + muted safety-ochre #B87822 outer trim bands!
+    ONE-PIECE RIGID welded 7075-Al outboard flared clevis/fork truss arm (L = 1.150 m, ZERO drum clipping!):
+      - Pivots strictly on ONE sealed harmonic shoulder drive at (0, 0.620, ±0.860).
+      - Inboard straight truss boom (s = 0.000 -> 0.450 m, |x| = 0.755 m):
+          * Runs strictly inboard of the 0.92 m wheels (|x| >= 0.880 m) with >= 95 mm lateral clearance!
+          * Tied across left & right knees by a heavy machined torque cross-beam at s = 0.450 m
+            (>= 204 mm radial clearance from the spinning 0.86 m OD drum sweep, >= 189 mm above chassis deck at -68 deg!).
+      - Swept-forward flared outboard truss yoke (s = 0.450 -> 0.625 m, |x| = 0.755 -> 1.202 m):
+          * Clears front wheels ahead of s = 0.46 m across all pitch angles (-68 .. +32 deg) AND reaches full
+            outboard fork width (inner spar face |x| >= 1.178 m = +58 mm outside the 1.120 m drum endcap!)
+            strictly BEFORE reaching the drum's swept envelope + 50 mm margin (s = 1.150 - 0.480 = 0.670 m)!
+      - Straight parallel outboard fork truss (s = 0.625 -> 1.150 m, |x_center| = 1.202 m):
+          * Inner face of all truss spars/posts/webs stays strictly >= 1.178 m (+58 mm outside drum endcaps,
+            +50 mm outside endcap bolts!) all the way to the drum axle!
+          * Terminates in machined outboard pillow-block / harmonic-drive bearing housings (|x| = 1.170 .. 1.255 m,
+            +50 mm clear of drum endcaps, within 2.520 m vehicle width!) clamping cleanly onto the drum's
+            protruding coaxial axle spindles!
     """
     bm = bmesh.new()
     L_arm = 1.150
@@ -1364,108 +1475,203 @@ def build_rigid_drum_arm(
     uv_och_haz = (0.81, 0.64, 0.97, 0.97)        # Band A right: crisp hazard chevrons!
     uv_och_stencil = (0.03, 0.63, 0.77, 0.97)    # Band A left: MERIDIAN // CON-EXC-01 arm stencil!
 
-    # Piecewise smooth X-centerline of one rigid arm cheek along local distance s in [0..L_arm]
-    def arm_x(s: float) -> float:
-        if s <= 0.44:
-            return 0.755
-        elif s >= 1.08:
-            return 1.175
-        else:
-            t = (s - 0.44) / (1.08 - 0.44)
-            # Smooth C1 hermite flare ahead of wheel!
-            sm = t * t * (3.0 - 2.0 * t)
-            return 0.755 + (1.175 - 0.755) * sm
+    # Key structural corner stations: (s, x_abs, half_height)
+    #   3 monolithic continuous chord runs (ZERO coplanar Z-fighting at intermediate posts!):
+    #     Run A — Inboard straight boom:   s = 0.000 -> 0.450  at |x| = 0.796 m (+16 mm clear of chassis, +54 mm clear of wheels!)
+    #     Run B — Swept flared truss yoke: s = 0.450 -> 0.625  flaring |x| = 0.796 -> 1.206 m (clear of wheels & drum sweep!)
+    #     Run C — Outboard parallel fork:  s = 0.625 -> 1.095  at |x| = 1.206 m (inner face |x|=1.185 m = +65 mm outside drum!)
+    x_in_c = 0.796
+    x_out_c = 1.206
+    x_mid_c = 0.5 * (x_in_c + x_out_c)  # 1.001
 
-    # Vertical half-height of open truss tapering cleanly from shoulder (0.105 m) -> drum hub (0.082 m)
-    def arm_hh(s: float) -> float:
-        t = s / L_arm
-        return 0.105 * (1.0 - t) + 0.080 * t
+    chord_runs = [
+        ((0.000, x_in_c, 0.104), (0.450, x_in_c, 0.096), 0.040),
+        ((0.450, x_in_c, 0.096), (0.625, x_out_c, 0.090), 0.042),
+        ((0.625, x_out_c, 0.090), (1.095, x_out_c, 0.076), 0.042),
+    ]
+    truss_nodes = [
+        (0.000, x_in_c, 0.104),   # 0: Shoulder harmonic pivot root
+        (0.225, x_in_c, 0.100),   # 1: Inboard truss mid-post
+        (0.450, x_in_c, 0.096),   # 2: Inner knee / torque crossbar junction
+        (0.538, x_mid_c, 0.093),  # 3: Flared yoke mid-post
+        (0.625, x_out_c, 0.090),  # 4: Outer elbow knuckle (full outboard BEFORE s=0.670 drum margin!)
+        (0.785, x_out_c, 0.085),  # 5: Outboard fork bay 1 post
+        (0.945, x_out_c, 0.080),  # 6: Outboard fork bay 2 post
+        (1.095, x_out_c, 0.076),  # 7: Terminal pillow-block saddle transition
+    ]
 
-    # Build BOTH symmetrical left (+X) & right (-X) rigid single-piece open-truss arms
-    stations = [0.00, 0.22, 0.44, 0.66, 0.88, 1.08, 1.15]
     for side in (-1.0, 1.0):
-        # 1. Forged 7075-Al shoulder root ring & bolted clamping collar (at s = 0, x = side*0.755)
-        x0 = side * arm_x(0.0)
-        add_cyl_between(bm, (x0 - 0.045, 0.0, 0.0), (x0 + 0.045, 0.0, 0.0), 0.118, 0.118, 16, m_idx["al7075"], uv_al)
-        add_cyl_between(bm, (x0 + side * 0.042, 0.0, 0.0), (x0 + side * 0.056, 0.0, 0.0), 0.092, 0.084, 14, m_idx["ochre"], uv_och_solid)
-        for bi in range(8):
-            ang = bi * math.tau / 8.0
-            add_hex_bolt(bm, (x0 + side * 0.052, math.sin(ang) * 0.068, math.cos(ang) * 0.068), (side, 0.0, 0.0), 0.009, 0.009, m_idx["al7075"], uv_al)
-
-        # 2. Continuous Upper & Lower Box-Section Chords + Safety-Ochre Outer Trim Strips!
-        for k in range(len(stations) - 1):
-            s0, s1 = stations[k], stations[k + 1]
-            xa, xb = side * arm_x(s0), side * arm_x(s1)
-            za, zb = z_dir * s0, z_dir * s1
-            ha, hb = arm_hh(s0), arm_hh(s1)
-
-            for y_sgn in (-1.0, 1.0):
-                # Twin parallel chord tubes/rails (inner gunmetal structural chord + outer ochre trim chord!)
-                p_a = (xa, y_sgn * ha, za)
-                p_b = (xb, y_sgn * hb, zb)
-                add_cyl_between(bm, p_a, p_b, 0.028, 0.026, 6, m_idx["al7075"], uv_al, cap=True, smooth=False)
-                # Muted safety-ochre outer chord trim rail (#B87822) along outboard flank!
-                p_ao = (xa + side * 0.022, y_sgn * (ha + 0.004), za)
-                p_bo = (xb + side * 0.022, y_sgn * (hb + 0.004), zb)
-                add_cyl_between(bm, p_ao, p_bo, 0.015, 0.014, 6, m_idx["ochre"], uv_och_solid, cap=True, smooth=False)
-
-            # Vertical gusset post at station k+1 (except last drum hub)
-            if k < len(stations) - 2:
-                add_cyl_between(bm, (xb, -hb, zb), (xb, +hb, zb), 0.022, 0.022, 6, m_idx["al7075"], uv_al, cap=True, smooth=False)
-                # Bold Open Warren-Truss Diagonal Web Strut across bay!
-                diag_up = (k % 2 == 0)
-                if diag_up:
-                    add_cyl_between(bm, (xa, -ha, za), (xb, +hb, zb), 0.020, 0.020, 6, m_idx["gunmetal"], uv_gun, cap=True, smooth=False)
-                else:
-                    add_cyl_between(bm, (xa, +ha, za), (xb, -hb, zb), 0.020, 0.020, 6, m_idx["gunmetal"], uv_gun, cap=True, smooth=False)
-
-        # Clean outer stencil fairing plate over root bay (s = 0.14 .. 0.42) on outboard flank!
-        xf = side * (arm_x(0.0) + 0.032)
-        z_a, z_b = z_dir * 0.13, z_dir * 0.42
-        if side > 0:
-            p_bl, p_br, p_tr, p_tl = (xf, -0.068, z_b), (xf, -0.068, z_a), (xf, 0.068, z_a), (xf, 0.068, z_b)
-        else:
-            p_bl, p_br, p_tr, p_tl = (xf, -0.068, z_a), (xf, -0.068, z_b), (xf, 0.068, z_b), (xf, 0.068, z_a)
-        if z_dir < 0:
-            p_bl, p_br, p_tr, p_tl = p_br, p_bl, p_tl, p_tr
-        add_stencil_quad(bm, p_bl, p_br, p_tr, p_tl, m_idx["ochre"], uv_och_stencil, expected_normal_g=(side, 0.0, 0.0))
-
-        # 3. Sealed Outboard Harmonic Drum-Drive Pod at (x = ±1.175, y = 0, z = z_dir * 1.150)
-        #    Mates dead-flush against the 2.24 m drum end-caps (x = ±1.120 m), outer face at ±1.230 m!
-        x_in = side * 1.120
-        x_out = side * 1.230
-        z_d = z_dir * L_arm
-        add_cyl_between(bm, (x_in, 0.0, z_d), (x_out, 0.0, z_d), 0.138, 0.132, 16, m_idx["gunmetal"], uv_gun)
-        # Machined safety-ochre outer motor guard collar (clean solid ochre!) + aluminum end cap + 8 bolts
-        add_cyl_between(bm, (x_out - side * 0.028, 0.0, z_d), (x_out + side * 0.008, 0.0, z_d), 0.142, 0.125, 16, m_idx["ochre"], uv_och_solid)
-        add_cyl_between(bm, (x_out + side * 0.006, 0.0, z_d), (x_out + side * 0.018, 0.0, z_d), 0.095, 0.088, 12, m_idx["al7075"], uv_al)
-        for bi in range(8):
-            ang = bi * math.tau / 8.0
+        # ------------------------------------------------------------------
+        # 1. FORGED 7075-Al SHOULDER HARMONIC ROOT COLLAR (s = 0.000, x = side * 0.796)
+        # ------------------------------------------------------------------
+        x0 = side * x_in_c
+        add_cyl_between(bm, (x0 - side * 0.026, 0.0, 0.0), (x0 + side * 0.026, 0.0, 0.0), 0.110, 0.110, 14, m_idx["al7075"], uv_al)
+        add_cyl_between(bm, (x0 + side * 0.024, 0.0, 0.0), (x0 + side * 0.036, 0.0, 0.0), 0.078, 0.070, 12, m_idx["ochre"], uv_och_solid)
+        for bi in range(6):
+            ang = bi * math.tau / 6.0
             add_hex_bolt(
                 bm,
-                (x_out + side * 0.014, math.sin(ang) * 0.070, z_d + math.cos(ang) * 0.070),
+                (x0 + side * 0.034, math.sin(ang) * 0.054, math.cos(ang) * 0.054),
                 (side, 0.0, 0.0),
-                0.009,
-                0.009,
+                0.008,
+                0.007,
                 m_idx["al7075"],
                 uv_al,
             )
 
-        # Sleek forged quick-pin clevis boss seamlessly integrated on FRONT arm drive pod ONLY (for LANCE mount!)
-        if z_dir > 0.0:
-            add_box(bm, (side * 1.178, 0.0, z_d + 0.122), (0.058, 0.076, 0.068), m_idx["gunmetal"], uv_gun, bevel=0.008)
-            add_cyl_between(bm, (side * 1.142, 0.0, z_d + 0.142), (side * 1.214, 0.0, z_d + 0.142), 0.015, 0.015, 8, m_idx["ochre"], uv_och_solid)
+        # ------------------------------------------------------------------
+        # 2A. MONOLITHIC CONTINUOUS BOX-SECTION CHORDS & OUTER OCHRE RAILS
+        #     (3 unbroken runs -> ZERO coplanar Z-fighting & sleek low tri count!)
+        # ------------------------------------------------------------------
+        for run_i, (n_a, n_b, chord_w) in enumerate(chord_runs):
+            s0, x0_a, h0 = n_a
+            s1, x1_a, h1 = n_b
+            xa, xb = side * x0_a, side * x1_a
+            za, zb = z_dir * s0, z_dir * s1
 
-    # 4. Heavy Rigid Machined Tubular Torque Cross-Beam tying Left & Right arms into ONE U-frame at s = 0.45 m!
-    #    Clears chassis nose & top deck by >240 mm across ALL angles (-32 deg .. +68 deg)!
+            dx_seg = xb - xa
+            dz_seg = zb - za
+            seg_len = math.hypot(dx_seg, dz_seg)
+            # Perpendicular in XZ pointing strictly AWAY from drum & chassis (+side, -z_dir)
+            nx_out = side * (abs(dz_seg) / max(seg_len, 1e-6))
+            nz_out = -z_dir * (abs(dx_seg) / max(seg_len, 1e-6))
+
+            for y_sgn in (-1.0, 1.0):
+                add_beam_between(
+                    bm, (xa, y_sgn * h0, za), (xb, y_sgn * h1, zb),
+                    chord_w, 0.036, m_idx["al7075"], uv_al, bevel=0.003, pad_end=0.008, smooth=False
+                )
+                # Continuous unbroken safety-ochre outer accent rail flush on outer flank (zero overlap!)
+                off_o = chord_w * 0.5 + 0.0055
+                trim_a = 0.018 if run_i > 0 else 0.025
+                trim_b = 0.018 if run_i < 2 else 0.010
+                ux = dx_seg / max(seg_len, 1e-6)
+                uz = dz_seg / max(seg_len, 1e-6)
+                p_ao = (xa + ux * trim_a + nx_out * off_o, y_sgn * (h0 + (h1 - h0) * (trim_a / seg_len)), za + uz * trim_a + nz_out * off_o)
+                p_bo = (xb - ux * trim_b + nx_out * off_o, y_sgn * (h1 - (h1 - h0) * (trim_b / seg_len)), zb - uz * trim_b + nz_out * off_o)
+                add_beam_between(
+                    bm, p_ao, p_bo, 0.010, 0.022, m_idx["ochre"], uv_och_solid, bevel=0.0, pad_end=0.0, smooth=False
+                )
+
+        # ------------------------------------------------------------------
+        # 2B. VERTICAL TRUSS POSTS & WARREN DIAGONAL WEBS
+        # ------------------------------------------------------------------
+        for k in range(len(truss_nodes) - 1):
+            s0, x0_a, h0 = truss_nodes[k]
+            s1, x1_a, h1 = truss_nodes[k + 1]
+            xa, xb = side * x0_a, side * x1_a
+            za, zb = z_dir * s0, z_dir * s1
+
+            # Vertical post at intermediate & terminal stations (recessed cleanly inside chord width!)
+            if k + 1 not in (2, 4):  # stations 2 & 4 have forged machined gusset knee/elbow blocks!
+                add_beam_between(bm, (xb, -(h1 - 0.014), zb), (xb, +(h1 - 0.014), zb), 0.032, 0.030, m_idx["al7075"], uv_al, bevel=0.0)
+
+            # Bold Open Warren-Truss Diagonal Web Strut across bay k -> k+1
+            diag_up = (k % 2 == 0)
+            if diag_up:
+                add_beam_between(bm, (xa, -(h0 - 0.014), za), (xb, +(h1 - 0.014), zb), 0.024, 0.024, m_idx["gunmetal"], uv_gun, bevel=0.0)
+            else:
+                add_beam_between(bm, (xa, +(h0 - 0.014), za), (xb, -(h1 - 0.014), zb), 0.024, 0.024, m_idx["gunmetal"], uv_gun, bevel=0.0)
+
+        # Forged Machined Gusset Blocks at the 2 critical structural bends:
+        #  - Inner knee (s = 0.450, |x| = 0.796) tying inboard boom + torque beam + flared yoke
+        #  - Outer elbow (s = 0.625, |x| = 1.206) tying flared yoke + straight outboard fork (inner face |x|=1.179 >= +59 mm!)
+        add_box(bm, (side * x_in_c, 0.0, z_dir * 0.450), (0.064, 0.226, 0.068), m_idx["gunmetal"], uv_gun, bevel=0.005)
+        add_box(bm, (side * x_out_c, 0.0, z_dir * 0.625), (0.054, 0.212, 0.062), m_idx["gunmetal"], uv_gun, bevel=0.005)
+        # Machined aluminum outer corner bolt strap on the outer elbow knuckle
+        add_box(bm, (side * (x_out_c + 0.031), 0.0, z_dir * 0.625), (0.009, 0.168, 0.044), m_idx["al7075"], uv_al, bevel=0.0)
+        for by_e in (-0.060, +0.060):
+            add_hex_bolt(bm, (side * (x_out_c + 0.035), by_e, z_dir * 0.625), (side, 0.0, 0.0), 0.008, 0.007, m_idx["gunmetal"], uv_gun)
+
+        # Clean outer stencil fairing plate over inboard root bay (s = 0.13 .. 0.41, strictly inboard of wheel!)
+        xf = side * (x_in_c + 0.022)
+        z_a, z_b = z_dir * 0.13, z_dir * 0.41
+        if side > 0:
+            p_bl, p_br, p_tr, p_tl = (xf, -0.062, z_b), (xf, -0.062, z_a), (xf, 0.062, z_a), (xf, 0.062, z_b)
+        else:
+            p_bl, p_br, p_tr, p_tl = (xf, -0.062, z_a), (xf, -0.062, z_b), (xf, 0.062, z_b), (xf, 0.062, z_a)
+        if z_dir < 0:
+            p_bl, p_br, p_tr, p_tl = p_br, p_bl, p_tl, p_tr
+        add_stencil_quad(bm, p_bl, p_br, p_tr, p_tl, m_idx["ochre"], uv_och_stencil, expected_normal_g=(side, 0.0, 0.0))
+
+        # ------------------------------------------------------------------
+        # 3. MACHINED OUTBOARD PILLOW-BLOCK / HARMONIC-DRIVE BEARING HOUSING
+        #    Centered on drum axle (x = ±1.215, y = 0.0, z = z_dir * 1.150).
+        #    Inner face STRICTLY at |x| = 1.175 m (+55 mm outside 1.120 m drum endcap!)
+        #    Outer face at |x| = 1.258 m (strictly within ±1.260 m vehicle width!)
+        #    Clamps cleanly onto the protruding coaxial drum axle spindle!
+        # ------------------------------------------------------------------
+        z_d = z_dir * L_arm
+        x_in = side * 1.175
+        x_mid = side * 1.236
+        x_cap = side * 1.252
+
+        # Twin forged saddle struts tapering from terminal truss station (s=1.095) into bearing housing top/bottom lugs
+        for y_sgn in (-1.0, 1.0):
+            add_beam_between(
+                bm,
+                (side * x_out_c, y_sgn * 0.076, z_dir * 1.088),
+                (side * x_out_c, y_sgn * 0.104, z_d),
+                0.044,
+                0.034,
+                m_idx["al7075"],
+                uv_al,
+                bevel=0.0,
+                pad_end=0.008,
+            )
+            # Split pillow-block clamping flange ears + vertical clamp bolts at top/bottom of housing
+            add_box(bm, (side * 1.206, y_sgn * 0.126, z_d), (0.052, 0.030, 0.068), m_idx["gunmetal"], uv_gun, bevel=0.0)
+            add_hex_bolt(bm, (side * 1.206, y_sgn * 0.141, z_d - z_dir * 0.017), (0.0, y_sgn, 0.0), 0.008, 0.009, m_idx["al7075"], uv_al)
+            add_hex_bolt(bm, (side * 1.206, y_sgn * 0.141, z_d + z_dir * 0.017), (0.0, y_sgn, 0.0), 0.008, 0.009, m_idx["al7075"], uv_al)
+
+        # Inner machined aluminum bearing-seal face collar (|x| = 1.175 -> 1.187 m, cleanly receiving axle spindle!)
+        add_cyl_between(bm, (x_in, 0.0, z_d), (x_in + side * 0.012, 0.0, z_d), 0.112, 0.122, 16, m_idx["al7075"], uv_al)
+        # Main dark gunmetal sealed harmonic-drive stator & pillow-block barrel (|x| = 1.186 -> 1.236 m)
+        add_cyl_between(bm, (x_in + side * 0.011, 0.0, z_d), (x_mid, 0.0, z_d), 0.126, 0.124, 16, m_idx["gunmetal"], uv_gun)
+        # Muted safety-ochre outer harmonic motor guard bezel (|x| = 1.228 -> 1.246 m)
+        add_cyl_between(bm, (x_mid - side * 0.008, 0.0, z_d), (x_cap - side * 0.006, 0.0, z_d), 0.130, 0.115, 16, m_idx["ochre"], uv_och_solid)
+        # Machined aluminum outboard bearing inspection cover + 8 perimeter hex lug bolts (outermost |x| = 1.258 m)
+        add_cyl_between(bm, (x_cap - side * 0.008, 0.0, z_d), (x_cap, 0.0, z_d), 0.086, 0.080, 14, m_idx["al7075"], uv_al)
+        for bi in range(8):
+            ang = bi * math.tau / 8.0
+            add_hex_bolt(
+                bm,
+                (x_cap - side * 0.002, math.sin(ang) * 0.062, z_d + math.cos(ang) * 0.062),
+                (side, 0.0, 0.0),
+                0.008,
+                0.008,
+                m_idx["al7075"],
+                uv_al,
+            )
+
+        # Sleek forged quick-pin clevis boss seamlessly integrated on FRONT arm bearing pod ONLY (for LANCE mount!)
+        if z_dir > 0.0:
+            add_box(bm, (side * 1.208, 0.0, z_d + 0.128), (0.054, 0.072, 0.066), m_idx["gunmetal"], uv_gun, bevel=0.005)
+            add_cyl_between(bm, (side * 1.175, 0.0, z_d + 0.142), (side * 1.242, 0.0, z_d + 0.142), 0.015, 0.015, 8, m_idx["ochre"], uv_och_solid)
+
+    # ------------------------------------------------------------------
+    # 4. HEAVY RIGID TRANSVERSE TORQUE CROSS-BEAM AT s = 0.450 m!
+    #    Strictly inboard of drum sweep radius (radial clearance >= +204 mm from R_sweep=0.430!)
+    #    Clears chassis top deck & nose by >= +189 mm across ALL pitch angles (-68 deg .. +32 deg)!
+    # ------------------------------------------------------------------
     z_cb = z_dir * 0.450
-    add_cyl_between(bm, (-0.755, 0.0, z_cb), (+0.755, 0.0, z_cb), 0.052, 0.052, 12, m_idx["gunmetal"], uv_gun)
-    # Gusset collar rings & angled corner knee-braces tying cross-beam into both arm cheeks
+    add_cyl_between(bm, (-x_in_c, 0.0, z_cb), (+x_in_c, 0.0, z_cb), 0.050, 0.050, 14, m_idx["gunmetal"], uv_gun)
+    # Center hazard warning collar on torque tube
+    add_cyl_between(bm, (-0.260, 0.0, z_cb), (+0.260, 0.0, z_cb), 0.055, 0.055, 14, m_idx["ochre"], uv_och_haz)
+    # Machined clamping collars + corner tension knee-braces tying torque beam into flared yoke mid-posts (s <= 0.54 m!)
     for side in (-1.0, 1.0):
-        add_cyl_between(bm, (side * 0.70, 0.0, z_cb), (side * 0.76, 0.0, z_cb), 0.066, 0.066, 12, m_idx["al7075"], uv_al)
-        add_cyl_between(bm, (side * 0.56, 0.0, z_cb), (side * 0.84, 0.0, z_dir * 0.64), 0.024, 0.024, 6, m_idx["al7075"], uv_al)
-    # Center hazard warning collar on cross-beam
-    add_cyl_between(bm, (-0.28, 0.0, z_cb), (+0.28, 0.0, z_cb), 0.056, 0.056, 12, m_idx["ochre"], uv_och_haz)
+        add_cyl_between(bm, (side * 0.710, 0.0, z_cb), (side * 0.774, 0.0, z_cb), 0.066, 0.066, 12, m_idx["al7075"], uv_al)
+        add_beam_between(
+            bm,
+            (side * 0.540, 0.0, z_cb),
+            (side * x_mid_c, 0.0, z_dir * 0.538),
+            0.034,
+            0.034,
+            m_idx["al7075"],
+            uv_al,
+            bevel=0.0,
+            pad_end=0.008,
+        )
 
     return finalize_mesh_obj(name, bm, mat_list, parent, pivot_g, geuler_yxz(neutral_pitch_deg, 0.0, 0.0))
 
@@ -1548,19 +1754,19 @@ def build_lance_leveling_blade(
         add_box(bm, (side * hw, -0.050, 1.715), (0.020, 0.540, 0.165), m_idx["gunmetal"], uv_gun, bevel=0.005)
         add_box(bm, (side * (hw + 0.008), -0.285, 1.740), (0.016, 0.085, 0.155), m_idx["ochre"], uv_och_solid, bevel=0.004)
 
-    # Heavy Horizontal Rear Structural Box Push-Beam + 5 Welded Vertical Stiffening Gussets
-    add_box(bm, (0.0, -0.045, 1.612), (W - 0.04, 0.110, 0.068), m_idx["gunmetal"], uv_gun, bevel=0.008)
+    # Heavy Horizontal Rear Structural Box Push-Beam + 5 Welded Vertical Stiffening Gussets (strictly >= +23 mm ahead of drum sweep!)
+    add_box(bm, (0.0, -0.045, 1.630), (W + 0.02, 0.110, 0.054), m_idx["gunmetal"], uv_gun, bevel=0.006)
     for gx in (-1.02, -0.52, 0.0, +0.52, +1.02):
-        add_box(bm, (gx, -0.050, 1.630), (0.028, 0.440, 0.085), m_idx["al7075"], uv_al, bevel=0.004)
+        add_box(bm, (gx, -0.050, 1.642), (0.028, 0.440, 0.070), m_idx["al7075"], uv_al, bevel=0.003)
 
-    # Twin Outboard Quick-Pin Push-Arms at x = ±1.180 m (completely clear outside 2.24 m drum!)
+    # Twin Outboard Quick-Pin Push-Arms at x = ±1.208 m (100% OUTSIDE the 2.24 m drum, centered on outboard bearing pod!)
     for side in (-1.0, 1.0):
-        xp = side * 1.180
-        add_cyl_between(bm, (xp, 0.00, 1.292), (xp, -0.035, 1.612), 0.028, 0.028, 8, m_idx["al7075"], uv_al)
-        add_cyl_between(bm, (xp, -0.02, 1.292), (xp, -0.200, 1.640), 0.022, 0.022, 8, m_idx["gunmetal"], uv_gun)
-        add_cyl_between(bm, (xp, +0.02, 1.292), (xp, +0.150, 1.660), 0.020, 0.020, 8, m_idx["gunmetal"], uv_gun)
-        add_box(bm, (xp, 0.0, 1.296), (0.092, 0.100, 0.088), m_idx["ochre"], uv_och_solid, bevel=0.006)
-        add_cyl_between(bm, (xp - 0.064, 0.0, 1.292), (xp + 0.064, 0.0, 1.292), 0.015, 0.015, 8, m_idx["al7075"], uv_al)
+        xp = side * 1.208
+        add_cyl_between(bm, (xp, 0.00, 1.292), (xp, -0.035, 1.628), 0.028, 0.028, 8, m_idx["al7075"], uv_al)
+        add_cyl_between(bm, (xp, -0.02, 1.292), (xp, -0.200, 1.648), 0.022, 0.022, 8, m_idx["gunmetal"], uv_gun)
+        add_cyl_between(bm, (xp, +0.02, 1.292), (xp, +0.150, 1.662), 0.020, 0.020, 8, m_idx["gunmetal"], uv_gun)
+        add_box(bm, (xp, 0.0, 1.296), (0.082, 0.100, 0.088), m_idx["ochre"], uv_och_solid, bevel=0.005)
+        add_cyl_between(bm, (xp - 0.050, 0.0, 1.292), (xp + 0.050, 0.0, 1.292), 0.015, 0.015, 8, m_idx["al7075"], uv_al)
 
     return finalize_mesh_obj(name, bm, mat_list, parent, (0.0, 0.0, 0.0))
 
@@ -1732,15 +1938,15 @@ def build_con_exc_01():
                 add_cyl_between(bm_ch, (cx + dx_l, 0.595, cz), (cx + dx_l, 0.595, cz + z_end * 0.018), 0.008, 0.008, 8, m_idx["z93"], uv_z93_clean)
 
     # --- SEALED HARMONIC SHOULDER DRIVE HOUSINGS ON CHASSIS CORNERS (y = 0.620, z = ±0.860!) ---
-    # Sits flush on chassis side cheeks (x = ±0.64..±0.735), feeding into rigid arm roots at x = ±0.755!
+    # Sits flush on chassis side cheeks (x = ±0.64..±0.778), feeding cleanly into rigid arm roots at x = ±0.796!
     for z_end in (-1.0, 1.0):
         for x_side in (-1.0, 1.0):
             add_cyl_between(
                 bm_ch,
                 (x_side * 0.640, 0.620, z_end * 0.860),
-                (x_side * 0.742, 0.620, z_end * 0.860),
-                0.118,
-                0.112,
+                (x_side * 0.778, 0.620, z_end * 0.860),
+                0.114,
+                0.104,
                 16,
                 m_idx["gunmetal"],
                 uv_gun_gen,
@@ -1848,6 +2054,53 @@ def build_con_exc_01():
     # Machined matte-white Z-93 thermal top cap (top exact y = 1.042 + 0.028 = 1.070 -> world y = 1.850 m!)
     add_cyl_between(bm_lid, (0.0, +0.016, 0.0), (0.0, +0.028, 0.0), 0.048, 0.042, 18, m_idx["z93"], uv_z93_clean)
     finalize_mesh_obj("LiDAR_Puck", bm_lid, mat_list, stalk_obj, (0.0, 1.042, 0.0))
+
+    # =========================================================================
+    # MATHEMATICAL DRUM-SWEPT-CYLINDER CLEARANCE AUDIT (ZERO INTERSECTION!)
+    #   Swept drum cylinder in arm-local coords: |X| <= 1.120 m, r_axis <= 0.430 m
+    #   (centered at y=0, z=±1.150 m). Signed distance to cylinder must be >= +0.035 m!
+    # =========================================================================
+    drum_half_w = 1.120
+    r_sweep = 0.430
+    clearance_report = {}
+    for arm_name, z_sgn in (("DrumArm_Front", +1.0), ("DrumArm_Rear", -1.0)):
+        arm_obj = bpy.data.objects[arm_name]
+        min_clear_cyl = 1e9
+        min_lat_in_sweep = 1e9
+        min_rad_in_width = 1e9
+        worst_v = None
+        for v in arm_obj.data.vertices:
+            # Blender local (bx, by, bz) -> Godot local (gx, gy, gz) = (bx, bz, -by)
+            gx, gy, gz = v.co.x, v.co.z, -v.co.y
+            ax = abs(gx)
+            r_ax = math.hypot(gy, gz - z_sgn * 1.150)
+            dx_out = max(0.0, ax - drum_half_w)
+            dr_out = max(0.0, r_ax - r_sweep)
+            if dx_out > 0.0 or dr_out > 0.0:
+                d_cyl = math.hypot(dx_out, dr_out)
+            else:
+                d_cyl = -min(drum_half_w - ax, r_sweep - r_ax)
+            if d_cyl < min_clear_cyl:
+                min_clear_cyl = d_cyl
+                worst_v = (round(gx, 4), round(gy, 4), round(gz, 4))
+            if r_ax <= (r_sweep + 0.050):
+                min_lat_in_sweep = min(min_lat_in_sweep, ax - drum_half_w)
+            if ax <= (drum_half_w + 0.040):
+                min_rad_in_width = min(min_rad_in_width, r_ax - r_sweep)
+        clearance_report[arm_name] = {
+            "min_3d_clearance_to_drum_cylinder_mm": round(min_clear_cyl * 1000.0, 2),
+            "min_lateral_outside_endcap_within_Rsweep_plus50mm_mm": round(min_lat_in_sweep * 1000.0, 2),
+            "min_radial_outside_Rsweep_inboard_of_endcap_mm": round(min_rad_in_width * 1000.0, 2),
+            "closest_arm_vertex_godot": worst_v,
+        }
+        print(
+            f"[CLEARANCE] {arm_name}: 3D_min={min_clear_cyl*1000:.2f} mm, "
+            f"lateral_at_drum={min_lat_in_sweep*1000:.2f} mm, radial_inboard={min_rad_in_width*1000:.2f} mm, "
+            f"closest_v={worst_v}"
+        )
+        assert min_clear_cyl >= 0.035, f"FAIL {arm_name}: clearance {min_clear_cyl*1000:.2f} mm < 35 mm!"
+        assert min_lat_in_sweep >= 0.045, f"FAIL {arm_name}: lateral clearance {min_lat_in_sweep*1000:.2f} mm < 45 mm!"
+        assert min_rad_in_width >= 0.060, f"FAIL {arm_name}: inboard radial clearance {min_rad_in_width*1000:.2f} mm < 60 mm!"
 
     # =========================================================================
     # VERIFY METRICS, BOUNDS, TRIANGLE COUNT, MATERIALS & EXPORT GLB!

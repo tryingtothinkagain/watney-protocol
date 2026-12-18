@@ -1,0 +1,594 @@
+{
+  "pack": "drinkware_hero_pack",
+  "generator": "tools/blender/props/build_drinkware_pack.py",
+  "blender_version": "5.3.1",
+  "coordinate_convention": {
+    "up_axis": "+Y (glTF Y-up -> Godot +Y)",
+    "origin": "y = 0.0000 flush at bottom center (0, 0, 0)",
+    "handle_direction": "+X (rotate around Y by PI for handle_dir = -1.0; carafe spouts face -X)",
+    "front_logo_direction": "+Z (faces viewer when handle is on right +X)"
+  },
+  "zero_z_fighting_guarantee": {
+    "lathe_topology": "Closed single-shell revolution (bottom -> outer wall -> rounded lip -> inner wall -> inner floor)",
+    "liquid_vertical_recess_mm": "14-16 mm below rim on all open vessels",
+    "liquid_radial_tuck_mm": ">= 0.5 mm inside inner wall at every height"
+  },
+  "vessels": {
+    "drink_ceramic_mug": {
+      "file": "drink_ceramic_mug.glb",
+      "res_path": "res://assets/props/drinkware/drink_ceramic_mug.glb",
+      "size_kb": 227.5,
+      "total_tris": 2120,
+      "origin_godot": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "origin_note": "y = 0.0000 flush at bottom center",
+      "handle_direction": "+X",
+      "materials": [
+        "CeramicBody",
+        "LiquidMat"
+      ],
+      "toggleable_children": [
+        "LiquidSurface"
+      ],
+      "translucent_children": [],
+      "dimensions_m": {
+        "width_x": 0.1096,
+        "height_y": 0.098,
+        "depth_z": 0.0828
+      },
+      "aabb_min_godot": [
+        -0.0414,
+        0.0,
+        -0.0414
+      ],
+      "aabb_max_godot": [
+        0.0682,
+        0.098,
+        0.0414
+      ],
+      "z_fighting_clearance": {
+        "lip_to_liquid_mm": 14.0,
+        "inner_wall_to_liquid_radial_mm": 0.5,
+        "floor_thickness_mm": 7.0,
+        "lip_thickness_mm": 3.5
+      },
+      "nodes": [
+        {
+          "name": "MugBody",
+          "tris": 1796,
+          "materials": [
+            "CeramicBody"
+          ],
+          "aabb_min_godot": [
+            -0.0414,
+            0.0,
+            -0.0414
+          ],
+          "aabb_max_godot": [
+            0.0682,
+            0.098,
+            0.0414
+          ]
+        },
+        {
+          "name": "LiquidSurface",
+          "tris": 324,
+          "materials": [
+            "LiquidMat"
+          ],
+          "aabb_min_godot": [
+            -0.037,
+            0.0795,
+            -0.037
+          ],
+          "aabb_max_godot": [
+            0.037,
+            0.085,
+            0.037
+          ]
+        }
+      ]
+    },
+    "drink_tist_mug": {
+      "file": "drink_tist_mug.glb",
+      "res_path": "res://assets/props/drinkware/drink_tist_mug.glb",
+      "size_kb": 288.0,
+      "total_tris": 2408,
+      "origin_godot": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "origin_note": "y = 0.0000 flush at bottom center",
+      "handle_direction": "+X",
+      "materials": [
+        "TistCeramicBody",
+        "LiquidMat"
+      ],
+      "toggleable_children": [
+        "LiquidSurface"
+      ],
+      "translucent_children": [],
+      "dimensions_m": {
+        "width_x": 0.1109,
+        "height_y": 0.098,
+        "depth_z": 0.0832
+      },
+      "aabb_min_godot": [
+        -0.0416,
+        0.0,
+        -0.0416
+      ],
+      "aabb_max_godot": [
+        0.0693,
+        0.098,
+        0.0416
+      ],
+      "z_fighting_clearance": {
+        "lip_to_liquid_mm": 14.0,
+        "inner_wall_to_liquid_radial_mm": 0.5,
+        "floor_thickness_mm": 7.5,
+        "lip_thickness_mm": 3.6,
+        "rim_chip_angle_deg": 122.4
+      },
+      "nodes": [
+        {
+          "name": "TistMugBody",
+          "tris": 2084,
+          "materials": [
+            "TistCeramicBody"
+          ],
+          "aabb_min_godot": [
+            -0.0416,
+            0.0,
+            -0.0416
+          ],
+          "aabb_max_godot": [
+            0.0693,
+            0.098,
+            0.0416
+          ]
+        },
+        {
+          "name": "LiquidSurface",
+          "tris": 324,
+          "materials": [
+            "LiquidMat"
+          ],
+          "aabb_min_godot": [
+            -0.0374,
+            0.0795,
+            -0.0374
+          ],
+          "aabb_max_godot": [
+            0.0374,
+            0.0851,
+            0.0374
+          ]
+        }
+      ]
+    },
+    "drink_travel_thermos": {
+      "file": "drink_travel_thermos.glb",
+      "res_path": "res://assets/props/drinkware/drink_travel_thermos.glb",
+      "size_kb": 600.1,
+      "total_tris": 3212,
+      "origin_godot": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "origin_note": "y = 0.0000 flush at bottom center",
+      "handle_direction": "+X (sip aperture & latch axis)",
+      "materials": [
+        "ThermosSteel",
+        "ThermosPolymer"
+      ],
+      "toggleable_children": [],
+      "translucent_children": [],
+      "dimensions_m": {
+        "width_x": 0.0862,
+        "height_y": 0.1857,
+        "depth_z": 0.0862
+      },
+      "aabb_min_godot": [
+        -0.0431,
+        0.0,
+        -0.0431
+      ],
+      "aabb_max_godot": [
+        0.0431,
+        0.1857,
+        0.0431
+      ],
+      "z_fighting_clearance": {
+        "lid_recess_depth_mm": 7.4,
+        "cupholder_base_dia_mm": 67.6
+      },
+      "nodes": [
+        {
+          "name": "ThermosBody",
+          "tris": 3212,
+          "materials": [
+            "ThermosSteel",
+            "ThermosPolymer"
+          ],
+          "aabb_min_godot": [
+            -0.0431,
+            0.0,
+            -0.0431
+          ],
+          "aabb_max_godot": [
+            0.0431,
+            0.1857,
+            0.0431
+          ]
+        }
+      ]
+    },
+    "drink_glass_tumbler": {
+      "file": "drink_glass_tumbler.glb",
+      "res_path": "res://assets/props/drinkware/drink_glass_tumbler.glb",
+      "size_kb": 74.1,
+      "total_tris": 1936,
+      "origin_godot": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "origin_note": "y = 0.0000 flush at bottom center",
+      "handle_direction": "radial_symmetric",
+      "materials": [
+        "BorosilicateGlass",
+        "LiquidMat"
+      ],
+      "toggleable_children": [
+        "LiquidSurface"
+      ],
+      "translucent_children": [
+        "TumblerGlass"
+      ],
+      "dimensions_m": {
+        "width_x": 0.079,
+        "height_y": 0.105,
+        "depth_z": 0.079
+      },
+      "aabb_min_godot": [
+        -0.0395,
+        0.0,
+        -0.0395
+      ],
+      "aabb_max_godot": [
+        0.0395,
+        0.105,
+        0.0395
+      ],
+      "z_fighting_clearance": {
+        "lip_to_liquid_mm": 16.0,
+        "inner_wall_to_liquid_radial_mm": 0.5,
+        "floor_to_liquid_vertical_mm": 0.8,
+        "heavy_base_thickness_mm": 16.0,
+        "lip_thickness_mm": 2.2
+      },
+      "nodes": [
+        {
+          "name": "TumblerGlass",
+          "tris": 1360,
+          "materials": [
+            "BorosilicateGlass"
+          ],
+          "aabb_min_godot": [
+            -0.0395,
+            0.0,
+            -0.0395
+          ],
+          "aabb_max_godot": [
+            0.0395,
+            0.105,
+            0.0395
+          ]
+        },
+        {
+          "name": "LiquidSurface",
+          "tris": 576,
+          "materials": [
+            "LiquidMat"
+          ],
+          "aabb_min_godot": [
+            -0.0362,
+            0.0168,
+            -0.0362
+          ],
+          "aabb_max_godot": [
+            0.0362,
+            0.0902,
+            0.0362
+          ]
+        }
+      ]
+    },
+    "drink_sports_bottle": {
+      "file": "drink_sports_bottle.glb",
+      "res_path": "res://assets/props/drinkware/drink_sports_bottle.glb",
+      "size_kb": 687.5,
+      "total_tris": 3016,
+      "origin_godot": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "origin_note": "y = 0.0000 flush at bottom center",
+      "handle_direction": "+X (hinged carry loop)",
+      "materials": [
+        "FrostedPolymer",
+        "LiquidMat",
+        "AnodizedCap"
+      ],
+      "toggleable_children": [
+        "LiquidSurface"
+      ],
+      "translucent_children": [
+        "BottleBody"
+      ],
+      "dimensions_m": {
+        "width_x": 0.0895,
+        "height_y": 0.22,
+        "depth_z": 0.0736
+      },
+      "aabb_min_godot": [
+        -0.0368,
+        0.0,
+        -0.0368
+      ],
+      "aabb_max_godot": [
+        0.0527,
+        0.22,
+        0.0368
+      ],
+      "z_fighting_clearance": {
+        "inner_wall_to_liquid_radial_mm": 0.6,
+        "floor_to_liquid_vertical_mm": 1.0,
+        "height_mm": 220.0
+      },
+      "nodes": [
+        {
+          "name": "BottleBody",
+          "tris": 1296,
+          "materials": [
+            "FrostedPolymer"
+          ],
+          "aabb_min_godot": [
+            -0.0368,
+            0.0,
+            -0.0368
+          ],
+          "aabb_max_godot": [
+            0.0368,
+            0.171,
+            0.0368
+          ]
+        },
+        {
+          "name": "LiquidSurface",
+          "tris": 384,
+          "materials": [
+            "LiquidMat"
+          ],
+          "aabb_min_godot": [
+            -0.0338,
+            0.0065,
+            -0.0338
+          ],
+          "aabb_max_godot": [
+            0.0338,
+            0.1232,
+            0.0338
+          ]
+        },
+        {
+          "name": "BottleCap",
+          "tris": 1336,
+          "materials": [
+            "AnodizedCap"
+          ],
+          "aabb_min_godot": [
+            -0.029,
+            0.166,
+            -0.029
+          ],
+          "aabb_max_godot": [
+            0.0527,
+            0.22,
+            0.029
+          ]
+        }
+      ]
+    },
+    "drink_steel_carafe": {
+      "file": "drink_steel_carafe.glb",
+      "res_path": "res://assets/props/drinkware/drink_steel_carafe.glb",
+      "size_kb": 592.6,
+      "total_tris": 2876,
+      "origin_godot": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "origin_note": "y = 0.0000 flush at bottom center",
+      "handle_direction": "+X (spout along -X)",
+      "materials": [
+        "CarafeSteel",
+        "CarafePolymer"
+      ],
+      "toggleable_children": [],
+      "translucent_children": [],
+      "dimensions_m": {
+        "width_x": 0.1825,
+        "height_y": 0.21,
+        "depth_z": 0.1328
+      },
+      "aabb_min_godot": [
+        -0.0787,
+        0.0,
+        -0.0664
+      ],
+      "aabb_max_godot": [
+        0.1038,
+        0.21,
+        0.0664
+      ],
+      "z_fighting_clearance": {
+        "height_mm": 210.0,
+        "spout_direction": "-X",
+        "thumb_lever_direction": "+X"
+      },
+      "nodes": [
+        {
+          "name": "CarafeBody",
+          "tris": 2876,
+          "materials": [
+            "CarafeSteel",
+            "CarafePolymer"
+          ],
+          "aabb_min_godot": [
+            -0.0787,
+            0.0,
+            -0.0664
+          ],
+          "aabb_max_godot": [
+            0.1038,
+            0.21,
+            0.0664
+          ]
+        }
+      ]
+    },
+    "drink_v60_carafe": {
+      "file": "drink_v60_carafe.glb",
+      "res_path": "res://assets/props/drinkware/drink_v60_carafe.glb",
+      "size_kb": 923.4,
+      "total_tris": 2948,
+      "origin_godot": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "origin_note": "y = 0.0000 flush at bottom center",
+      "handle_direction": "+X (glass spout along -X)",
+      "materials": [
+        "BorosilicateGlass",
+        "LiquidMat",
+        "V60Ceramic",
+        "FilterAndGrounds"
+      ],
+      "toggleable_children": [
+        "LiquidSurface"
+      ],
+      "translucent_children": [
+        "CarafeGlass"
+      ],
+      "dimensions_m": {
+        "width_x": 0.1434,
+        "height_y": 0.1792,
+        "depth_z": 0.12
+      },
+      "aabb_min_godot": [
+        -0.06,
+        0.0,
+        -0.06
+      ],
+      "aabb_max_godot": [
+        0.0834,
+        0.1792,
+        0.06
+      ],
+      "z_fighting_clearance": {
+        "pot_inner_wall_to_coffee_radial_mm": 0.5,
+        "pot_floor_to_coffee_vertical_mm": 0.8,
+        "filter_to_grounds_radial_mm": 0.6,
+        "v60_spiral_ribs": 12,
+        "total_height_mm": 180.0
+      },
+      "nodes": [
+        {
+          "name": "CarafeGlass",
+          "tris": 1068,
+          "materials": [
+            "BorosilicateGlass"
+          ],
+          "aabb_min_godot": [
+            -0.06,
+            0.0,
+            -0.06
+          ],
+          "aabb_max_godot": [
+            0.0834,
+            0.1097,
+            0.06
+          ]
+        },
+        {
+          "name": "LiquidSurface",
+          "tris": 384,
+          "materials": [
+            "LiquidMat"
+          ],
+          "aabb_min_godot": [
+            -0.0568,
+            0.0074,
+            -0.0568
+          ],
+          "aabb_max_godot": [
+            0.0568,
+            0.0612,
+            0.0568
+          ]
+        },
+        {
+          "name": "V60Dripper",
+          "tris": 1100,
+          "materials": [
+            "V60Ceramic"
+          ],
+          "aabb_min_godot": [
+            -0.0562,
+            0.101,
+            -0.0562
+          ],
+          "aabb_max_godot": [
+            0.073,
+            0.175,
+            0.0562
+          ]
+        },
+        {
+          "name": "V60FilterGrounds",
+          "tris": 396,
+          "materials": [
+            "FilterAndGrounds"
+          ],
+          "aabb_min_godot": [
+            -0.0503,
+            0.1105,
+            -0.0511
+          ],
+          "aabb_max_godot": [
+            0.0513,
+            0.1792,
+            0.0505
+          ]
+        }
+      ]
+    }
+  },
+  "pack_summary": {
+    "vessel_count": 7,
+    "total_tris": 18516,
+    "total_size_kb": 3393.2,
+    "total_size_mb": 3.314,
+    "budget_limit_mb": 5.0
+  }
+}

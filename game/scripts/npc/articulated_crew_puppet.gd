@@ -29,8 +29,27 @@ const POSE_GYM_BIKE := "GYM_BIKE"
 const POSE_PLAY_GUITAR := "PLAY_GUITAR"
 const POSE_SWEEP := "SWEEP"
 const POSE_CARRY_BOX := "CARRY_BOX"
-const POSE_SLEEP := "SLEEP"
+const POSE_SLEEP_SUPINE := "SLEEP_SUPINE"
+const POSE_SLEEP := POSE_SLEEP_SUPINE
 const POSE_CHAT := "CHAT"
+
+const GlbAssetCacheScript := preload("res://scripts/core/glb_asset_cache.gd")
+const DRINK_CERAMIC_MUG_GLB := "res://assets/props/drinkware/drink_ceramic_mug.glb"
+const DRINK_TRAVEL_THERMOS_GLB := "res://assets/props/drinkware/drink_travel_thermos.glb"
+
+# Distinct earthy stoneware ceramic glaze tints per crewmember (Cal uses brushed-steel thermos!)
+const CREW_MUG_TINTS := {
+	"nadya":  Color(0.84, 0.44, 0.26), # Terracotta orange stoneware
+	"mateo":  Color(0.32, 0.62, 0.56), # Gulf teal stoneware
+	"samira": Color(0.88, 0.85, 0.80), # Warm ivory porcelain
+	"keiko":  Color(0.46, 0.60, 0.44), # Matcha sage ceramic
+	"tessa":  Color(0.46, 0.64, 0.74), # Nordic fjord blue-gray
+	"kwame":  Color(0.78, 0.58, 0.30), # Ochre sandstone glaze
+	"elena":  Color(0.68, 0.46, 0.58), # Muted plum stoneware
+	"lukas":  Color(0.42, 0.48, 0.56), # Arctic slate ceramic
+	"mei":    Color(0.32, 0.28, 0.28), # Hand-fired Martian basalt glaze!
+	"ollie":  Color(0.56, 0.60, 0.54), # Matte titanium-olive ceramic
+}
 
 # Shared primitive meshes & materials across all 11 puppets (0 extra VRAM textures!)
 static var _mesh_cache: Dictionary = {}
@@ -136,6 +155,7 @@ var status_label: Label3D = null
 
 # Carried prop sub-nodes
 var _prop_nodes_r: Dictionary = {} # "mug", "tablet", "core", "broom" -> Node3D
+var _prop_mug_root: Node3D = null
 var _prop_guitar_back: Node3D = null
 var _prop_guitar_play: Node3D = null
 var _prop_box_chest: Node3D = null
@@ -394,19 +414,54 @@ func _build_leg(
 
 
 func _build_carried_props() -> void:
-	# 1. Coffee Mug (or Cal's tall stainless thermos!)
+	# 1. Pure-Blender Hollow Ceramic Mug (or Cal's Brushed-Steel Travel Thermos!) via GlbAssetCache
 	var prop_mug := Node3D.new()
 	prop_mug.name = "CarryMug"
 	prop_mug.visible = false
 	prop_socket_r.add_child(prop_mug)
+	_prop_mug_root = prop_mug
+
 	var is_cal := (crew_id == "cal")
-	var mug_mat := _get_mat("mug_cal" if is_cal else "mug_ceramic", Color(0.74, 0.78, 0.82) if is_cal else Color(0.86, 0.46, 0.24), 0.28, 0.78 if is_cal else 0.05)
-	var coffee_mat := _get_mat("coffee_black", Color(0.08, 0.05, 0.03), 0.14, 0.05)
-	var mug_h := 0.21 if is_cal else 0.105
-	_add_part(prop_mug, "MugBody", _cyl_mesh(), Vector3(0.082, mug_h, 0.082), Vector3(0.0, -0.02, -0.02), mug_mat)
-	_add_part(prop_mug, "CoffeeTop", _cyl_mesh(), Vector3(0.070, 0.008, 0.070), Vector3(0.0, mug_h * 0.45 - 0.02, -0.02), coffee_mat)
-	if not is_cal:
-		_add_part(prop_mug, "MugHandle", _box_mesh(), Vector3(0.014, 0.055, 0.032), Vector3(0.0, -0.02, 0.025), mug_mat)
+	var vessel_path := DRINK_TRAVEL_THERMOS_GLB if is_cal else DRINK_CERAMIC_MUG_GLB
+	var vessel_glb: Node3D = GlbAssetCacheScript.instantiate_glb(vessel_path)
+	if vessel_glb != null:
+		vessel_glb.name = "ThermosVisual" if is_cal else "MugVisual"
+		if is_cal:
+			# Cal grips the mid-barrel of his 18.6 cm brushed-steel travel thermos cleanly upright
+			vessel_glb.position = Vector3(0.0, -0.088, -0.022)
+			vessel_glb.rotation = Vector3.ZERO
+		else:
+			# Ceramic mug origin y=0 at bottom, height=0.098 m, handle along +X.
+			# rot_y = -PI/2 maps +X handle -> +Z (back into fingers/palm) with barrel cleanly forward (-Z)!
+			vessel_glb.position = Vector3(0.0, -0.050, -0.048)
+			vessel_glb.rotation = Vector3(0.0, -PI * 0.5, 0.0)
+		prop_mug.add_child(vessel_glb)
+
+		# Keep 144 Hz shadow budget zero-cost & apply lightweight per-crew stoneware glaze tint (shares cached mesh & textures!)
+		var tint_col: Color = CREW_MUG_TINTS.get(crew_id, Color(0.84, 0.48, 0.28)) as Color
+		var stack: Array[Node] = [vessel_glb]
+		while not stack.is_empty():
+			var cur: Node = stack.pop_back()
+			if cur is MeshInstance3D:
+				var mi := cur as MeshInstance3D
+				mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+				if mi.name == "LiquidSurface":
+					mi.visible = true
+				elif not is_cal and mi.name == "MugBody":
+					var base_mat: Material = mi.get_active_material(0)
+					if base_mat is StandardMaterial3D:
+						var tinted_mat := (base_mat as StandardMaterial3D).duplicate() as StandardMaterial3D
+						tinted_mat.albedo_color = tint_col
+						mi.set_surface_override_material(0, tinted_mat)
+			for ch in cur.get_children():
+				stack.append(ch)
+	else:
+		# Graceful fallback if drinkware GLB missing
+		var mug_mat := _get_mat("mug_cal" if is_cal else "mug_ceramic", Color(0.74, 0.78, 0.82) if is_cal else Color(0.86, 0.46, 0.24), 0.28, 0.78 if is_cal else 0.05)
+		var coffee_mat := _get_mat("coffee_black", Color(0.08, 0.05, 0.03), 0.14, 0.05)
+		var mug_h := 0.186 if is_cal else 0.098
+		_add_part(prop_mug, "MugBody", _cyl_mesh(), Vector3(0.082, mug_h, 0.082), Vector3(0.0, -0.01, -0.04), mug_mat)
+		_add_part(prop_mug, "CoffeeTop", _cyl_mesh(), Vector3(0.070, 0.008, 0.070), Vector3(0.0, mug_h * 0.42 - 0.01, -0.04), coffee_mat)
 	_prop_nodes_r["mug"] = prop_mug
 
 	# 2. Rugged Field Datapad / Clipboard
@@ -525,7 +580,7 @@ func set_activity_pose(pose_id: String, dt: float, speed: float = 0.0, look_targ
 			rate = 5.4
 		POSE_SWEEP:
 			rate = 3.8
-		POSE_SLEEP:
+		POSE_SLEEP_SUPINE, "SLEEP":
 			rate = 0.85
 		_:
 			rate = 2.4
@@ -735,19 +790,30 @@ func set_activity_pose(pose_id: String, dt: float, speed: float = 0.0, look_targ
 			sh_r = Vector3(0.68, 0.0, 0.16)
 			elb_r = Vector3(1.28, 0.0, 0.0)
 
-		POSE_SLEEP:
-			# Supine horizontally on berth mattress (root stays at exact berth waypoint!)
-			pel_pos = Vector3(0.0, 0.56, 0.0)
-			pel_rot = Vector3(-PI * 0.5, 0.0, 0.0)
-			tor_rot = Vector3(0.02 * s1, 0.0, 0.0)
-			hp_l = Vector3(0.06, 0.0, -0.04)
-			hp_r = Vector3(0.04, 0.0, 0.04)
-			kn_l = Vector3(-0.08, 0.0, 0.0)
-			kn_r = Vector3(-0.06, 0.0, 0.0)
-			sh_l = Vector3(0.10, 0.0, -0.12)
-			elb_l = Vector3(0.32, 0.0, 0.0)
-			sh_r = Vector3(0.14, 0.0, 0.12)
-			elb_r = Vector3(0.40, 0.0, 0.0)
+		POSE_SLEEP_SUPINE, "SLEEP":
+			# Supine face-up lengthwise along local +Z (pel_rot.x = +PI/2 maps +Y spine -> +Z head-on-pillow,
+			# and -Z chest/face -> +Y facing ceiling!). Mattress top is ftop + 0.490 m (duvet top +0.550 m,
+			# pillow center +0.555 m / top +0.628 m). Root sits at exact berth bed center (bed_cx, ftop, bed_cz).
+			var sleep_z_off: float = clampf(0.72 - 0.760 * _scale_y, -0.06, 0.04)
+			pel_pos = Vector3(0.0, 0.575, sleep_z_off)
+			pel_rot = Vector3(PI * 0.5, 0.0, 0.0)
+			# Subtle slow breathing ribcage lift, nestled snugly onto duvet/mattress
+			tor_rot = Vector3(-0.02 + 0.016 * s1, 0.0, 0.0)
+			# Natural relaxed supine leg posture resting cleanly on duvet (zero overhang)
+			hp_l = Vector3(0.10, 0.0, -0.06)
+			hp_r = Vector3(0.07, 0.0, 0.06)
+			kn_l = Vector3(-0.18, 0.0, 0.0)
+			kn_r = Vector3(-0.13, 0.0, 0.0)
+			ft_l = Vector3(-0.24, 0.0, 0.0)
+			ft_r = Vector3(-0.20, 0.0, 0.0)
+			# Both arms resting comfortably flat along duvet (zero arms sticking up in the air!)
+			sh_l = Vector3(0.02, 0.0, -0.10)
+			elb_l = Vector3(0.08, 0.0, 0.06)
+			sh_r = Vector3(0.04, 0.0, 0.12)
+			elb_r = Vector3(0.10, 0.0, -0.12)
+			# Slight pillow-cradled head elevation (-X pitch lifts cranium gently onto pillow!)
+			base_head_pitch = -0.12
+			base_head_yaw = 0.08 * sin(_phase_offset)
 
 		POSE_CHAT:
 			tor_rot = Vector3(-0.03, sin(t * 0.55) * 0.07, 0.0)
@@ -781,10 +847,15 @@ func set_activity_pose(pose_id: String, dt: float, speed: float = 0.0, look_targ
 	foot_l.rotation = foot_l.rotation.lerp(ft_l, blend)
 	foot_r.rotation = foot_r.rotation.lerp(ft_r, blend)
 
+	# Keep carried mug / Cal's travel thermos level with gravity (no spilled coffee across dining/walk/idle!)
+	if _prop_mug_root != null and _prop_mug_root.visible:
+		var arm_pitch_x: float = torso.rotation.x + shoulder_r.rotation.x + elbow_r.rotation.x
+		_prop_mug_root.rotation = Vector3(-arm_pitch_x, 0.0, 0.0)
+
 	# Smooth Head Look-At (workstation, chat partner, or nearby player!)
 	var target_yaw: float = base_head_yaw
 	var target_pitch: float = base_head_pitch
-	if pose_id != POSE_SLEEP and look_target != Vector3.INF and is_inside_tree():
+	if pose_id != POSE_SLEEP_SUPINE and pose_id != "SLEEP" and look_target != Vector3.INF and is_inside_tree():
 		var head_world: Vector3 = global_position + Vector3(0.0, pelvis.position.y + 0.56 * _scale_y, 0.0)
 		var delta_w: Vector3 = look_target - head_world
 		var flat_len_sq: float = delta_w.x * delta_w.x + delta_w.z * delta_w.z

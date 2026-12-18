@@ -142,6 +142,16 @@ const LAB_GLB_H2_KEIKO_BENCH := "res://assets/props/labs/lab_h2_keiko_synbio_ben
 const LAB_GLB_H2_TESSA_BENCH := "res://assets/props/labs/lab_h2_tessa_icp_assay_bench.glb"
 const LAB_GLB_H2_KWAME_BENCH := "res://assets/props/labs/lab_h2_kwame_petrology_bench.glb"
 
+const LIVING_GLB_LOUNGE_SOFA := "res://assets/props/living/hab_lounge_sofa.glb"
+const LIVING_GLB_LOUNGE_ARMCHAIR := "res://assets/props/living/hab_lounge_armchair.glb"
+const DRINK_GLB_CERAMIC_MUG := "res://assets/props/drinkware/drink_ceramic_mug.glb"
+const DRINK_GLB_TIST_MUG := "res://assets/props/drinkware/drink_tist_mug.glb"
+const DRINK_GLB_TRAVEL_THERMOS := "res://assets/props/drinkware/drink_travel_thermos.glb"
+const DRINK_GLB_GLASS_TUMBLER := "res://assets/props/drinkware/drink_glass_tumbler.glb"
+const DRINK_GLB_SPORTS_BOTTLE := "res://assets/props/drinkware/drink_sports_bottle.glb"
+const DRINK_GLB_STEEL_CARAFE := "res://assets/props/drinkware/drink_steel_carafe.glb"
+const DRINK_GLB_V60_CARAFE := "res://assets/props/drinkware/drink_v60_carafe.glb"
+
 func _ready() -> void:
 	print("SiteBuilder: building blockout…")
 	add_to_group("h1_gym_controller")
@@ -1095,18 +1105,14 @@ func _add_bar_handle(
 		_prop_cyl(radius * 0.72, radius * 0.72, standoff, mat, pos + off_vec * s + out_dir * (standoff * 0.5), parent, post_rot, false, 8)
 
 func _add_ceramic_mug(parent: Node3D, base_pos: Vector3, glaze_col: Color, handle_dir: float, has_coffee: bool) -> void:
-	## Cylindrical glazed stoneware mug with recessed liquid surface and curved C-loop handle
+	## Hero hollow ceramic mug GLB (single-shell revolution, zero Z-fighting!) via shared GlbAssetCache.
+	## Tints only a lightweight shallow-duplicated StandardMaterial3D so mesh & texture RIDs stay 100% shared.
+	var rot_y := 0.0 if handle_dir >= 0.0 else PI
+	var mug := _mount_drinkware_glb(parent, DRINK_GLB_CERAMIC_MUG, base_pos, rot_y, has_coffee, "MugBody", glaze_col)
+	if mug != null:
+		return
 	var mug_m := _pbr_mat("ceramic", glaze_col)
-	var h := 0.094
-	var r := 0.039
-	_prop_cyl(r, r * 0.94, h, mug_m, base_pos + Vector3(0.0, h * 0.5, 0.0), parent, Vector3.ZERO, false, 18)
-	# Subtle recessed rim collar + dark coffee / shadowed interior disc
-	var liq_c := Color(0.14, 0.09, 0.06) if has_coffee else Color(0.28, 0.32, 0.34)
-	_prop_cyl(r * 0.82, r * 0.82, 0.004, _pbr_mat("ceramic", liq_c), base_pos + Vector3(0.0, h - 0.002, 0.0), parent, Vector3.ZERO, false, 16)
-	# Curved C-handle (top strut, curved vertical grip, bottom strut)
-	_prop_cyl(0.0055, 0.0055, 0.022, mug_m, base_pos + Vector3(handle_dir * (r + 0.008), h * 0.73, 0.0), parent, Vector3(0.0, 0.0, PI * 0.5), false, 8)
-	_prop_cyl(0.0055, 0.0055, 0.022, mug_m, base_pos + Vector3(handle_dir * (r + 0.008), h * 0.27, 0.0), parent, Vector3(0.0, 0.0, PI * 0.5), false, 8)
-	_prop_cyl(0.006, 0.006, h * 0.48, mug_m, base_pos + Vector3(handle_dir * (r + 0.019), h * 0.50, 0.0), parent, Vector3.ZERO, false, 8)
+	_prop_cyl(0.039, 0.036, 0.094, mug_m, base_pos + Vector3(0.0, 0.047, 0.0), parent, Vector3.ZERO, false, 16)
 
 func _add_pen_cup(parent: Node3D, base_pos: Vector3) -> void:
 	## Cylindrical brushed-steel desk organizer cup with angled cylindrical pens inside
@@ -1904,58 +1910,47 @@ func _build_lounge_props(root: Node3D, ftop: float, hab_name: String = "", empty
 	## and N-S coffee table at (-8.78, +3.45), freeing the entire SW living alcove (z in [0.45..2.05])!
 	var frame_m := _pbr_mat("powdercoat", Color(0.24, 0.25, 0.28))
 	var frame_lt_m := _pbr_mat("powdercoat", Color(0.30, 0.31, 0.34))
-	var sofa_m := _pbr_mat("linen", Color(0.40, 0.37, 0.34))
-	var cush_m := _pbr_mat("linen", Color(0.47, 0.43, 0.39))
-	var pillow_a_m := _pbr_mat("knit", Color(0.68, 0.38, 0.26))
-	var pillow_b_m := _pbr_mat("knit", Color(0.34, 0.46, 0.50))
 	var wood_m := _pbr_mat("wood", Color(0.56, 0.43, 0.31))
 	var rug_edge_m := _pbr_mat("woven_rug", Color(0.28, 0.25, 0.23))
 	var rug_body_m := _pbr_mat("woven_rug", Color(0.38, 0.34, 0.31))
 	var screen_bezel_m := _pbr_mat("powdercoat", Color(0.15, 0.16, 0.18))
 
-	# Shared sculpted sofa cushion meshes (watertight superellipsoids)
-	var arm_n_mesh := _mesh_superellipsoid(Vector3(0.16, 0.40, 0.84), 0.42, 0.36, false, 14, 8)
-	var arm_w_mesh := _mesh_superellipsoid(Vector3(0.86, 0.40, 0.16), 0.42, 0.36, false, 14, 8)
-	var throw_pil_mesh := _mesh_superellipsoid(Vector3(0.36, 0.30, 0.13), 0.72, 0.58, false, 14, 8)
-
 	_prop_pbr_box(Vector3(2.35, 0.014, 3.60), rug_edge_m, Vector3(-8.78, ftop + 0.007, 3.65), root, false, false)
 	_prop_pbr_box(Vector3(2.05, 0.017, 3.30), rug_body_m, Vector3(-8.78, ftop + 0.009, 3.65), root, false, false)
 
-	# East 3-seat main sofa section facing West (-X) toward SHELL_W TV (x in [-7.94..-7.075], z in [2.135..4.985])
+	# Hero L-Sectional Sofa GLB (shared across all 6 habs H1–H6 via GlbAssetCache!)
+	# Mounted at (-7.52, ftop, 3.56), rotation = ZERO; ThrowPillows_Optional toggled off in bare Block 2 habs.
 	var es_x := -7.52
 	var es_z := 3.56
-	_prop_pbr_box(Vector3(0.84, 0.13, 2.85), frame_m, Vector3(es_x, ftop + 0.18, es_z), root, true, true)
-	for lx: float in [es_x - 0.35, es_x + 0.35]:
-		for lz: float in [es_z - 1.30, es_z + 1.30]:
-			_prop_cyl(0.020, 0.028, 0.12, frame_m, Vector3(lx, ftop + 0.06, lz), root, Vector3.ZERO, false, 10)
-	var seat_e_mesh := _mesh_superellipsoid(Vector3(0.76, 0.175, 0.89), 0.46, 0.38, false, 16, 10)
-	var back_e_mesh := _mesh_superellipsoid(Vector3(0.20, 0.42, 0.86), 0.52, 0.42, false, 16, 10)
-	for ci in range(3):
-		var cz := (es_z - 0.92) + float(ci) * 0.92
-		_prop_mesh(seat_e_mesh, cush_m, Vector3(es_x - 0.03, ftop + 0.33, cz), root, Vector3.ZERO, false)
-		_prop_mesh(back_e_mesh, sofa_m, Vector3(es_x + 0.29, ftop + 0.58, cz), root, Vector3(0.0, 0.0, 0.14), false)
-	_prop_pbr_box(Vector3(0.09, 0.46, 2.85), frame_lt_m, Vector3(es_x + 0.40, ftop + 0.50, es_z), root, true, true)
-	_prop_mesh(arm_w_mesh, sofa_m, Vector3(es_x, ftop + 0.42, es_z - 1.42), root, Vector3.ZERO, false, Vector3(0.84, 0.40, 0.16))
-
-	# North return chaise tucked snugly against SHELL_N (z = 4.99 -> 6.5 cm clear of z=5.50, x in [-9.89..-7.79])
 	var nr_x := -8.84
 	var nr_z := 4.99
-	_prop_pbr_box(Vector3(2.10, 0.13, 0.86), frame_m, Vector3(nr_x, ftop + 0.18, nr_z), root, true, true)
-	for lx: float in [nr_x - 0.95, nr_x + 0.95]:
-		for lz: float in [nr_z - 0.35, nr_z + 0.35]:
-			_prop_cyl(0.020, 0.028, 0.12, frame_m, Vector3(lx, ftop + 0.06, lz), root, Vector3.ZERO, false, 10)
-	var seat_nr_mesh := _mesh_superellipsoid(Vector3(0.99, 0.175, 0.76), 0.46, 0.38, false, 16, 10)
-	var back_nr_mesh := _mesh_superellipsoid(Vector3(0.96, 0.42, 0.20), 0.52, 0.42, false, 16, 10)
-	for ci in range(2):
-		var cx := (nr_x - 0.52) + float(ci) * 1.02
-		_prop_mesh(seat_nr_mesh, cush_m, Vector3(cx, ftop + 0.33, nr_z - 0.03), root, Vector3.ZERO, false)
-		_prop_mesh(back_nr_mesh, sofa_m, Vector3(cx, ftop + 0.58, nr_z + 0.29), root, Vector3(-0.14, 0.0, 0.0), false)
-	_prop_pbr_box(Vector3(2.10, 0.46, 0.09), frame_lt_m, Vector3(nr_x, ftop + 0.50, nr_z + 0.40), root, true, true)
-	_prop_mesh(arm_n_mesh, sofa_m, Vector3(nr_x - 1.04, ftop + 0.42, nr_z), root, Vector3.ZERO, false, Vector3(0.16, 0.40, 0.86))
-	if not empty_block2:
-		# Plump knit accent throw pillows (omitted in bare Block 2 empty habs)
-		_prop_mesh(throw_pil_mesh, pillow_a_m, Vector3(es_x + 0.09, ftop + 0.51, es_z - 1.10), root, Vector3(0.10, -PI * 0.5 + 0.24, 0.18), false)
-		_prop_mesh(throw_pil_mesh, pillow_b_m, Vector3(nr_x - 0.75, ftop + 0.51, nr_z + 0.09), root, Vector3(-0.18, -0.26, 0.10), false)
+	var sofa_glb := _try_mount_living_glb(root, "HabLoungeSofa_GLB", LIVING_GLB_LOUNGE_SOFA, Vector3(es_x, ftop, es_z), 0.0)
+	if sofa_glb != null:
+		var tp := sofa_glb.find_child("ThrowPillows_Optional", true, false) as Node3D
+		if tp != null:
+			tp.visible = not empty_block2
+	else:
+		var sofa_m := _pbr_mat("linen", Color(0.40, 0.37, 0.34))
+		_prop_pbr_box(Vector3(0.84, 0.42, 2.85), sofa_m, Vector3(es_x, ftop + 0.21, es_z), root, false, true)
+		_prop_pbr_box(Vector3(2.10, 0.42, 0.86), sofa_m, Vector3(nr_x, ftop + 0.21, nr_z), root, false, true)
+	# Lightweight invisible Layer-1 colliders matching exact East 3-seat & North return chaise bounds
+	var sofa_col_body := StaticBody3D.new()
+	sofa_col_body.name = "HabLoungeSofa_Colliders"
+	sofa_col_body.collision_layer = 1
+	sofa_col_body.collision_mask = 0
+	root.add_child(sofa_col_body)
+	for cdef: Array in [
+		[Vector3(0.84, 0.32, 2.85), Vector3(es_x, ftop + 0.24, es_z)],
+		[Vector3(0.09, 0.56, 2.85), Vector3(es_x + 0.40, ftop + 0.54, es_z)],
+		[Vector3(2.10, 0.32, 0.86), Vector3(nr_x, ftop + 0.24, nr_z)],
+		[Vector3(2.10, 0.56, 0.09), Vector3(nr_x, ftop + 0.54, nr_z + 0.40)],
+	]:
+		var cs := CollisionShape3D.new()
+		var bs := BoxShape3D.new()
+		bs.size = cdef[0]
+		cs.shape = bs
+		cs.position = cdef[1]
+		sofa_col_body.add_child(cs)
 
 	# Rotated walnut & steel coffee table (0.78 x 1.50 m, aligned N-S facing West TV)
 	var ct_x := -8.78
@@ -2110,12 +2105,14 @@ func _build_dining_props(root: Node3D, ftop: float) -> void:
 			_prop_cyl(0.022, 0.028, th - 0.04, leg_m, Vector3(lx, ftop + (th - 0.04) * 0.5, lz), root, Vector3.ZERO, false, 10)
 		_prop_cyl(0.018, 0.018, 0.68, leg_m, Vector3(lx, ftop + 0.18, tz), root, Vector3(PI * 0.5, 0.0, 0.0), false, 10)
 	_prop_cyl(0.018, 0.018, 1.72, leg_m, Vector3(tx, ftop + 0.18, tz), root, Vector3(0.0, 0.0, PI * 0.5), false, 10)
-	# Rounded walnut serving tray + speckled stoneware bowl & steel carafe
+	# Rounded walnut serving tray + speckled stoneware bowl & hero brushed-steel thermal carafe
 	var tray_mesh := _mesh_superellipsoid(Vector3(0.48, 0.022, 0.26), 0.35, 0.28, false, 14, 6)
 	var bowl_mesh := _mesh_superellipsoid(Vector3(0.18, 0.085, 0.18), 0.70, 0.70, true, 14, 8)
 	_prop_mesh(tray_mesh, tray_m, Vector3(tx, ftop + th + 0.032, tz), root, Vector3.ZERO, false)
 	_prop_mesh(bowl_mesh, bowl_m, Vector3(tx - 0.10, ftop + th + 0.068, tz), root, Vector3.ZERO, false)
-	_prop_cyl(0.034, 0.048, 0.19, pitcher_m, Vector3(tx + 0.12, ftop + th + 0.135, tz), root, Vector3.ZERO, false, 14)
+	var carafe := _mount_drinkware_glb(root, DRINK_GLB_STEEL_CARAFE, Vector3(tx + 0.12, ftop + th + 0.042, tz), 0.35, true)
+	if carafe == null:
+		_prop_cyl(0.034, 0.048, 0.19, pitcher_m, Vector3(tx + 0.12, ftop + th + 0.135, tz), root, Vector3.ZERO, false, 14)
 
 	# 4 sculpted dining chairs (contoured padded seats & backrests on cylindrical steel legs)
 	var d_seat_mesh := _mesh_superellipsoid(Vector3(0.44, 0.055, 0.43), 0.44, 0.36, false, 14, 8)
@@ -3261,8 +3258,9 @@ func _add_berth_personal_props(
 			HabUtilitiesBuilder._add_board_label(berth_root, Vector3(out_x + in_dir * 3.10, ftop + 1.52, wall_n_z), PI, Vector2(0.74, 0.40),
 				Color(0.94, 0.88, 0.72), Color(0.16, 0.18, 0.22),
 				"500V DC LOTO CARD\nPASCHEN-SAFE SEALED\nFSP-1/2/3 MICROGRID")
-			# Insulated stainless thermos + dark basalt cobble paperweight
-			_prop_cyl(0.042, 0.044, 0.24, steel_m, Vector3(desk_cx + in_dir * 0.54, desk_top_y + 0.12, in_z0 + 0.24), berth_root, Vector3.ZERO, false, 14)
+			# Insulated stainless thermos (hero GLB, clear of desk mug at +0.55!) + dark basalt cobble paperweight
+			if _mount_drinkware_glb(berth_root, DRINK_GLB_TRAVEL_THERMOS, Vector3(desk_cx + in_dir * 0.36, desk_top_y, in_z0 + 0.24), 0.4) == null:
+				_prop_cyl(0.042, 0.044, 0.24, steel_m, Vector3(desk_cx + in_dir * 0.36, desk_top_y + 0.12, in_z0 + 0.24), berth_root, Vector3.ZERO, false, 14)
 			_prop_mesh(_mesh_superellipsoid(Vector3(0.085, 0.052, 0.068), 0.65, 0.55, true, 12, 8), dark_m, Vector3(desk_cx - in_dir * 0.44, desk_top_y + 0.026, in_z0 + 0.42), berth_root, Vector3.ZERO, false)
 		"H1_3": # MATEO DELGADO — Corpus Christi postcard, Sabatier chart, AND detachable H1_Mateo_GuitarWallMount!
 			_add_framed_art(berth_root, Vector3(desk_cx - in_dir * 0.28, ftop + 1.52, wall_s_z), 0.0, Vector2(0.46, 0.34), _make_wall_art_mat("mateo_bay", "birch"))
@@ -3285,10 +3283,11 @@ func _add_berth_personal_props(
 			HabUtilitiesBuilder._add_board_label(berth_root, Vector3(desk_cx, ftop + 1.52, wall_s_z), 0.0, Vector2(0.84, 0.46),
 				Color(0.95, 0.96, 0.97), Color(0.14, 0.22, 0.34),
 				"MCMURDO WINTER-OVER · ER\nARCADIA 0.38g COUNTERMEASURE\nRADIATION DOSE LOG: NOMINAL")
-			# Coiled stethoscope hanging cleanly on North wall PEEK hook
+			# Coiled stethoscope hanging cleanly on North wall PEEK hook + hydration sports bottle on desk
 			var st_pos := Vector3(out_x + in_dir * 3.10, ftop + 1.48, wall_n_z - 0.04)
 			_prop_mesh(HabUtilitiesBuilder._torus_mesh(0.09, 0.012), dark_m, st_pos, berth_root, Vector3(PI * 0.5, 0.0, 0.0), false)
 			_prop_cyl(0.026, 0.026, 0.016, steel_m, st_pos + Vector3(0.0, -0.11, 0.0), berth_root, Vector3(PI * 0.5, 0.0, 0.0), false, 12)
+			_mount_drinkware_glb(berth_root, DRINK_GLB_SPORTS_BOTTLE, Vector3(desk_cx - in_dir * 0.48, desk_top_y, in_z0 + 0.42), -0.45, true)
 		"H2_PLAYER_1": # DR. TESSA LINDHOLM — Swedish birch print, copper gooseneck pour-over kettle & "SOL 1 MOTHER" jar!
 			_add_framed_art(berth_root, Vector3(desk_cx, ftop + 1.52, wall_s_z), 0.0, Vector2(0.76, 0.48), _make_wall_art_mat("tessa_birch", "birch"))
 			# Copper gooseneck pour-over kettle + ceramic V60 dripper + "SOL 1 MOTHER" glass sourdough jar
@@ -3659,7 +3658,12 @@ func _add_berth(
 		var hood_down := Basis.from_euler(hood_rot) * Vector3(0.0, -0.036, 0.0)
 		_prop_cyl(0.048, 0.048, 0.006, _emissive_mat(Color(0.96, 0.90, 0.78), lamp_warm, 1.35), hood_pos + hood_down, berth_root, hood_rot, false, 14)
 		_add_pen_cup(berth_root, Vector3(desk_cx - in_dir * 0.38, desk_top_y, in_z0 + 0.16))
-		_add_ceramic_mug(berth_root, Vector3(desk_cx + in_dir * 0.55, desk_top_y, in_z0 + 0.25), Color(0.72, 0.36, 0.24), in_dir, true)
+		if hab_name == "H2_PLAYER" and berth_idx == 4:
+			# Dr. Harlan Reeves' iconic chipped cream TIST mug on Player's desk!
+			if _mount_drinkware_glb(berth_root, DRINK_GLB_TIST_MUG, Vector3(desk_cx + in_dir * 0.55, desk_top_y, in_z0 + 0.25), 0.0 if in_dir >= 0.0 else PI, true) == null:
+				_add_ceramic_mug(berth_root, Vector3(desk_cx + in_dir * 0.55, desk_top_y, in_z0 + 0.25), Color(0.90, 0.87, 0.80), in_dir, true)
+		else:
+			_add_ceramic_mug(berth_root, Vector3(desk_cx + in_dir * 0.55, desk_top_y, in_z0 + 0.25), Color(0.72, 0.36, 0.24), in_dir, true)
 		# Zero-conflict modular per-berth polish hook (strictly skipped for empty Block 2 habs -> 0 MB extra GLB VRAM!)
 		var berth_ctx := {
 			"out_x": out_x,
@@ -4171,8 +4175,10 @@ func _build_h1_living_fitout(root: Node3D, ftop: float) -> void:
 	for ci in range(4):
 		var ca := float(ci) * 0.42 - 0.55
 		_prop_pbr_box(Vector3(0.064, 0.004, 0.088), card_wht_m, Vector3(6.04 + float(ci) * 0.032, ftop + 0.786 + float(ci) * 0.001, 3.62 + (ci % 2) * 0.04), fit, false, false, Vector3(0.0, ca, 0.0))
-	for mug_p: Vector3 in [Vector3(4.86, ftop + 0.835, 3.32), Vector3(6.14, ftop + 0.835, 3.78)]:
-		_prop_cyl(0.040, 0.038, 0.10, ceramic_m, mug_p, fit, Vector3.ZERO, false, 12)
+	_add_ceramic_mug(fit, Vector3(4.86, ftop + 0.783, 3.32), Color(0.84, 0.80, 0.74), 1.0, true)
+	_add_ceramic_mug(fit, Vector3(6.14, ftop + 0.783, 3.78), Color(0.56, 0.64, 0.68), -1.0, true)
+	# Borosilicate water tumbler on H1 galley counter (strictly non-empty Block 1)
+	_mount_drinkware_glb(fit, DRINK_GLB_GLASS_TUMBLER, Vector3(10.52, ftop + 0.90, 3.22), 0.0, true)
 
 	# --- 3. NW LOUNGE REC DETAIL (zero colliders inside NW lounge sofa test box!) ---
 	# Mateo's Acoustic Corner: sleek empty A-frame wire guitar stand tucked beside South end of SHELL_W media console
@@ -4306,9 +4312,10 @@ func _build_h1_living_fitout(root: Node3D, ftop: float) -> void:
 		var tin_m := _pbr_mat("powdercoat", tin_cols[ti])
 		_prop_cyl(0.044, 0.044, 0.125, tin_m, Vector3(sm_x - 0.40 + float(ti) * 0.11, sm_y + 0.076, 0.57), sam_root, Vector3.ZERO, false, 14)
 		_prop_cyl(0.046, 0.046, 0.016, steel_m, Vector3(sm_x - 0.40 + float(ti) * 0.11, sm_y + 0.144, 0.57), sam_root, Vector3.ZERO, false, 14)
-	# Insulated mugs (center)
+	# Insulated stainless travel thermoses (center of Samira's tea shelf, flush on top surface sm_y + 0.014)
 	for mi in range(2):
-		_prop_cyl(0.038, 0.036, 0.11, steel_m, Vector3(sm_x - 0.02 + float(mi) * 0.11, sm_y + 0.068, 0.57), sam_root, Vector3.ZERO, false, 12)
+		if _mount_drinkware_glb(sam_root, DRINK_GLB_TRAVEL_THERMOS, Vector3(sm_x - 0.02 + float(mi) * 0.11, sm_y + 0.014, 0.57), float(mi) * 0.7 - 0.35) == null:
+			_prop_cyl(0.038, 0.036, 0.11, steel_m, Vector3(sm_x - 0.02 + float(mi) * 0.11, sm_y + 0.068, 0.57), sam_root, Vector3.ZERO, false, 12)
 	# Compact white & red-cross living-deck First-Aid / Eyewash kit (right side)
 	var fa_wht_m := _pbr_mat("ceramic", Color(0.95, 0.96, 0.97))
 	var fa_red_m := _pbr_mat("powdercoat", Color(0.84, 0.12, 0.12))
@@ -4326,10 +4333,40 @@ func _refresh_h1_safety_board(sol: int) -> void:
 func _disable_glass_shadows_recursive(node: Node) -> void:
 	if node is GeometryInstance3D:
 		var nm := String(node.name).to_lower()
-		if nm.find("glass") >= 0 or nm.find("emissive") >= 0:
+		if nm.find("glass") >= 0 or nm.find("emissive") >= 0 or nm.find("bottlebody") >= 0:
 			(node as GeometryInstance3D).cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	for ch in node.get_children():
 		_disable_glass_shadows_recursive(ch)
+
+func _mount_drinkware_glb(
+	parent: Node3D,
+	res_path: String,
+	base_pos: Vector3,
+	rot_y: float = 0.0,
+	show_liquid: bool = true,
+	tint_node: String = "",
+	tint_col: Color = Color(-1.0, -1.0, -1.0)
+) -> Node3D:
+	## Instantiates a hollow drinkware hero GLB via shared GlbAssetCache (origin y = 0 flush at base),
+	## disables shadows on translucent glass/bottle bodies, toggles LiquidSurface, and optionally applies
+	## a lightweight shallow-duplicated glaze albedo tint (zero extra texture VRAM).
+	var inst := _try_mount_living_glb(parent, res_path.get_file().get_basename(), res_path, base_pos, rot_y)
+	if inst == null:
+		return null
+	var liq := inst.find_child("LiquidSurface", true, false) as Node3D
+	if liq != null:
+		liq.visible = show_liquid
+	if not tint_node.is_empty() and tint_col.r >= 0.0:
+		var body_mi := inst.find_child(tint_node, true, false) as MeshInstance3D
+		if body_mi != null and body_mi.mesh != null and body_mi.mesh.get_surface_count() > 0:
+			var orig_m: Material = body_mi.get_active_material(0)
+			if orig_m == null:
+				orig_m = body_mi.mesh.surface_get_material(0)
+			if orig_m is StandardMaterial3D:
+				var tinted := (orig_m as StandardMaterial3D).duplicate(false) as StandardMaterial3D
+				tinted.albedo_color = tint_col
+				body_mi.set_surface_override_material(0, tinted)
+	return inst
 
 func _try_mount_living_glb(
 	parent: Node3D,
@@ -4658,18 +4695,12 @@ func _build_h2_living_fitout(root: Node3D, ftop: float) -> void:
 	_prop_cyl(0.014, 0.014, 0.022, bezel_m, Vector3(10.74, cy + 0.150, 2.20), cof_root, Vector3.ZERO, false, 10)
 	_prop_cyl(0.007, 0.009, 0.125, copper_m, Vector3(10.66, cy + 0.088, 2.20), cof_root, Vector3(0.0, 0.0, 0.56), false, 10)
 	_prop_pbr_box(Vector3(0.016, 0.09, 0.022), bezel_m, Vector3(10.82, cy + 0.078, 2.20), cof_root, false, false)
-	# Ceramic V60 dripper perched on glass server carafe (10.48, cy, 2.24)
-	var srv_mi := MeshInstance3D.new()
-	var srv_cyl := CylinderMesh.new()
-	srv_cyl.top_radius = 0.044
-	srv_cyl.bottom_radius = 0.060
-	srv_cyl.height = 0.115
-	srv_mi.mesh = srv_cyl
-	srv_mi.material_override = clear_glass_m
-	srv_mi.position = Vector3(10.48, cy + 0.058, 2.24)
-	srv_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	cof_root.add_child(srv_mi)
-	_prop_cyl(0.056, 0.018, 0.082, ceramic_wht_m, Vector3(10.48, cy + 0.156, 2.24), cof_root, Vector3.ZERO, false, 16)
+	# Hero Ceramic V60 Pour-Over Dripper + Borosilicate Glass Carafe (flush at y = cy, CarafeGlass shadow OFF!)
+	var v60 := _mount_drinkware_glb(cof_root, DRINK_GLB_V60_CARAFE, Vector3(10.48, cy, 2.24), -PI * 0.5, true)
+	if v60 == null:
+		_prop_cyl(0.056, 0.018, 0.082, ceramic_wht_m, Vector3(10.48, cy + 0.156, 2.24), cof_root, Vector3.ZERO, false, 16)
+	# Borosilicate glass tumbler beside Tessa's coffee corner on H2 galley counter
+	_mount_drinkware_glb(cof_root, DRINK_GLB_GLASS_TUMBLER, Vector3(10.52, cy, 3.22), 0.0, true)
 	# Clear glass jar of bubbly cream "SOL 1 MOTHER" sourdough starter (10.80, cy, 2.02)
 	var starter_m := _pbr_mat("ceramic", Color(0.92, 0.87, 0.74))
 	_prop_cyl(0.044, 0.044, 0.095, starter_m, Vector3(10.80, cy + 0.052, 2.02), cof_root, Vector3.ZERO, false, 14)
@@ -5427,6 +5458,8 @@ func _build_h1_basement_fitout(parent: Node3D) -> void:
 	_prop_cyl(0.020, 0.020, 1.62, steel_m, Vector3(-0.20, 1.28, 0.0), rr_root, Vector3(PI * 0.5, 0.0, 0.0), false, 14)
 	for bz_end: float in [-0.74, 0.74]:
 		_prop_cyl(0.044, 0.044, 0.08, hazard_m, Vector3(-0.20, 1.28, bz_end), rr_root, Vector3(PI * 0.5, 0.0, 0.0), false, 14)
+	# Crew hydration sports bottle resting on the knurled aluminum gym footplate corner
+	_mount_drinkware_glb(rr_root, DRINK_GLB_SPORTS_BOTTLE, Vector3(-0.62, 0.046, 0.62), -0.6, true)
 
 func _build_stair_stack(hab_root: Node3D) -> Node3D:
 	## Upgraded W–E ship's stair across H1/H2/H3:

@@ -1,0 +1,213 @@
+{
+  "pass": "hero_quality_habitat_couches",
+  "generator": "tools/blender/props/build_hab_lounge_sofa.py",
+  "blender_version": "5.3.1",
+  "assets": {
+    "hab_lounge_sofa": {
+      "total_tris": 19600,
+      "material_count": 4,
+      "materials": [
+        "Mat_Sofa_HeatherLinen_Chassis",
+        "Mat_Sofa_HeatherLinen_Seat",
+        "Mat_Sofa_PowdercoatSteel",
+        "Mat_Sofa_ThrowPillows"
+      ],
+      "aabb_min_godot": [
+        -2.4234,
+        0.0,
+        -1.4834
+      ],
+      "aabb_max_godot": [
+        0.449,
+        0.863,
+        1.879
+      ],
+      "size_godot": [
+        2.8724,
+        0.863,
+        3.3624
+      ],
+      "nodes": [
+        {
+          "name": "LoungeSofa_Body",
+          "parent": "HabLoungeSofa_Root",
+          "tris": 17680,
+          "materials": [
+            "Mat_Sofa_HeatherLinen_Chassis",
+            "Mat_Sofa_PowdercoatSteel",
+            "Mat_Sofa_HeatherLinen_Seat"
+          ],
+          "aabb_min_godot": [
+            -2.4234,
+            0.0,
+            -1.4834
+          ],
+          "aabb_max_godot": [
+            0.449,
+            0.863,
+            1.879
+          ]
+        },
+        {
+          "name": "ThrowPillows_Mesh",
+          "parent": "ThrowPillows_Optional",
+          "tris": 1920,
+          "materials": [
+            "Mat_Sofa_ThrowPillows"
+          ],
+          "aabb_min_godot": [
+            -2.2343,
+            0.3538,
+            -1.3333
+          ],
+          "aabb_max_godot": [
+            0.1737,
+            0.8134,
+            1.6415
+          ]
+        }
+      ],
+      "file": "hab_lounge_sofa.glb",
+      "path": "C:\\Users\\Samuel\\Documents\\Mars\\Watney-Protocol\\game\\assets\\props\\living\\hab_lounge_sofa.glb",
+      "size_mb": 6.892,
+      "recommended_hab_mount_position_godot": [
+        -7.52,
+        "ftop",
+        3.56
+      ],
+      "recommended_hab_mount_rotation_deg": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "hab_world_footprint_when_mounted": {
+        "x_range": [
+          -9.9434,
+          -7.071
+        ],
+        "y_range": [
+          0.0,
+          0.863
+        ],
+        "z_range": [
+          2.0766,
+          5.439
+        ],
+        "shell_n_clearance_m": 0.061,
+        "seat_top_height_m": 0.432,
+        "crew_waypoints_verified": {
+          "lounge_tv_1": {
+            "hab_pos": [
+              -7.48,
+              "ftop",
+              3.05
+            ],
+            "local_pos": [
+              0.04,
+              0.0,
+              -0.51
+            ],
+            "on_seat": "East seats E1/E2"
+          },
+          "lounge_tv_2": {
+            "hab_pos": [
+              -7.48,
+              "ftop",
+              4.05
+            ],
+            "local_pos": [
+              0.04,
+              0.0,
+              0.49
+            ],
+            "on_seat": "East seat E3"
+          },
+          "lounge_read": {
+            "hab_pos": [
+              -8.8,
+              "ftop",
+              4.95
+            ],
+            "local_pos": [
+              -1.28,
+              0.0,
+              1.39
+            ],
+            "on_seat": "North seats N1/N2"
+          }
+        }
+      },
+      "toggleable_child_node": "ThrowPillows_Optional"
+    },
+    "hab_lounge_armchair": {
+      "total_tris": 5840,
+      "material_count": 3,
+      "materials": [
+        "Mat_Sofa_HeatherLinen_Chassis",
+        "Mat_Sofa_HeatherLinen_Seat",
+        "Mat_Sofa_PowdercoatSteel"
+      ],
+      "aabb_min_godot": [
+        -0.4034,
+        0.0,
+        -0.394
+      ],
+      "aabb_max_godot": [
+        0.4034,
+        0.8544,
+        0.3953
+      ],
+      "size_godot": [
+        0.8068,
+        0.8544,
+        0.7893
+      ],
+      "nodes": [
+        {
+          "name": "LoungeArmchair_Body",
+          "parent": "HabLoungeArmchair_Root",
+          "tris": 5840,
+          "materials": [
+            "Mat_Sofa_HeatherLinen_Chassis",
+            "Mat_Sofa_PowdercoatSteel",
+            "Mat_Sofa_HeatherLinen_Seat"
+          ],
+          "aabb_min_godot": [
+            -0.4034,
+            0.0,
+            -0.394
+          ],
+          "aabb_max_godot": [
+            0.4034,
+            0.8544,
+            0.3953
+          ]
+        }
+      ],
+      "file": "hab_lounge_armchair.glb",
+      "path": "C:\\Users\\Samuel\\Documents\\Mars\\Watney-Protocol\\game\\assets\\props\\living\\hab_lounge_armchair.glb",
+      "size_mb": 3.975,
+      "canonical_forward_axis": "+Z",
+      "recommended_elena_nook_mount": {
+        "script": "hab_utilities_builder.gd:1574",
+        "position_godot": [
+          -3.04,
+          "ftop",
+          2.75
+        ],
+        "rotation_y_rad": -1.5707963267948966,
+        "rotation_y_deg": -90.0,
+        "faces": "West (-X)",
+        "world_x_range": [
+          -3.43,
+          -2.65
+        ],
+        "world_z_range": [
+          2.35,
+          3.15
+        ],
+        "side_table_clearance_m": 0.09
+      }
+    }
+  }
+}

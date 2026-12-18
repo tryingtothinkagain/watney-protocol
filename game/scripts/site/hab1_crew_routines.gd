@@ -958,7 +958,7 @@ static func build_sol_schedule(sol_index: int) -> Dictionary:
 				rec_lbl = "Tending Moss Terrarium"
 				rec_pose = PuppetScript.POSE_WORK_BENCH
 			else:
-				rec_wp = str(def["berth_wp"]) if (_rand_unit(sol_index, idx, 404) < 0.55) else _hab_wp(hab, "lounge_read")
+				rec_wp = (str(def["berth_wp"]) + "_side") if (_rand_unit(sol_index, idx, 404) < 0.55) else _hab_wp(hab, "lounge_read")
 				rec_lbl = "Reading"
 				rec_pose = PuppetScript.POSE_SIT_SOFA
 
@@ -975,7 +975,7 @@ static func build_sol_schedule(sol_index: int) -> Dictionary:
 		var coffee_wp: String = "h2_tessa_coffee" if cid == "tessa" else _hab_wp(hab, "galley_coffee")
 
 		var blocks: Array[Dictionary] = []
-		blocks.append(_blk(0.0, w_min, str(def["berth_wp"]), "Sleeping", PuppetScript.POSE_SLEEP))
+		blocks.append(_blk(0.0, w_min, str(def["berth_wp"]), "Sleeping", PuppetScript.POSE_SLEEP_SUPINE))
 		if bool(mh["wait_coffee"]):
 			blocks.append(_blk(w_min, hyg_start, coffee_wp, "Morning Coffee (HYG Full)", PuppetScript.POSE_IDLE, "mug"))
 		blocks.append(_blk(hyg_start, shower_end, str(mh["shower_wp"]), "Morning Hygiene (Shower)", PuppetScript.POSE_HYGIENE_SHOWER))
@@ -996,9 +996,9 @@ static func build_sol_schedule(sol_index: int) -> Dictionary:
 
 		blocks.append(_blk(dinner_start, dinner_end, str(def["galley_wp"]), "Dinner", PuppetScript.POSE_SIT_DINING, "mug"))
 		blocks.append(_blk(dinner_end, 1290.0, rec_wp, rec_lbl, rec_pose, rec_prop))
-		blocks.append(_blk(1290.0, eve_hyg_start, str(def["berth_wp"]), "Wind Down", PuppetScript.POSE_SIT_SOFA))
+		blocks.append(_blk(1290.0, eve_hyg_start, str(def["berth_wp"]) + "_side", "Wind Down", PuppetScript.POSE_IDLE))
 		blocks.append(_blk(eve_hyg_start, eve_hyg_end, eve_pod_wp, "Evening Hygiene", PuppetScript.POSE_HYGIENE_VANITY))
-		blocks.append(_blk(eve_hyg_end, 1600.0, str(def["berth_wp"]), "Sleeping", PuppetScript.POSE_SLEEP))
+		blocks.append(_blk(eve_hyg_end, 1600.0, str(def["berth_wp"]), "Sleeping", PuppetScript.POSE_SLEEP_SUPINE))
 
 		schedules[cid] = blocks
 
@@ -1382,11 +1382,17 @@ func _build_hab_living_graph(hx: float, pfx: String, berth_ids: Array[String]) -
 	_add_wp_at(hx, pfx + "common_center", 0.00, LIVING_FLOOR_Y, 2.50)
 	_add_wp_at(hx, pfx + "airlock_console", 0.00, LIVING_FLOOR_Y, 4.90, PI) # faces +Z toward inner airlock hatch/console
 
+	# Exact SiteBuilder _add_berth() platform bed centers & N-S alignment (headboard/pillows at North +Z!):
+	#   B1/B2 (West outer wall x=-11.0): bed_cx = -10.34, bedside rug x = -9.15
+	#   B3/B4 (East outer wall x=+11.0): bed_cx = +10.34, bedside rug x = +9.15
+	#   B1/B3 (South shell in_z0=-5.10): bed_cz = -4.060, pillow_z = -3.360
+	#   B2/B4 (Divider in_z0=-2.325):    bed_cz = -1.285, pillow_z = -0.585
+	#   Facing yaw = 0.0 aligns POSE_SLEEP_SUPINE (+PI/2 Pelvis.x) strictly lengthwise with Head on North pillow (+Z)!
 	var berth_coords := [
-		[-4.60, -3.375, -9.20, -4.06, pfx + "corridor_w_s", -PI * 0.5],
-		[-4.60, -0.60, -9.20, -1.29, pfx + "corridor_w_n", -PI * 0.5],
-		[4.60, -3.375, 9.20, -4.06, pfx + "corridor_e_s", PI * 0.5],
-		[4.60, -0.60, 9.20, -1.29, pfx + "corridor_e_n", PI * 0.5],
+		[-4.60, -3.375, -9.15, -4.060, -10.34, -4.060, pfx + "corridor_w_s", -PI * 0.5, 0.0],
+		[-4.60, -0.600, -9.15, -1.285, -10.34, -1.285, pfx + "corridor_w_n", -PI * 0.5, 0.0],
+		[ 4.60, -3.375,  9.15, -4.060,  10.34, -4.060, pfx + "corridor_e_s",  PI * 0.5, 0.0],
+		[ 4.60, -0.600,  9.15, -1.285,  10.34, -1.285, pfx + "corridor_e_n",  PI * 0.5, 0.0],
 	]
 	for bi in range(4):
 		var bid: String = berth_ids[bi]
@@ -1394,9 +1400,11 @@ func _build_hab_living_graph(hx: float, pfx: String, berth_ids: Array[String]) -
 			continue # Reserved Player Bedroom in H2!
 		var bc: Array = berth_coords[bi]
 		_add_wp_at(hx, bid + "_door", float(bc[0]), LIVING_FLOOR_Y, float(bc[1]))
-		_add_wp_at(hx, bid, float(bc[2]), LIVING_FLOOR_Y, float(bc[3]), float(bc[5]))
-		_connect(str(bc[4]), bid + "_door")
-		_connect(bid + "_door", bid)
+		_add_wp_at(hx, bid + "_side", float(bc[2]), LIVING_FLOOR_Y, float(bc[3]), float(bc[7]))
+		_add_wp_at(hx, bid, float(bc[4]), LIVING_FLOOR_Y, float(bc[5]), float(bc[8]))
+		_connect(str(bc[6]), bid + "_door")
+		_connect(bid + "_door", bid + "_side")
+		_connect(bid + "_side", bid)
 
 	# Dedicated inside-pod hygiene stations (vanity mirror + shower stall strictly inside :hygiene_w / :hygiene_e!)
 	_add_wp_at(hx, pfx + "hyg_w_door", -2.15, LIVING_FLOOR_Y, -2.25)

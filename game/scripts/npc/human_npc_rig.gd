@@ -18,6 +18,8 @@ extends Node3D
 
 const SHARED_ANIM_GLB_PATH := "res://assets/npc/animations/crew_shared_anims.glb"
 const SHARED_ANIM_MANIFEST_PATH := "res://assets/npc/animations/crew_shared_anims.manifest.json"
+const GlbAssetCacheScript := preload("res://scripts/core/glb_asset_cache.gd")
+const DRINK_TIST_MUG_GLB := "res://assets/props/drinkware/drink_tist_mug.glb"
 
 const SUPPORTED_STATES := [
 	"idle_standing",
@@ -547,8 +549,8 @@ func _configure_rendering_hygiene() -> void:
 
 
 func _attach_tist_coffee_mug() -> void:
-	## Attaches Dr. Harlan Reeves' signature chipped ceramic TIST coffee mug cleanly to hand_l
-	## as a single combined 1-draw-call vertex-colored SurfaceTool mesh (keeps draw calls lean!).
+	## Attaches Dr. Harlan Reeves' signature hollow chipped ceramic TIST coffee mug
+	## (res://assets/props/drinkware/drink_tist_mug.glb via GlbAssetCache) cleanly to hand_l.
 	if _skeleton == null:
 		return
 	if _skeleton.find_bone("hand_l") >= 0:
@@ -559,83 +561,27 @@ func _attach_tist_coffee_mug() -> void:
 
 		_mug_root = Node3D.new()
 		_mug_root.name = "TistCoffeeMugProp"
-		# Position is updated cleanly in _keep_mug_upright() relative to hand_l wrist so the
-		# handle seats directly inside his curled left fingers with zero hand or thigh clipping.
+		# Position & level basis are maintained cleanly in _keep_mug_upright() relative to hand_l wrist
+		# so the handle seats directly inside his curled left fingers with zero hand or thigh clipping.
 		_mug_root.position = Vector3(-0.085, 0.026, -0.052)
 		attach.add_child(_mug_root)
 
-		var st := SurfaceTool.new()
-		st.begin(Mesh.PRIMITIVE_TRIANGLES)
-
-		var append_part := func(prim: Mesh, xform: Transform3D, col: Color) -> void:
-			var mdt := MeshDataTool.new()
-			var arr_m := ArrayMesh.new()
-			arr_m.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, prim.get_mesh_arrays())
-			mdt.create_from_surface(arr_m, 0)
-			st.set_color(col)
-			for fi in range(mdt.get_face_count()):
-				for k in range(3):
-					var vi := mdt.get_face_vertex(fi, k)
-					st.set_normal((xform.basis * mdt.get_vertex_normal(vi)).normalized())
-					st.add_vertex(xform * mdt.get_vertex(vi))
-
-		var body_m := CylinderMesh.new()
-		body_m.top_radius = 0.040
-		body_m.bottom_radius = 0.038
-		body_m.height = 0.096
-		body_m.radial_segments = 18
-		append_part.call(body_m, Transform3D.IDENTITY, Color(0.76, 0.72, 0.65))  # Warm matte stoneware cream (never blows out under ACES!)
-
-		# Burnt-orange TIST accent band + rim trim matching approved Detail 01
-		var band_m := CylinderMesh.new()
-		band_m.top_radius = 0.041
-		band_m.bottom_radius = 0.041
-		band_m.height = 0.022
-		band_m.radial_segments = 18
-		append_part.call(band_m, Transform3D(Basis.IDENTITY, Vector3(0.0, 0.002, 0.0)), Color(0.58, 0.21, 0.10))  # Rich terracotta burnt orange
-
-		var rim_ring := CylinderMesh.new()
-		rim_ring.top_radius = 0.0405
-		rim_ring.bottom_radius = 0.0405
-		rim_ring.height = 0.005
-		rim_ring.radial_segments = 18
-		append_part.call(rim_ring, Transform3D(Basis.IDENTITY, Vector3(0.0, 0.045, 0.0)), Color(0.45, 0.16, 0.09))
-
-		# Glossy opaque strong black coffee meniscus (#120A06) — zero cream!
-		var coffee_m := CylinderMesh.new()
-		coffee_m.top_radius = 0.0345
-		coffee_m.bottom_radius = 0.0345
-		coffee_m.height = 0.004
-		coffee_m.radial_segments = 16
-		append_part.call(coffee_m, Transform3D(Basis.IDENTITY, Vector3(0.0, 0.041, 0.0)), Color(0.03, 0.015, 0.008))
-
-		# Handle oriented backward (+Z in leveled mug frame) so Harlan's lowered left fingers
-		# hook naturally through the handle with the ceramic barrel hanging cleanly forward & clear of thigh!
-		var handle_m := TorusMesh.new()
-		handle_m.inner_radius = 0.016
-		handle_m.outer_radius = 0.023
-		handle_m.rings = 12
-		handle_m.ring_segments = 8
-		append_part.call(handle_m, Transform3D(Basis.from_euler(Vector3(0.0, 0.0, PI * 0.5)), Vector3(0.0, 0.008, 0.042)), Color(0.76, 0.72, 0.65))
-
-		# Exposed stoneware chip on the rim (#746B61)
-		var chip_m := BoxMesh.new()
-		chip_m.size = Vector3(0.011, 0.008, 0.007)
-		append_part.call(chip_m, Transform3D(Basis.IDENTITY, Vector3(0.022, 0.046, -0.028)), Color(0.38, 0.34, 0.30))
-
-		var mug_mat := StandardMaterial3D.new()
-		mug_mat.vertex_color_use_as_albedo = true
-		mug_mat.roughness = 0.24
-		mug_mat.metallic = 0.02
-		mug_mat.clearcoat_enabled = true
-		mug_mat.clearcoat = 0.55
-		mug_mat.clearcoat_roughness = 0.09
-
-		var mug_mi := MeshInstance3D.new()
-		mug_mi.name = "TistCoffeeMug"
-		mug_mi.mesh = st.commit()
-		mug_mi.material_override = mug_mat
-		_mug_root.add_child(mug_mi)
+		var mug_glb: Node3D = GlbAssetCacheScript.instantiate_glb(DRINK_TIST_MUG_GLB)
+		if mug_glb != null:
+			mug_glb.name = "TistCoffeeMug"
+			# drink_tist_mug.glb: origin y=0 at bottom center, height=0.098 m, handle along +X, logo along +Z.
+			# Shift y = -0.049 m to center vertically on _mug_root; rot_y = -PI/2 maps +X handle -> +Z
+			# (hooking cleanly into Harlan's lowered left fingers) and +Z TIST logo -> -X (outward facing!).
+			mug_glb.position = Vector3(0.0, -0.049, 0.0)
+			mug_glb.rotation = Vector3(0.0, -PI * 0.5, 0.0)
+			_mug_root.add_child(mug_glb)
+			var stack: Array[Node] = [mug_glb]
+			while not stack.is_empty():
+				var cur: Node = stack.pop_back()
+				if cur is MeshInstance3D and cur.name == "LiquidSurface":
+					(cur as MeshInstance3D).visible = true
+				for ch in cur.get_children():
+					stack.append(ch)
 
 
 func _keep_mug_upright() -> void:

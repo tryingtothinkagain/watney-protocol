@@ -478,10 +478,57 @@ func _run() -> void:
 	_assert(nadya_sit_pose == "SIT_DINING" and nadya_hip != null and nadya_hip.rotation.x > 1.0,
 		"Lunch seated pose bends hips cleanly (pose=%s, hip_x=%.2f rad)" % [nadya_sit_pose, nadya_hip.rotation.x if nadya_hip != null else 0.0])
 
+	# Rigorous 02:00 LMST Supine Sleep Verification across ALL 11 crew berths!
+	# Exact SiteBuilder _add_berth() mattress top = 0.19 + 0.490 = 0.680 m; bed axis foot->pillow = +Z (0, 0, +1).
 	clock.call("set_time", 1, 120.0)
 	crew._snap_all_to_current_time()
-	_assert(crew.get_crew_pose("nadya") == "SLEEP" and nadya_pel != null and absf(nadya_pel.rotation.x) > 1.2,
-		"Sleeping pose lies supine horizontally on berth mattress (pelvis_x=%.2f rad)" % (nadya_pel.rotation.x if nadya_pel != null else 0.0))
+	await process_frame
+	var berth_bed_truth := {
+		"nadya":  {"hx": -30.0, "cx": -10.34, "pillow_z": -3.360}, # H1 B1
+		"cal":    {"hx": -30.0, "cx": -10.34, "pillow_z": -0.585}, # H1 B2
+		"mateo":  {"hx": -30.0, "cx":  10.34, "pillow_z": -3.360}, # H1 B3
+		"samira": {"hx": -30.0, "cx":  10.34, "pillow_z": -0.585}, # H1 B4
+		"tessa":  {"hx":   0.0, "cx": -10.34, "pillow_z": -3.360}, # H2 B1
+		"keiko":  {"hx":   0.0, "cx": -10.34, "pillow_z": -0.585}, # H2 B2
+		"kwame":  {"hx":   0.0, "cx":  10.34, "pillow_z": -3.360}, # H2 B3
+		"elena":  {"hx":  30.0, "cx": -10.34, "pillow_z": -3.360}, # H3 B1
+		"lukas":  {"hx":  30.0, "cx": -10.34, "pillow_z": -0.585}, # H3 B2
+		"mei":    {"hx":  30.0, "cx":  10.34, "pillow_z": -3.360}, # H3 B3
+		"ollie":  {"hx":  30.0, "cx":  10.34, "pillow_z": -0.585}, # H3 B4
+	}
+	const MATTRESS_TOP_Y: float = 0.19 + 0.490 # 0.680 m
+	var all_sleep_aligned := true
+	var min_spine_dot := 1.0
+	var max_pillow_err := 0.0
+	var min_body_clear := 99.0
+	var max_body_clear := -99.0
+	for cid in expected_ids:
+		var pn: Node3D = crew.get_crew_node(cid)
+		var pel: Node3D = pn.find_child("Pelvis", true, false) as Node3D
+		var cran: Node3D = pn.find_child("Cranium", true, false) as Node3D
+		var pose_now: String = crew.get_crew_pose(cid)
+		var truth: Dictionary = berth_bed_truth[cid] as Dictionary
+		var pillow_world := Vector3(float(truth["hx"]) + float(truth["cx"]), MATTRESS_TOP_Y, float(truth["pillow_z"]))
+		if pose_now != "SLEEP_SUPINE" or pel == null or cran == null:
+			push_error("Sleep FAIL %s: pose=%s pel=%s cran=%s" % [cid, pose_now, str(pel), str(cran)])
+			all_sleep_aligned = false
+			continue
+		var p_pos: Vector3 = pel.global_position
+		var h_pos: Vector3 = cran.global_position
+		var spine_dir: Vector3 = (h_pos - p_pos).normalized()
+		var spine_dot: float = spine_dir.dot(Vector3(0.0, 0.0, 1.0))
+		var pillow_xz_err: float = Vector2(h_pos.x - pillow_world.x, h_pos.z - pillow_world.z).length()
+		var pel_clear: float = p_pos.y - MATTRESS_TOP_Y
+		var head_clear: float = h_pos.y - MATTRESS_TOP_Y
+		min_spine_dot = minf(min_spine_dot, spine_dot)
+		max_pillow_err = maxf(max_pillow_err, pillow_xz_err)
+		min_body_clear = minf(min_body_clear, minf(pel_clear, head_clear))
+		max_body_clear = maxf(max_body_clear, maxf(pel_clear, head_clear))
+		if spine_dot < 0.96 or pillow_xz_err > 0.28 or pel_clear < 0.02 or pel_clear > 0.25 or head_clear < 0.02 or head_clear > 0.25:
+			push_error("Sleep alignment FAIL for %s: dot=%.3f pillow_err=%.3f pel_clr=%.3f head_clr=%.3f" % [cid, spine_dot, pillow_xz_err, pel_clear, head_clear])
+			all_sleep_aligned = false
+	_assert(all_sleep_aligned,
+		"All 11 crew sleep strictly lengthwise in SLEEP_SUPINE on top of mattress with head on pillow (min_dot=%.3f >= 0.96, max_pillow_err=%.3f m <= 0.28, clr=[%.3f..%.3f] m)" % [min_spine_dot, max_pillow_err, min_body_clear, max_body_clear])
 
 	# Realistic Hygiene Dwell (>= 8 sim min continuously inside :hygiene_w or :hygiene_e + SHOWER & VANITY poses!)
 	var sol1_sched: Dictionary = CrewRoutines.build_sol_schedule(1)

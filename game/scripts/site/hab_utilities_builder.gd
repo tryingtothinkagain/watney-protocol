@@ -1570,9 +1570,19 @@ static func build_h3_lab_fitouts(sb: Node, parent: Node3D) -> void:
 	sb.call("_prop_pbr_box", Vector3(0.58, 0.34, 0.04), bezel_m, Vector3(-4.45, ftop + 1.08, 5.16), e1, false, false)
 	sb.call("_emissive_box", Vector3(0.52, 0.28, 0.012), Color(0.10, 0.22, 0.30), Color(0.22, 0.62, 0.78), 0.80, Vector3(-4.45, ftop + 1.08, 5.13), e1)
 	sb.call("_prop_pbr_box", Vector3(0.42, 0.24, 0.36), cab_wht_m, Vector3(-3.55, ftop + 0.94, 4.96), e1, false, true)
-	# East wall quiet psych/interview seating nook (upholstered lounge chair + low wood side table)
-	sb.call("_prop_pbr_box", Vector3(0.68, 0.36, 0.72), cushion_m, Vector3(-3.04, ftop + 0.26, 2.75), e1, true, true)
-	sb.call("_prop_pbr_box", Vector3(0.16, 0.52, 0.72), cushion_m, Vector3(-2.76, ftop + 0.64, 2.75), e1, false, true)
+	# East wall quiet psych/interview seating nook (Hero plush lounge armchair GLB + low wood side table)
+	var chair_glb: Variant = sb.call(
+		"_mount_lab_hero_glb",
+		e1,
+		"ElenaQuietNookArmchair_GLB",
+		"res://assets/props/living/hab_lounge_armchair.glb",
+		Vector3(-3.04, ftop, 2.75),
+		-PI * 0.5,
+		Vector3(0.79, 0.85, 0.80)
+	)
+	if chair_glb == null:
+		sb.call("_prop_pbr_box", Vector3(0.68, 0.36, 0.72), cushion_m, Vector3(-3.04, ftop + 0.26, 2.75), e1, true, true)
+		sb.call("_prop_pbr_box", Vector3(0.16, 0.52, 0.72), cushion_m, Vector3(-2.76, ftop + 0.64, 2.75), e1, false, true)
 	sb.call("_prop_pbr_box", Vector3(0.42, 0.44, 0.42), wood_m, Vector3(-3.00, ftop + 0.22, 3.45), e1, true, true)
 	# North wall Human Factors board centered cleanly above PVT desk (keeps all 5 West & East felt baffles symmetrical!)
 	_add_board_label(e1, Vector3(-4.55, ftop + 1.82, 5.45), PI, Vector2(1.36, 0.66),
