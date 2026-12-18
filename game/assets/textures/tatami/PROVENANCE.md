@@ -38,3 +38,25 @@ All 10 bespoke ISRU & aerospace material tiles were rendered orthographically to
 | 14 | `14_isru_basalt_fiber_wool_plug.png` | Dense multi-angle felted dark bronze-charcoal spun Martian basalt-fiber wool mat | Hydroponic root plugs & high-temp furnace/hab insulation | Original work (Watney-Protocol) |
 | 15 | `15_isru_perforated_anti_slip_grate.png` | Gunmetal steel diamond-plate & perforated anti-slip airlock deck w/ Martian ochre regolith settled in recesses | Airlock floors, rover ramps, ISRU catwalks & gantry decks | Original work (Watney-Protocol) |
 | 16 | `16_isru_solar_imm3j_rollout_cells.png` | Flexible space-grade IMM3J triple-junction PV blanket (4×4 chamfered GaAs cells, silver busbars/fingers, dark Kapton gaps) | Roll-out Martian solar arrays & rover deck PV wings | Original work (Watney-Protocol) |
+
+---
+
+## Pack 01 Targeted Re-Bakes Promoted (05b, 06b, 11b; 13b rejected)
+
+# Watney-Protocol — Mars + ISRU Pack 01 Targeted Re-Bakes Provenance
+
+**Seeds Directory:** `D:\TatamiSeeds\mars_isru_pack_01_rebakes\`
+**Baked PBR Output Directory:** `D:\TatamiOutputs\mars_isru_pack_01_rebakes\`
+**Resolution / Tiling:** All 4 seed tiles are `1024×1024` 8-bit RGB PNG, strictly top-down nadir, evenly lit, and seamlessly tiled across X & Y.
+**Commercial Licensing:** **100% Commercial-Safe** — 1 U.S. Government / NASA / JPL public-domain MAHLI nadir close-up (`PIA16566`) + 3 original procedural Cycles studio renders authored in Blender 5.3.1.
+
+---
+
+## Seed Inventory & Provenance
+
+| # | Seed Filename | Source / Generator | Exact Provenance & Fix vs Pack 01 | License |
+|---|---|---|---|---|
+| 05b | `05b_mars_frost_permafrost_nadir.png` | Hybrid NASA PD (`PIA24728` + `PIA16566`) + Blender 5.3.1 Cycles orthographic nadir studio render (`render_rebakes_blender.py`) | NASA Images API (`images-api.nasa.gov`) verified `0` straight-down nadir Mars water-frost regolith photographs (Viking 2 `PIA11132` is oblique; Phoenix RAC/SSI trench shots are angled/small). Composited real seamless nadir NASA WATSON vesicular Martian basalt (`PIA24728`) & MAHLI compacted regolith (`PIA16566`) in Blender 5.3.1 Cycles with periodic 4D permafrost undulations and localized crystalline white-blue water-frost rime patches in cold hollows. | Public Domain (NASA/JPL-Caltech/MSSS) + Original work (Watney-Protocol) |
+| 06b | `06b_mars_compacted_rover_soil_seamless.png` | NASA Photojournal `PIA16566` (*Close-up of Brushed Area on Martian Rock Target Ekwir_1*, Curiosity MAHLI) | Direct NASA Images API original `http://images-assets.nasa.gov/image/PIA16566/PIA16566~orig.jpg` (`1605×1196`), interior nadir crop `(340, 20, 1460, 1140)` (zero scale bar), seamlessly tiled via Efros & Freeman dynamic-programming minimum-error seam carving (`build_06b_candidates.py`) — eliminates Pack 01 `06`'s vertical center height seam. | Public Domain (NASA/JPL-Caltech/MSSS) |
+| 11b | `11b_isru_silver_mli_cryo_foil_shifted.png` | Original Blender 5.3.1 Cycles orthographic nadir studio render (`render_rebakes_blender.py`) | Broad, softer realistic `SMOOTH_F1` aluminized-Mylar foil crinkles (removing Pack 01 `11`'s noisy high-freq speckle) + subtle `8×8` ripstop Dacron scrim grid **phase-shifted by `+0.5` cell** so no grid line lies on pixel borders `0` or `1023`. | Original work (Watney-Protocol) |
+| 13b | `13b_isru_monolithic_ti_al_billet_seamless.png` | Original Blender 5.3.1 Cycles orthographic nadir studio render (`render_rebakes_blender.py`) | Pure **zero-grid monolithic** CNC fly-cut `Al-Li 2195 / Ti-6Al-4V` aerospace billet — removes Pack 01 `13`'s `2×2` dark panel cross-seams while keeping continuous overlapping satin CNC circular fly-cut milling arcs & brushed grain. | Original work (Watney-Protocol) |

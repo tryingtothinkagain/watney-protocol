@@ -1,0 +1,233 @@
+{
+  "pass": "D-034_living_hero_props",
+  "generator": "build_living_hero_props.py",
+  "blender_version": "5.3.1",
+  "props": {
+    "living_h2_keiko_moss_credenza": {
+      "file": "living_h2_keiko_moss_credenza.glb",
+      "path": "C:\\Users\\Samuel\\.gemini\\antigravity\\brain\\5cd257d6-8992-49f6-bd17-57ade1d62bb6\\scratch\\living_hero_props\\living_h2_keiko_moss_credenza.glb",
+      "size_mb": 12.967,
+      "total_tris": 9507,
+      "material_count": 4,
+      "materials": [
+        "Mat_Keiko_BotanicalAndBasalt_2K",
+        "Mat_Keiko_CredenzaWoodMetal_2K",
+        "Mat_Keiko_GrowBarEmissive",
+        "Mat_Keiko_TerrariumGlass"
+      ],
+      "named_glass_subnodes": [
+        "TerrariumGlass"
+      ],
+      "named_emissive_subnodes": [
+        "GrowBarEmissive"
+      ],
+      "aabb_min_godot": [
+        -0.8,
+        0.0,
+        -0.24
+      ],
+      "aabb_max_godot": [
+        0.8,
+        1.38,
+        0.24
+      ],
+      "size_godot": [
+        1.6,
+        1.38,
+        0.48
+      ],
+      "nodes": [
+        {
+          "name": "Credenza_Body_And_Botanicals",
+          "tris": 9243,
+          "materials": [
+            "Mat_Keiko_CredenzaWoodMetal_2K",
+            "Mat_Keiko_BotanicalAndBasalt_2K"
+          ],
+          "aabb_min": [
+            -0.8,
+            0.0,
+            -0.24
+          ],
+          "aabb_max": [
+            0.8,
+            1.38,
+            0.24
+          ]
+        },
+        {
+          "name": "TerrariumGlass",
+          "tris": 220,
+          "materials": [
+            "Mat_Keiko_TerrariumGlass"
+          ],
+          "aabb_min": [
+            -0.379,
+            0.15,
+            -0.179
+          ],
+          "aabb_max": [
+            0.379,
+            1.11,
+            0.179
+          ]
+        },
+        {
+          "name": "GrowBarEmissive",
+          "tris": 44,
+          "materials": [
+            "Mat_Keiko_GrowBarEmissive"
+          ],
+          "aabb_min": [
+            -0.655,
+            1.321,
+            -0.002
+          ],
+          "aabb_max": [
+            0.655,
+            1.335,
+            0.032
+          ]
+        }
+      ]
+    },
+    "living_h3_elena_game_table": {
+      "file": "living_h3_elena_game_table.glb",
+      "path": "C:\\Users\\Samuel\\.gemini\\antigravity\\brain\\5cd257d6-8992-49f6-bd17-57ade1d62bb6\\scratch\\living_hero_props\\living_h3_elena_game_table.glb",
+      "size_mb": 10.605,
+      "total_tris": 7548,
+      "material_count": 3,
+      "materials": [
+        "Mat_Elena_BoardGameAtlas_2K",
+        "Mat_Elena_CharcoalFelt_2K",
+        "Mat_Elena_WalnutAndMetal_2K"
+      ],
+      "named_glass_subnodes": [],
+      "named_emissive_subnodes": [],
+      "aabb_min_godot": [
+        -0.8192,
+        0.0,
+        -0.7132
+      ],
+      "aabb_max_godot": [
+        0.815,
+        0.7671,
+        0.7111
+      ],
+      "size_godot": [
+        1.6342,
+        0.7671,
+        1.4243
+      ],
+      "nodes": [
+        {
+          "name": "Elena_GameTable_And_BoardGame",
+          "tris": 7548,
+          "materials": [
+            "Mat_Elena_WalnutAndMetal_2K",
+            "Mat_Elena_CharcoalFelt_2K",
+            "Mat_Elena_BoardGameAtlas_2K"
+          ],
+          "aabb_min": [
+            -0.8192,
+            0.0,
+            -0.7132
+          ],
+          "aabb_max": [
+            0.815,
+            0.7671,
+            0.7111
+          ]
+        }
+      ]
+    },
+    "living_h3_mei_basalt_ceramics": {
+      "file": "living_h3_mei_basalt_ceramics.glb",
+      "path": "C:\\Users\\Samuel\\.gemini\\antigravity\\brain\\5cd257d6-8992-49f6-bd17-57ade1d62bb6\\scratch\\living_hero_props\\living_h3_mei_basalt_ceramics.glb",
+      "size_mb": 10.95,
+      "total_tris": 8998,
+      "material_count": 4,
+      "materials": [
+        "Mat_Mei_BasaltCeramics_2K",
+        "Mat_Mei_BasaltGlass",
+        "Mat_Mei_ShelfAccentEmissive",
+        "Mat_Mei_ShelfHardware_2K"
+      ],
+      "named_glass_subnodes": [
+        "BasaltGlassVases"
+      ],
+      "named_emissive_subnodes": [
+        "ShelfAccentEmissive"
+      ],
+      "aabb_min_godot": [
+        -0.575,
+        -0.044,
+        -0.0
+      ],
+      "aabb_max_godot": [
+        0.575,
+        0.3658,
+        0.24
+      ],
+      "size_godot": [
+        1.15,
+        0.4098,
+        0.24
+      ],
+      "nodes": [
+        {
+          "name": "Mei_Shelf_And_Stoneware",
+          "tris": 6290,
+          "materials": [
+            "Mat_Mei_ShelfHardware_2K",
+            "Mat_Mei_BasaltCeramics_2K"
+          ],
+          "aabb_min": [
+            -0.575,
+            -0.044,
+            -0.0
+          ],
+          "aabb_max": [
+            0.575,
+            0.3658,
+            0.24
+          ]
+        },
+        {
+          "name": "BasaltGlassVases",
+          "tris": 2664,
+          "materials": [
+            "Mat_Mei_BasaltGlass"
+          ],
+          "aabb_min": [
+            0.369,
+            0.0,
+            0.066
+          ],
+          "aabb_max": [
+            0.541,
+            0.285,
+            0.185
+          ]
+        },
+        {
+          "name": "ShelfAccentEmissive",
+          "tris": 44,
+          "materials": [
+            "Mat_Mei_ShelfAccentEmissive"
+          ],
+          "aabb_min": [
+            -0.515,
+            -0.038,
+            0.048
+          ],
+          "aabb_max": [
+            0.515,
+            -0.033,
+            0.062
+          ]
+        }
+      ]
+    }
+  }
+}

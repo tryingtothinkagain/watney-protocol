@@ -2458,17 +2458,45 @@ static func _ensure_materials() -> Dictionary:
 	mli_gold.uv1_scale = Vector3(2.2, 2.2, 2.2)
 	_mats["mli_gold"] = mli_gold
 
-	# 3. Crinkled Silver Mylar MLI cryogenic foil
+	# 3. Promoted 11b Comfy-Tatami Quilted Silver Aluminized-Mylar MLI Cryo Foil (Sabatier -> Pad 1/Pad 2 Cryo Manifolds!)
+	# Loaded via GlbAssetCache (BC1 basecolor/ORM + BC5/RGTC Scharr OpenGL +Y normal; leaves isru_ch4_tank.glb untouched!)
+	const SILVER_MLI_BASE := "res://assets/textures/tatami/isru_silver_mli_cryo_foil_basecolor.png"
+	const SILVER_MLI_NRM := "res://assets/textures/tatami/isru_silver_mli_cryo_foil_normal.png"
+	const SILVER_MLI_ORM := "res://assets/textures/tatami/isru_silver_mli_cryo_foil_rough_ao_height.png"
+	var sm_alb: Texture2D = GlbAssetCacheScript.load_compressed_texture(SILVER_MLI_BASE, 1024, false, false)
+	var sm_nrm: Texture2D = GlbAssetCacheScript.load_compressed_texture(SILVER_MLI_NRM, 1024, true, false)
+	var sm_orm: Texture2D = GlbAssetCacheScript.load_compressed_texture(SILVER_MLI_ORM, 1024, false, false)
+
 	var mli_silver := StandardMaterial3D.new()
-	mli_silver.albedo_color = Color(0.84, 0.86, 0.90)
-	mli_silver.albedo_texture = mli_tex["albedo"]
-	mli_silver.normal_enabled = true
-	mli_silver.normal_texture = mli_tex["normal"]
-	mli_silver.normal_scale = 0.82
-	mli_silver.metallic = 0.90
-	mli_silver.roughness = 0.25
+	mli_silver.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS_ANISOTROPIC
 	mli_silver.uv1_triplanar = true
-	mli_silver.uv1_scale = Vector3(2.2, 2.2, 2.2)
+	mli_silver.uv1_world_triplanar = true
+	if sm_alb != null:
+		mli_silver.albedo_color = Color(0.92, 0.94, 0.96)
+		mli_silver.albedo_texture = sm_alb
+		mli_silver.metallic = 0.72
+		mli_silver.roughness = 1.0
+		mli_silver.uv1_scale = Vector3(1.15, 1.15, 1.15)
+		if sm_nrm != null:
+			mli_silver.normal_enabled = true
+			mli_silver.normal_texture = sm_nrm
+			mli_silver.normal_scale = 0.70
+		if sm_orm != null:
+			mli_silver.roughness_texture = sm_orm
+			mli_silver.roughness_texture_channel = BaseMaterial3D.TEXTURE_CHANNEL_RED
+			mli_silver.ao_enabled = true
+			mli_silver.ao_texture = sm_orm
+			mli_silver.ao_texture_channel = BaseMaterial3D.TEXTURE_CHANNEL_GREEN
+			mli_silver.ao_light_affect = 0.50
+	else:
+		mli_silver.albedo_color = Color(0.84, 0.86, 0.90)
+		mli_silver.albedo_texture = mli_tex["albedo"]
+		mli_silver.normal_enabled = true
+		mli_silver.normal_texture = mli_tex["normal"]
+		mli_silver.normal_scale = 0.82
+		mli_silver.metallic = 0.90
+		mli_silver.roughness = 0.25
+		mli_silver.uv1_scale = Vector3(2.2, 2.2, 2.2)
 	_mats["mli_silver"] = mli_silver
 
 	# 4. Deep Blue-Black Triple-Junction PV Silicon with thin silver gridlines & busbars

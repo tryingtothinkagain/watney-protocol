@@ -34,6 +34,7 @@ func _run() -> void:
 	_test_lounge_nw_corner(scene)
 	_test_l1_shadow_budget_and_culling(scene)
 	_test_h1_rev21_interior(scene)
+	_test_d034_living_rooms(scene)
 	await _test_block2_empty_habs_and_tunnels(scene)
 
 	if _failures == 0:
@@ -407,6 +408,19 @@ func _test_lounge_nw_corner(scene: Node) -> void:
 		if absf(hab_x - (-30.0)) < 1.0:
 			var h1_tv := lr.find_child("H1_WestWall_TV", true, false) as Node3D
 			_assert(h1_tv != null, "H1 90-deg rotated West-wall TV (H1_WestWall_TV) mounted on SHELL_W")
+		else:
+			var std_tv := lr.find_child("WestWall_TV", true, false) as Node3D
+			_assert(std_tv != null, "Hab %.0f standardized 90-deg rotated West-wall TV (WestWall_TV) mounted on SHELL_W" % hab_x)
+		# Verify ZERO upstairs teleops acoustic half-partitions (width > 3.5 m at z ≈ 2.38) remain!
+		var teleops_parts := 0
+		for c_t: CollisionShape3D in cols:
+			var bs_t := c_t.shape as BoxShape3D
+			if bs_t == null:
+				continue
+			var gp_t := c_t.global_position
+			if gp_t.y > 0.25 and gp_t.y < 1.50 and absf(gp_t.z - 2.38) < 0.08 and bs_t.size.x > 3.5:
+				teleops_parts += 1
+		_assert(teleops_parts == 0, "Hab %.0f has ZERO retired upstairs teleops half-partitions" % hab_x)
 
 	# Verify BerthDoorCoatRack exists in all 12 berths on the door wall with NOTHING underneath it!
 	var coat_racks: Array[Node] = []
@@ -742,13 +756,16 @@ func _test_block2_empty_habs_and_tunnels(scene: Node) -> void:
 			_assert(inner_d != null and outer_d != null, "%s AirlockController exposes _inner_door & _outer_door" % hn)
 			if inner_d != null and outer_d != null:
 				_assert(outer_d.global_position.z < inner_d.global_position.z and outer_d.global_position.z < 23.0, "%s EVA airlock faces WORLD SOUTH (outer_z=%.2f < inner_z=%.2f)" % [hn, outer_d.global_position.z, inner_d.global_position.z])
-		# Zero personal effects / berth GLBs / custom NPC lab fitouts
+		# Zero personal effects / berth GLBs / custom NPC lab fitouts / H1-H3 living fitouts
 		var personal: Array[Node] = []
 		_collect_by_name(hr, "BerthPersonalProps", personal)
 		_collect_by_name(hr, "PlayerLabFitout", personal)
 		_collect_by_name(hr, "H1_BasementFitout", personal)
 		_collect_by_name(hr, "H1_LivingFitout", personal)
+		_collect_by_name(hr, "H2_LivingFitout", personal)
+		_collect_by_name(hr, "H3_LivingFitout", personal)
 		_assert(personal.is_empty(), "%s contains ZERO personal effects or custom NPC fitouts (found %d)" % [hn, personal.size()])
+		_assert(hr.find_child("WestWall_TV", true, false) != null, "%s standardized 90-deg rotated WestWall_TV mounted on SHELL_W" % hn)
 
 	# 6d. Interactive wall light switch works inside H5
 	var b1_panel := h5.find_child("SwitchPanel_BERTH_1", true, false)
@@ -855,6 +872,81 @@ func _step_ctrl(ctrl: Node, seconds: float) -> void:
 	for _i in range(steps):
 		if ctrl.is_physics_processing():
 			ctrl.call("_physics_process", dt)
+
+
+func _test_d034_living_rooms(scene: Node) -> void:
+	print("[Test 7] D-034 Living Room Customizations (H1 Safety Board, H2 Live Dry-Erase Produce Whiteboard, H3 Game/Ceramics)...")
+	var h1 := scene.get_node_or_null("H1") as Node3D
+	var h2 := scene.get_node_or_null("H2_PLAYER") as Node3D
+	var h3 := scene.get_node_or_null("H3") as Node3D
+	_assert(h1 != null and h2 != null and h3 != null, "H1, H2_PLAYER, and H3 roots exist")
+	if h1 == null or h2 == null or h3 == null:
+		return
+
+	# 7a. Hab 1 — Pioneer Clubhouse customizations & exact Director safety board text
+	_assert(h1.find_child("H1_ArcadiaMapAndSafetyBoard", true, false) != null, "H1 Arcadia Construction Map & Safety Board exists")
+	_assert(h1.find_child("H1_SamiraTeaFirstAidShelf", true, false) != null, "H1 Dr. Samira Tea & First-Aid Shelf exists")
+	var saf_hdr := h1.find_child("H1_SafetyHeaderLabel", true, false) as Label3D
+	_assert(saf_hdr != null, "H1_SafetyHeaderLabel exists")
+	if saf_hdr != null:
+		var flat_hdr := saf_hdr.text.replace("\n", " ")
+		_assert(flat_hdr.find("SOLS SINCE LAST INCIDENT REQUIRING EVA") >= 0, "H1 Safety Board reads exact 'SOLS SINCE LAST INCIDENT REQUIRING EVA' (got '%s')" % flat_hdr)
+		_assert(flat_hdr.find("LOST-TIME") < 0, "H1 Safety Board does NOT use deprecated 'LOST-TIME' wording")
+	var saf_sol := h1.find_child("H1_SafetyBoardLabel", true, false) as Label3D
+	_assert(saf_sol != null and saf_sol.text.find("047") >= 0, "H1_SafetyBoardLabel initializes at 047 on Sol 1")
+
+	# 7b. Hab 2 — Wet-Lab Community Kitchen & LIVE Dry-Erase Produce Price Whiteboard wired to MartianEconomy
+	var h2_fit := h2.find_child("H2_LivingFitout", true, false) as Node3D
+	_assert(h2_fit != null, "H2_LivingFitout exists")
+	_assert(h2.find_child("H2_TessaCoffeeCorner", true, false) != null, "H2 Tessa Nordic Coffee & Sourdough Corner exists")
+	_assert(h2.find_child("H2_SourdoughMotherLabel", true, false) != null, "H2 'SOL 1 MOTHER' sourdough jar label exists")
+	_assert(h2.find_child("H2_KeikoMossCredenza", true, false) != null, "H2 Keiko Illuminated Bryum Moss Credenza exists")
+	_assert(h2.find_child("H2_KwameCoreShelf", true, false) != null, "H2 Kwame Arcadia Core Display Shelf exists")
+	_assert(h2.find_child("H2_ReadingNook", true, false) != null, "H2 Warm Reading Nook Chair & Floor Lamp exists")
+	var wb_lbl := h2.find_child("H2_ProduceWhiteboardLabel", true, false) as Label3D
+	var joke_lbl := h2.find_child("H2_WhiteboardCoffeeJoke", true, false) as Label3D
+	_assert(wb_lbl != null, "H2_ProduceWhiteboardLabel exists")
+	_assert(joke_lbl != null and joke_lbl.text.find("$200,000") >= 0 and joke_lbl.text.find("COFFEE") >= 0, "H2 dry-erase whiteboard includes $200,000 Earth coffee joke line")
+	if wb_lbl != null:
+		_assert(wb_lbl.text.find("Butterhead Lettuce") >= 0 and wb_lbl.text.find("$8,500/kg") >= 0, "H2 whiteboard shows live default Butterhead Lettuce price ($8,500/kg)")
+		# Verify LIVE MartianEconomy updates push instantaneously to the dry-erase whiteboard!
+		var hydro_mgr := scene.get_node_or_null("HydroLabManager")
+		var econ: Object = null
+		if hydro_mgr != null and "sim" in hydro_mgr:
+			var sim_v: Variant = hydro_mgr.get("sim")
+			if sim_v != null and "economy" in sim_v:
+				econ = sim_v.get("economy") as Object
+		_assert(econ != null, "HydroLabManager exposes live MartianEconomy instance")
+		if econ != null:
+			econ.call("set_crop_price", "lettuce", 12345.0)
+			var inv: Variant = econ.get("inventory")
+			if inv is Dictionary and (inv as Dictionary).get("lettuce") is Dictionary:
+				((inv as Dictionary)["lettuce"] as Dictionary)["A"] = 2.75
+				econ.emit_signal("economy_changed")
+			_assert(wb_lbl.text.find("$12,345/kg") >= 0 and wb_lbl.text.find("2.75 kg") >= 0, "H2 dry-erase whiteboard live-updates from MartianEconomy (text='%s')" % wb_lbl.text.replace("\n", " | "))
+			# Restore default economy state cleanly
+			econ.call("set_crop_price", "lettuce", 8500.0)
+			if inv is Dictionary and (inv as Dictionary).get("lettuce") is Dictionary:
+				((inv as Dictionary)["lettuce"] as Dictionary)["A"] = 0.0
+				econ.emit_signal("economy_changed")
+
+	# 7c. Hab 3 — Game Night, Cinema & Ceramics Hub customizations
+	_assert(h3.find_child("H3_LivingFitout", true, false) != null, "H3_LivingFitout exists")
+	var gt_node := h3.find_child("H3_ElenaGameTable", true, false) as Node3D
+	_assert(gt_node != null, "H3 Elena 4-Seat Euro Board-Game Table exists")
+	var gt_col := h3.find_child("ElenaGameTableCollider", true, false) as StaticBody3D
+	if gt_col != null and gt_col.get_child_count() > 0:
+		var cs := gt_col.get_child(0) as CollisionShape3D
+		var bs := cs.shape as BoxShape3D
+		var gz0 := cs.position.z - bs.size.z * 0.5
+		var gz1 := cs.position.z + bs.size.z * 0.5
+		_assert(gz0 >= 0.54 and gz1 <= 2.02, "H3 Elena Game Table stays cleanly inside Z in [0.54..2.02] (got [%.2f..%.2f])" % [gz0, gz1])
+	var lb_lbl := h3.find_child("H3_LeaderboardLabel", true, false) as Label3D
+	_assert(lb_lbl != null and lb_lbl.text.find("LEADERBOARD") >= 0, "H3 Crew Polaroid & Game-Night Leaderboard Corkboard exists")
+	_assert(h3.find_child("H3_OllieHiFiStack", true, false) != null and h3.find_child("H3_ArcadiaNasLabel", true, false) != null, "H3 Ollie Hi-Fi Speaker Stack & ARCADIA-NAS media client exist")
+	_assert(h3.find_child("H3_MeiBasaltCeramics", true, false) != null, "H3 Mei Fired Martian Basalt-Ceramic Display Shelf exists")
+	var sh_lbl := h3.find_child("H3_SharadGlacierLabel", true, false) as Label3D
+	_assert(sh_lbl != null and sh_lbl.text.find("SHARAD") >= 0, "H3 Astrophotography Gallery & Lukas SHARAD Glacier Panorama exist")
 
 
 func _collect_by_name(n: Node, target: String, out: Array[Node]) -> void:

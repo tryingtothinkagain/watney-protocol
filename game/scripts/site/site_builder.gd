@@ -124,6 +124,15 @@ var _occupancy_rooms: Dictionary = {} # "<hab>:<zone_id>" -> room lighting & bou
 var _npc_room_occupancy: Dictionary = {} # "<hab>:<zone_id>" -> int awake NPC count
 var _last_occ_obs_pos: Vector3 = Vector3(1e9, 1e9, 1e9)
 var _occ_dirty: bool = true
+var _hydro_mgr: Node3D = null
+var _h2_produce_whiteboard_lbl: Label3D = null
+var _h2_econ_bound: bool = false
+var _h1_safety_sol_lbl: Label3D = null
+var _h1_safety_last_sol: int = -1
+
+const LIVING_GLB_H2_MOSS_CREDENZA := "res://assets/props/living/living_h2_keiko_moss_credenza.glb"
+const LIVING_GLB_H3_GAME_TABLE := "res://assets/props/living/living_h3_elena_game_table.glb"
+const LIVING_GLB_H3_CERAMICS := "res://assets/props/living/living_h3_mei_basalt_ceramics.glb"
 
 func _ready() -> void:
 	print("SiteBuilder: building blockout…")
@@ -140,8 +149,11 @@ func _ready() -> void:
 	_build_east_tjunction_stub(HAB_SPACING_X + ox, HAB_SPACING_X * 2.0 - ox, 0.0, "Tunnel_H3_EastStub", "H3", true, false, self)
 	_apply_night_dimming()
 	_update_hab_light_culling(true)
-	var hydro_mgr: Node3D = HydroLabManagerScript.new()
-	add_child(hydro_mgr)
+	_hydro_mgr = HydroLabManagerScript.new()
+	add_child(_hydro_mgr)
+	_bind_h2_produce_whiteboard_economy()
+	var init_sol_v: Variant = mars_clock.get("sol") if mars_clock != null else 1
+	_refresh_h1_safety_board(int(init_sol_v) if init_sol_v != null else 1)
 	_build_hud_hint()
 	_sanity_log()
 	print("SiteBuilder: done. children=", get_child_count())
@@ -1859,24 +1871,27 @@ func _build_h2_living(hab_root: Node3D, hab_name_override: String = "", empty_bl
 	var ftop := y0 + FLOOR_T * 0.5
 	var lounge_p: Node3D = (_cur_furn_groups.get("lounge", root) as Node3D) if empty_block2 else root
 	var galley_p: Node3D = (_cur_furn_groups.get("galley_dining", root) as Node3D) if empty_block2 else root
-	_build_lounge_props(lounge_p, ftop, is_h1)
-	# Director note: Hab 1 already has its dedicated basement NOC (B-01), so omit the common-area teleops station in H1!
-	if not is_h1:
-		_build_teleops_props(lounge_p, ftop)
+	_build_lounge_props(lounge_p, ftop, hname, empty_block2)
 	_build_kitchen_props(galley_p, ftop)
 	_build_dining_props(galley_p, ftop)
-	if is_h1 and not empty_block2:
-		_build_h1_living_fitout(root, ftop)
+	if not empty_block2:
+		if is_h1:
+			_build_h1_living_fitout(root, ftop)
+		elif is_h3:
+			_build_h3_living_fitout(root, ftop)
+		else:
+			_build_h2_living_fitout(root, ftop)
 
 	# Airlock entryway dark floor pad (trimmed to match beefy prefab cassette)
 	_floor(root, -2.25, 2.25, 4.8, H2_Z1, y0, Color(0.32, 0.33, 0.35), 3)
 	_build_airlock_interior(root, ftop)
 	return root
 
-func _build_lounge_props(root: Node3D, ftop: float, is_h1: bool = false) -> void:
-	## Crew Lounge / Rec: woven wool rug, sculpted L-sectional sofa with plump cushions & knit throw pillows,
-	## walnut coffee table with ceramic mug & datapad, and telemetry/media display.
-	## In H1 (no common-area teleops), rotated 90 degrees so the TV hangs flush on SHELL_W facing East!
+func _build_lounge_props(root: Node3D, ftop: float, hab_name: String = "", empty_block2: bool = false) -> void:
+	## Standardized D-034 Crew Lounge across ALL 6 habs (H1–H6):
+	## TV flush on SHELL_W (x = -10.945, facing East +X) above low walnut media console;
+	## East 3-seat main sofa at x = -7.52 facing West (-X) with North return chaise along SHELL_N (z = +4.99),
+	## and N-S coffee table at (-8.78, +3.45), freeing the entire SW living alcove (z in [0.45..2.05])!
 	var frame_m := _pbr_mat("powdercoat", Color(0.24, 0.25, 0.28))
 	var frame_lt_m := _pbr_mat("powdercoat", Color(0.30, 0.31, 0.34))
 	var sofa_m := _pbr_mat("linen", Color(0.40, 0.37, 0.34))
@@ -1889,201 +1904,74 @@ func _build_lounge_props(root: Node3D, ftop: float, is_h1: bool = false) -> void
 	var screen_bezel_m := _pbr_mat("powdercoat", Color(0.15, 0.16, 0.18))
 
 	# Shared sculpted sofa cushion meshes (watertight superellipsoids)
-	var seat_n_mesh := _mesh_superellipsoid(Vector3(0.89, 0.175, 0.76), 0.46, 0.38, false, 16, 10)
-	var back_n_mesh := _mesh_superellipsoid(Vector3(0.86, 0.42, 0.20), 0.52, 0.42, false, 16, 10)
 	var arm_n_mesh := _mesh_superellipsoid(Vector3(0.16, 0.40, 0.84), 0.42, 0.36, false, 14, 8)
-	var seat_w_mesh := _mesh_superellipsoid(Vector3(0.76, 0.175, 0.99), 0.46, 0.38, false, 16, 10)
-	var back_w_mesh := _mesh_superellipsoid(Vector3(0.20, 0.42, 0.96), 0.52, 0.42, false, 16, 10)
 	var arm_w_mesh := _mesh_superellipsoid(Vector3(0.86, 0.40, 0.16), 0.42, 0.36, false, 14, 8)
 	var throw_pil_mesh := _mesh_superellipsoid(Vector3(0.36, 0.30, 0.13), 0.72, 0.58, false, 14, 8)
 
-	if is_h1:
-		# H1 90-deg rotated lounge: TV flush on SHELL_W (x = -10.95, facing East +X) above low walnut console;
-		# L-sectional faces West (-X) with North return along SHELL_N, opening wide East & South walkways!
-		_prop_pbr_box(Vector3(2.35, 0.014, 3.60), rug_edge_m, Vector3(-8.78, ftop + 0.007, 3.65), root, false, false)
-		_prop_pbr_box(Vector3(2.05, 0.017, 3.30), rug_body_m, Vector3(-8.78, ftop + 0.009, 3.65), root, false, false)
+	_prop_pbr_box(Vector3(2.35, 0.014, 3.60), rug_edge_m, Vector3(-8.78, ftop + 0.007, 3.65), root, false, false)
+	_prop_pbr_box(Vector3(2.05, 0.017, 3.30), rug_body_m, Vector3(-8.78, ftop + 0.009, 3.65), root, false, false)
 
-		# East 3-seat main sofa section facing West (-X) toward SHELL_W TV (x in [-7.94..-7.075], z in [2.135..4.985])
-		var es_x := -7.52
-		var es_z := 3.56
-		_prop_pbr_box(Vector3(0.84, 0.13, 2.85), frame_m, Vector3(es_x, ftop + 0.18, es_z), root, true, true)
-		for lx: float in [es_x - 0.35, es_x + 0.35]:
-			for lz: float in [es_z - 1.30, es_z + 1.30]:
-				_prop_cyl(0.020, 0.028, 0.12, frame_m, Vector3(lx, ftop + 0.06, lz), root, Vector3.ZERO, false, 10)
-		var seat_e_mesh := _mesh_superellipsoid(Vector3(0.76, 0.175, 0.89), 0.46, 0.38, false, 16, 10)
-		var back_e_mesh := _mesh_superellipsoid(Vector3(0.20, 0.42, 0.86), 0.52, 0.42, false, 16, 10)
-		for ci in range(3):
-			var cz := (es_z - 0.92) + float(ci) * 0.92
-			_prop_mesh(seat_e_mesh, cush_m, Vector3(es_x - 0.03, ftop + 0.33, cz), root, Vector3.ZERO, false)
-			_prop_mesh(back_e_mesh, sofa_m, Vector3(es_x + 0.29, ftop + 0.58, cz), root, Vector3(0.0, 0.0, 0.14), false)
-		_prop_pbr_box(Vector3(0.09, 0.46, 2.85), frame_lt_m, Vector3(es_x + 0.40, ftop + 0.50, es_z), root, true, true)
-		_prop_mesh(arm_w_mesh, sofa_m, Vector3(es_x, ftop + 0.42, es_z - 1.42), root, Vector3.ZERO, false, Vector3(0.84, 0.40, 0.16))
+	# East 3-seat main sofa section facing West (-X) toward SHELL_W TV (x in [-7.94..-7.075], z in [2.135..4.985])
+	var es_x := -7.52
+	var es_z := 3.56
+	_prop_pbr_box(Vector3(0.84, 0.13, 2.85), frame_m, Vector3(es_x, ftop + 0.18, es_z), root, true, true)
+	for lx: float in [es_x - 0.35, es_x + 0.35]:
+		for lz: float in [es_z - 1.30, es_z + 1.30]:
+			_prop_cyl(0.020, 0.028, 0.12, frame_m, Vector3(lx, ftop + 0.06, lz), root, Vector3.ZERO, false, 10)
+	var seat_e_mesh := _mesh_superellipsoid(Vector3(0.76, 0.175, 0.89), 0.46, 0.38, false, 16, 10)
+	var back_e_mesh := _mesh_superellipsoid(Vector3(0.20, 0.42, 0.86), 0.52, 0.42, false, 16, 10)
+	for ci in range(3):
+		var cz := (es_z - 0.92) + float(ci) * 0.92
+		_prop_mesh(seat_e_mesh, cush_m, Vector3(es_x - 0.03, ftop + 0.33, cz), root, Vector3.ZERO, false)
+		_prop_mesh(back_e_mesh, sofa_m, Vector3(es_x + 0.29, ftop + 0.58, cz), root, Vector3(0.0, 0.0, 0.14), false)
+	_prop_pbr_box(Vector3(0.09, 0.46, 2.85), frame_lt_m, Vector3(es_x + 0.40, ftop + 0.50, es_z), root, true, true)
+	_prop_mesh(arm_w_mesh, sofa_m, Vector3(es_x, ftop + 0.42, es_z - 1.42), root, Vector3.ZERO, false, Vector3(0.84, 0.40, 0.16))
 
-		# North return chaise tucked snugly against SHELL_N (z = 4.99 -> 6.5 cm clear of z=5.50, x in [-9.89..-7.79])
-		var nr_x := -8.84
-		var nr_z := 4.99
-		_prop_pbr_box(Vector3(2.10, 0.13, 0.86), frame_m, Vector3(nr_x, ftop + 0.18, nr_z), root, true, true)
-		for lx: float in [nr_x - 0.95, nr_x + 0.95]:
-			for lz: float in [nr_z - 0.35, nr_z + 0.35]:
-				_prop_cyl(0.020, 0.028, 0.12, frame_m, Vector3(lx, ftop + 0.06, lz), root, Vector3.ZERO, false, 10)
-		var seat_nr_mesh := _mesh_superellipsoid(Vector3(0.99, 0.175, 0.76), 0.46, 0.38, false, 16, 10)
-		var back_nr_mesh := _mesh_superellipsoid(Vector3(0.96, 0.42, 0.20), 0.52, 0.42, false, 16, 10)
-		for ci in range(2):
-			var cx := (nr_x - 0.52) + float(ci) * 1.02
-			_prop_mesh(seat_nr_mesh, cush_m, Vector3(cx, ftop + 0.33, nr_z - 0.03), root, Vector3.ZERO, false)
-			_prop_mesh(back_nr_mesh, sofa_m, Vector3(cx, ftop + 0.58, nr_z + 0.29), root, Vector3(-0.14, 0.0, 0.0), false)
-		_prop_pbr_box(Vector3(2.10, 0.46, 0.09), frame_lt_m, Vector3(nr_x, ftop + 0.50, nr_z + 0.40), root, true, true)
-		_prop_mesh(arm_n_mesh, sofa_m, Vector3(nr_x - 1.04, ftop + 0.42, nr_z), root, Vector3.ZERO, false, Vector3(0.16, 0.40, 0.86))
-		# Plump knit accent throw pillows
+	# North return chaise tucked snugly against SHELL_N (z = 4.99 -> 6.5 cm clear of z=5.50, x in [-9.89..-7.79])
+	var nr_x := -8.84
+	var nr_z := 4.99
+	_prop_pbr_box(Vector3(2.10, 0.13, 0.86), frame_m, Vector3(nr_x, ftop + 0.18, nr_z), root, true, true)
+	for lx: float in [nr_x - 0.95, nr_x + 0.95]:
+		for lz: float in [nr_z - 0.35, nr_z + 0.35]:
+			_prop_cyl(0.020, 0.028, 0.12, frame_m, Vector3(lx, ftop + 0.06, lz), root, Vector3.ZERO, false, 10)
+	var seat_nr_mesh := _mesh_superellipsoid(Vector3(0.99, 0.175, 0.76), 0.46, 0.38, false, 16, 10)
+	var back_nr_mesh := _mesh_superellipsoid(Vector3(0.96, 0.42, 0.20), 0.52, 0.42, false, 16, 10)
+	for ci in range(2):
+		var cx := (nr_x - 0.52) + float(ci) * 1.02
+		_prop_mesh(seat_nr_mesh, cush_m, Vector3(cx, ftop + 0.33, nr_z - 0.03), root, Vector3.ZERO, false)
+		_prop_mesh(back_nr_mesh, sofa_m, Vector3(cx, ftop + 0.58, nr_z + 0.29), root, Vector3(-0.14, 0.0, 0.0), false)
+	_prop_pbr_box(Vector3(2.10, 0.46, 0.09), frame_lt_m, Vector3(nr_x, ftop + 0.50, nr_z + 0.40), root, true, true)
+	_prop_mesh(arm_n_mesh, sofa_m, Vector3(nr_x - 1.04, ftop + 0.42, nr_z), root, Vector3.ZERO, false, Vector3(0.16, 0.40, 0.86))
+	if not empty_block2:
+		# Plump knit accent throw pillows (omitted in bare Block 2 empty habs)
 		_prop_mesh(throw_pil_mesh, pillow_a_m, Vector3(es_x + 0.09, ftop + 0.51, es_z - 1.10), root, Vector3(0.10, -PI * 0.5 + 0.24, 0.18), false)
 		_prop_mesh(throw_pil_mesh, pillow_b_m, Vector3(nr_x - 0.75, ftop + 0.51, nr_z + 0.09), root, Vector3(-0.18, -0.26, 0.10), false)
 
-		# Rotated walnut & steel coffee table (0.78 x 1.50 m, aligned N-S facing West TV)
-		var ct_x := -8.78
-		var ct_z := 3.45
-		_prop_pbr_box(Vector3(0.78, 0.044, 1.50), wood_m, Vector3(ct_x, ftop + 0.40, ct_z), root, true, true)
-		_prop_pbr_box(Vector3(0.62, 0.026, 1.34), frame_lt_m, Vector3(ct_x, ftop + 0.18, ct_z), root, false, false)
-		for lx: float in [ct_x - 0.33, ct_x + 0.33]:
-			for lz: float in [ct_z - 0.68, ct_z + 0.68]:
-				_prop_cyl(0.017, 0.021, 0.38, frame_m, Vector3(lx, ftop + 0.19, lz), root, Vector3.ZERO, false, 10)
+	# Rotated walnut & steel coffee table (0.78 x 1.50 m, aligned N-S facing West TV)
+	var ct_x := -8.78
+	var ct_z := 3.45
+	_prop_pbr_box(Vector3(0.78, 0.044, 1.50), wood_m, Vector3(ct_x, ftop + 0.40, ct_z), root, true, true)
+	_prop_pbr_box(Vector3(0.62, 0.026, 1.34), frame_lt_m, Vector3(ct_x, ftop + 0.18, ct_z), root, false, false)
+	for lx: float in [ct_x - 0.33, ct_x + 0.33]:
+		for lz: float in [ct_z - 0.68, ct_z + 0.68]:
+			_prop_cyl(0.017, 0.021, 0.38, frame_m, Vector3(lx, ftop + 0.19, lz), root, Vector3.ZERO, false, 10)
+	if not empty_block2:
 		_prop_pbr_box(Vector3(0.17, 0.014, 0.24), screen_bezel_m, Vector3(ct_x + 0.08, ftop + 0.43, ct_z - 0.32), root, false, false, Vector3(0.0, 0.22, 0.0))
 		_emissive_box(Vector3(0.13, 0.004, 0.20), Color(0.14, 0.30, 0.40), Color(0.16, 0.42, 0.56), 0.7, Vector3(ct_x + 0.08, ftop + 0.439, ct_z - 0.32), root, 0.22)
 		_add_ceramic_mug(root, Vector3(ct_x - 0.10, ftop + 0.422, ct_z + 0.35), Color(0.84, 0.81, 0.75), 1.0, true)
 
-		# Crew media & habitat telemetry TV hung flush on WESTERN WALL (SHELL_W, x = -10.95, facing East +X!)
-		var tv_z := 3.45
-		var tv_x := -10.945
-		var tv_root := Node3D.new()
-		tv_root.name = "H1_WestWall_TV"
-		root.add_child(tv_root)
-		_prop_pbr_box(Vector3(0.045, 0.94, 1.68), screen_bezel_m, Vector3(tv_x, ftop + 1.48, tv_z), tv_root, false, true)
-		_emissive_box(Vector3(0.012, 0.84, 1.58), Color(0.12, 0.22, 0.28), Color(0.14, 0.32, 0.42), 0.65, Vector3(tv_x + 0.026, ftop + 1.48, tv_z), tv_root)
-		# Low walnut & dark-steel media console along SHELL_W directly beneath the TV (x in [-10.95..-10.57], west_gap = 0.05m)
-		_prop_pbr_box(Vector3(0.38, 0.44, 1.90), frame_m, Vector3(-10.76, ftop + 0.22, tv_z), tv_root, true, true)
-		_prop_pbr_box(Vector3(0.40, 0.036, 1.94), wood_m, Vector3(-10.76, ftop + 0.455, tv_z), tv_root, false, false)
-		return
-
-	# Standard H2/H3 Lounge layout (woven area rug tucked with L-sectional into NW corner, facing South TV)
-	_prop_pbr_box(Vector3(3.90, 0.014, 2.35), rug_edge_m, Vector3(-8.78, ftop + 0.007, 4.19), root, false, false)
-	_prop_pbr_box(Vector3(3.60, 0.017, 2.05), rug_body_m, Vector3(-8.78, ftop + 0.009, 4.19), root, false, false)
-
-	# North modular sofa section pushed snugly into NW corner (6.5 cm clear of SHELL_N at z=5.50)
-	var ns_x := -8.63
-	var ns_z := 4.99
-	_prop_pbr_box(Vector3(2.85, 0.13, 0.84), frame_m, Vector3(ns_x, ftop + 0.18, ns_z), root, true, true)
-	for lx: float in [ns_x - 1.30, ns_x + 1.30]:
-		for lz: float in [ns_z - 0.35, ns_z + 0.35]:
-			_prop_cyl(0.020, 0.028, 0.12, frame_m, Vector3(lx, ftop + 0.06, lz), root, Vector3.ZERO, false, 10)
-	for ci in range(3):
-		var cx := (ns_x - 0.92) + float(ci) * 0.92
-		_prop_mesh(seat_n_mesh, cush_m, Vector3(cx, ftop + 0.33, ns_z - 0.03), root, Vector3.ZERO, false)
-		_prop_mesh(back_n_mesh, sofa_m, Vector3(cx, ftop + 0.58, ns_z + 0.29), root, Vector3(-0.14, 0.0, 0.0), false)
-	_prop_pbr_box(Vector3(2.85, 0.46, 0.09), frame_lt_m, Vector3(ns_x, ftop + 0.50, ns_z + 0.40), root, true, true)
-	_prop_mesh(arm_n_mesh, sofa_m, Vector3(ns_x + 1.42, ftop + 0.42, ns_z), root, Vector3.ZERO, false, Vector3(0.16, 0.40, 0.84))
-
-	# West return chaise section pushed snugly against SHELL_W (7.5 cm clear of x=-11.00, clearing NW r=0.15 cove)
-	var ws_x := -10.48
-	var ws_z := 4.34
-	_prop_pbr_box(Vector3(0.86, 0.13, 2.10), frame_m, Vector3(ws_x, ftop + 0.18, ws_z), root, true, true)
-	for lz: float in [ws_z - 0.95, ws_z + 0.95]:
-		for lx: float in [ws_x - 0.35, ws_x + 0.35]:
-			_prop_cyl(0.020, 0.028, 0.12, frame_m, Vector3(lx, ftop + 0.06, lz), root, Vector3.ZERO, false, 10)
-	for ci in range(2):
-		var cz := (ws_z - 0.52) + float(ci) * 1.02
-		_prop_mesh(seat_w_mesh, cush_m, Vector3(ws_x + 0.03, ftop + 0.33, cz), root, Vector3.ZERO, false)
-		_prop_mesh(back_w_mesh, sofa_m, Vector3(ws_x - 0.29, ftop + 0.58, cz), root, Vector3(0.0, 0.0, -0.14), false)
-	_prop_pbr_box(Vector3(0.09, 0.46, 2.10), frame_lt_m, Vector3(ws_x - 0.40, ftop + 0.50, ws_z), root, true, true)
-	_prop_mesh(arm_w_mesh, sofa_m, Vector3(ws_x, ftop + 0.42, ws_z - 1.04), root, Vector3.ZERO, false, Vector3(0.86, 0.40, 0.16))
-	# Plump knit accent throw pillows
-	_prop_mesh(throw_pil_mesh, pillow_a_m, Vector3(ns_x + 1.12, ftop + 0.51, ns_z + 0.09), root, Vector3(-0.18, 0.28, 0.10), false)
-	_prop_mesh(throw_pil_mesh, pillow_b_m, Vector3(ws_x - 0.09, ftop + 0.51, ws_z - 0.75), root, Vector3(0.10, PI * 0.5 - 0.22, -0.18), false)
-
-	# Grained walnut & powdercoat steel coffee table (1.50 x 0.78 m, height 0.42 m)
-	var ct_x := -8.58
-	var ct_z := 3.79
-	_prop_pbr_box(Vector3(1.50, 0.044, 0.78), wood_m, Vector3(ct_x, ftop + 0.40, ct_z), root, true, true)
-	_prop_pbr_box(Vector3(1.34, 0.026, 0.62), frame_lt_m, Vector3(ct_x, ftop + 0.18, ct_z), root, false, false)
-	for lx: float in [ct_x - 0.68, ct_x + 0.68]:
-		for lz: float in [ct_z - 0.33, ct_z + 0.33]:
-			_prop_cyl(0.017, 0.021, 0.38, frame_m, Vector3(lx, ftop + 0.19, lz), root, Vector3.ZERO, false, 10)
-	# Crew datapad + real cylindrical ceramic coffee mug on coffee table
-	_prop_pbr_box(Vector3(0.24, 0.014, 0.17), screen_bezel_m, Vector3(ct_x - 0.32, ftop + 0.43, ct_z + 0.08), root, false, false, Vector3(0.0, 0.18, 0.0))
-	_emissive_box(Vector3(0.20, 0.004, 0.13), Color(0.14, 0.30, 0.40), Color(0.16, 0.42, 0.56), 0.7, Vector3(ct_x - 0.32, ftop + 0.439, ct_z + 0.08), root, 0.18)
-	_add_ceramic_mug(root, Vector3(ct_x + 0.35, ftop + 0.422, ct_z - 0.10), Color(0.84, 0.81, 0.75), 1.0, true)
-
-	# Crew media & habitat telemetry display mounted on the north face of the teleops partition
-	var tv_x := -8.60
-	var tv_z := 2.46
-	_prop_pbr_box(Vector3(1.68, 0.94, 0.045), screen_bezel_m, Vector3(tv_x, ftop + 1.48, tv_z), root, false, true)
-	_emissive_box(Vector3(1.58, 0.84, 0.012), Color(0.12, 0.22, 0.28), Color(0.14, 0.32, 0.42), 0.65, Vector3(tv_x, ftop + 1.48, tv_z + 0.025), root)
-	for brx: float in [tv_x - 0.50, tv_x + 0.50]:
-		_prop_cyl(0.020, 0.020, 0.34, frame_m, Vector3(brx, ftop + 1.24, 2.41), root, Vector3.ZERO, false, 10)
-
-func _build_teleops_props(root: Node3D, ftop: float) -> void:
-	## Teleops corner: fabric-wrapped acoustic privacy screen, walnut/steel rover console, triple monitors, contoured HOTAS sticks, swivel chair
-	var frame_m := _pbr_mat("powdercoat", Color(0.25, 0.27, 0.30))
-	var panel_m := _pbr_mat("linen", Color(0.38, 0.40, 0.43))
-	var desk_top_m := _pbr_mat("wood", Color(0.46, 0.36, 0.27))
-	var bezel_m := _pbr_mat("powdercoat", Color(0.15, 0.16, 0.18))
-	var steel_m := _pbr_mat("brushed_steel", Color(0.68, 0.70, 0.74))
-	var leather_m := _pbr_mat("leather", Color(0.20, 0.21, 0.24))
-
-	# Framed acoustic half-partition bounding teleops corner (north edge z=2.38, east edge x=-6.25)
-	var ph := 1.24
-	_prop_pbr_box(Vector3(4.65, ph - 0.08, 0.065), panel_m, Vector3(-8.60, ftop + ph * 0.5, 2.38), root, true, true)
-	_prop_pbr_box(Vector3(4.72, 0.05, 0.095), frame_m, Vector3(-8.60, ftop + ph, 2.38), root, false, false)
-	_prop_pbr_box(Vector3(4.72, 0.06, 0.085), frame_m, Vector3(-8.60, ftop + 0.03, 2.38), root, false, false)
-	for px: float in [-10.90, -8.60, -6.25]:
-		_prop_pbr_box(Vector3(0.06, ph + 0.02, 0.095), frame_m, Vector3(px, ftop + ph * 0.5, 2.38), root, false, false)
-	_prop_pbr_box(Vector3(0.065, ph - 0.08, 1.22), panel_m, Vector3(-6.25, ftop + ph * 0.5, 1.77), root, true, true)
-	_prop_pbr_box(Vector3(0.095, 0.05, 1.26), frame_m, Vector3(-6.25, ftop + ph, 1.77), root, false, false)
-	_prop_pbr_box(Vector3(0.095, ph + 0.02, 0.06), frame_m, Vector3(-6.25, ftop + ph * 0.5, 1.16), root, false, false)
-
-	# Rover Teleops Workstation Desk (x = -10.55..-8.05, z = 1.62..2.32, facing north into monitors)
-	var dx := -9.30
-	var dz := 1.94
-	var dh := 0.76
-	_prop_pbr_box(Vector3(2.45, 0.044, 0.74), desk_top_m, Vector3(dx, ftop + dh, dz), root, true, true)
-	for lx: float in [dx - 1.12, dx + 1.12]:
-		_prop_pbr_box(Vector3(0.055, dh, 0.06), frame_m, Vector3(lx, ftop + dh * 0.5, dz + 0.24), root, false, true)
-		_prop_pbr_box(Vector3(0.055, 0.05, 0.66), frame_m, Vector3(lx, ftop + 0.025, dz), root, false, false)
-		_prop_pbr_box(Vector3(0.055, 0.05, 0.66), frame_m, Vector3(lx, ftop + dh - 0.04, dz), root, false, false)
-	_prop_pbr_box(Vector3(2.20, 0.24, 0.04), frame_m, Vector3(dx, ftop + dh - 0.16, dz + 0.26), root, false, false)
-	# Under-desk comms tower + leatherette desk mat
-	_prop_pbr_box(Vector3(0.38, 0.54, 0.56), bezel_m, Vector3(dx - 0.90, ftop + 0.30, dz + 0.04), root, false, true)
-	_emissive_box(Vector3(0.08, 0.012, 0.01), Color(0.25, 0.90, 0.55), Color(0.20, 0.85, 0.48), 1.4, Vector3(dx - 0.90, ftop + 0.48, dz - 0.245), root)
-	var pad_mesh := _mesh_superellipsoid(Vector3(1.18, 0.008, 0.38), 0.35, 0.22, false, 14, 6)
-	_prop_mesh(pad_mesh, leather_m, Vector3(dx, ftop + dh + 0.025, dz - 0.13), root, Vector3.ZERO, false)
-
-	# Triple-monitor curved teleops telemetry array with tubular steel stands
-	var mon_y := ftop + dh + 0.36
-	var mon_defs := [
-		[Vector3(dx, mon_y, dz + 0.22), 0.0, Color(0.14, 0.45, 0.58)],
-		[Vector3(dx - 0.72, mon_y, dz + 0.14), 0.26, Color(0.55, 0.32, 0.18)],
-		[Vector3(dx + 0.72, mon_y, dz + 0.14), -0.26, Color(0.18, 0.48, 0.38)],
-	]
-	for md: Array in mon_defs:
-		var mp: Vector3 = md[0]
-		var myaw: float = float(md[1])
-		var mcol: Color = md[2]
-		_prop_pbr_box(Vector3(0.66, 0.40, 0.030), bezel_m, mp, root, false, false, Vector3(0.0, myaw, 0.0))
-		var fwd := Vector3(-sin(myaw), 0.0, -cos(myaw))
-		_emissive_box(Vector3(0.61, 0.35, 0.008), mcol.darkened(0.35), mcol, 0.85, mp + fwd * 0.018, root, myaw)
-		_prop_cyl(0.020, 0.022, 0.26, steel_m, Vector3(mp.x, ftop + dh + 0.13, mp.z + 0.04), root, Vector3.ZERO, false, 10)
-		_prop_cyl(0.085, 0.095, 0.012, frame_m, Vector3(mp.x, ftop + dh + 0.028, mp.z + 0.04), root, Vector3.ZERO, false, 14)
-
-	# Keyboard + dual contoured HOTAS flight sticks (rounded bases, rubber gimbal boots, tapered cylindrical grips)
-	_prop_pbr_box(Vector3(0.42, 0.020, 0.145), bezel_m, Vector3(dx, ftop + dh + 0.036, dz - 0.14), root, false, false)
-	var stick_base := _mesh_superellipsoid(Vector3(0.15, 0.042, 0.165), 0.36, 0.30, false, 12, 8)
-	var stick_head := _mesh_superellipsoid(Vector3(0.046, 0.052, 0.056), 0.65, 0.55, false, 10, 8)
-	for sx: float in [dx - 0.42, dx + 0.42]:
-		_prop_mesh(stick_base, frame_m, Vector3(sx, ftop + dh + 0.042, dz - 0.12), root, Vector3.ZERO, false)
-		_prop_cyl(0.022, 0.036, 0.036, leather_m, Vector3(sx, ftop + dh + 0.072, dz - 0.12), root, Vector3.ZERO, false, 12)
-		_prop_cyl(0.018, 0.015, 0.13, bezel_m, Vector3(sx, ftop + dh + 0.135, dz - 0.12), root, Vector3(0.10, 0.0, 0.0), false, 12)
-		_prop_mesh(stick_head, leather_m, Vector3(sx, ftop + dh + 0.195, dz - 0.112), root, Vector3(0.10, 0.0, 0.0), false)
-
-	# Operator swivel task chair (at dx, z = 1.22 facing north toward monitors)
-	_build_task_chair(root, Vector3(dx, ftop, 1.22), 0.0)
+	# Crew media & habitat telemetry TV hung flush on WESTERN WALL (SHELL_W, x = -10.945, facing East +X!)
+	var tv_z := 3.45
+	var tv_x := -10.945
+	var tv_root := Node3D.new()
+	tv_root.name = "H1_WestWall_TV" if hab_name == "H1" else "WestWall_TV"
+	tv_root.add_to_group("lounge_west_wall_tv")
+	root.add_child(tv_root)
+	_prop_pbr_box(Vector3(0.045, 0.94, 1.68), screen_bezel_m, Vector3(tv_x, ftop + 1.48, tv_z), tv_root, false, true)
+	_emissive_box(Vector3(0.012, 0.84, 1.58), Color(0.12, 0.22, 0.28), Color(0.14, 0.32, 0.42), 0.65, Vector3(tv_x + 0.026, ftop + 1.48, tv_z), tv_root)
+	# Low walnut & dark-steel media console along SHELL_W directly beneath the TV (x in [-10.95..-10.57], west_gap = 0.05m)
+	_prop_pbr_box(Vector3(0.38, 0.44, 1.90), frame_m, Vector3(-10.76, ftop + 0.22, tv_z), tv_root, true, true)
+	_prop_pbr_box(Vector3(0.40, 0.036, 1.94), wood_m, Vector3(-10.76, ftop + 0.455, tv_z), tv_root, false, false)
 
 func _build_task_chair(root: Node3D, base_pos: Vector3, yaw: float) -> void:
 	## Sculpted aerospace swivel task chair: cylindrical casters, chrome piston, contoured mesh pads & rounded leather armrests
@@ -4277,14 +4165,742 @@ func _build_h1_living_fitout(root: Node3D, ftop: float) -> void:
 		_prop_cyl(0.040, 0.038, 0.10, ceramic_m, mug_p, fit, Vector3.ZERO, false, 12)
 
 	# --- 3. NW LOUNGE REC DETAIL (zero colliders inside NW lounge sofa test box!) ---
-	# Sleek empty A-frame wire guitar stand tucked cleanly beside the South end of H1's SHELL_W media console
+	# Mateo's Acoustic Corner: sleek empty A-frame wire guitar stand tucked beside South end of SHELL_W media console
 	# (Mateo carries his acoustic guitar from H1 B3 wall mount!)
-	var g_x := -10.72
-	var g_z := 2.22
+	var g_x := -10.65
+	var g_z := 2.10
 	for sx: float in [-0.12, 0.12]:
 		_prop_cyl(0.008, 0.008, 0.44, bezel_m, Vector3(g_x, ftop + 0.20, g_z + sx), fit, Vector3(sx * 0.35, 0.0, 0.22), false, 8)
 		_prop_cyl(0.008, 0.008, 0.32, bezel_m, Vector3(g_x - 0.10, ftop + 0.14, g_z + sx), fit, Vector3(0.0, 0.0, -0.45), false, 8)
 	_prop_cyl(0.009, 0.009, 0.26, bezel_m, Vector3(g_x - 0.04, ftop + 0.39, g_z), fit, Vector3(PI * 0.5, 0.0, 0.0), false, 8)
+	# Worn deck of cards & stoneware mug accent on H1 coffee table (-8.78, +3.45)
+	_prop_pbr_box(Vector3(0.068, 0.022, 0.092), card_deck_m, Vector3(-8.76, ftop + 0.434, 3.50), fit, false, false, Vector3(0.0, -0.24, 0.0))
+	for ci in range(3):
+		_prop_pbr_box(Vector3(0.064, 0.004, 0.088), card_wht_m, Vector3(-8.66 + float(ci) * 0.024, ftop + 0.425 + float(ci) * 0.001, 3.62 + float(ci) * 0.025), fit, false, false, Vector3(0.0, 0.28 * float(ci) - 0.20, 0.0))
+
+	# --- 4. WEST MUDROOM APRON: LOW RUBBER BOOT TRAY + 0 KG PEEK KEY/DOSIMETER PEG STRIP ---
+	# Low dark-rubber dust-catch worn-boot tray in front of West mudroom bench (x in [-4.25..-2.45])
+	_prop_pbr_box(Vector3(1.56, 0.016, 0.36), rubber_m, Vector3(-3.35, ftop + 0.008, 4.32), fit, false, false)
+	for rz: float in [4.145, 4.495]:
+		_prop_pbr_box(Vector3(1.56, 0.028, 0.016), rubber_m, Vector3(-3.35, ftop + 0.014, rz), fit, false, false)
+	for rx: float in [-4.122, -2.578]:
+		_prop_pbr_box(Vector3(0.016, 0.028, 0.36), rubber_m, Vector3(rx, ftop + 0.014, 4.32), fit, false, false)
+	# 0 kg PEEK-printed amber-tan key/dosimeter peg strip mounted on SHELL_N beside West lockers
+	var peek_m := _pbr_mat("ceramic", Color(0.68, 0.56, 0.38))
+	_prop_pbr_box(Vector3(0.56, 0.11, 0.024), peek_m, Vector3(-4.58, ftop + 1.48, 5.46), fit, false, false)
+	for pi in range(6):
+		var px := -4.80 + float(pi) * 0.088
+		_prop_cyl(0.005, 0.006, 0.042, peek_m, Vector3(px, ftop + 1.47, 5.432), fit, Vector3(PI * 0.40, 0.0, 0.0), false, 8)
+		if pi < 3:
+			# Hanging personal radiation dosimeter fob
+			_prop_pbr_box(Vector3(0.032, 0.056, 0.014), hazard_m if pi == 0 else locker_door_m, Vector3(px, ftop + 1.40, 5.430), fit, false, false)
+
+	# --- 5. RECLAIMED SOUTH WALL B2_N: ARCADIA CONSTRUCTION MAP & EVA SAFETY TALLY BOARD (-8.80, +1.50, +0.48) ---
+	var board_root := Node3D.new()
+	board_root.name = "H1_ArcadiaMapAndSafetyBoard"
+	fit.add_child(board_root)
+	var b_z := 0.48
+	var b_y := ftop + 1.50
+	# Left panel: Framed MRO HiRISE Arcadia Outpost Progress Map (-9.28)
+	var map_x := -9.28
+	var map_bg_m := _pbr_mat("ceramic", Color(0.64, 0.38, 0.24))
+	var map_grid_m := _pbr_mat("powdercoat", Color(0.42, 0.24, 0.15))
+	_prop_pbr_box(Vector3(1.08, 0.78, 0.034), bezel_m, Vector3(map_x, b_y, b_z), board_root, false, true)
+	_prop_pbr_box(Vector3(1.00, 0.70, 0.014), map_bg_m, Vector3(map_x, b_y, b_z + 0.016), board_root, false, false)
+	for gx: float in [-0.30, 0.0, 0.30]:
+		_prop_pbr_box(Vector3(0.006, 0.66, 0.004), map_grid_m, Vector3(map_x + gx, b_y, b_z + 0.025), board_root, false, false)
+	for gy: float in [-0.18, 0.0, 0.18]:
+		_prop_pbr_box(Vector3(0.96, 0.006, 0.004), map_grid_m, Vector3(map_x, b_y + gy, b_z + 0.025), board_root, false, false)
+	# Colored site map pins: H1-H3 (green), H4-H6 (amber), FSP (red), PAD 1/2 (blue)
+	var map_pins := [
+		[Vector2(-0.12, -0.04), Color(0.24, 0.78, 0.42)],
+		[Vector2(0.00, -0.04), Color(0.24, 0.78, 0.42)],
+		[Vector2(0.12, -0.04), Color(0.24, 0.78, 0.42)],
+		[Vector2(-0.12, 0.10), Color(0.94, 0.68, 0.18)],
+		[Vector2(0.00, 0.10), Color(0.94, 0.68, 0.18)],
+		[Vector2(0.12, 0.10), Color(0.94, 0.68, 0.18)],
+		[Vector2(-0.34, 0.20), Color(0.88, 0.22, 0.18)],
+		[Vector2(0.34, -0.18), Color(0.24, 0.56, 0.90)],
+	]
+	for mp: Array in map_pins:
+		var off: Vector2 = mp[0]
+		var pcol: Color = mp[1]
+		var pm := _pbr_mat("ceramic", pcol)
+		_prop_cyl(0.014, 0.014, 0.016, pm, Vector3(map_x + off.x, b_y + off.y, b_z + 0.032), board_root, Vector3(PI * 0.5, 0.0, 0.0), false, 10)
+	var map_lbl := Label3D.new()
+	map_lbl.name = "H1_ArcadiaMapLabel"
+	map_lbl.text = "ARCADIA PLANITIA · SITE PROGRESS\n■ H1–H3   ■ H4–H6   ■ FSP   ■ PAD 1/2"
+	map_lbl.font_size = 24
+	map_lbl.pixel_size = 0.0014
+	map_lbl.modulate = Color(0.96, 0.92, 0.84)
+	map_lbl.outline_size = 4
+	map_lbl.outline_modulate = Color(0.10, 0.06, 0.04)
+	map_lbl.position = Vector3(map_x, b_y - 0.28, b_z + 0.029)
+	board_root.add_child(map_lbl)
+
+	# Right panel: Magnetic Safety Tally Board (-8.18) with exact Director header
+	var saf_x := -8.18
+	var saf_bg_m := _pbr_mat("ceramic", Color(0.93, 0.94, 0.95))
+	var saf_hdr_m := _pbr_mat("powdercoat", Color(0.14, 0.26, 0.42))
+	_prop_pbr_box(Vector3(0.92, 0.78, 0.034), steel_m, Vector3(saf_x, b_y, b_z), board_root, false, true)
+	_prop_pbr_box(Vector3(0.86, 0.72, 0.014), saf_bg_m, Vector3(saf_x, b_y, b_z + 0.016), board_root, false, false)
+	_prop_pbr_box(Vector3(0.86, 0.22, 0.016), saf_hdr_m, Vector3(saf_x, b_y + 0.25, b_z + 0.018), board_root, false, false)
+	_prop_pbr_box(Vector3(0.86, 0.032, 0.018), hazard_m, Vector3(saf_x, b_y + 0.13, b_z + 0.019), board_root, false, false)
+	var saf_hdr_lbl := Label3D.new()
+	saf_hdr_lbl.name = "H1_SafetyHeaderLabel"
+	saf_hdr_lbl.text = "SOLS SINCE LAST INCIDENT\nREQUIRING EVA"
+	saf_hdr_lbl.font_size = 30
+	saf_hdr_lbl.pixel_size = 0.00145
+	saf_hdr_lbl.modulate = Color(0.98, 0.96, 0.90)
+	saf_hdr_lbl.outline_size = 3
+	saf_hdr_lbl.outline_modulate = Color(0.05, 0.10, 0.18)
+	saf_hdr_lbl.position = Vector3(saf_x, b_y + 0.25, b_z + 0.031)
+	board_root.add_child(saf_hdr_lbl)
+
+	var saf_sol_lbl := Label3D.new()
+	saf_sol_lbl.name = "H1_SafetyBoardLabel"
+	saf_sol_lbl.add_to_group("h1_safety_board")
+	saf_sol_lbl.text = "047"
+	saf_sol_lbl.font_size = 64
+	saf_sol_lbl.pixel_size = 0.0020
+	saf_sol_lbl.modulate = Color(0.10, 0.36, 0.20)
+	saf_sol_lbl.outline_size = 2
+	saf_sol_lbl.outline_modulate = Color(0.86, 0.90, 0.88)
+	saf_sol_lbl.position = Vector3(saf_x, b_y - 0.04, b_z + 0.030)
+	board_root.add_child(saf_sol_lbl)
+	_h1_safety_sol_lbl = saf_sol_lbl
+
+	var saf_sub_lbl := Label3D.new()
+	saf_sub_lbl.name = "H1_SafetyBoardSubtitle"
+	saf_sub_lbl.text = "SOLS · ZERO UNPLANNED EVA"
+	saf_sub_lbl.font_size = 20
+	saf_sub_lbl.pixel_size = 0.00145
+	saf_sub_lbl.modulate = Color(0.14, 0.32, 0.22)
+	saf_sub_lbl.outline_size = 0
+	saf_sub_lbl.position = Vector3(saf_x, b_y - 0.24, b_z + 0.030)
+	board_root.add_child(saf_sub_lbl)
+
+	# --- 6. DR. SAMIRA'S WALL-MOUNTED TEA & FIRST-AID SHELF (-6.00, +1.18, +0.48; floor 100% open!) ---
+	var sam_root := Node3D.new()
+	sam_root.name = "H1_SamiraTeaFirstAidShelf"
+	fit.add_child(sam_root)
+	var sm_x := -6.00
+	var sm_y := ftop + 1.18
+	_prop_pbr_box(Vector3(1.12, 0.028, 0.22), steel_m, Vector3(sm_x, sm_y, 0.57), sam_root, false, true)
+	_prop_pbr_box(Vector3(1.12, 0.09, 0.020), steel_dk_m, Vector3(sm_x, sm_y + 0.04, 0.475), sam_root, false, false)
+	for brx: float in [sm_x - 0.44, sm_x + 0.44]:
+		_prop_pbr_box(Vector3(0.024, 0.12, 0.18), steel_dk_m, Vector3(brx, sm_y - 0.065, 0.55), sam_root, false, false)
+	# Mint-tea tins (left side of shelf)
+	var tin_cols := [Color(0.24, 0.54, 0.42), Color(0.84, 0.78, 0.62), Color(0.24, 0.36, 0.52)]
+	for ti in range(3):
+		var tin_m := _pbr_mat("powdercoat", tin_cols[ti])
+		_prop_cyl(0.044, 0.044, 0.125, tin_m, Vector3(sm_x - 0.40 + float(ti) * 0.11, sm_y + 0.076, 0.57), sam_root, Vector3.ZERO, false, 14)
+		_prop_cyl(0.046, 0.046, 0.016, steel_m, Vector3(sm_x - 0.40 + float(ti) * 0.11, sm_y + 0.144, 0.57), sam_root, Vector3.ZERO, false, 14)
+	# Insulated mugs (center)
+	for mi in range(2):
+		_prop_cyl(0.038, 0.036, 0.11, steel_m, Vector3(sm_x - 0.02 + float(mi) * 0.11, sm_y + 0.068, 0.57), sam_root, Vector3.ZERO, false, 12)
+	# Compact white & red-cross living-deck First-Aid / Eyewash kit (right side)
+	var fa_wht_m := _pbr_mat("ceramic", Color(0.95, 0.96, 0.97))
+	var fa_red_m := _pbr_mat("powdercoat", Color(0.84, 0.12, 0.12))
+	_prop_pbr_box(Vector3(0.28, 0.21, 0.14), fa_wht_m, Vector3(sm_x + 0.34, sm_y + 0.119, 0.57), sam_root, false, true)
+	_prop_pbr_box(Vector3(0.11, 0.034, 0.008), fa_red_m, Vector3(sm_x + 0.34, sm_y + 0.125, 0.644), sam_root, false, false)
+	_prop_pbr_box(Vector3(0.034, 0.11, 0.008), fa_red_m, Vector3(sm_x + 0.34, sm_y + 0.125, 0.644), sam_root, false, false)
+
+func _refresh_h1_safety_board(sol: int) -> void:
+	_h1_safety_last_sol = sol
+	if _h1_safety_sol_lbl == null or not is_instance_valid(_h1_safety_sol_lbl):
+		return
+	var safe_sols: int = maxi(1, 46 + sol)
+	_h1_safety_sol_lbl.text = "%03d" % safe_sols
+
+func _disable_glass_shadows_recursive(node: Node) -> void:
+	if node is GeometryInstance3D:
+		if String(node.name).to_lower().find("glass") >= 0:
+			(node as GeometryInstance3D).cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	for ch in node.get_children():
+		_disable_glass_shadows_recursive(ch)
+
+func _try_mount_living_glb(
+	parent: Node3D,
+	node_name: String,
+	res_path: String,
+	local_pos: Vector3,
+	local_rot_y: float = 0.0
+) -> Node3D:
+	## Smart hero centerpiece loader: uses shared GlbAssetCache when promoted to res://assets/props/living/,
+	## marks subtree no_batch, and disables cast_shadow on any *Glass* subnodes.
+	var exists := ResourceLoader.exists(res_path) or FileAccess.file_exists(res_path) or FileAccess.file_exists(ProjectSettings.globalize_path(res_path))
+	if not exists:
+		return null
+	var inst: Node3D = GlbAssetCacheScript.instantiate_glb(res_path, GlbAssetCacheScript.DEFAULT_MAX_TEXTURE_DIM)
+	if inst == null:
+		return null
+	inst.name = node_name
+	inst.position = local_pos
+	inst.rotation = Vector3(0.0, local_rot_y, 0.0)
+	_mark_subtree_no_batch(inst)
+	_disable_glass_shadows_recursive(inst)
+	parent.add_child(inst)
+	return inst
+
+func _format_usd_int(amount: float) -> String:
+	var n: int = int(round(amount))
+	var neg: bool = n < 0
+	var s: String = str(abs(n))
+	var out: String = ""
+	var cnt: int = 0
+	for i in range(s.length() - 1, -1, -1):
+		if cnt > 0 and cnt % 3 == 0:
+			out = "," + out
+		out = s[i] + out
+		cnt += 1
+	return ("-$" if neg else "$") + out
+
+func _resolve_martian_economy() -> Object:
+	if _hydro_mgr != null and is_instance_valid(_hydro_mgr) and "sim" in _hydro_mgr:
+		var sim_v: Variant = _hydro_mgr.get("sim")
+		if sim_v != null and "economy" in sim_v:
+			return sim_v.get("economy") as Object
+	var found := get_node_or_null("HydroLabManager")
+	if found != null and "sim" in found:
+		var sim_v2: Variant = found.get("sim")
+		if sim_v2 != null and "economy" in sim_v2:
+			return sim_v2.get("economy") as Object
+	return null
+
+func _bind_h2_produce_whiteboard_economy() -> void:
+	if _h2_econ_bound:
+		refresh_h2_produce_whiteboard()
+		return
+	var econ := _resolve_martian_economy()
+	if econ != null and econ.has_signal("economy_changed"):
+		if not econ.is_connected("economy_changed", Callable(self, "refresh_h2_produce_whiteboard")):
+			econ.connect("economy_changed", Callable(self, "refresh_h2_produce_whiteboard"))
+		_h2_econ_bound = true
+	refresh_h2_produce_whiteboard()
+
+func refresh_h2_produce_whiteboard() -> void:
+	if _h2_produce_whiteboard_lbl == null or not is_instance_valid(_h2_produce_whiteboard_lbl):
+		return
+	var p_let := 8500.0
+	var p_tom := 18000.0
+	var p_pot := 11000.0
+	var s_let := 0.0
+	var s_tom := 0.0
+	var s_pot := 0.0
+	var econ := _resolve_martian_economy()
+	if econ != null:
+		var cp: Variant = econ.get("crop_prices")
+		if cp is Dictionary:
+			p_let = float((cp as Dictionary).get("lettuce", p_let))
+			p_tom = float((cp as Dictionary).get("tomato", p_tom))
+			p_pot = float((cp as Dictionary).get("potato", p_pot))
+		var inv: Variant = econ.get("inventory")
+		if inv is Dictionary:
+			var d_inv := inv as Dictionary
+			if d_inv.get("lettuce") is Dictionary:
+				s_let = float((d_inv["lettuce"] as Dictionary).get("A", 0.0))
+			if d_inv.get("tomato") is Dictionary:
+				s_tom = float((d_inv["tomato"] as Dictionary).get("A", 0.0))
+			if d_inv.get("potato") is Dictionary:
+				s_pot = float((d_inv["potato"] as Dictionary).get("A", 0.0))
+	_h2_produce_whiteboard_lbl.text = (
+		"HAB 2 FRESH PRODUCE — TODAY'S PRICES\n"
+		+ "────────────────────────────────────────\n"
+		+ "Butterhead Lettuce   %s/kg   Gr.A: %.2f kg\n" % [_format_usd_int(p_let), s_let]
+		+ "Red Robin Tomatoes   %s/kg   Gr.A: %.2f kg\n" % [_format_usd_int(p_tom), s_tom]
+		+ "Norland Potatoes     %s/kg   Gr.A: %.2f kg" % [_format_usd_int(p_pot), s_pot]
+	)
+
+func _build_h2_living_fitout(root: Node3D, ftop: float) -> void:
+	## Hab 2 Living Room (D-034 — Wet-Lab Community Kitchen: Keiko, Tessa, Kwame, Player):
+	## 1. LIVE Magnetic Dry-Erase Produce Price Whiteboard (wired to MartianEconomy + $200,000 coffee joke!)
+	## 2. Tessa's Nordic Coffee & Sourdough Counter Corner
+	## 3. Keiko's Illuminated Bryum Moss & Showcase Herb Credenza (GLB hook + fallback)
+	## 4. Kwame's Arcadia Stratigraphy & Mars Core Display Shelf
+	## 5. Warm Reading Nook Accent Chair & Floor Lamp
+	var fit := Node3D.new()
+	fit.name = "H2_LivingFitout"
+	root.add_child(fit)
+
+	var steel_m := _pbr_mat("brushed_steel", Color(0.72, 0.75, 0.78))
+	var steel_dk_m := _pbr_mat("brushed_steel", Color(0.32, 0.35, 0.39))
+	var wood_m := _pbr_mat("wood", Color(0.50, 0.38, 0.27))
+	var bezel_m := _pbr_mat("powdercoat", Color(0.16, 0.17, 0.20))
+	var ceramic_wht_m := _pbr_mat("ceramic", Color(0.94, 0.93, 0.90))
+	var linen_m := _pbr_mat("linen", Color(0.66, 0.59, 0.49))
+
+	# --- 1. LIVE MAGNETIC DRY-ERASE PRODUCE PRICE WHITEBOARD (SHELL_N beside fridge, facing South -Z into dining!) ---
+	# Positioned at (9.05, ftop + 1.56, 5.45) — cleanly right beside the upright fridge (x=10.24..10.96, z=4.41..5.15)
+	# with zero overlap against overhead galley cabinets or dining chairs!
+	var wb_root := Node3D.new()
+	wb_root.name = "H2_ProduceWhiteboard"
+	wb_root.position = Vector3(9.05, ftop + 1.56, 5.45)
+	fit.add_child(wb_root)
+
+	var wb_surf_m := StandardMaterial3D.new()
+	wb_surf_m.albedo_color = Color(0.96, 0.97, 0.98)
+	wb_surf_m.roughness = 0.20
+	wb_surf_m.metallic = 0.02
+	wb_surf_m.metallic_specular = 0.45
+	# Brushed aluminum frame + glossy ceramic-white dry-erase board face
+	_prop_pbr_box(Vector3(1.54, 0.92, 0.028), steel_m, Vector3(0.0, 0.0, 0.0), wb_root, false, true)
+	var wb_face := MeshInstance3D.new()
+	var wb_box := BoxMesh.new()
+	wb_box.size = Vector3(1.46, 0.84, 0.010)
+	wb_face.mesh = wb_box
+	wb_face.material_override = wb_surf_m
+	wb_face.position = Vector3(0.0, 0.0, -0.015)
+	wb_face.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	wb_root.add_child(wb_face)
+	# Bottom aluminum marker tray holding red, blue & black dry-erase markers + felt eraser
+	_prop_pbr_box(Vector3(1.36, 0.020, 0.068), steel_m, Vector3(0.0, -0.46, -0.042), wb_root, false, false)
+	_prop_pbr_box(Vector3(1.36, 0.024, 0.010), steel_m, Vector3(0.0, -0.450, -0.074), wb_root, false, false)
+	var marker_defs := [
+		[-0.38, Color(0.78, 0.14, 0.14)], # red dry-erase marker
+		[-0.20, Color(0.14, 0.34, 0.78)], # blue dry-erase marker
+		[-0.02, Color(0.14, 0.15, 0.17)], # black dry-erase marker
+	]
+	for mk: Array in marker_defs:
+		var mx: float = float(mk[0])
+		var mcol: Color = mk[1]
+		_prop_cyl(0.0085, 0.0085, 0.11, ceramic_wht_m, Vector3(mx, -0.440, -0.044), wb_root, Vector3(0.0, 0.0, PI * 0.5), false, 10)
+		_prop_cyl(0.0092, 0.0092, 0.032, _pbr_mat("powdercoat", mcol), Vector3(mx + 0.062, -0.440, -0.044), wb_root, Vector3(0.0, 0.0, PI * 0.5), false, 10)
+	# Felt dry-erase board eraser (dark charcoal felt + anodized grip)
+	_prop_pbr_box(Vector3(0.13, 0.032, 0.046), bezel_m, Vector3(0.32, -0.432, -0.044), wb_root, false, false)
+	_prop_pbr_box(Vector3(0.125, 0.014, 0.044), _pbr_mat("linen", Color(0.24, 0.25, 0.28)), Vector3(0.32, -0.446, -0.044), wb_root, false, false)
+	# 4 colored magnetic whiteboard pucks at the corners
+	for mag: Array in [
+		[Vector3(-0.67, 0.36, -0.024), Color(0.22, 0.62, 0.36)],
+		[Vector3(0.67, 0.36, -0.024), Color(0.84, 0.22, 0.18)],
+		[Vector3(-0.67, -0.36, -0.024), Color(0.20, 0.44, 0.80)],
+		[Vector3(0.67, -0.36, -0.024), Color(0.90, 0.64, 0.14)],
+	]:
+		_prop_cyl(0.016, 0.016, 0.008, _pbr_mat("powdercoat", mag[1]), mag[0], wb_root, Vector3(PI * 0.5, 0.0, 0.0), false, 12)
+
+	var wb_lbl := Label3D.new()
+	wb_lbl.name = "H2_ProduceWhiteboardLabel"
+	wb_lbl.add_to_group("h2_produce_whiteboard")
+	wb_lbl.font_size = 36
+	wb_lbl.pixel_size = 0.00145
+	wb_lbl.modulate = Color(0.10, 0.18, 0.34)
+	wb_lbl.outline_size = 0
+	wb_lbl.position = Vector3(0.0, 0.10, -0.025)
+	wb_lbl.rotation = Vector3(0.0, PI, 0.0)
+	wb_root.add_child(wb_lbl)
+	_h2_produce_whiteboard_lbl = wb_lbl
+	refresh_h2_produce_whiteboard()
+
+	var coffee_lbl := Label3D.new()
+	coffee_lbl.name = "H2_WhiteboardCoffeeJoke"
+	coffee_lbl.add_to_group("h2_produce_whiteboard_joke")
+	coffee_lbl.text = "1 CUP EARTH COFFEE .... $200,000  (NO CREDIT — TESSA)"
+	coffee_lbl.font_size = 32
+	coffee_lbl.pixel_size = 0.00135
+	coffee_lbl.modulate = Color(0.76, 0.10, 0.10)
+	coffee_lbl.outline_size = 0
+	coffee_lbl.position = Vector3(0.02, -0.29, -0.026)
+	coffee_lbl.rotation = Vector3(0.0, PI, 0.018)
+	wb_root.add_child(coffee_lbl)
+
+	# --- 2. TESSA'S NORDIC COFFEE & SOURDOUGH COUNTER CORNER (10.60, ftop + 0.90, +2.12) ---
+	var cof_root := Node3D.new()
+	cof_root.name = "H2_TessaCoffeeCorner"
+	fit.add_child(cof_root)
+	var cy := ftop + 0.90
+	var copper_m := StandardMaterial3D.new()
+	copper_m.albedo_color = Color(0.80, 0.44, 0.28)
+	copper_m.metallic = 0.88
+	copper_m.roughness = 0.24
+	var clear_glass_m := StandardMaterial3D.new()
+	clear_glass_m.albedo_color = Color(0.86, 0.93, 0.96, 0.36)
+	clear_glass_m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	clear_glass_m.roughness = 0.08
+	# Compact walnut cutting board
+	_prop_pbr_box(Vector3(0.28, 0.022, 0.22), wood_m, Vector3(10.56, cy + 0.011, 2.08), cof_root, false, false, Vector3(0.0, 0.05, 0.0))
+	# Copper gooseneck pour-over kettle (10.74, cy, 2.20)
+	_prop_cyl(0.056, 0.068, 0.135, copper_m, Vector3(10.74, cy + 0.072, 2.20), cof_root, Vector3.ZERO, false, 16)
+	_prop_cyl(0.014, 0.014, 0.022, bezel_m, Vector3(10.74, cy + 0.150, 2.20), cof_root, Vector3.ZERO, false, 10)
+	_prop_cyl(0.007, 0.009, 0.125, copper_m, Vector3(10.66, cy + 0.088, 2.20), cof_root, Vector3(0.0, 0.0, 0.56), false, 10)
+	_prop_pbr_box(Vector3(0.016, 0.09, 0.022), bezel_m, Vector3(10.82, cy + 0.078, 2.20), cof_root, false, false)
+	# Ceramic V60 dripper perched on glass server carafe (10.48, cy, 2.24)
+	var srv_mi := MeshInstance3D.new()
+	var srv_cyl := CylinderMesh.new()
+	srv_cyl.top_radius = 0.044
+	srv_cyl.bottom_radius = 0.060
+	srv_cyl.height = 0.115
+	srv_mi.mesh = srv_cyl
+	srv_mi.material_override = clear_glass_m
+	srv_mi.position = Vector3(10.48, cy + 0.058, 2.24)
+	srv_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	cof_root.add_child(srv_mi)
+	_prop_cyl(0.056, 0.018, 0.082, ceramic_wht_m, Vector3(10.48, cy + 0.156, 2.24), cof_root, Vector3.ZERO, false, 16)
+	# Clear glass jar of bubbly cream "SOL 1 MOTHER" sourdough starter (10.80, cy, 2.02)
+	var starter_m := _pbr_mat("ceramic", Color(0.92, 0.87, 0.74))
+	_prop_cyl(0.044, 0.044, 0.095, starter_m, Vector3(10.80, cy + 0.052, 2.02), cof_root, Vector3.ZERO, false, 14)
+	var jar_mi := MeshInstance3D.new()
+	var jar_cyl := CylinderMesh.new()
+	jar_cyl.top_radius = 0.050
+	jar_cyl.bottom_radius = 0.050
+	jar_cyl.height = 0.145
+	jar_mi.mesh = jar_cyl
+	jar_mi.material_override = clear_glass_m
+	jar_mi.position = Vector3(10.80, cy + 0.073, 2.02)
+	jar_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	cof_root.add_child(jar_mi)
+	_prop_cyl(0.048, 0.048, 0.018, steel_m, Vector3(10.80, cy + 0.152, 2.02), cof_root, Vector3.ZERO, false, 14)
+	var mother_lbl := Label3D.new()
+	mother_lbl.name = "H2_SourdoughMotherLabel"
+	mother_lbl.text = "SOL 1 MOTHER"
+	mother_lbl.font_size = 24
+	mother_lbl.pixel_size = 0.0009
+	mother_lbl.modulate = Color(0.18, 0.14, 0.10)
+	mother_lbl.position = Vector3(10.745, cy + 0.088, 2.02)
+	mother_lbl.rotation = Vector3(0.0, -PI * 0.5, 0.0)
+	cof_root.add_child(mother_lbl)
+
+	# --- 3. KEIKO'S ILLUMINATED BRYUM MOSS & SHOWCASE HERB CREDENZA (-9.20, ftop, +0.76) ---
+	var keiko_root := Node3D.new()
+	keiko_root.name = "H2_KeikoMossCredenza"
+	fit.add_child(keiko_root)
+	# Solid credenza collider (always active whether GLB or procedural fallback renders!)
+	var kc_body := StaticBody3D.new()
+	kc_body.name = "KeikoCredenzaCollider"
+	var kc_col := CollisionShape3D.new()
+	var kc_box := BoxShape3D.new()
+	kc_box.size = Vector3(1.60, 0.78, 0.48)
+	kc_col.shape = kc_box
+	kc_col.position = Vector3(-9.20, ftop + 0.39, 0.76)
+	kc_body.add_child(kc_col)
+	keiko_root.add_child(kc_body)
+
+	var keiko_glb := _try_mount_living_glb(keiko_root, "KeikoMossCredenza_GLB", LIVING_GLB_H2_MOSS_CREDENZA, Vector3(-9.20, ftop, 0.76), 0.0)
+	if keiko_glb == null:
+		# Clean procedural fallback matching 1.60 x 0.48 m credenza + glowing glass moss terrarium + herb pots
+		var moss_m := _pbr_mat("linen", Color(0.24, 0.52, 0.20))
+		var herb_m := _pbr_mat("linen", Color(0.32, 0.62, 0.24))
+		var pot_m := _pbr_mat("ceramic", Color(0.72, 0.40, 0.26))
+		_prop_pbr_box(Vector3(1.58, 0.60, 0.46), wood_m, Vector3(-9.20, ftop + 0.46, 0.76), keiko_root, false, true)
+		_prop_pbr_box(Vector3(1.62, 0.036, 0.48), steel_dk_m, Vector3(-9.20, ftop + 0.77, 0.76), keiko_root, false, false)
+		for lx: float in [-9.92, -8.48]:
+			for lz: float in [0.58, 0.94]:
+				_prop_cyl(0.018, 0.022, 0.16, steel_dk_m, Vector3(lx, ftop + 0.08, lz), keiko_root, Vector3.ZERO, false, 10)
+		# Sealed glass terrarium housing lush Bryum moss mounds (-9.46)
+		_prop_pbr_box(Vector3(0.78, 0.036, 0.36), bezel_m, Vector3(-9.46, ftop + 0.805, 0.76), keiko_root, false, false)
+		var moss_mesh := _mesh_superellipsoid(Vector3(0.30, 0.12, 0.22), 0.75, 0.68, false, 12, 8)
+		_prop_mesh(moss_mesh, moss_m, Vector3(-9.60, ftop + 0.86, 0.76), keiko_root, Vector3.ZERO, false)
+		_prop_mesh(moss_mesh, herb_m, Vector3(-9.32, ftop + 0.87, 0.77), keiko_root, Vector3(0.0, 0.4, 0.0), false)
+		var tg_mi := MeshInstance3D.new()
+		var tg_bm := BoxMesh.new()
+		tg_bm.size = Vector3(0.76, 0.34, 0.34)
+		tg_mi.mesh = tg_bm
+		tg_mi.material_override = clear_glass_m
+		tg_mi.position = Vector3(-9.46, ftop + 0.99, 0.76)
+		tg_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		keiko_root.add_child(tg_mi)
+		# Slim overhead 3000K LED bar arch
+		_prop_pbr_box(Vector3(1.36, 0.026, 0.055), steel_m, Vector3(-9.20, ftop + 1.28, 0.76), keiko_root, false, false)
+		_emissive_box(Vector3(1.26, 0.010, 0.032), Color(1.0, 0.94, 0.80), Color(1.0, 0.92, 0.74), 1.6, Vector3(-9.20, ftop + 1.264, 0.76), keiko_root)
+		for sx: float in [-9.86, -8.54]:
+			_prop_cyl(0.011, 0.011, 0.50, steel_m, Vector3(sx, ftop + 1.03, 0.76), keiko_root, Vector3.ZERO, false, 8)
+		# Two showcase dwarf-basil / butterhead herb pots (-8.82, -8.58)
+		for px: float in [-8.84, -8.58]:
+			_prop_cyl(0.072, 0.056, 0.13, pot_m, Vector3(px, ftop + 0.855, 0.76), keiko_root, Vector3.ZERO, false, 14)
+			var tuft := _mesh_superellipsoid(Vector3(0.16, 0.11, 0.16), 0.78, 0.72, false, 10, 8)
+			_prop_mesh(tuft, herb_m, Vector3(px, ftop + 0.96, 0.76), keiko_root, Vector3.ZERO, false)
+	# Warm non-shadow terrarium glow (zero shadow-atlas cost!)
+	var moss_light := OmniLight3D.new()
+	moss_light.name = "KeikoMossAccentLight"
+	moss_light.shadow_enabled = false
+	moss_light.light_color = Color(1.0, 0.92, 0.76)
+	moss_light.light_energy = 0.22
+	moss_light.omni_range = 2.0
+	moss_light.position = Vector3(-9.20, ftop + 1.18, 0.78)
+	keiko_root.add_child(moss_light)
+
+	# --- 4. KWAME'S ARCADIA STRATIGRAPHY & MARS CORE DISPLAY SHELF (-6.20, ftop + 1.35, +0.48) ---
+	var kw_root := Node3D.new()
+	kw_root.name = "H2_KwameCoreShelf"
+	fit.add_child(kw_root)
+	var kw_x := -6.20
+	var kw_y := ftop + 1.35
+	_prop_pbr_box(Vector3(1.18, 0.028, 0.22), steel_m, Vector3(kw_x, kw_y, 0.57), kw_root, false, true)
+	for brx: float in [kw_x - 0.46, kw_x + 0.46]:
+		_prop_pbr_box(Vector3(0.022, 0.11, 0.18), steel_dk_m, Vector3(brx, kw_y - 0.06, 0.55), kw_root, false, false)
+	# 5 distinct Arcadia basalt, scoria, evaporite & banded core specimens + tiny white geologic tags
+	var core_defs := [
+		[-0.44, 0.032, 0.115, Color(0.22, 0.22, 0.25), "ARC-01"],
+		[-0.22, 0.036, 0.092, Color(0.54, 0.28, 0.20), "ARC-02"],
+		[0.00, 0.030, 0.130, Color(0.76, 0.70, 0.62), "ARC-03"],
+		[0.22, 0.035, 0.105, Color(0.46, 0.36, 0.28), "ARC-04"],
+		[0.44, 0.031, 0.120, Color(0.26, 0.30, 0.26), "ARC-05"],
+	]
+	for cd: Array in core_defs:
+		var cx: float = kw_x + float(cd[0])
+		var cr: float = float(cd[1])
+		var ch_c: float = float(cd[2])
+		var cm := _pbr_mat("concrete", cd[3])
+		_prop_cyl(cr, cr * 1.05, ch_c, cm, Vector3(cx, kw_y + 0.014 + ch_c * 0.5, 0.56), kw_root, Vector3(0.0, float(cd[0]) * 2.0, 0.06), false, 10)
+		_prop_pbr_box(Vector3(0.085, 0.026, 0.006), ceramic_wht_m, Vector3(cx, kw_y + 0.024, 0.655), kw_root, false, false, Vector3(-0.35, 0.0, 0.0))
+	# Framed polarized thin-section micrograph print mounted cleanly above Kwame's core shelf
+	var ts_y := ftop + 1.82
+	_prop_pbr_box(Vector3(0.58, 0.38, 0.028), bezel_m, Vector3(kw_x, ts_y, 0.48), kw_root, false, true)
+	_prop_pbr_box(Vector3(0.50, 0.30, 0.012), _pbr_mat("ceramic", Color(0.14, 0.16, 0.26)), Vector3(kw_x, ts_y, 0.494), kw_root, false, false)
+	for bi in range(4):
+		var bcols := [Color(0.86, 0.62, 0.22), Color(0.32, 0.66, 0.82), Color(0.76, 0.30, 0.44), Color(0.42, 0.78, 0.54)]
+		_prop_pbr_box(Vector3(0.11, 0.18, 0.006), _pbr_mat("ceramic", bcols[bi]), Vector3(kw_x - 0.16 + float(bi) * 0.105, ts_y + ((bi % 2) * 0.04 - 0.02), 0.501), kw_root, false, false, Vector3(0.0, 0.0, 0.22 * float(bi) - 0.30))
+
+	# --- 5. WARM READING NOOK ACCENT CHAIR & FLOOR LAMP (-10.22, ftop, +1.58, angled NE 38 deg) ---
+	var rn_root := Node3D.new()
+	rn_root.name = "H2_ReadingNook"
+	fit.add_child(rn_root)
+	var ch_pos := Vector3(-10.22, ftop, 1.58)
+	var ch_yaw := deg_to_rad(38.0)
+	var ch_node := Node3D.new()
+	ch_node.position = ch_pos
+	ch_node.rotation = Vector3(0.0, ch_yaw, 0.0)
+	rn_root.add_child(ch_node)
+	var rc_seat := _mesh_superellipsoid(Vector3(0.58, 0.12, 0.56), 0.48, 0.40, false, 14, 8)
+	var rc_back := _mesh_superellipsoid(Vector3(0.56, 0.44, 0.12), 0.50, 0.42, false, 14, 8)
+	_prop_mesh(rc_seat, linen_m, Vector3(0.0, 0.42, 0.0), ch_node, Vector3.ZERO, false)
+	_prop_mesh(rc_back, linen_m, Vector3(0.0, 0.70, -0.24), ch_node, Vector3(0.16, 0.0, 0.0), false)
+	for sx: float in [-0.24, 0.24]:
+		for sz: float in [-0.22, 0.22]:
+			_prop_cyl(0.015, 0.019, 0.38, steel_m, Vector3(sx, 0.19, sz), ch_node, Vector3.ZERO, false, 10)
+		_prop_pbr_box(Vector3(0.045, 0.036, 0.50), wood_m, Vector3(sx * 1.15, 0.58, -0.02), ch_node, false, false)
+	# Sleek matte-black & warm-brass floor lamp tucked cleanly in SW corner behind chair (-10.72, +1.05)
+	var brass_m := StandardMaterial3D.new()
+	brass_m.albedo_color = Color(0.82, 0.68, 0.36)
+	brass_m.metallic = 0.85
+	brass_m.roughness = 0.28
+	var lx_p := -10.72
+	var lz_p := 1.05
+	_prop_cyl(0.14, 0.15, 0.026, bezel_m, Vector3(lx_p, ftop + 0.013, lz_p), rn_root, Vector3.ZERO, false, 16)
+	_prop_cyl(0.012, 0.014, 1.48, bezel_m, Vector3(lx_p, ftop + 0.76, lz_p), rn_root, Vector3.ZERO, false, 10)
+	_prop_cyl(0.016, 0.016, 0.12, brass_m, Vector3(lx_p, ftop + 1.48, lz_p), rn_root, Vector3.ZERO, false, 10)
+	var shade_em := _emissive_mat(Color(0.96, 0.88, 0.74), Color(1.0, 0.86, 0.64), 0.75)
+	_prop_cyl(0.13, 0.19, 0.24, shade_em, Vector3(lx_p, ftop + 1.62, lz_p), rn_root, Vector3.ZERO, false, 18)
+	var lamp_light := OmniLight3D.new()
+	lamp_light.name = "H2ReadingLampLight"
+	lamp_light.shadow_enabled = false
+	lamp_light.light_color = Color(1.0, 0.86, 0.66)
+	lamp_light.light_energy = 0.24
+	lamp_light.omni_range = 2.4
+	lamp_light.position = Vector3(lx_p + 0.08, ftop + 1.56, lz_p + 0.08)
+	rn_root.add_child(lamp_light)
+
+func _build_h3_living_fitout(root: Node3D, ftop: float) -> void:
+	## Hab 3 Living Room (D-034 — Game Night, Cinema & Ceramics Hub: Elena, Lukas, Mei, Ollie):
+	## 1. Elena's 4-Seat Euro Board-Game Table (-8.40, ftop, +1.28; GLB hook + fallback)
+	## 2. Crew Polaroid & Game-Night Leaderboard Corkboard on B2_N (-8.40, +1.55, +0.48)
+	## 3. Ollie's Retro Media Console & Hi-Fi Speaker Stack + ARCADIA-NAS on SHELL_W (-10.76, +3.45)
+	## 4. Mei's Fired Martian Basalt-Ceramic Display Shelf on B2_N (-5.55, +1.18, +0.48; GLB hook + fallback)
+	## 5. 2x2 Framed Mars Astrophotography Gallery + Lukas's SHARAD Glacier Panorama on SHELL_N
+	var fit := Node3D.new()
+	fit.name = "H3_LivingFitout"
+	root.add_child(fit)
+
+	var steel_m := _pbr_mat("brushed_steel", Color(0.68, 0.71, 0.75))
+	var steel_dk_m := _pbr_mat("brushed_steel", Color(0.28, 0.30, 0.34))
+	var wood_m := _pbr_mat("wood", Color(0.54, 0.41, 0.29))
+	var bezel_m := _pbr_mat("powdercoat", Color(0.14, 0.15, 0.18))
+	var felt_m := _pbr_mat("linen", Color(0.32, 0.42, 0.48))
+	var ceramic_wht_m := _pbr_mat("ceramic", Color(0.94, 0.93, 0.90))
+
+	# --- 1. ELENA'S 4-SEAT EURO BOARD-GAME TABLE (-8.40, ftop, +1.28; Z strictly inside [+0.54..+2.02]) ---
+	var gt_root := Node3D.new()
+	gt_root.name = "H3_ElenaGameTable"
+	fit.add_child(gt_root)
+	# Compact tabletop collider (0.96 x 0.76 x 0.78 m) keeping surrounding walkways completely clear
+	var gt_body := StaticBody3D.new()
+	gt_body.name = "ElenaGameTableCollider"
+	var gt_col := CollisionShape3D.new()
+	var gt_box := BoxShape3D.new()
+	gt_box.size = Vector3(0.96, 0.76, 0.78)
+	gt_col.shape = gt_box
+	gt_col.position = Vector3(-8.40, ftop + 0.38, 1.28)
+	gt_body.add_child(gt_col)
+	gt_root.add_child(gt_body)
+
+	var gt_glb := _try_mount_living_glb(gt_root, "ElenaGameTable_GLB", LIVING_GLB_H3_GAME_TABLE, Vector3(-8.40, ftop, 1.28), 0.0)
+	if gt_glb == null:
+		# Clean procedural fallback: honeycomb-walnut tabletop + 4 tucked bent-Al/felt chairs + Euro hex board game
+		var tx := -8.40
+		var tz := 1.28
+		var th := 0.74
+		_prop_pbr_box(Vector3(0.96, 0.040, 0.78), wood_m, Vector3(tx, ftop + th, tz), gt_root, false, true)
+		for lx: float in [tx - 0.42, tx + 0.42]:
+			for lz: float in [tz - 0.33, tz + 0.33]:
+				_prop_cyl(0.016, 0.022, th - 0.02, steel_dk_m, Vector3(lx, ftop + (th - 0.02) * 0.5, lz), gt_root, Vector3.ZERO, false, 10)
+		# 4 tucked chairs strictly inside Z in [0.58..1.98]
+		var g_seat := _mesh_superellipsoid(Vector3(0.40, 0.048, 0.38), 0.44, 0.36, false, 12, 8)
+		var g_back := _mesh_superellipsoid(Vector3(0.38, 0.28, 0.042), 0.44, 0.36, false, 12, 8)
+		var g_chairs := [
+			[Vector3(tx - 0.24, ftop, tz - 0.46), 0.0],
+			[Vector3(tx + 0.24, ftop, tz - 0.46), 0.0],
+			[Vector3(tx - 0.24, ftop, tz + 0.46), PI],
+			[Vector3(tx + 0.24, ftop, tz + 0.46), PI],
+		]
+		for ch_d: Array in g_chairs:
+			var cp: Vector3 = ch_d[0]
+			var cyaw: float = float(ch_d[1])
+			var fwd := Vector3(sin(cyaw), 0.0, cos(cyaw))
+			_prop_mesh(g_seat, felt_m, Vector3(cp.x, cp.y + 0.44, cp.z), gt_root, Vector3(0.0, cyaw, 0.0), false)
+			_prop_mesh(g_back, felt_m, Vector3(cp.x, cp.y + 0.68, cp.z) - fwd * 0.17, gt_root, Vector3(0.0, cyaw, 0.0), false)
+			for sx: float in [-0.16, 0.16]:
+				for sz: float in [-0.15, 0.15]:
+					_prop_cyl(0.011, 0.013, 0.43, steel_m, Vector3(cp.x + sx, cp.y + 0.215, cp.z + sz), gt_root, Vector3.ZERO, false, 8)
+		# Colorful wooden hex-tile Euro board game + meeples on tabletop
+		var hex_cols := [
+			Color(0.36, 0.60, 0.28), Color(0.84, 0.68, 0.28), Color(0.70, 0.36, 0.22),
+			Color(0.46, 0.50, 0.56), Color(0.30, 0.52, 0.72), Color(0.78, 0.54, 0.26), Color(0.28, 0.46, 0.26)
+		]
+		var hex_offsets := [
+			Vector2(0.0, 0.0), Vector2(0.11, 0.0), Vector2(-0.11, 0.0),
+			Vector2(0.055, 0.095), Vector2(-0.055, 0.095), Vector2(0.055, -0.095), Vector2(-0.055, -0.095)
+		]
+		for hi in range(hex_offsets.size()):
+			var ho: Vector2 = hex_offsets[hi]
+			_prop_cyl(0.056, 0.056, 0.010, _pbr_mat("wood", hex_cols[hi]), Vector3(tx + ho.x, ftop + th + 0.025, tz + ho.y), gt_root, Vector3.ZERO, false, 6)
+		for mi in range(4):
+			var mp_cols := [Color(0.84, 0.18, 0.18), Color(0.18, 0.44, 0.84), Color(0.92, 0.72, 0.16), Color(0.92, 0.92, 0.92)]
+			_prop_cyl(0.011, 0.014, 0.028, _pbr_mat("powdercoat", mp_cols[mi]), Vector3(tx - 0.18 + float(mi) * 0.12, ftop + th + 0.036, tz + 0.22 * (1.0 if mi % 2 == 0 else -1.0)), gt_root, Vector3.ZERO, false, 8)
+
+	# --- 2. CREW POLAROID & GAME-NIGHT LEADERBOARD CORKBOARD ON B2_N (-8.40, +1.55, +0.48) ---
+	var cb_root := Node3D.new()
+	cb_root.name = "H3_LeaderboardCorkboard"
+	fit.add_child(cb_root)
+	var cork_m := _pbr_mat("wood", Color(0.64, 0.48, 0.30))
+	_prop_pbr_box(Vector3(1.46, 0.78, 0.030), steel_m, Vector3(-8.40, ftop + 1.55, 0.48), cb_root, false, true)
+	_prop_pbr_box(Vector3(1.38, 0.70, 0.014), cork_m, Vector3(-8.40, ftop + 1.55, 0.494), cb_root, false, false)
+	# 6 slightly tilted candid crew Polaroid instant prints on the left half
+	var pol_defs := [
+		[-8.94, 1.72, 0.07, Color(0.32, 0.56, 0.30)],
+		[-8.72, 1.74, -0.05, Color(0.76, 0.42, 0.24)],
+		[-8.50, 1.70, 0.04, Color(0.28, 0.44, 0.68)],
+		[-8.92, 1.42, -0.06, Color(0.68, 0.34, 0.22)],
+		[-8.70, 1.40, 0.08, Color(0.40, 0.52, 0.44)],
+		[-8.48, 1.43, -0.03, Color(0.24, 0.34, 0.52)],
+	]
+	for pd: Array in pol_defs:
+		var px: float = float(pd[0])
+		var py: float = ftop + float(pd[1])
+		var rz: float = float(pd[2])
+		_prop_pbr_box(Vector3(0.15, 0.18, 0.005), ceramic_wht_m, Vector3(px, py, 0.504), cb_root, false, false, Vector3(0.0, 0.0, rz))
+		_prop_pbr_box(Vector3(0.125, 0.125, 0.006), _pbr_mat("ceramic", pd[3]), Vector3(px, py + 0.014, 0.506), cb_root, false, false, Vector3(0.0, 0.0, rz))
+		_prop_cyl(0.008, 0.008, 0.012, _pbr_mat("powdercoat", Color(0.84, 0.20, 0.16)), Vector3(px, py + 0.078, 0.510), cb_root, Vector3(PI * 0.5, 0.0, 0.0), false, 8)
+	# Hand-lettered Tabletop Leaderboard sheet on the right half
+	_prop_pbr_box(Vector3(0.56, 0.58, 0.006), ceramic_wht_m, Vector3(-8.02, ftop + 1.55, 0.504), cb_root, false, false)
+	var lb_lbl := Label3D.new()
+	lb_lbl.name = "H3_LeaderboardLabel"
+	lb_lbl.add_to_group("h3_leaderboard")
+	lb_lbl.text = "ARCADIA TABLETOP\nLEADERBOARD\n────────────────\n1. ELENA   14 W\n2. KWAME   11 W\n3. OLLIE    9 W\n4. MEI      8 W\n5. LUKAS    6 W"
+	lb_lbl.font_size = 28
+	lb_lbl.pixel_size = 0.0012
+	lb_lbl.modulate = Color(0.14, 0.16, 0.22)
+	lb_lbl.position = Vector3(-8.02, ftop + 1.55, 0.510)
+	cb_root.add_child(lb_lbl)
+
+	# --- 3. OLLIE'S RETRO MEDIA CONSOLE & HI-FI SPEAKER STACK + ARCADIA-NAS (SHELL_W, x=-10.76, z=+3.45) ---
+	var hifi_root := Node3D.new()
+	hifi_root.name = "H3_OllieHiFiStack"
+	fit.add_child(hifi_root)
+	var console_top := ftop + 0.473
+	var cloth_m := _pbr_mat("linen", Color(0.16, 0.17, 0.19))
+	var cone_m := StandardMaterial3D.new()
+	cone_m.albedo_color = Color(0.76, 0.46, 0.22)
+	cone_m.metallic = 0.72
+	cone_m.roughness = 0.30
+	# Pair of compact anodized bookshelf Hi-Fi speakers flanking the TV
+	for sz: float in [2.68, 4.22]:
+		_prop_pbr_box(Vector3(0.22, 0.34, 0.22), bezel_m, Vector3(-10.74, console_top + 0.17, sz), hifi_root, false, true)
+		_prop_pbr_box(Vector3(0.014, 0.30, 0.19), cloth_m, Vector3(-10.628, console_top + 0.17, sz), hifi_root, false, false)
+		_prop_cyl(0.048, 0.048, 0.010, cone_m, Vector3(-10.620, console_top + 0.12, sz), hifi_root, Vector3(0.0, 0.0, PI * 0.5), false, 16)
+		_prop_cyl(0.024, 0.024, 0.010, steel_m, Vector3(-10.620, console_top + 0.24, sz), hifi_root, Vector3(0.0, 0.0, PI * 0.5), false, 14)
+	# Brushed-aluminum ARCADIA-NAS thin media client centered on console with blinking LEDs
+	_prop_pbr_box(Vector3(0.26, 0.088, 0.42), steel_m, Vector3(-10.74, console_top + 0.044, 3.45), hifi_root, false, true)
+	_prop_pbr_box(Vector3(0.012, 0.068, 0.38), bezel_m, Vector3(-10.608, console_top + 0.044, 3.45), hifi_root, false, false)
+	_emissive_box(Vector3(0.008, 0.010, 0.016), Color(0.20, 0.90, 0.45), Color(0.20, 0.95, 0.45), 1.5, Vector3(-10.600, console_top + 0.056, 3.32), hifi_root)
+	_emissive_box(Vector3(0.008, 0.010, 0.016), Color(0.95, 0.62, 0.14), Color(0.98, 0.66, 0.16), 1.4, Vector3(-10.600, console_top + 0.056, 3.36), hifi_root)
+	var nas_lbl := Label3D.new()
+	nas_lbl.name = "H3_ArcadiaNasLabel"
+	nas_lbl.text = "ARCADIA-NAS · 8TB"
+	nas_lbl.font_size = 20
+	nas_lbl.pixel_size = 0.0009
+	nas_lbl.modulate = Color(0.78, 0.90, 0.96)
+	nas_lbl.position = Vector3(-10.598, console_top + 0.038, 3.50)
+	nas_lbl.rotation = Vector3(0.0, PI * 0.5, 0.0)
+	hifi_root.add_child(nas_lbl)
+
+	# --- 4. MEI'S FIRED MARTIAN BASALT-CERAMIC DISPLAY SHELF (-6.12, +1.18, +0.48; clears SwitchPanel_COMMON_WEST!) ---
+	var mei_root := Node3D.new()
+	mei_root.name = "H3_MeiBasaltCeramics"
+	fit.add_child(mei_root)
+	var mei_glb := _try_mount_living_glb(mei_root, "MeiBasaltCeramics_GLB", LIVING_GLB_H3_CERAMICS, Vector3(-6.12, ftop + 1.18, 0.48), 0.0)
+	if mei_glb == null:
+		var mx := -6.12
+		var my := ftop + 1.18
+		var basalt_glaze_m := StandardMaterial3D.new()
+		basalt_glaze_m.albedo_color = Color(0.18, 0.16, 0.18)
+		basalt_glaze_m.metallic = 0.25
+		basalt_glaze_m.roughness = 0.28
+		var irid_vase_m := StandardMaterial3D.new()
+		irid_vase_m.albedo_color = Color(0.24, 0.30, 0.34)
+		irid_vase_m.metallic = 0.62
+		irid_vase_m.roughness = 0.16
+		var clay_m := _pbr_mat("ceramic", Color(0.46, 0.28, 0.22))
+		_prop_pbr_box(Vector3(1.15, 0.030, 0.24), steel_dk_m, Vector3(mx, my, 0.58), mei_root, false, true)
+		for brx: float in [mx - 0.44, mx + 0.44]:
+			_prop_pbr_box(Vector3(0.024, 0.11, 0.18), steel_m, Vector3(brx, my - 0.06, 0.55), mei_root, false, false)
+		# Hand-thrown basalt-ceramic bowls, espresso cups & iridescent basalt-glass vases
+		var bowl_m_geo := _mesh_superellipsoid(Vector3(0.18, 0.085, 0.18), 0.72, 0.68, true, 14, 8)
+		var bowl_sm_geo := _mesh_superellipsoid(Vector3(0.14, 0.072, 0.14), 0.72, 0.68, true, 14, 8)
+		_prop_mesh(bowl_m_geo, basalt_glaze_m, Vector3(mx - 0.40, my + 0.060, 0.58), mei_root, Vector3.ZERO, false)
+		_prop_mesh(bowl_sm_geo, clay_m, Vector3(mx - 0.18, my + 0.052, 0.58), mei_root, Vector3.ZERO, false)
+		_prop_cyl(0.028, 0.024, 0.062, basalt_glaze_m, Vector3(mx + 0.02, my + 0.046, 0.59), mei_root, Vector3.ZERO, false, 12)
+		_prop_cyl(0.028, 0.024, 0.062, clay_m, Vector3(mx + 0.11, my + 0.046, 0.57), mei_root, Vector3.ZERO, false, 12)
+		_prop_cyl(0.034, 0.058, 0.22, irid_vase_m, Vector3(mx + 0.28, my + 0.125, 0.58), mei_root, Vector3.ZERO, false, 16)
+		_prop_cyl(0.026, 0.044, 0.16, irid_vase_m, Vector3(mx + 0.43, my + 0.095, 0.58), mei_root, Vector3.ZERO, false, 16)
+
+	# --- 5. 2x2 FRAMED MARS ASTROPHOTOGRAPHY GALLERY (-6.12, +1.84, +0.48) & LUKAS'S SHARAD GLACIER PANORAMA ---
+	var gal_root := Node3D.new()
+	gal_root.name = "H3_AstroAndSharadGallery"
+	fit.add_child(gal_root)
+	var astro_cols := [
+		Color(0.24, 0.42, 0.64), # blue Martian sunset twilight
+		Color(0.14, 0.20, 0.36), # Phobos starfield transit
+		Color(0.62, 0.36, 0.22), # Arcadia dust-devil rim
+		Color(0.20, 0.32, 0.50), # dusk crater horizon
+	]
+	for ai in range(4):
+		var col_i: int = ai % 2
+		var row_i: int = ai / 2
+		var ax := -6.12 + (-0.21 if col_i == 0 else 0.21)
+		var ay := ftop + (1.98 if row_i == 0 else 1.68)
+		_prop_pbr_box(Vector3(0.36, 0.25, 0.024), bezel_m, Vector3(ax, ay, 0.48), gal_root, false, false)
+		_prop_pbr_box(Vector3(0.30, 0.19, 0.010), _pbr_mat("ceramic", astro_cols[ai]), Vector3(ax, ay, 0.492), gal_root, false, false)
+		# Crisp bright horizon / twilight sun disc accent
+		_prop_pbr_box(Vector3(0.28, 0.036, 0.005), _pbr_mat("ceramic", Color(0.82, 0.88, 0.96) if ai == 0 else Color(0.76, 0.48, 0.30)), Vector3(ax, ay - 0.055, 0.498), gal_root, false, false)
+
+	# Lukas's SHARAD Subsurface Arcadia Glacier Panorama centered on SHELL_N (-8.20, +1.68, +5.45 facing -Z)
+	var sh_x := -8.20
+	var sh_y := ftop + 1.68
+	var sh_z := 5.45
+	_prop_pbr_box(Vector3(1.88, 0.56, 0.030), bezel_m, Vector3(sh_x, sh_y, sh_z), gal_root, false, true)
+	_prop_pbr_box(Vector3(1.78, 0.46, 0.012), _pbr_mat("ceramic", Color(0.08, 0.11, 0.16)), Vector3(sh_x, sh_y, sh_z - 0.015), gal_root, false, false)
+	# Subsurface radargram strata bands (surface regolith ochre + crisp cyan-white ice sheet reflectors)
+	_prop_pbr_box(Vector3(1.72, 0.045, 0.006), _pbr_mat("ceramic", Color(0.78, 0.46, 0.28)), Vector3(sh_x, sh_y + 0.14, sh_z - 0.022), gal_root, false, false)
+	_prop_pbr_box(Vector3(1.72, 0.085, 0.006), _pbr_mat("ceramic", Color(0.34, 0.72, 0.92)), Vector3(sh_x, sh_y + 0.02, sh_z - 0.022), gal_root, false, false)
+	_prop_pbr_box(Vector3(1.72, 0.030, 0.006), _pbr_mat("ceramic", Color(0.78, 0.94, 1.00)), Vector3(sh_x, sh_y - 0.06, sh_z - 0.022), gal_root, false, false)
+	var sh_lbl := Label3D.new()
+	sh_lbl.name = "H3_SharadGlacierLabel"
+	sh_lbl.text = "SHARAD · ARCADIA PLANITIA SUBSURFACE ICE SHEET · 40–90 m DEPTH"
+	sh_lbl.font_size = 24
+	sh_lbl.pixel_size = 0.0013
+	sh_lbl.modulate = Color(0.84, 0.94, 0.98)
+	sh_lbl.position = Vector3(sh_x, sh_y - 0.17, sh_z - 0.026)
+	sh_lbl.rotation = Vector3(0.0, PI, 0.0)
+	gal_root.add_child(sh_lbl)
 
 func _build_h1_teleop_rig(
 	parent: Node3D,
@@ -7770,8 +8386,10 @@ func _sync_ground_haze() -> void:
 	_mars_ground_mat.set_shader_parameter("twilight_t", twilight_t)
 	_mars_ground_mat.set_shader_parameter("sun_direction", sun_dir)
 
-func _on_mars_time_changed(_sol: int, _minutes: float) -> void:
+func _on_mars_time_changed(sol: int, _minutes: float) -> void:
 	_sync_ground_haze()
+	if sol != _h1_safety_last_sol:
+		_refresh_h1_safety_board(sol)
 	var day_t := _get_mars_daylight_factor()
 	var night_dim := get_night_dim_factor()
 	var day_changed := absf(day_t - _last_day_t) >= 0.01

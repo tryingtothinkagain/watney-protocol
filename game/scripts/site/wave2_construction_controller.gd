@@ -133,6 +133,7 @@ const GANTRY_SUPPORT_WHEEL_RADIUS: float = 0.340
 const GANTRY_PRINT_NOZZLE_BASE_Y: float = 1.590
 const GANTRY_SINTER_HEAD_BASE_Y: float = 1.535
 const PBR_DIR: String = "res://assets/terrain/pbr/"
+const TATAMI_DIR: String = "res://assets/textures/tatami/"
 
 const FURNITURE_ROOM_ORDER: Array[String] = [
 	"berth1", "berth2", "berth3", "berth4",
@@ -3176,6 +3177,10 @@ func _build_west_topsoil_quarry() -> void:
 	add_child(_quarry_root)
 
 	var gravel_nrm: Texture2D = GlbAssetCacheScript.load_compressed_texture(PBR_DIR + "gravel_regolith_normal.png", 4096, false, false)
+	var frost_albedo: Texture2D = GlbAssetCacheScript.load_compressed_texture(TATAMI_DIR + "mars_frost_permafrost_basecolor.png", 1024, false, false)
+	var frost_nrm: Texture2D = GlbAssetCacheScript.load_compressed_texture(TATAMI_DIR + "mars_frost_permafrost_normal.png", 1024, true, false)
+	var road_albedo: Texture2D = GlbAssetCacheScript.load_compressed_texture(TATAMI_DIR + "mars_compacted_rover_soil_basecolor.png", 1024, false, false)
+	var road_nrm: Texture2D = GlbAssetCacheScript.load_compressed_texture(TATAMI_DIR + "mars_compacted_rover_soil_normal.png", 1024, true, false)
 
 	# --- A. CONTINUOUS TERRAIN-CONFORMAL ORGANIC DUAL-BENCH QUARRY MESH + MATTE SDF SHADER ---
 	var bench_sh := Shader.new()
@@ -3186,6 +3191,9 @@ render_mode blend_mix, depth_draw_never, cull_back, diffuse_burley;
 uniform float quarry_progress : hint_range(0.0, 1.0) = 0.08;
 uniform float lower_bench_active : hint_range(0.0, 1.0) = 0.0;
 uniform sampler2D gravel_nrm : hint_normal, repeat_enable;
+uniform sampler2D frost_albedo : source_color, repeat_enable;
+uniform sampler2D frost_nrm : hint_normal, repeat_enable;
+uniform float has_frost_tex = 0.0;
 
 varying vec3 v_world_pos;
 
@@ -3217,6 +3225,12 @@ float fbm(vec2 p) {
 	return v;
 }
 
+vec3 unpack_bc5_normal(vec2 rg) {
+	vec2 xy = rg * 2.0 - 1.0;
+	float z = sqrt(max(0.04, 1.0 - dot(xy, xy)));
+	return vec3(xy * 0.5 + 0.5, z * 0.5 + 0.5);
+}
+
 void vertex() {
 	v_world_pos = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
 }
@@ -3241,19 +3255,23 @@ void fragment() {
 	float grit = fbm(wp * 0.85);
 	vec3 upper_dry = mix(vec3(0.20, 0.095, 0.052), vec3(0.30, 0.145, 0.082), furrow * 0.42 + grit * 0.58);
 
-	// Lower Permafrost Bench West (x < -106): exposed darker ice-cemented umber/slate with subtle pale frost flecks!
+	// Lower Permafrost Bench West (x < -106): promoted 05b mars_frost_permafrost seamless match with Stage 1B pits!
 	float lower_x = smoothstep(-104.5, -109.5, wp.x + n_edge * 0.45) * lower_bench_active;
-	float frost_fleck = smoothstep(0.66, 0.85, fbm(wp * 1.85 + 3.4));
 	vec3 lower_ice = mix(vec3(0.14, 0.105, 0.095), vec3(0.21, 0.165, 0.155), furrow * 0.38 + grit * 0.62);
-	lower_ice = mix(lower_ice, vec3(0.38, 0.40, 0.44), frost_fleck * 0.36);
+	if (has_frost_tex > 0.5) {
+		vec3 frost_sample = texture(frost_albedo, wp * 0.28).rgb;
+		lower_ice = frost_sample * mix(0.84, 1.08, furrow * 0.38 + grit * 0.62);
+	}
 
 	ALBEDO = mix(upper_dry, lower_ice, lower_x);
 	ALPHA = mask * 0.88;
 	ROUGHNESS = 0.96;
 	SPECULAR = 0.04;
 	METALLIC = 0.0;
-	NORMAL_MAP = texture(gravel_nrm, wp * 0.38).rgb;
-	NORMAL_MAP_DEPTH = 0.24;
+	vec3 n_upper = texture(gravel_nrm, wp * 0.38).rgb;
+	vec3 n_lower = (has_frost_tex > 0.5) ? unpack_bc5_normal(texture(frost_nrm, wp * 0.28).rg) : n_upper;
+	NORMAL_MAP = mix(n_upper, n_lower, lower_x);
+	NORMAL_MAP_DEPTH = mix(0.24, 0.38, lower_x);
 }
 """
 	_quarry_bench_mat = ShaderMaterial.new()
@@ -3262,6 +3280,10 @@ void fragment() {
 	_quarry_bench_mat.set_shader_parameter("lower_bench_active", 0.0)
 	if gravel_nrm != null:
 		_quarry_bench_mat.set_shader_parameter("gravel_nrm", gravel_nrm)
+	if frost_albedo != null and frost_nrm != null:
+		_quarry_bench_mat.set_shader_parameter("frost_albedo", frost_albedo)
+		_quarry_bench_mat.set_shader_parameter("frost_nrm", frost_nrm)
+		_quarry_bench_mat.set_shader_parameter("has_frost_tex", 1.0)
 
 	const Q_NX: int = 64
 	const Q_NZ: int = 48
@@ -3341,13 +3363,16 @@ void fragment() {
 	wr_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
 	_quarry_windrow.add_child(wr_mi)
 
-	# --- C. CONFLICT-FREE 100% MATTE VERTEX-ALPHA FEATHERED HAUL TRACK NETWORK ---
+	# --- C. CONFLICT-FREE 100% MATTE VERTEX-ALPHA FEATHERED HAUL TRACK NETWORK (06b mars_compacted_rover_soil!) ---
 	var road_sh := Shader.new()
 	road_sh.code = """
 shader_type spatial;
 render_mode blend_mix, depth_draw_never, cull_back, diffuse_burley;
 
 uniform float rut_opacity : hint_range(0.0, 1.0) = 0.35;
+uniform sampler2D road_albedo : source_color, repeat_enable;
+uniform sampler2D road_nrm : hint_normal, repeat_enable;
+uniform float has_road_tex = 0.0;
 uniform sampler2D gravel_nrm : hint_normal, repeat_enable;
 
 varying vec3 v_world_pos;
@@ -3357,13 +3382,26 @@ void vertex() {
 }
 
 void fragment() {
-	ALBEDO = COLOR.rgb;
+	vec2 r_uv = v_world_pos.xz * 0.36;
+	vec3 col = COLOR.rgb;
+	if (has_road_tex > 0.5) {
+		vec3 soil = texture(road_albedo, r_uv).rgb;
+		col *= mix(vec3(1.0), soil * 1.48, 0.36);
+	}
+	ALBEDO = col;
 	ALPHA = COLOR.a * rut_opacity;
 	ROUGHNESS = 0.97;
 	SPECULAR = 0.04;
 	METALLIC = 0.0;
-	NORMAL_MAP = texture(gravel_nrm, v_world_pos.xz * 0.42).rgb;
-	NORMAL_MAP_DEPTH = 0.18;
+	if (has_road_tex > 0.5) {
+		vec2 rn_xy = texture(road_nrm, r_uv).rg * 2.0 - 1.0;
+		float rn_z = sqrt(max(0.04, 1.0 - dot(rn_xy, rn_xy)));
+		NORMAL_MAP = vec3(rn_xy * 0.5 + 0.5, rn_z * 0.5 + 0.5);
+		NORMAL_MAP_DEPTH = 0.28;
+	} else {
+		NORMAL_MAP = texture(gravel_nrm, v_world_pos.xz * 0.42).rgb;
+		NORMAL_MAP_DEPTH = 0.18;
+	}
 }
 """
 	_quarry_road_mat = ShaderMaterial.new()
@@ -3371,6 +3409,10 @@ void fragment() {
 	_quarry_road_mat.set_shader_parameter("rut_opacity", 0.35)
 	if gravel_nrm != null:
 		_quarry_road_mat.set_shader_parameter("gravel_nrm", gravel_nrm)
+	if road_albedo != null and road_nrm != null:
+		_quarry_road_mat.set_shader_parameter("road_albedo", road_albedo)
+		_quarry_road_mat.set_shader_parameter("road_nrm", road_nrm)
+		_quarry_road_mat.set_shader_parameter("has_road_tex", 1.0)
 
 	var st_road := SurfaceTool.new()
 	st_road.begin(Mesh.PRIMITIVE_TRIANGLES)
@@ -3676,7 +3718,7 @@ func _build_isru_ice_processor() -> void:
 	for st_z: float in [-rod_len * 0.33, 0.0, rod_len * 0.33]:
 		_add_box(r_pipe, Vector3(0.36, 0.52, 0.12), Vector3(0.0, 0.14, st_z), _mats["steel_slate"], false)
 
-	# 7. Permafrost Cold-Buffer Pad (-98.0, +21.5) w/ Reflective White Sublimation Tarp
+	# 7. Permafrost Cold-Buffer Pad (-98.0, +21.5) — excavated frost-crusted Martian permafrost staged for ISRU-ICE-01!
 	var cb_root := Node3D.new()
 	cb_root.name = "PermafrostColdBufferPad"
 	var cb_dx: float = ISRU_COLD_BUFFER_XZ.x - cx
@@ -3688,7 +3730,7 @@ func _build_isru_ice_processor() -> void:
 	cb_root.add_child(_isru_cold_buffer_mound)
 	var cb_mi := MeshInstance3D.new()
 	cb_mi.mesh = _build_organic_mound_mesh(11.0, 9.0, 1.95, ISRU_COLD_BUFFER_XZ.x, ISRU_COLD_BUFFER_XZ.y, by + cb_y, 2.7)
-	cb_mi.material_override = _mats["white_tarp"]
+	cb_mi.material_override = _mats["permafrost_ice"]
 	cb_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
 	_isru_cold_buffer_mound.add_child(cb_mi)
 
@@ -5215,8 +5257,27 @@ func _create_materials() -> Dictionary:
 	out["sintered_basalt"] = _make_mars_pbr_mat("basalt_rock", Color(0.78, 0.74, 0.72), Vector3(0.30, 0.30, 0.30), 0.94, 0.72, 0.0)
 	out["pad_regolith"] = _make_mars_pbr_mat("gravel_regolith", Color(1.0, 0.76, 0.58), Vector3(0.22, 0.22, 0.22), 0.97, 0.52, 0.0)
 	out["regolith"] = _make_mars_pbr_mat("gravel_regolith", Color(1.0, 0.74, 0.56), Vector3(0.24, 0.24, 0.24), 0.97, 0.68, 0.0)
-	# Dark slate-umber shallow Arcadia icy permafrost exposed at pit bottom (-1.2 .. -3.85 m)
-	out["permafrost_ice"] = _make_mars_pbr_mat("basalt_rock", Color(0.88, 0.92, 0.98), Vector3(0.26, 0.26, 0.26), 0.95, 0.82, 0.0)
+	# Promoted 05b Comfy-Tatami Frozen Permafrost & Crystalline Water-Frost (matte DIFFUSE_BURLEY, NO roughness_texture!)
+	var frost_alb_tex: Texture2D = GlbAssetCacheScript.load_compressed_texture(TATAMI_DIR + "mars_frost_permafrost_basecolor.png", 1024, false, false)
+	var frost_nrm_tex: Texture2D = GlbAssetCacheScript.load_compressed_texture(TATAMI_DIR + "mars_frost_permafrost_normal.png", 1024, true, false)
+	if frost_alb_tex != null and frost_nrm_tex != null:
+		var perm_m := StandardMaterial3D.new()
+		perm_m.diffuse_mode = BaseMaterial3D.DIFFUSE_BURLEY
+		perm_m.albedo_color = Color(0.95, 0.96, 1.0)
+		perm_m.albedo_texture = frost_alb_tex
+		perm_m.normal_enabled = true
+		perm_m.normal_texture = frost_nrm_tex
+		perm_m.normal_scale = 0.85
+		perm_m.roughness = 0.96
+		perm_m.metallic = 0.0
+		perm_m.metallic_specular = 0.05
+		perm_m.uv1_triplanar = true
+		perm_m.uv1_world_triplanar = true
+		perm_m.uv1_scale = Vector3(0.30, 0.30, 0.30)
+		perm_m.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS_ANISOTROPIC
+		out["permafrost_ice"] = perm_m
+	else:
+		out["permafrost_ice"] = _make_mars_pbr_mat("basalt_rock", Color(0.88, 0.92, 0.98), Vector3(0.26, 0.26, 0.26), 0.95, 0.82, 0.0)
 	out["permafrost_wall"] = _make_mars_pbr_mat("basalt_rock", Color(0.86, 0.72, 0.64), Vector3(0.26, 0.46, 0.26), 0.96, 0.88, 0.0)
 	# Realistic matte dusty warm rusty-ochre fine dry scraped Martian topsoil thermal blanket (ZERO cracked mud!)
 	out["dry_topsoil"] = _make_mars_pbr_mat("gravel_regolith", Color(1.0, 0.82, 0.64), Vector3(0.26, 0.26, 0.26), 0.98, 0.52, 0.0)
