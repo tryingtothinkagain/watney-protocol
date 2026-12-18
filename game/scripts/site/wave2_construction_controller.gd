@@ -60,8 +60,8 @@ const FURNITURE_ROOMS_PER_HAB: int = 8
 const SHIP5_ARRIVAL_SOL: float = 864.0
 const BINDER_TOTAL_KG: float = 16000.0
 
-# Exact D-035 refined civil/ISRU 6-stage milestone boundaries (aligned with Options Construction Scrubber!)
-const SOL_STAGE1A_START: float = 5.0   # Topsoil Stripping (0 -> -0.80 m) -> Topsoil Stockpile (-49, +59)
+# Exact D-035/D-036 goal-driven civil/ISRU 6-stage milestone boundaries (aligned with Options Construction Scrubber!)
+const SOL_STAGE1A_START: float = 1.0   # Day-1 Topsoil Stripping (0 -> -0.80 m) -> Topsoil Stockpile (-49, +59)
 const SOL_STAGE1B_START: float = 25.0  # Permafrost Dig (-0.80 -> -3.85 m) -> ISRU-ICE-01 + Crane Ramp/Exc Hoist!
 const SOL_STAGE1C_START: float = 115.0 # Rampless Dry-Topsoil Thermal Bed (-3.85 -> -2.82 m) from Stockpile
 const SOL_STAGE2_START: float = 165.0  # Basements, Bored Tunnels (0 surface marks), Crane Hardware & 1.60m Collar
@@ -79,14 +79,25 @@ const HAB_CENTERS_XZ: Array[Vector2] = [
 	Vector2(0.0, BLOCK2_CENTER_Z),
 	Vector2(30.0, BLOCK2_CENTER_Z),
 ]
-# Conflict-free D-035 West Yard & Quarry coordinates (0.00 m overlap with Stowed CON-PRT-01 (-52.5,+41.1) & Casting Apron (-52,+30)!)
+# Conflict-free D-035/D-036 West Yard & Dual-Bench Quarry coordinates (0.00 m overlap w/ Stowed CON-PRT-01 & Casting Apron!)
 const CASTING_APRON_XZ: Vector2 = Vector2(-52.0, 30.0)
 const CASTING_BIN_DOCK_XZ: Vector2 = Vector2(-52.0, 21.5) # South feed bin off West Boulevard!
 const QUARRY_CENTER_XZ: Vector2 = Vector2(-105.0, 68.0)
-const QUARRY_LOAD_DOCK_XZ: Vector2 = Vector2(-84.0, 64.0)
-const QUARRY_EXC_POUR_XZ: Vector2 = Vector2(-84.0, 66.65)
+const QUARRY_LOAD_DRY_XZ: Vector2 = Vector2(-84.0, 68.5)   # North Quarry Dock (Unit A Upper Dry Bench -> dry runs ONLY)
+const QUARRY_POUR_DRY_XZ: Vector2 = Vector2(-84.0, 71.18)  # 2.68 m standoff: wheels clear fender, raised drum overhangs bed!
+const QUARRY_STAGE_A_XZ: Vector2 = Vector2(-87.2, 71.4)    # Fixed zero-teleport staging hub for Unit A (Upper Dry)
+const QUARRY_WINDROW_A_XZ: Vector2 = Vector2(-88.5, 71.4)  # Unit A windrow stockpile pour target (never empty dock air)
+const QUARRY_LOAD_ICE_XZ: Vector2 = Vector2(-84.0, 62.5)   # South Quarry Dock (Unit B Lower Permafrost -> ISRU-ICE-01 ONLY)
+const QUARRY_POUR_ICE_XZ: Vector2 = Vector2(-84.0, 65.18)  # 2.68 m standoff: wheels clear fender, raised drum overhangs bed!
+const QUARRY_STAGE_B_XZ: Vector2 = Vector2(-87.2, 61.5)    # Fixed zero-teleport staging hub for Unit B (Lower Permafrost)
+const QUARRY_WINDROW_B_XZ: Vector2 = Vector2(-88.5, 63.5)  # Unit B windrow stockpile pour target (never empty dock air)
+const QUARRY_LOAD_DOCK_XZ: Vector2 = QUARRY_LOAD_DRY_XZ
+const QUARRY_EXC_POUR_XZ: Vector2 = QUARRY_POUR_DRY_XZ
 const TOPSOIL_STOCKPILE_XZ: Vector2 = Vector2(-49.0, 59.0)
-const TOPSOIL_TIP_DOCK_XZ: Vector2 = Vector2(-52.0, 55.5)
+# Flat West Toe Apron strictly OUTSIDE the 30 x 16.5 m mound (x in [-64..-34], z in [50.75..67.25]) -> ZERO mound burial!
+const TOPSOIL_TIP_DOCK_XZ: Vector2 = Vector2(-66.8, 59.0)
+const STOCKPILE_EXC_STAGE_XZ: Vector2 = Vector2(-63.8, 62.6)
+const STOCKPILE_EXC_POUR_XZ: Vector2 = Vector2(-64.12, 59.0) # 2.68 m East of hauler, yaw=-PI/2 facing West into open bed!
 const ISRU_ICE_XZ: Vector2 = Vector2(-84.0, 21.5)
 const ISRU_ICE_HOPPER_DOCK_XZ: Vector2 = Vector2(-76.0, 21.5)
 const ISRU_COLD_BUFFER_XZ: Vector2 = Vector2(-98.0, 21.5)
@@ -109,8 +120,10 @@ const HAULER_WHEEL_RADIUS: float = 0.420
 const EXCAVATOR_WHEEL_RADIUS: float = 0.460
 const CRANE_WHEEL_RADIUS: float = 0.350
 
-# Solar daytime work shift (LMST hours) & Rotated E-W West Yard Inductive Charging Rail (-55.25, +12.5)
+# Solar daytime work shift (LMST hours) with 15-min smooth undock (06:45-07:00) & dock (17:15-17:30) ramps!
+const SOLAR_SHIFT_MOBILIZE_HOUR: float = 6.75
 const SOLAR_SHIFT_START_HOUR: float = 7.0
+const SOLAR_SHIFT_DEMOB_HOUR: float = 17.25
 const SOLAR_SHIFT_END_HOUR: float = 17.5
 const CHARGING_RAIL_CENTER_XZ: Vector2 = Vector2(-55.25, 12.5)
 const CHARGE_BAY_CRANE_XZ: Vector2 = Vector2(-60.3, 12.5)
@@ -121,12 +134,15 @@ const CRANE_STOWED_XZ: Vector2 = CHARGE_BAY_CRANE_XZ
 const EXC_B_STANDBY_XZ: Vector2 = CHARGE_BAY_EXC_B_XZ
 const HAULER_STANDBY_XZ: Vector2 = CHARGE_BAY_HAULER_XZ
 
-# Synchronized deterministic cycle frequencies (pure O(1) from continuous sol)
-const HAUL_CYCLE_FREQ: float = 80.0
+# Dual-clock work cycle:
+#  - Live play (debug_sol_override < 0): 100 s real-time base cycle (capped <= 2.5x at Ultra 60x) -> 0.42-0.48 m/s cut, 1.8-3.0 m/s haul!
+#  - Deterministic scrubber/tests (debug_sol_override >= 0): pure O(1) from continuous sol at HAUL_CYCLE_FREQ!
+const WORK_CYCLE_BASE_SEC: float = 100.0
+const HAUL_CYCLE_FREQ: float = 24.0
 const SINTER_CYCLE_FREQ: float = 72.0
 const PRINT_CYCLE_FREQ: float = 96.0
 const CRANE_HOIST_FREQ: float = 96.0
-const EXC_QUARRY_FREQ: float = 64.0
+const EXC_QUARRY_FREQ: float = 24.0
 const CREW_SWEEP_FREQ: float = 160.0
 
 const GANTRY_SUPPORT_WHEEL_RADIUS: float = 0.340
@@ -154,6 +170,10 @@ var _mats: Dictionary = {}
 var _telemetry_accum: float = 0.0
 var _last_applied_sol: float = -9999.0
 var _last_shift_sig: String = ""
+# Monotonic real-time/speed-capped work clock (starts at 72 s -> hauler rolling back into H4 for an immediate visible pour on Sol 1!)
+var _work_cycle_s: float = 72.0
+var _last_applied_work_s: float = -9999.0
+var _vehicle_telemetry: Dictionary = {}
 var last_state: Dictionary = {}
 var last_machinery_state: Dictionary = {}
 var last_crew_state: Dictionary = {}
@@ -221,6 +241,9 @@ var _hauler_rig: Node3D = null
 var _hauler_col: CollisionShape3D = null
 var _haul_bed: Node3D = null
 var _haul_load: Node3D = null
+var _haul_load_meshes: Array[MeshInstance3D] = []
+var _haul_flatbed_crate: Node3D = null
+var _last_hauler_mat_kind: String = ""
 var _haul_load_base_pos: Vector3 = Vector3.ZERO
 var _haul_load_base_scale: Vector3 = Vector3.ONE
 var _haul_pour_stream: MeshInstance3D = null
@@ -291,8 +314,8 @@ func get_active_sol() -> float:
 
 
 func _get_solar_shift_info() -> Dictionary:
-	## Evaluates Martian LMST solar work shift (07:00-17:30 active; 17:30-07:00 charging rail park)
-	## and twilight/night portable work-light trigger (sun_elevation_deg < 4.0 deg).
+	## Evaluates Martian LMST solar work shift with smooth 15-min undock (06:45-07:00) & dock (17:15-17:30)
+	## transition ramps so vehicles NEVER snap 50-120 m at shift boundaries!
 	## Options Construction Scrubber previews (debug_sol_override >= 0.0) default to midday solar work
 	## unless debug_night_preview is explicitly enabled.
 	if debug_night_preview:
@@ -302,6 +325,8 @@ func _get_solar_shift_info() -> Dictionary:
 			"is_night_lights": true,
 			"sun_elevation_deg": -12.0,
 			"shift_name": "NIGHT_RECHARGE",
+			"shift_phase": "NIGHT_CHARGING",
+			"shift_blend": 0.0,
 		}
 	if debug_sol_override >= 0.0:
 		return {
@@ -310,6 +335,8 @@ func _get_solar_shift_info() -> Dictionary:
 			"is_night_lights": false,
 			"sun_elevation_deg": 42.0,
 			"shift_name": "DAY_SOLAR_WORK",
+			"shift_phase": "ACTIVE",
+			"shift_blend": 1.0,
 		}
 	var clk: Node = _resolve_mars_clock()
 	if clk != null:
@@ -320,14 +347,30 @@ func _get_solar_shift_info() -> Dictionary:
 		var sol_len: float = maxf(1.0, float(len_v) if len_v != null else 1477.0)
 		var sun_elev: float = float(elev_v) if elev_v != null else 35.0
 		var lmst_hour: float = fposmod((mins / sol_len) * 24.0, 24.0)
-		var is_work: bool = (lmst_hour >= SOLAR_SHIFT_START_HOUR and lmst_hour <= SOLAR_SHIFT_END_HOUR)
 		var is_night: bool = (sun_elev < 4.0)
+		var shift_phase: String = "NIGHT_CHARGING"
+		var shift_blend: float = 0.0
+		var is_work: bool = false
+		if lmst_hour >= SOLAR_SHIFT_START_HOUR and lmst_hour <= SOLAR_SHIFT_DEMOB_HOUR:
+			shift_phase = "ACTIVE"
+			shift_blend = 1.0
+			is_work = true
+		elif lmst_hour >= SOLAR_SHIFT_MOBILIZE_HOUR and lmst_hour < SOLAR_SHIFT_START_HOUR:
+			shift_phase = "MOBILIZING"
+			shift_blend = _smoothstep01((lmst_hour - SOLAR_SHIFT_MOBILIZE_HOUR) / maxf(0.01, SOLAR_SHIFT_START_HOUR - SOLAR_SHIFT_MOBILIZE_HOUR))
+			is_work = true
+		elif lmst_hour > SOLAR_SHIFT_DEMOB_HOUR and lmst_hour <= SOLAR_SHIFT_END_HOUR:
+			shift_phase = "DEMOBILIZING"
+			shift_blend = _smoothstep01((SOLAR_SHIFT_END_HOUR - lmst_hour) / maxf(0.01, SOLAR_SHIFT_END_HOUR - SOLAR_SHIFT_DEMOB_HOUR))
+			is_work = true
 		return {
 			"lmst_hour": lmst_hour,
 			"is_work_shift": is_work,
 			"is_night_lights": is_night,
 			"sun_elevation_deg": sun_elev,
 			"shift_name": "DAY_SOLAR_WORK" if is_work else "NIGHT_RECHARGE",
+			"shift_phase": shift_phase,
+			"shift_blend": shift_blend,
 		}
 	return {
 		"lmst_hour": 12.0,
@@ -335,15 +378,71 @@ func _get_solar_shift_info() -> Dictionary:
 		"is_night_lights": false,
 		"sun_elevation_deg": 42.0,
 		"shift_name": "DAY_SOLAR_WORK",
+		"shift_phase": "ACTIVE",
+		"shift_blend": 1.0,
 	}
 
 
-func _process(delta: float) -> void:
+func _get_visual_playback_rate() -> float:
+	## Maps MarsClock time scale to bounded physical playback speed:
+	##  - Paused: 0.0
+	##  - Real-Time (1x) & Normal (3.3 min/s): 1.0x (0.42-0.48 m/s cut, 1.8-3.0 m/s haul)
+	##  - Fast (4x = 13.2 min/s): smoothly ramps to 1.8x
+	##  - Sky Watch (20x) / Ultra (60x = 198 min/s): strictly capped at 2.5x (zero Formula-1 strobe blur!)
+	var clk: Node = _resolve_mars_clock()
+	if clk == null:
+		return 1.0
+	var paused_v: Variant = clk.get("paused")
+	if paused_v != null and bool(paused_v):
+		return 0.0
+	var rate_v: Variant = clk.get("time_scale_min_per_sec")
+	var ts: float = float(rate_v) if rate_v != null else 3.3
+	if ts <= 0.0001:
+		return 0.0
+	if ts <= 3.5:
+		return 1.0
+	if ts <= 13.5:
+		return lerpf(1.0, 1.8, clampf((ts - 3.5) / 10.0, 0.0, 1.0))
+	return lerpf(1.8, 2.5, clampf((ts - 13.5) / 184.5, 0.0, 1.0))
+
+
+func _get_cycle_total(sol: float) -> float:
+	if debug_sol_override >= 0.0:
+		return sol * HAUL_CYCLE_FREQ
+	return _work_cycle_s / WORK_CYCLE_BASE_SEC
+
+
+func _get_anim_sec(sol: float) -> float:
+	if debug_sol_override >= 0.0:
+		return sol * HAUL_CYCLE_FREQ * WORK_CYCLE_BASE_SEC
+	return _work_cycle_s
+
+
+func step_work_clock(dt_real: float) -> void:
+	## Advances the live real-time/speed-capped work clock and refreshes machinery immediately.
+	## Used both by _process(delta) and by automated live-speed verification tests.
 	var active_sol: float = _get_active_sol()
 	var sinfo: Dictionary = _get_solar_shift_info()
-	var ssig: String = "%s|%s" % [str(sinfo["shift_name"]), str(bool(sinfo["is_night_lights"]))]
-	if absf(active_sol - _last_applied_sol) > 0.00001 or ssig != _last_shift_sig:
+	var shift_phase: String = str(sinfo.get("shift_phase", "ACTIVE"))
+	var playback: float = _get_visual_playback_rate()
+	var advanced_work: bool = false
+	if debug_sol_override < 0.0 and shift_phase == "ACTIVE" and playback > 0.0 and dt_real > 0.0:
+		_work_cycle_s += minf(dt_real, 0.1) * playback
+		advanced_work = true
+	var ssig: String = "%s|%s|%.4f" % [
+		str(sinfo["shift_name"]), str(bool(sinfo["is_night_lights"])), float(sinfo.get("shift_blend", 1.0))
+	]
+	if advanced_work or absf(_work_cycle_s - _last_applied_work_s) > 0.0001 or absf(active_sol - _last_applied_sol) > 0.00001 or ssig != _last_shift_sig:
+		_last_applied_work_s = _work_cycle_s
 		_apply_visuals(active_sol)
+
+
+func get_vehicle_hover_telemetry(vehicle_id: String) -> String:
+	return str(_vehicle_telemetry.get(vehicle_id, ""))
+
+
+func _process(delta: float) -> void:
+	step_work_clock(delta)
 	_telemetry_accum += delta
 	if _telemetry_accum >= 0.25:
 		_telemetry_accum = 0.0
@@ -422,9 +521,9 @@ static func compute_state(sol_raw: float) -> Dictionary:
 	var casting_panels_cured: int = 0
 	var binder_used_frac: float = 0.0
 
-	# Staggered topsoil strip (Sol 5..25 -> 0..-0.80 m = 0.21 depth_frac) & permafrost dig (Sol 25..115 -> -0.80..-3.85 m)
-	# H4 finishes Sol 55 (crane ramp removal & exc hoist Sol 50..55!), H5 finishes Sol 85 (hoist 80..85), H6 finishes Sol 115 (hoist 110..115)
-	var strip_windows := [[5.0, 12.0], [11.0, 19.0], [18.0, 25.0]]
+	# Staggered topsoil strip (Sol 1..25 -> 0..-0.80 m = 0.21 depth_frac) & permafrost dig (Sol 25..115 -> -0.80..-3.85 m)
+	# H4 strips Day 1 (Sol 1..9), H5 (Sol 8..17), H6 (Sol 16..25); permafrost finishes H4 Sol 55, H5 Sol 85, H6 Sol 115!
+	var strip_windows := [[1.0, 9.0], [8.0, 17.0], [16.0, 25.0]]
 	var dig_windows := [[25.0, 55.0], [50.0, 85.0], [80.0, 115.0]]
 	# Staggered Stage 1C dry-topsoil thermal bed windows (Sol 115..165; H4 100%, H5 active at Sol 130!)
 	var liner_windows := [[115.0, 128.0], [124.0, 146.0], [142.0, 165.0]]
@@ -528,7 +627,7 @@ static func compute_state(sol_raw: float) -> Dictionary:
 		stage_code = "STAGE_1A_TOPSOIL_STRIP"
 		phase = 1
 		phase_name = "STAGE 1A: TOPSOIL STRIPPING -> STOCKPILE"
-		active_hab_idx = 0 if sol < 12.0 else (1 if sol < 19.0 else 2)
+		active_hab_idx = 0 if sol < 9.0 else (1 if sol < 17.0 else 2)
 		print_status = "STRIPPING %s DRY TOPSOIL (0 -> 0.80 m) TO STOCKPILE" % HAB_NAMES[active_hab_idx]
 	elif sol < SOL_STAGE1C_START:
 		stage = 1
@@ -627,11 +726,11 @@ static func compute_state(sol_raw: float) -> Dictionary:
 	var binder_rem: float = maxf(400.0, BINDER_TOTAL_KG - binder_used_frac * (BINDER_TOTAL_KG - 400.0))
 	var sols_to_ship5: float = maxf(0.0, SHIP5_ARRIVAL_SOL - sol)
 	var quarry_progress: float = clampf(0.08 + ((sol - 1.0) / 480.0) * 0.92, 0.08, 1.0)
-	var stockpile_fill: float = 0.10
+	var stockpile_fill: float = 0.08
 	if sol < SOL_STAGE1A_START:
-		stockpile_fill = 0.10
+		stockpile_fill = 0.08
 	elif sol < SOL_STAGE1B_START:
-		stockpile_fill = lerpf(0.10, 1.0, (sol - SOL_STAGE1A_START) / (SOL_STAGE1B_START - SOL_STAGE1A_START))
+		stockpile_fill = lerpf(0.08, 1.0, clampf((sol - SOL_STAGE1A_START) / (SOL_STAGE1B_START - SOL_STAGE1A_START), 0.0, 1.0))
 	elif sol < SOL_STAGE1C_START:
 		stockpile_fill = 1.0
 	elif sol < SOL_STAGE2_START:
@@ -697,8 +796,12 @@ func _apply_visuals(sol: float) -> void:
 	var shift_info: Dictionary = _get_solar_shift_info()
 	var is_work_shift: bool = bool(shift_info["is_work_shift"])
 	var is_night_lights: bool = bool(shift_info["is_night_lights"])
-	_last_shift_sig = "%s|%s" % [str(shift_info["shift_name"]), str(is_night_lights)]
+	var shift_blend: float = float(shift_info.get("shift_blend", 1.0 if is_work_shift else 0.0))
+	var shift_phase: String = str(shift_info.get("shift_phase", "ACTIVE" if is_work_shift else "NIGHT_CHARGING"))
+	_last_shift_sig = "%s|%s|%.4f" % [str(shift_info["shift_name"]), str(is_night_lights), shift_blend]
 	st["solar_shift"] = str(shift_info["shift_name"])
+	st["shift_phase"] = shift_phase
+	st["shift_blend"] = shift_blend
 	st["lmst_hour"] = float(shift_info["lmst_hour"])
 	st["night_work_lights_on"] = is_night_lights
 	last_state = st
@@ -791,7 +894,8 @@ func _apply_visuals(sol: float) -> void:
 		var d_clean: float = float(dust_clean[i])
 		var f_cnt: int = int(furn_counts[i])
 
-		_update_hab_pit_and_collar(hd, d_frac, r_rem, l_frac, bf_frac, has_bsmt)
+		var is_active_strip: bool = (stage_code == "STAGE_1A_TOPSOIL_STRIP" and i == active_idx)
+		_update_hab_pit_and_collar(hd, d_frac, r_rem, l_frac, bf_frac, has_bsmt, is_active_strip)
 
 		# Proxy South-facing airlock & door bucks + growing ribbed lavacrete walls ONLY while printing Stage 3!
 		# Hidden the instant SiteBuilder's real LivingShell reveals -> ZERO Z-fighting!
@@ -860,9 +964,9 @@ func _apply_visuals(sol: float) -> void:
 		for j in range(_casting_panels.size()):
 			_casting_panels[j].visible = (j < on_jig_count)
 
-	# 8. Exterior autonomous heavy machinery (solar daytime work 07:00-17:30 LMST vs charging rail park at night;
-	#    STRICTLY parked in West Yard standby for Stage 5+ / sol >= 555!)
-	_update_machinery(sol, stage, phase, active_idx, pit_depths, liners, backfills, wall_heights, roof_panels, is_work_shift)
+	# 8. Exterior autonomous heavy machinery (solar daytime work 07:00-17:15 LMST, smooth 15-min undock/dock ramps,
+	#    night charging rail park 17:30-06:45; STRICTLY parked in West Yard standby for Stage 5+ / sol >= 555!)
+	_update_machinery(sol, stage, phase, active_idx, pit_depths, liners, backfills, wall_heights, roof_panels, is_work_shift, shift_blend, shift_phase)
 
 	# 9. Portable Solar/LED Construction Work-Light Tripods + West Yard Charging Rail LEDs
 	_update_work_lights_and_charging_rail(sol, stage, active_idx, is_work_shift, is_night_lights)
@@ -871,11 +975,13 @@ func _apply_visuals(sol: float) -> void:
 	_update_interior_human_crew(sol, stage, active_idx, dust_clean, furn_counts)
 
 
-func _update_hab_pit_and_collar(hd: Dictionary, d_frac: float, ramp_rem: float, l_frac: float, bf_frac: float, has_bsmt: bool) -> void:
-	## Updates walkable surface cap, descending permafrost pit floor + battered walls + removable 14.5 m haul ramp,
-	## matte dry-topsoil thermal bed/wall liner, and zero-overlap 1.60 m annular backfill collar + Layer-1 colliders!
+func _update_hab_pit_and_collar(hd: Dictionary, d_frac: float, ramp_rem: float, l_frac: float, bf_frac: float, has_bsmt: bool, is_active_strip: bool = false) -> void:
+	## Updates walkable surface cap, Day-1 shallow topsoil-furrow scrape decal, descending permafrost pit floor
+	## + battered walls + removable 14.5 m haul ramp, matte dry-topsoil thermal bed/wall liner, and 1.60 m collar!
 	var cap_node: Node3D = hd["surface_cap"] as Node3D
 	var cap_col: CollisionShape3D = hd["surface_cap_col"] as CollisionShape3D
+	var scrape_decal: MeshInstance3D = hd.get("scrape_decal") as MeshInstance3D
+	var scrape_mat: ShaderMaterial = hd.get("scrape_mat") as ShaderMaterial
 	var pit_node: Node3D = hd["pit"] as Node3D
 	var pit_floor: Node3D = hd["pit_floor"] as Node3D
 	var pit_floor_col: CollisionShape3D = hd["pit_floor_col"] as CollisionShape3D
@@ -906,6 +1012,17 @@ func _update_hab_pit_and_collar(hd: Dictionary, d_frac: float, ramp_rem: float, 
 	# Stage 1C dry-topsoil thermal bed raises the pit floor from -3.83 m up to -2.80 m (world -2.82 m)
 	var bed_top_y: float = lerpf(-PIT_MAX_DEPTH_M, THERMAL_BED_LOCAL_Y, l_frac)
 	var active_floor_y: float = raw_floor_y if l_frac <= 0.001 else bed_top_y
+
+	# Progressive shallow Stage 1A topsoil-furrow scrape decal (0 < depth <= 0.22 m or active Day-1 strip!):
+	# Lets the player immediately see fresh matte dark-ochre RASSOR drum furrows on H4 at Sol 1 09:00 with ZERO black hole!
+	if scrape_decal != null:
+		var show_scrape: bool = (not has_bsmt and l_frac <= 0.001 and ((dig_depth_m > 0.001 and dig_depth_m <= 0.22) or (is_active_strip and dig_depth_m <= 0.22)))
+		scrape_decal.visible = show_scrape
+		if show_scrape:
+			scrape_decal.position.y = 0.015 if is_undug else (active_floor_y + 0.015)
+			if scrape_mat != null:
+				var strip_prog: float = clampf(dig_depth_m / 0.22, 0.22 if is_active_strip else 0.0, 1.0)
+				scrape_mat.set_shader_parameter("scrape_progress", strip_prog)
 
 	pit_floor.position.y = active_floor_y
 	if pit_floor.get_child_count() > 0 and pit_floor.get_child(0) is MeshInstance3D:
@@ -1313,7 +1430,10 @@ func _apply_excavator_pose(
 	pour_vis: bool,
 	sol: float,
 	state_name: String,
-	override_y: float = -9999.0
+	override_y: float = -9999.0,
+	material_kind: String = "dry",
+	drums_spinning: bool = false,
+	anim_sec: float = -1.0
 ) -> Dictionary:
 	var rig: Node3D = exc.get("rig") as Node3D
 	if rig == null:
@@ -1338,7 +1458,22 @@ func _apply_excavator_pose(
 	var pour: MeshInstance3D = exc.get("pour_stream") as MeshInstance3D
 	var nav_yaw: Node3D = exc.get("nav_yaw") as Node3D
 	var lidar: Node3D = exc.get("lidar") as Node3D
+	var grit_f: GPUParticles3D = exc.get("grit_f") as GPUParticles3D
+	var grit_r: GPUParticles3D = exc.get("grit_r") as GPUParticles3D
 
+	var is_ice: bool = (material_kind == "permafrost")
+	if str(exc.get("mat_kind", "")) != material_kind:
+		exc["mat_kind"] = material_kind
+		var p_mat: Material = _mats["permafrost_pour"] if is_ice else _mats["regolith_pour"]
+		var g_mat: Material = _mats["grit_permafrost"] if is_ice else _mats["grit_clod"]
+		if pour != null:
+			pour.material_override = p_mat
+		if grit_f != null and grit_f.draw_pass_1 is PrimitiveMesh:
+			(grit_f.draw_pass_1 as PrimitiveMesh).material = g_mat
+		if grit_r != null and grit_r.draw_pass_1 is PrimitiveMesh:
+			(grit_r.draw_pass_1 as PrimitiveMesh).material = g_mat
+
+	var t_anim: float = anim_sec if anim_sec >= 0.0 else _get_anim_sec(sol)
 	if arm_f != null:
 		arm_f.rotation_degrees = Vector3(front_arm_deg, 0.0, 0.0)
 	if arm_r != null:
@@ -1352,9 +1487,9 @@ func _apply_excavator_pose(
 	if pour != null:
 		pour.visible = pour_vis
 	if nav_yaw != null:
-		nav_yaw.rotation.y = sin(sol * 420.0) * 0.35
+		nav_yaw.rotation.y = sin(t_anim * 0.55) * 0.35
 	if lidar != null:
-		lidar.rotation.y = fposmod(sol * 2400.0, TAU)
+		lidar.rotation.y = fposmod(t_anim * 4.5, TAU)
 
 	var wheels: Array = exc.get("wheels", [])
 	for w_node in wheels:
@@ -1364,29 +1499,29 @@ func _apply_excavator_pose(
 		var sgn: float = 1.0 if si < 2 else -1.0
 		(steers[si] as Node3D).rotation.y = steer_rad * sgn
 
-	# Ballistic low-drag Martian grit plumes off spinning drums (digging or high-pour!)
-	var grit_f: GPUParticles3D = exc.get("grit_f") as GPUParticles3D
-	var grit_r: GPUParticles3D = exc.get("grit_r") as GPUParticles3D
-	var digging_front: bool = (absf(front_drum_rot) > 0.001 and front_arm_deg > 18.0)
-	var digging_rear: bool = (absf(rear_drum_rot) > 0.001 and rear_arm_deg < -18.0)
+	# Strict ballistic grit gating: emit ONLY while actively cutting (arm > 18 deg & spinning) or active high-pour (-68 deg)!
+	var active_spin: bool = drums_spinning or (absf(front_drum_rot) > 0.001 and (front_arm_deg > 18.0 or pour_vis))
+	var digging_front: bool = (active_spin and front_arm_deg > 18.0)
+	var digging_rear: bool = (active_spin and rear_arm_deg < -18.0)
 	if grit_f != null:
 		grit_f.emitting = (digging_front or pour_vis)
 		grit_f.position = Vector3(0.0, 1.38, 1.56) if pour_vis else Vector3(0.0, 0.44, 1.88)
 	if grit_r != null:
 		grit_r.emitting = digging_rear
 
-	# Pulsing amber safety strobe beacon
+	# Pulsing amber safety strobe beacon (~1.2 Hz smooth real-time pulse)
 	var strobe: MeshInstance3D = exc.get("strobe") as MeshInstance3D
 	if strobe != null:
 		var is_moving_or_working: bool = (state_name != "STANDBY_PARKED" and state_name != "RETURNED_H1_YARD")
 		strobe.visible = is_moving_or_working
 		if is_moving_or_working:
-			var sp: float = 0.5 + 0.5 * sin(sol * 3200.0)
-			strobe.scale = Vector3.ONE * lerpf(0.70, 1.30, sp)
+			var sp: float = 0.5 + 0.5 * sin(t_anim * 7.5)
+			strobe.scale = Vector3.ONE * lerpf(0.72, 1.26, sp)
 
 	return {
 		"visible": true,
 		"state": state_name,
+		"material": material_kind,
 		"lance_visible": lance_vis,
 		"front_arm_deg": front_arm_deg,
 		"rear_arm_deg": rear_arm_deg,
@@ -1395,11 +1530,100 @@ func _apply_excavator_pose(
 		"pouring": pour_vis,
 		"grit_emitting": (digging_front or digging_rear or pour_vis),
 		"pos": Vector3(pos_xz.x, gy, pos_xz.y),
+		"yaw": yaw_rad,
+		"override_y": override_y,
 	}
 
 
+func _eval_shift_corridor(bay_xz: Vector2, work_xz: Vector2, work_y: float, work_yaw: float, shift_blend: float) -> Dictionary:
+	## Smooth conflict-free transit corridor between West Yard Charging Rail bay (blend=0.0)
+	## and active work site (blend=1.0) during 06:45-07:00 MOBILIZING & 17:15-17:30 DEMOBILIZING!
+	## Guarantees 0.000 m snap at both shift endpoints.
+	var pts: Array[Vector2] = [bay_xz, Vector2(bay_xz.x, WEST_BLVD_Z)]
+	if work_xz.x < -64.0 and work_xz.y > 24.0:
+		# Quarry / Stockpile / HW Staging via West Arterial
+		pts.append(Vector2(WEST_ARTERIAL_X, WEST_BLVD_Z))
+		pts.append(Vector2(WEST_ARTERIAL_X, clampf(work_xz.y, WEST_BLVD_Z, 64.0)))
+	elif work_xz.y > 46.0:
+		# Topsoil Stockpile via West Arterial -> Stockpile Spur
+		pts.append(Vector2(WEST_ARTERIAL_X, WEST_BLVD_Z))
+		pts.append(Vector2(WEST_ARTERIAL_X, 55.5))
+	elif work_xz.x > -44.0:
+		# Block 2 Pits via North Street
+		pts.append(Vector2(-48.0, WEST_BLVD_Z))
+		pts.append(Vector2(work_xz.x, NORTH_STREET_HAUL_Z))
+	pts.append(work_xz)
+
+	var t: float = clampf(shift_blend, 0.0, 1.0)
+	var ev: Dictionary = _eval_smooth_path(pts, 2.5, t)
+	var pos_xz: Vector2 = ev["pos"] as Vector2
+	var path_yaw: float = float(ev["yaw"])
+	var yaw_out: float = path_yaw
+	if t < 0.08:
+		yaw_out = _lerp_angle_shortest(0.0, path_yaw, _smoothstep01(t / 0.08))
+	elif t > 0.92:
+		yaw_out = _lerp_angle_shortest(path_yaw, work_yaw, _smoothstep01((t - 0.92) / 0.08))
+	var surf_y: float = _sample_ground(pos_xz.x, pos_xz.y)
+	var y_out: float = surf_y
+	if work_y < surf_y - 0.15 and t > 0.72:
+		y_out = lerpf(surf_y, work_y, _smoothstep01((t - 0.72) / 0.28))
+	return {
+		"pos_xz": pos_xz,
+		"y": y_out,
+		"yaw": yaw_out,
+		"dist_m": float(ev["dist_m"]),
+		"steer_rad": float(ev["steer_rad"]),
+	}
+
+
+func _resolve_quarry_dispatch(stage: int, sol: float, haul_cyc_idx: int) -> Dictionary:
+	## Single unified dispatch table for Stages 2, 3, and 4 guaranteeing strict 1:1 material matching:
+	##  - Unit A (Upper Dry Bench) -> North Quarry Dock (-84, 68.5) -> dry backfill / printer silo / casting bin ONLY!
+	##  - Unit B (Lower Permafrost Bench) -> South Quarry Dock (-84, 62.5) -> ISRU-ICE-01 water melter ONLY!
+	##  - Stage 2 Hardware runs -> HW Staging Pad (-77.5, 45.5) -> Flatbed Mode (NO excavator air-pour, NO 52-deg dirt dump!)
+	if stage == 5:
+		var slot4: int = haul_cyc_idx % 3
+		if slot4 == 2:
+			return {
+				"route_tag": "QUARRY_ICE_TO_ISRU", "material": "permafrost", "loader": "B",
+				"load_dock_xz": QUARRY_LOAD_ICE_XZ, "load_yaw": PI * 0.5,
+			}
+		return {
+			"route_tag": "QUARRY_TO_CASTING_BIN", "material": "dry", "loader": "A",
+			"load_dock_xz": QUARRY_LOAD_DRY_XZ, "load_yaw": PI * 0.5,
+		}
+	elif stage == 4:
+		var slot3: int = haul_cyc_idx % 3
+		if slot3 == 2:
+			return {
+				"route_tag": "QUARRY_ICE_TO_ISRU", "material": "permafrost", "loader": "B",
+				"load_dock_xz": QUARRY_LOAD_ICE_XZ, "load_yaw": PI * 0.5,
+			}
+		return {
+			"route_tag": "QUARRY_NORTH_BYPASS_TO_SILO", "material": "dry", "loader": "A",
+			"load_dock_xz": QUARRY_LOAD_DRY_XZ, "load_yaw": PI * 0.5,
+		}
+	else:
+		# Stage 2 (Basements, Hardware & 1.60 m Annular Backfill Collar)
+		var slot2: int = haul_cyc_idx % 4
+		if slot2 == 1:
+			return {
+				"route_tag": "QUARRY_ICE_TO_ISRU", "material": "permafrost", "loader": "B",
+				"load_dock_xz": QUARRY_LOAD_ICE_XZ, "load_yaw": PI * 0.5,
+			}
+		elif slot2 == 3 and sol < 275.0:
+			return {
+				"route_tag": "HW_STAGING_TO_CRANE", "material": "hardware", "loader": "NONE",
+				"load_dock_xz": HW_STAGING_DOCK_XZ, "load_yaw": PI * 0.5,
+			}
+		return {
+			"route_tag": "QUARRY_TO_BACKFILL_COLLAR", "material": "dry", "loader": "A",
+			"load_dock_xz": QUARRY_LOAD_DRY_XZ, "load_yaw": PI * 0.5,
+		}
+
+
 # ---------------------------------------------------------------------------
-# EXTERIOR AUTONOMOUS MACHINERY CHOREOGRAPHY (STAGES 0..4; PARKED STAGE 5+!)
+# EXTERIOR AUTONOMOUS MACHINERY CHOREOGRAPHY (STAGES 1..4; PARKED STAGE 5+!)
 # ---------------------------------------------------------------------------
 
 func _update_machinery(
@@ -1412,10 +1636,16 @@ func _update_machinery(
 	_backfills: Array,
 	wall_heights: Array,
 	roof_panels: Array,
-	is_work_shift: bool = true
+	is_work_shift: bool = true,
+	shift_blend: float = 1.0,
+	shift_phase: String = "ACTIVE"
 ) -> void:
 	var active_xz: Vector2 = HAB_CENTERS_XZ[active_idx]
+	var active_hab_name: String = HAB_NAMES[active_idx]
 	var night_recharge: bool = (not is_work_shift and stage < 6)
+	var in_shift_transit: bool = (is_work_shift and stage < 6 and shift_blend < 0.999)
+	var quarry_prog: float = float(last_state.get("quarry_progress", 0.08))
+	var anim_sec: float = _get_anim_sec(sol)
 
 	# -----------------------------------------------------------------------
 	# 1. RAIL-LESS 4-POD CRAWLER GANTRY (CON-PRT-01 + CON-SINT-01)
@@ -1601,9 +1831,9 @@ func _update_machinery(
 				_gantry_beacon.visible = false
 
 	# -----------------------------------------------------------------------
-	# 2. SYNCHRONIZED HAULER & EXCAVATOR PAIR SHARED CLOCK
+	# 2. SYNCHRONIZED HAULER & EXCAVATOR PAIR SHARED DUAL-CLOCK
 	# -----------------------------------------------------------------------
-	var haul_cyc_total: float = sol * HAUL_CYCLE_FREQ
+	var haul_cyc_total: float = _get_cycle_total(sol)
 	var haul_cyc_idx: int = int(floor(haul_cyc_total))
 	var cyc_u: float = fposmod(haul_cyc_total, 1.0)
 
@@ -1616,17 +1846,20 @@ func _update_machinery(
 
 	# -----------------------------------------------------------------------
 	# 3. AUTONOMOUS MODULAR EV SKATEBOARD HAULER (CON-HAUL-01 GLB)
-	# Conflict-free D-035 routing: West Arterial (x=-70.5), West Blvd (z=19.5),
-	# North Street (z=20.85), North Service Bypass (z=46.8) & Inter-Hab Avenues (x=+/-15.0)!
-	# ZERO clipping with Stowed CON-PRT-01 (-52.5,+41.1) or WestRoofCastingApron (-52,+30)!
+	# Strictly synchronized with excavators & crane; zero phantom fills, zero hardware dirt dumps,
+	# zero shift teleports, and zero cycle-wrap jumps via look-ahead return to next dispatch dock!
 	# -----------------------------------------------------------------------
 	var stage_code: String = str(last_state.get("stage_code", ""))
 	var crane_ext_hab: int = int(last_state.get("crane_extract_hab", -1))
 	var crane_ext_phase: String = str(last_state.get("crane_extract_phase", "NONE"))
 	var crane_ext_u: float = float(last_state.get("crane_extract_u", 0.0))
 
+	var quarry_dispatch: Dictionary = _resolve_quarry_dispatch(stage, sol, haul_cyc_idx)
+	var next_quarry_dispatch: Dictionary = _resolve_quarry_dispatch(stage, sol, haul_cyc_idx + 1)
+
 	var hauler_state: Dictionary = {"visible": false, "state": "PARKED"}
 	var hauler_active: bool = (stage >= 1 and stage <= 5 and not night_recharge)
+	var hauler_telemetry: String = "CON-HAUL-01 · STANDBY (WEST YARD)"
 	if _hauler_rig != null:
 		_hauler_rig.visible = true
 		if _hauler_col != null:
@@ -1635,13 +1868,14 @@ func _update_machinery(
 			var py_c: float = _sample_ground(CHARGE_BAY_HAULER_XZ.x, CHARGE_BAY_HAULER_XZ.y)
 			_hauler_rig.position = Vector3(CHARGE_BAY_HAULER_XZ.x, py_c, CHARGE_BAY_HAULER_XZ.y)
 			_hauler_rig.basis = _terrain_basis_with_yaw(CHARGE_BAY_HAULER_XZ, 0.0, false)
-			_set_hauler_load_visual(0.0, 0.0, false)
+			_set_hauler_load_visual(0.0, 0.0, false, "dry")
 			_set_hauler_dump_angle(0.0)
 			if _haul_strobe != null:
 				_haul_strobe.visible = true
-				_haul_strobe.scale = Vector3.ONE * lerpf(0.75, 1.12, 0.5 + 0.5 * sin(sol * 1400.0))
+				_haul_strobe.scale = Vector3.ONE * lerpf(0.75, 1.12, 0.5 + 0.5 * sin(anim_sec * 3.5))
+			hauler_telemetry = "CON-HAUL-01 · NIGHT RECHARGE (WEST YARD RAIL · 06:45 DEPLOY)"
 			hauler_state = {
-				"visible": true, "state": "CHARGING_RAIL", "fill_frac": 0.0,
+				"visible": true, "state": "CHARGING_RAIL", "material": "dry", "fill_frac": 0.0,
 				"dump_deg": 0.0, "yaw": 0.0, "wheel_rot": 0.0,
 				"pos": _hauler_rig.position,
 			}
@@ -1649,19 +1883,22 @@ func _update_machinery(
 			var py: float = _sample_ground(HAULER_STANDBY_XZ.x, HAULER_STANDBY_XZ.y)
 			_hauler_rig.position = Vector3(HAULER_STANDBY_XZ.x, py, HAULER_STANDBY_XZ.y)
 			_hauler_rig.basis = _terrain_basis_with_yaw(HAULER_STANDBY_XZ, 0.0, false)
-			_set_hauler_load_visual(0.0, 0.0, false)
+			_set_hauler_load_visual(0.0, 0.0, false, "dry")
 			_set_hauler_dump_angle(0.0)
 			if _haul_strobe != null:
 				_haul_strobe.visible = false
+			hauler_telemetry = "CON-HAUL-01 · STANDBY PARKED (EXTERIOR COMPLETE)"
 			hauler_state = {
-				"visible": true, "state": "STANDBY_PARKED", "fill_frac": 0.0,
+				"visible": true, "state": "STANDBY_PARKED", "material": "dry", "fill_frac": 0.0,
 				"dump_deg": 0.0, "yaw": 0.0, "wheel_rot": 0.0,
 				"pos": _hauler_rig.position,
 			}
 		else:
 			var h_state_name: String = "WAIT_LOAD"
-			var load_dock_xz: Vector2 = QUARRY_LOAD_DOCK_XZ
+			var load_dock_xz: Vector2 = QUARRY_LOAD_DRY_XZ
 			var load_yaw: float = PI * 0.5
+			var next_load_dock_xz: Vector2 = load_dock_xz
+			var next_load_yaw: float = load_yaw
 			var cur_xz: Vector2 = load_dock_xz
 			var cur_y: float = PAD_Y
 			var yaw_rad: float = PI * 0.5
@@ -1670,6 +1907,8 @@ func _update_machinery(
 			var fill_frac: float = 0.0
 			var dumping_stream: bool = false
 			var route_tag: String = "QUARRY_HAUL"
+			var mat_kind: String = "dry"
+			var dest_label: String = "TOPSOIL STOCKPILE"
 
 			var haul_pts: Array[Vector2] = []
 			var return_pts: Array[Vector2] = []
@@ -1677,50 +1916,75 @@ func _update_machinery(
 			var dock_approach_xz: Vector2 = Vector2.ZERO
 			var dock_yaw: float = -PI * 0.5
 			var ramp_start_x: float = active_xz.x - 12.2
-			var ramp_end_x: float = active_xz.x - 1.5
+			var ramp_end_x: float = active_xz.x + 1.25
 			var down_into_pit: bool = false
 
 			if stage_code == "STAGE_1A_TOPSOIL_STRIP":
-				# Stage 1A (Sol 5..25): Strip dry topsoil from active pit -> Dedicated Topsoil Stockpile (-49, +59)!
+				# Stage 1A (Sol 1..25): Strip warm-ochre dry topsoil from active pit -> Dedicated Topsoil Stockpile (-49, +59)!
 				route_tag = "PIT_TO_TOPSOIL_STOCKPILE"
-				load_dock_xz = Vector2(active_xz.x - 1.5, 25.4)
+				mat_kind = "dry"
+				dest_label = "TOPSOIL STOCKPILE"
+				load_dock_xz = Vector2(active_xz.x + 3.5, 25.0)
 				load_yaw = -PI * 0.5
+				next_load_dock_xz = load_dock_xz
+				next_load_yaw = load_yaw
 				down_into_pit = true
 				dock_xz = TOPSOIL_TIP_DOCK_XZ
-				dock_approach_xz = Vector2(-56.0, 55.5)
-				dock_yaw = 0.0
+				dock_approach_xz = Vector2(WEST_ARTERIAL_X, 59.0)
+				dock_yaw = -PI * 0.5 # rear skip backed cleanly East toward Topsoil Stockpile West toe!
 				haul_pts = [
 					load_dock_xz,
-					Vector2(ramp_start_x, 25.2),
+					Vector2(ramp_start_x, 25.0),
 					Vector2(ramp_start_x, NORTH_STREET_HAUL_Z),
 					Vector2(-48.0, WEST_BLVD_Z),
 					Vector2(WEST_ARTERIAL_X, WEST_BLVD_Z),
-					Vector2(WEST_ARTERIAL_X, 55.5),
 					dock_approach_xz,
 				]
 				return_pts = [
 					dock_xz,
-					Vector2(WEST_ARTERIAL_X, 55.5),
+					Vector2(WEST_ARTERIAL_X, 59.0),
 					Vector2(WEST_ARTERIAL_X, WEST_BLVD_Z),
 					Vector2(-48.0, WEST_BLVD_Z),
 					Vector2(ramp_start_x, NORTH_STREET_HAUL_Z),
-					Vector2(ramp_start_x, 25.2),
-					load_dock_xz,
+					Vector2(ramp_start_x, 25.0),
+					next_load_dock_xz,
 				]
 			elif stage_code == "STAGE_1B_PERMAFROST_DIG":
-				# Stage 1B (Sol 25..115): Excavated permafrost -> West Arterial -> ISRU-ICE-01 Hopper (-76, +21.5)!
+				# Stage 1B (Sol 25..115): Excavated frost-grey permafrost -> West Arterial -> ISRU-ICE-01 Hopper (-76, +21.5)!
 				route_tag = "PIT_TO_ISRU_ICE_MELTER"
+				mat_kind = "permafrost"
+				dest_label = "ISRU-ICE-01 MELTER"
 				var pit_has_ramp: bool = (crane_ext_hab < 0)
-				load_dock_xz = Vector2(active_xz.x - 1.5, 25.4) if pit_has_ramp else Vector2(active_xz.x - 8.5, NORTH_STREET_HAUL_Z)
-				load_yaw = -PI * 0.5
+				if pit_has_ramp:
+					load_dock_xz = Vector2(active_xz.x + 3.5, 25.0)
+					load_yaw = -PI * 0.5
+				elif crane_ext_phase == "SPOIL_SKIP":
+					# Synchronized directly under CON-ROOF-01's slewing 1.1 m^3 bottom-dump spoil skip!
+					load_dock_xz = Vector2(active_xz.x - 11.4, NORTH_STREET_HAUL_Z)
+					load_yaw = -PI * 0.5
+				else:
+					# During final 2-sol CON-EXC-01B crane hoist, Unit A is already on West Quarry Upper Dry Bench
+					# directly loading CON-HAUL-01 at North Quarry Dock -> Topsoil Stockpile reserve (ZERO phantom loading!)
+					route_tag = "QUARRY_TO_TOPSOIL_STOCKPILE"
+					mat_kind = "dry"
+					dest_label = "TOPSOIL STOCKPILE"
+					load_dock_xz = QUARRY_LOAD_DRY_XZ
+					load_yaw = PI * 0.5
+				next_load_dock_xz = load_dock_xz
+				next_load_yaw = load_yaw
 				down_into_pit = pit_has_ramp
-				dock_xz = ISRU_ICE_HOPPER_DOCK_XZ
-				dock_approach_xz = Vector2(WEST_ARTERIAL_X, 21.5)
-				dock_yaw = PI * 0.5 # rear skip backed cleanly onto East grizzly chute!
+				if crane_ext_phase == "EXCAVATOR_HOIST":
+					dock_xz = TOPSOIL_TIP_DOCK_XZ
+					dock_approach_xz = Vector2(WEST_ARTERIAL_X, 59.0)
+					dock_yaw = -PI * 0.5
+				else:
+					dock_xz = ISRU_ICE_HOPPER_DOCK_XZ
+					dock_approach_xz = Vector2(WEST_ARTERIAL_X, 21.5)
+					dock_yaw = PI * 0.5 # rear skip backed cleanly onto East grizzly chute!
 				if pit_has_ramp:
 					haul_pts = [
 						load_dock_xz,
-						Vector2(ramp_start_x, 25.2),
+						Vector2(ramp_start_x, 25.0),
 						Vector2(ramp_start_x, NORTH_STREET_HAUL_Z),
 						Vector2(-48.0, WEST_BLVD_Z),
 						Vector2(WEST_ARTERIAL_X, WEST_BLVD_Z),
@@ -1731,33 +1995,49 @@ func _update_machinery(
 						Vector2(WEST_ARTERIAL_X, WEST_BLVD_Z),
 						Vector2(-48.0, WEST_BLVD_Z),
 						Vector2(ramp_start_x, NORTH_STREET_HAUL_Z),
-						Vector2(ramp_start_x, 25.2),
+						Vector2(ramp_start_x, 25.0),
+						next_load_dock_xz,
+					]
+				elif crane_ext_phase == "SPOIL_SKIP":
+					haul_pts = [
 						load_dock_xz,
+						Vector2(-48.0, WEST_BLVD_Z),
+						Vector2(WEST_ARTERIAL_X, WEST_BLVD_Z),
+						dock_approach_xz,
+					]
+					return_pts = [
+						dock_xz,
+						Vector2(WEST_ARTERIAL_X, WEST_BLVD_Z),
+						Vector2(-48.0, WEST_BLVD_Z),
+						next_load_dock_xz,
 					]
 				else:
 					haul_pts = [
 						load_dock_xz,
-						Vector2(-48.0, WEST_BLVD_Z),
-						Vector2(WEST_ARTERIAL_X, WEST_BLVD_Z),
+						Vector2(WEST_ARTERIAL_X, 62.0),
 						dock_approach_xz,
 					]
 					return_pts = [
 						dock_xz,
-						Vector2(WEST_ARTERIAL_X, WEST_BLVD_Z),
-						Vector2(-48.0, WEST_BLVD_Z),
-						load_dock_xz,
+						Vector2(WEST_ARTERIAL_X, 59.0),
+						Vector2(WEST_ARTERIAL_X, 62.0),
+						next_load_dock_xz,
 					]
 			elif stage == 2:
-				# Stage 1C (Sol 115..165): Haul dry topsoil BACK from Topsoil Stockpile -> active rampless pit rim chute!
+				# Stage 1C (Sol 115..165): Reclaim dry topsoil from Stockpile West Toe Apron (-66.8, +59.0) -> rampless pit rim chute!
 				route_tag = "STOCKPILE_TO_RAMPLESS_PIT_CHUTE"
+				mat_kind = "dry"
+				dest_label = "%s THERMAL BED CHUTE" % active_hab_name
 				load_dock_xz = TOPSOIL_TIP_DOCK_XZ
-				load_yaw = -PI * 0.5
+				load_yaw = 0.0 # facing North along West Toe Apron -> CON-EXC-01B pours from East side!
+				next_load_dock_xz = load_dock_xz
+				next_load_yaw = load_yaw
 				dock_xz = Vector2(active_xz.x - 9.5, 21.6)
 				dock_approach_xz = Vector2(active_xz.x - 11.8, NORTH_STREET_HAUL_Z)
 				dock_yaw = PI # rear chute facing North into rampless pit!
 				haul_pts = [
 					load_dock_xz,
-					Vector2(WEST_ARTERIAL_X, 55.5),
+					Vector2(WEST_ARTERIAL_X, 59.0),
 					Vector2(WEST_ARTERIAL_X, WEST_BLVD_Z),
 					Vector2(-48.0, WEST_BLVD_Z),
 					dock_approach_xz,
@@ -1766,98 +2046,26 @@ func _update_machinery(
 					dock_xz,
 					Vector2(-48.0, WEST_BLVD_Z),
 					Vector2(WEST_ARTERIAL_X, WEST_BLVD_Z),
-					Vector2(WEST_ARTERIAL_X, 55.5),
-					load_dock_xz,
+					Vector2(WEST_ARTERIAL_X, 59.0),
+					next_load_dock_xz,
 				]
-			elif stage == 5:
-				# Stage 4 (Roof Hoisting): Dual-Bench Quarry (-84,+64) -> West Arterial -> Casting Apron South Bin (-52, +21.5) or ISRU-ICE-01!
-				var to_isru: bool = (haul_cyc_idx % 3 == 2)
-				if to_isru:
-					route_tag = "QUARRY_ICE_TO_ISRU"
-					dock_xz = ISRU_ICE_HOPPER_DOCK_XZ
-					dock_approach_xz = Vector2(WEST_ARTERIAL_X, 21.5)
-					dock_yaw = PI * 0.5
-					haul_pts = [
-						QUARRY_LOAD_DOCK_XZ,
-						Vector2(WEST_ARTERIAL_X, 58.0),
-						Vector2(WEST_ARTERIAL_X, 34.0),
-						dock_approach_xz,
-					]
-					return_pts = [
-						dock_xz,
-						Vector2(WEST_ARTERIAL_X, 34.0),
-						Vector2(WEST_ARTERIAL_X, 58.0),
-						QUARRY_LOAD_DOCK_XZ,
-					]
-				else:
-					route_tag = "QUARRY_TO_CASTING_BIN"
-					dock_xz = CASTING_BIN_DOCK_XZ
-					dock_approach_xz = Vector2(-56.5, WEST_BLVD_Z)
-					dock_yaw = PI
-					haul_pts = [
-						QUARRY_LOAD_DOCK_XZ,
-						Vector2(WEST_ARTERIAL_X, 58.0),
-						Vector2(WEST_ARTERIAL_X, WEST_BLVD_Z),
-						dock_approach_xz,
-					]
-					return_pts = [
-						dock_xz,
-						Vector2(WEST_ARTERIAL_X, WEST_BLVD_Z),
-						Vector2(WEST_ARTERIAL_X, 58.0),
-						QUARRY_LOAD_DOCK_XZ,
-					]
-			elif stage == 4:
-				# Stage 3 (Living Shell Print): Quarry -> West Arterial -> North Service Bypass (z=46.8) & Inter-Hab Avenues (x=+/-15) -> Printer Silo!
-				var to_isru_3: bool = (haul_cyc_idx % 4 == 3)
-				if to_isru_3:
-					route_tag = "QUARRY_ICE_TO_ISRU"
-					dock_xz = ISRU_ICE_HOPPER_DOCK_XZ
-					dock_approach_xz = Vector2(WEST_ARTERIAL_X, 21.5)
-					dock_yaw = PI * 0.5
-					haul_pts = [
-						QUARRY_LOAD_DOCK_XZ,
-						Vector2(WEST_ARTERIAL_X, 58.0),
-						Vector2(WEST_ARTERIAL_X, 34.0),
-						dock_approach_xz,
-					]
-					return_pts = [
-						dock_xz,
-						Vector2(WEST_ARTERIAL_X, 34.0),
-						Vector2(WEST_ARTERIAL_X, 58.0),
-						QUARRY_LOAD_DOCK_XZ,
-					]
-				else:
-					route_tag = "QUARRY_NORTH_BYPASS_TO_SILO"
-					var silo_x: float = maxf(-40.5, gantry_world_x - 3.60)
-					dock_xz = Vector2(silo_x, 20.6)
-					var ave_x: float = -15.0 if active_idx == 1 else (15.0 if active_idx == 2 else -43.5)
-					dock_approach_xz = Vector2(dock_xz.x - 1.8, WEST_BLVD_Z)
-					dock_yaw = -PI * 0.5
-					haul_pts = [
-						QUARRY_LOAD_DOCK_XZ,
-						Vector2(WEST_ARTERIAL_X, 58.0),
-						Vector2(WEST_ARTERIAL_X, NORTH_BYPASS_Z),
-						Vector2(ave_x, NORTH_BYPASS_Z),
-						Vector2(ave_x, WEST_BLVD_Z),
-						dock_approach_xz,
-					]
-					return_pts = [
-						dock_xz,
-						Vector2(-48.0, WEST_BLVD_Z),
-						Vector2(WEST_ARTERIAL_X, WEST_BLVD_Z),
-						Vector2(WEST_ARTERIAL_X, 58.0),
-						QUARRY_LOAD_DOCK_XZ,
-					]
 			else:
-				# Stage 2 (Basements & 1.60m Backfill): Alternating Quarry Dry Backfill, Quarry Permafrost -> ISRU-ICE-01, and Hardware Staging Pad -> Pit!
-				var mode_s2: int = haul_cyc_idx % 3
-				if mode_s2 == 1:
-					route_tag = "QUARRY_ICE_TO_ISRU"
+				# Stages 2, 3 & 4 (Sol 165..555): Unified 1:1 Material-Matched Dispatch + Zero-Teleport Return to Next Dock!
+				route_tag = str(quarry_dispatch["route_tag"])
+				mat_kind = str(quarry_dispatch["material"])
+				load_dock_xz = quarry_dispatch["load_dock_xz"] as Vector2
+				load_yaw = float(quarry_dispatch["load_yaw"])
+				next_load_dock_xz = next_quarry_dispatch["load_dock_xz"] as Vector2
+				next_load_yaw = float(next_quarry_dispatch["load_yaw"])
+				var next_art_z: float = 45.5 if next_load_dock_xz.distance_to(HW_STAGING_DOCK_XZ) < 1.0 else 58.0
+
+				if route_tag == "QUARRY_ICE_TO_ISRU":
+					dest_label = "ISRU-ICE-01 MELTER"
 					dock_xz = ISRU_ICE_HOPPER_DOCK_XZ
 					dock_approach_xz = Vector2(WEST_ARTERIAL_X, 21.5)
 					dock_yaw = PI * 0.5
 					haul_pts = [
-						QUARRY_LOAD_DOCK_XZ,
+						load_dock_xz,
 						Vector2(WEST_ARTERIAL_X, 58.0),
 						Vector2(WEST_ARTERIAL_X, 34.0),
 						dock_approach_xz,
@@ -1865,13 +2073,12 @@ func _update_machinery(
 					return_pts = [
 						dock_xz,
 						Vector2(WEST_ARTERIAL_X, 34.0),
-						Vector2(WEST_ARTERIAL_X, 58.0),
-						QUARRY_LOAD_DOCK_XZ,
+						Vector2(WEST_ARTERIAL_X, next_art_z),
+						next_load_dock_xz,
 					]
-				elif mode_s2 == 2:
-					route_tag = "HW_STAGING_TO_CRANE"
-					load_dock_xz = HW_STAGING_DOCK_XZ
-					load_yaw = PI * 0.5
+				elif route_tag == "HW_STAGING_TO_CRANE":
+					# Stage 2 Flatbed Hardware Delivery -> CON-ROOF-01 (ZERO dirt load, ZERO 52-deg dump!)
+					dest_label = "%s CRANE PICK ZONE" % active_hab_name
 					dock_xz = Vector2(active_xz.x - 6.5, NORTH_STREET_HAUL_Z)
 					dock_approach_xz = Vector2(active_xz.x - 9.0, WEST_BLVD_Z)
 					dock_yaw = -PI * 0.5
@@ -1886,16 +2093,57 @@ func _update_machinery(
 						dock_xz,
 						Vector2(-48.0, WEST_BLVD_Z),
 						Vector2(WEST_ARTERIAL_X, WEST_BLVD_Z),
-						Vector2(WEST_ARTERIAL_X, 45.5),
+						Vector2(WEST_ARTERIAL_X, next_art_z),
+						next_load_dock_xz,
+					]
+				elif route_tag == "QUARRY_TO_CASTING_BIN":
+					dest_label = "CASTING APRON FEED BIN"
+					dock_xz = CASTING_BIN_DOCK_XZ
+					dock_approach_xz = Vector2(-56.5, WEST_BLVD_Z)
+					dock_yaw = PI
+					haul_pts = [
 						load_dock_xz,
+						Vector2(WEST_ARTERIAL_X, 58.0),
+						Vector2(WEST_ARTERIAL_X, WEST_BLVD_Z),
+						dock_approach_xz,
+					]
+					return_pts = [
+						dock_xz,
+						Vector2(WEST_ARTERIAL_X, WEST_BLVD_Z),
+						Vector2(WEST_ARTERIAL_X, next_art_z),
+						next_load_dock_xz,
+					]
+				elif route_tag == "QUARRY_NORTH_BYPASS_TO_SILO":
+					# Stage 3 Living Print: BOTH Outbound & Return route via North Bypass + Inter-Hab Avenue (ZERO H4 Airlock/Crane clip!)
+					dest_label = "%s CON-PRT-01 SILO" % active_hab_name
+					var silo_x: float = maxf(-40.5, gantry_world_x - 3.60)
+					dock_xz = Vector2(silo_x, 20.6)
+					var ave_x: float = -15.0 if active_idx == 1 else (15.0 if active_idx == 2 else -43.5)
+					dock_approach_xz = Vector2(dock_xz.x - 1.8, WEST_BLVD_Z)
+					dock_yaw = -PI * 0.5
+					haul_pts = [
+						load_dock_xz,
+						Vector2(WEST_ARTERIAL_X, 58.0),
+						Vector2(WEST_ARTERIAL_X, NORTH_BYPASS_Z),
+						Vector2(ave_x, NORTH_BYPASS_Z),
+						Vector2(ave_x, WEST_BLVD_Z),
+						dock_approach_xz,
+					]
+					return_pts = [
+						dock_xz,
+						Vector2(ave_x, WEST_BLVD_Z),
+						Vector2(ave_x, NORTH_BYPASS_Z),
+						Vector2(WEST_ARTERIAL_X, NORTH_BYPASS_Z),
+						Vector2(WEST_ARTERIAL_X, next_art_z),
+						next_load_dock_xz,
 					]
 				else:
-					route_tag = "QUARRY_TO_BACKFILL_COLLAR"
+					dest_label = "%s 1.60m BACKFILL COLLAR" % active_hab_name
 					dock_xz = Vector2(active_xz.x - 11.8, 21.6)
 					dock_approach_xz = Vector2(dock_xz.x - 1.8, WEST_BLVD_Z)
 					dock_yaw = -PI * 0.5
 					haul_pts = [
-						QUARRY_LOAD_DOCK_XZ,
+						load_dock_xz,
 						Vector2(WEST_ARTERIAL_X, 58.0),
 						Vector2(WEST_ARTERIAL_X, WEST_BLVD_Z),
 						Vector2(-48.0, WEST_BLVD_Z),
@@ -1905,8 +2153,8 @@ func _update_machinery(
 						dock_xz,
 						Vector2(-48.0, WEST_BLVD_Z),
 						Vector2(WEST_ARTERIAL_X, WEST_BLVD_Z),
-						Vector2(WEST_ARTERIAL_X, 58.0),
-						QUARRY_LOAD_DOCK_XZ,
+						Vector2(WEST_ARTERIAL_X, next_art_z),
+						next_load_dock_xz,
 					]
 
 			var out_info: Dictionary = _eval_smooth_path(haul_pts, 3.0, 1.0)
@@ -1914,54 +2162,73 @@ func _update_machinery(
 			var out_len: float = float(out_info["total_len"])
 			var ret_len: float = float(ret_info["total_len"])
 			var cyc_base_dist: float = float(haul_cyc_idx) * (out_len + ret_len + 4.0)
+			var is_hw_run: bool = (mat_kind == "hardware")
 
 			if cyc_u < 0.22:
 				h_state_name = "WAIT_LOAD"
 				cur_xz = load_dock_xz
 				yaw_rad = load_yaw
 				travel_m = cyc_base_dist
-				fill_frac = _smoothstep01((cyc_u - 0.05) / 0.13)
-			elif cyc_u < 0.54:
+				if is_hw_run:
+					fill_frac = 1.0 if cyc_u >= 0.12 else 0.0
+				else:
+					# Fills 0 -> 1 strictly during u in [0.07..0.19], exact lockstep with pouring excavator / crane skip!
+					fill_frac = _smoothstep01((cyc_u - 0.07) / 0.12)
+			elif cyc_u < 0.56:
 				h_state_name = "HAUL_LOADED"
-				var f: float = _smoothstep01((cyc_u - 0.22) / 0.32)
+				var f: float = _smoothstep01((cyc_u - 0.22) / 0.34)
 				var ev: Dictionary = _eval_smooth_path(haul_pts, 3.0, f)
 				cur_xz = ev["pos"] as Vector2
 				yaw_rad = float(ev["yaw"])
 				travel_m = cyc_base_dist + float(ev["dist_m"])
 				fill_frac = 1.0
-			elif cyc_u < 0.60:
+			elif cyc_u < 0.62:
 				h_state_name = "DOCK_SILO"
-				var f: float = _smoothstep01((cyc_u - 0.54) / 0.06)
+				var f: float = _smoothstep01((cyc_u - 0.56) / 0.06)
 				cur_xz = dock_approach_xz.lerp(dock_xz, f)
 				yaw_rad = _lerp_angle_shortest(float(out_info["yaw"]), dock_yaw, f)
-				travel_m = cyc_base_dist + out_len - f * 1.8
+				travel_m = cyc_base_dist + out_len + f * dock_approach_xz.distance_to(dock_xz)
 				fill_frac = 1.0
-			elif cyc_u < 0.70:
-				h_state_name = "DUMP_52DEG"
-				cur_xz = dock_xz
-				yaw_rad = dock_yaw
-				travel_m = cyc_base_dist + out_len - 1.8
-				if cyc_u < 0.67:
-					var f_up: float = _smoothstep01((cyc_u - 0.60) / 0.07)
-					dump_deg = lerpf(0.0, 52.0, f_up)
-					fill_frac = 1.0 - clampf((dump_deg - 20.0) / 33.5, 0.0, 1.0)
-					dumping_stream = (dump_deg >= 22.0 and fill_frac > 0.04)
+			elif cyc_u < 0.72:
+				if is_hw_run:
+					h_state_name = "UNLOAD_FLATBED"
+					cur_xz = dock_xz
+					yaw_rad = dock_yaw
+					travel_m = cyc_base_dist + out_len + 1.8
+					dump_deg = 0.0
+					fill_frac = 1.0 if cyc_u < 0.68 else 0.0
+					dumping_stream = false
 				else:
-					var f_dn: float = _smoothstep01((cyc_u - 0.67) / 0.03)
-					dump_deg = lerpf(52.0, 0.0, f_dn)
-					fill_frac = 0.0
-			elif cyc_u < 0.96:
+					h_state_name = "DUMP_52DEG"
+					cur_xz = dock_xz
+					yaw_rad = dock_yaw
+					travel_m = cyc_base_dist + out_len + 1.8
+					if cyc_u < 0.665:
+						var f_up: float = _smoothstep01((cyc_u - 0.62) / 0.045)
+						dump_deg = lerpf(0.0, 52.0, f_up)
+						fill_frac = 1.0 - clampf((dump_deg - 22.0) / 48.0, 0.0, 0.55)
+						dumping_stream = (dump_deg >= 22.0 and fill_frac > 0.04)
+					elif cyc_u < 0.695:
+						var f_hold: float = clampf((cyc_u - 0.665) / 0.030, 0.0, 1.0)
+						dump_deg = 52.0
+						fill_frac = lerpf(0.45, 0.0, f_hold)
+						dumping_stream = (fill_frac > 0.04)
+					else:
+						var f_dn: float = _smoothstep01((cyc_u - 0.695) / 0.025)
+						dump_deg = lerpf(52.0, 0.0, f_dn)
+						fill_frac = 0.0
+			elif cyc_u < 0.97:
 				h_state_name = "RETURN_EMPTY"
-				var f: float = _smoothstep01((cyc_u - 0.70) / 0.26)
+				var f: float = _smoothstep01((cyc_u - 0.72) / 0.25)
 				var ev: Dictionary = _eval_smooth_path(return_pts, 3.0, f)
 				cur_xz = ev["pos"] as Vector2
 				yaw_rad = float(ev["yaw"])
 				travel_m = cyc_base_dist + out_len + 1.8 + float(ev["dist_m"])
 			else:
 				h_state_name = "ALIGN_BORROW"
-				var f: float = _smoothstep01((cyc_u - 0.96) / 0.04)
-				cur_xz = load_dock_xz
-				yaw_rad = _lerp_angle_shortest(float(ret_info["yaw"]), load_yaw, f)
+				var f: float = _smoothstep01((cyc_u - 0.97) / 0.03)
+				cur_xz = next_load_dock_xz
+				yaw_rad = _lerp_angle_shortest(float(ret_info["yaw"]), next_load_yaw, f)
 				travel_m = cyc_base_dist + out_len + ret_len + 2.2 + f * 1.8
 
 			cur_y = _sample_ground(cur_xz.x, cur_xz.y)
@@ -1971,66 +2238,86 @@ func _update_machinery(
 				var ramp_t: float = clampf((cur_xz.x - ramp_start_x) / maxf(1.0, ramp_end_x - ramp_start_x), 0.0, 1.0)
 				cur_y = lerpf(PAD_Y, act_pit_y, ramp_t)
 
+			# Smooth 15-min morning undock (06:45-07:00) & evening dock (17:15-17:30) transit ramp -> ZERO shift teleports!
+			if in_shift_transit:
+				var tr_h: Dictionary = _eval_shift_corridor(CHARGE_BAY_HAULER_XZ, cur_xz, cur_y, yaw_rad, shift_blend)
+				cur_xz = tr_h["pos_xz"] as Vector2
+				cur_y = float(tr_h["y"])
+				yaw_rad = float(tr_h["yaw"])
+				travel_m = float(tr_h["dist_m"])
+				dump_deg = 0.0
+				fill_frac = 0.0
+				dumping_stream = false
+				on_pit_ramp = false
+				h_state_name = "SHIFT_MOBILIZE" if shift_phase == "MOBILIZING" else "SHIFT_DEMOBILIZE"
+
 			_hauler_rig.position = Vector3(cur_xz.x, cur_y, cur_xz.y)
 			_hauler_rig.basis = _terrain_basis_with_yaw(cur_xz, yaw_rad, on_pit_ramp)
 			var wheel_rot: float = travel_m / HAULER_WHEEL_RADIUS
 			for hw in _haul_wheels:
 				hw.rotation.x = wheel_rot
 			_set_hauler_dump_angle(dump_deg)
-			_set_hauler_load_visual(fill_frac, dump_deg, dumping_stream)
+			_set_hauler_load_visual(fill_frac, dump_deg, dumping_stream, mat_kind)
 			if _haul_strobe != null:
 				_haul_strobe.visible = true
-				_haul_strobe.scale = Vector3.ONE * lerpf(0.70, 1.30, 0.5 + 0.5 * sin(sol * 3400.0))
+				_haul_strobe.scale = Vector3.ONE * lerpf(0.72, 1.26, 0.5 + 0.5 * sin(anim_sec * 7.5))
+
+			var mat_disp: String = "4.5 t PERMAFROST" if mat_kind == "permafrost" else ("HARDWARE SKID" if is_hw_run else "4.5 t DRY REGOLITH")
+			if in_shift_transit:
+				hauler_telemetry = "CON-HAUL-01 · %s (CHARGING RAIL <-> SITE)" % ("MOBILIZING" if shift_phase == "MOBILIZING" else "RETURNING TO CHARGING RAIL")
+			elif h_state_name == "WAIT_LOAD":
+				hauler_telemetry = "CON-HAUL-01 · LOADING %s (%d%%) -> %s" % [mat_disp, int(round(fill_frac * 100.0)), dest_label]
+			elif h_state_name == "HAUL_LOADED" or h_state_name == "DOCK_SILO":
+				var spd_mps: float = out_len / (WORK_CYCLE_BASE_SEC * 0.34)
+				hauler_telemetry = "CON-HAUL-01 · HAULING %s (%.1f m/s) -> %s" % [mat_disp, spd_mps, dest_label]
+			elif h_state_name == "DUMP_52DEG":
+				hauler_telemetry = "CON-HAUL-01 · TIPPING %s (52 deg) AT %s" % [mat_disp, dest_label]
+			elif h_state_name == "UNLOAD_FLATBED":
+				hauler_telemetry = "CON-HAUL-01 · FLATBED OFFLOAD AT %s" % dest_label
+			else:
+				hauler_telemetry = "CON-HAUL-01 · RETURNING EMPTY -> NEXT LOAD DOCK"
 
 			hauler_state = {
-				"visible": true, "state": h_state_name, "route": route_tag, "fill_frac": fill_frac,
+				"visible": true, "state": h_state_name, "route": route_tag, "material": mat_kind,
+				"flatbed_mode": is_hw_run, "fill_frac": fill_frac,
 				"dump_deg": dump_deg, "yaw": yaw_rad, "wheel_rot": wheel_rot,
 				"pos": _hauler_rig.position,
 			}
 
 	# -----------------------------------------------------------------------
 	# 4. REDUNDANT MATCHED IPEx EXCAVATOR PAIR (CON-EXC-01A & CON-EXC-01B)
-	# Strictly parked in E-W Charging Rail / H1 Yard for Stage 5+ & Night Recharge!
+	# Every meter directly serves Building Block 2 (H4-H6) or Mining Quarry Feedstock/Permafrost!
+	# Zero-teleport hub-and-spoke closed loops + smooth shift ramps + exact hauler lockstep!
 	# -----------------------------------------------------------------------
 	var exc_a_state: Dictionary = {}
 	var exc_b_state: Dictionary = {}
+	var exc_a_tel: String = "CON-EXC-01A · STANDBY"
+	var exc_b_tel: String = "CON-EXC-01B · STANDBY"
 
 	if stage >= 6:
-		exc_a_state = _apply_excavator_pose(_exc_a, false, Vector2.ZERO, 0.0, 9.2, -9.2, 0.0, 0.0, 0.0, 0.0, true, false, sol, "RETURNED_H1_YARD")
-		exc_b_state = _apply_excavator_pose(_exc_b, true, EXC_B_STANDBY_XZ, 0.0, 9.2, -9.2, 0.0, 0.0, 0.0, 0.0, false, false, sol, "STANDBY_PARKED")
+		exc_a_state = _apply_excavator_pose(_exc_a, false, Vector2.ZERO, 0.0, 9.2, -9.2, 0.0, 0.0, 0.0, 0.0, true, false, sol, "RETURNED_H1_YARD", -9999.0, "dry", false, anim_sec)
+		exc_b_state = _apply_excavator_pose(_exc_b, true, EXC_B_STANDBY_XZ, 0.0, 9.2, -9.2, 0.0, 0.0, 0.0, 0.0, false, false, sol, "STANDBY_PARKED", -9999.0, "dry", false, anim_sec)
+		exc_a_tel = "CON-EXC-01A · RETURNED TO H1 YARD"
+		exc_b_tel = "CON-EXC-01B · STANDBY PARKED (WEST YARD)"
 	elif night_recharge:
-		exc_a_state = _apply_excavator_pose(_exc_a, true, CHARGE_BAY_EXC_A_XZ, 0.0, 9.2, -9.2, 0.0, 0.0, 0.0, 0.0, true, false, sol, "CHARGING_RAIL")
-		exc_b_state = _apply_excavator_pose(_exc_b, true, CHARGE_BAY_EXC_B_XZ, 0.0, 9.2, -9.2, 0.0, 0.0, 0.0, 0.0, false, false, sol, "CHARGING_RAIL")
+		exc_a_state = _apply_excavator_pose(_exc_a, true, CHARGE_BAY_EXC_A_XZ, 0.0, 9.2, -9.2, 0.0, 0.0, 0.0, 0.0, true, false, sol, "CHARGING_RAIL", -9999.0, "dry", false, anim_sec)
+		exc_b_state = _apply_excavator_pose(_exc_b, true, CHARGE_BAY_EXC_B_XZ, 0.0, 9.2, -9.2, 0.0, 0.0, 0.0, 0.0, false, false, sol, "CHARGING_RAIL", -9999.0, "dry", false, anim_sec)
+		exc_a_tel = "CON-EXC-01A · NIGHT RECHARGE (WEST YARD RAIL · 06:45 DEPLOY)"
+		exc_b_tel = "CON-EXC-01B · NIGHT RECHARGE (WEST YARD RAIL · 06:45 DEPLOY)"
 	elif stage == 0:
-		# Stage 0: Unit A grades Block 2 pad apron (0.0000 rad straight wheels!); Unit B starts West Quarry Upper Dry Bench!
-		var grade_pts_0: Array[Vector2] = [
-			Vector2(-36.0, 20.5), Vector2(36.0, 20.5),
-			Vector2(36.0, 22.0), Vector2(-36.0, 22.0), Vector2(-36.0, 20.5),
-		]
-		var gu: float = fposmod(sol * 90.0, 1.0)
-		var g_ev: Dictionary = _eval_smooth_path(grade_pts_0, 0.65, gu)
-		var g_dist: float = floor(sol * 90.0) * float(g_ev["total_len"]) + float(g_ev["dist_m"])
-		exc_a_state = _apply_excavator_pose(
-			_exc_a, true, g_ev["pos"] as Vector2, float(g_ev["yaw"]),
-			9.2, -14.0, 0.0, 0.0, g_dist / EXCAVATOR_WHEEL_RADIUS, float(g_ev["steer_rad"]),
-			true, false, sol, "GRADE_BLOCK2_APRON"
-		)
-		var q_lane: int = int(floor(sol * EXC_QUARRY_FREQ)) % 3
-		var qz: float = 63.0 + float(q_lane) * 5.0
-		var dp0: Array[Vector2] = [
-			Vector2(-104.0, qz),
-			Vector2(-89.5, qz),
-			Vector2(-88.5, 68.0),
-		]
-		exc_b_state = _update_excavator_dig_pour_loop(_exc_b, sol, EXC_QUARRY_FREQ, dp0, Vector2(-88.5, 68.0), PI * 0.5, false, "QUARRY_TOPSOIL_SCRAPE")
+		# Pre-Sol 1 fallback only: parked cleanly at staging rail (never aimless North Street racing!)
+		exc_a_state = _apply_excavator_pose(_exc_a, true, CHARGE_BAY_EXC_A_XZ, 0.0, 9.2, -9.2, 0.0, 0.0, 0.0, 0.0, true, false, sol, "PRE_LAUNCH_STANDBY", -9999.0, "dry", false, anim_sec)
+		exc_b_state = _apply_excavator_pose(_exc_b, true, CHARGE_BAY_EXC_B_XZ, 0.0, 9.2, -9.2, 0.0, 0.0, 0.0, 0.0, false, false, sol, "PRE_LAUNCH_STANDBY", -9999.0, "dry", false, anim_sec)
+		exc_a_tel = "CON-EXC-01A · PRE-LAUNCH CHECKOUT (READY FOR H4)"
+		exc_b_tel = "CON-EXC-01B · PRE-LAUNCH CHECKOUT (READY FOR H4)"
 	elif stage == 1:
 		if crane_ext_hab >= 0 and crane_ext_phase == "EXCAVATOR_HOIST":
-			# Stage 1B Final 2 Sols: Unit A safely up on North Street grade; Unit B hoisted UP out of rampless pit by CON-ROOF-01!
+			# Stage 1B Final 2 Sols: Unit A on West Quarry Upper Dry Bench loading CON-HAUL-01 -> Topsoil Stockpile;
+			# Unit B hoisted UP out of rampless pit by CON-ROOF-01!
 			var ext_xz: Vector2 = HAB_CENTERS_XZ[crane_ext_hab]
-			exc_a_state = _apply_excavator_pose(
-				_exc_a, true, Vector2(ext_xz.x + 8.5, NORTH_STREET_HAUL_Z), -PI * 0.5,
-				9.2, -9.2, 0.0, 0.0, 0.0, 0.0, true, false, sol, "RIM_STANDBY_EXTRACT"
-			)
+			var q_res_a: Dictionary = _update_excavator_quarry_bench(_exc_a, true, sol, anim_sec, haul_cyc_idx, cyc_u, true, quarry_prog)
+			exc_a_state = q_res_a["state"] as Dictionary
+			exc_a_tel = str(q_res_a["telemetry"])
 			var lift_u: float = clampf(crane_ext_u, 0.0, 1.0)
 			var hoist_pos_xz: Vector2 = Vector2(ext_xz.x - 4.8, 25.4)
 			var hoist_y: float = lerpf(PIT_FLOOR_MAX_WORLD_Y + 0.05, 1.65, _smoothstep01(minf(1.0, lift_u * 1.45)))
@@ -2040,71 +2327,76 @@ func _update_machinery(
 				hoist_y = lerpf(1.65, PAD_Y, _smoothstep01((slew_f - 0.55) / 0.45))
 			exc_b_state = _apply_excavator_pose(
 				_exc_b, true, hoist_pos_xz, 0.0,
-				9.2, -9.2, 0.0, 0.0, 0.0, 0.0, false, false, sol, "CRANE_HOIST_EXTRACTION", hoist_y
+				9.2, -9.2, 0.0, 0.0, 0.0, 0.0, false, false, sol, "CRANE_HOIST_EXTRACTION", hoist_y, "permafrost", false, anim_sec
 			)
+			exc_b_tel = "CON-EXC-01B · CRANE HOIST EXTRACTION FROM RAMPLESS %s PIT" % HAB_NAMES[crane_ext_hab]
 		elif crane_ext_hab >= 0:
-			# Stage 1B Sols -5..-2: Unit A safely on grade; Unit B cutting last ramp stub at bottom of pit!
+			# Stage 1B Sols -5..-2 (SPOIL_SKIP): Unit A redeployed to West Quarry; Unit B cuts ramp stub & pours into crane skip!
 			var ext_xz2: Vector2 = HAB_CENTERS_XZ[crane_ext_hab]
-			exc_a_state = _apply_excavator_pose(
-				_exc_a, true, Vector2(ext_xz2.x + 8.5, NORTH_STREET_HAUL_Z), -PI * 0.5,
-				9.2, -9.2, 0.0, 0.0, 0.0, 0.0, true, false, sol, "RIM_STANDBY_EXTRACT"
-			)
-			exc_b_state = _apply_excavator_pose(
-				_exc_b, true, Vector2(ext_xz2.x - 4.8, 25.4), -PI * 0.5,
-				28.0, -28.0, sol * 240.0, -sol * 240.0, 0.0, 0.0, false, false, sol, "CUT_RAMP_STUB", PIT_FLOOR_MAX_WORLD_Y
-			)
+			var q_res_a2: Dictionary = _update_excavator_quarry_bench(_exc_a, true, sol, anim_sec, haul_cyc_idx, cyc_u, false, quarry_prog)
+			exc_a_state = q_res_a2["state"] as Dictionary
+			exc_a_tel = str(q_res_a2["telemetry"])
+			var skip_res_b: Dictionary = _update_excavator_ramp_stub_skip(_exc_b, ext_xz2, HAB_NAMES[crane_ext_hab], sol, anim_sec, haul_cyc_idx, cyc_u)
+			exc_b_state = skip_res_b["state"] as Dictionary
+			exc_b_tel = str(skip_res_b["telemetry"])
 		else:
-			# Stage 1A (Topsoil Strip) & Stage 1B (Permafrost Dig): Unit B inside pit digging; Unit A grading/supporting!
-			var pit_pts: Array[Vector2] = [
-				Vector2(active_xz.x - 5.8, 30.8), Vector2(active_xz.x + 7.2, 30.8),
-				Vector2(active_xz.x + 7.2, 34.0), Vector2(active_xz.x - 5.8, 34.0),
-				Vector2(active_xz.x - 5.8, 30.8),
-			]
-			var pu: float = fposmod(sol * 110.0, 1.0)
-			var p_ev: Dictionary = _eval_smooth_path(pit_pts, 1.2, pu)
-			var p_dist: float = floor(sol * 110.0) * float(p_ev["total_len"]) + float(p_ev["dist_m"])
-			var st_tag_b: String = "STRIP_PIT_TOPSOIL" if stage_code == "STAGE_1A_TOPSOIL_STRIP" else "EXCAVATE_PERMAFROST_PIT"
-			exc_b_state = _apply_excavator_pose(
-				_exc_b, true, p_ev["pos"] as Vector2, float(p_ev["yaw"]),
-				30.0, -30.0, sol * 260.0, -sol * 260.0, p_dist / EXCAVATOR_WHEEL_RADIUS, float(p_ev["steer_rad"]),
-				false, false, sol, st_tag_b, act_pit_y
-			)
-			var rim_pts: Array[Vector2] = [
-				Vector2(active_xz.x - 10.5, 40.4), Vector2(active_xz.x + 10.5, 40.4),
-				Vector2(active_xz.x + 10.5, 41.8), Vector2(active_xz.x - 10.5, 41.8),
-				Vector2(active_xz.x - 10.5, 40.4),
-			]
-			var ru1: float = fposmod(sol * 95.0, 1.0)
-			var r1_ev: Dictionary = _eval_smooth_path(rim_pts, 0.7, ru1)
-			var r1_dist: float = floor(sol * 95.0) * float(r1_ev["total_len"]) + float(r1_ev["dist_m"])
-			exc_a_state = _apply_excavator_pose(
-				_exc_a, true, r1_ev["pos"] as Vector2, float(r1_ev["yaw"]),
-				9.2, -14.0, 0.0, 0.0, r1_dist / EXCAVATOR_WHEEL_RADIUS, float(r1_ev["steer_rad"]),
-				true, false, sol, "GRADE_PIT_SPOIL_RIM"
-			)
+			# Stage 1A (Sol 1..25 Topsoil Strip) & Stage 1B (Sol 25..115 Permafrost Dig):
+			# BOTH excavators cut stepped parallel lanes inside the active pit and alternate pouring directly into CON-HAUL-01!
+			var pit_mat: String = "dry" if stage_code == "STAGE_1A_TOPSOIL_STRIP" else "permafrost"
+			var pit_res_a: Dictionary = _update_excavator_pit_tandem(_exc_a, true, active_xz, active_hab_name, act_pit_y, haul_cyc_total, anim_sec, sol, pit_mat)
+			var pit_res_b: Dictionary = _update_excavator_pit_tandem(_exc_b, false, active_xz, active_hab_name, act_pit_y, haul_cyc_total, anim_sec, sol, pit_mat)
+			exc_a_state = pit_res_a["state"] as Dictionary
+			exc_b_state = pit_res_b["state"] as Dictionary
+			exc_a_tel = str(pit_res_a["telemetry"])
+			exc_b_tel = str(pit_res_b["telemetry"])
 	elif stage == 2:
-		# Stage 1C (Rampless Dry Thermal Bed): Unit A lowered by crane to level/compact -2.82 m bed;
-		# Unit B starts working Dual-Bench West Quarry Upper Dry Bench!
-		var spread_pts: Array[Vector2] = [
-			Vector2(active_xz.x - 5.5, 30.8), Vector2(active_xz.x + 6.8, 30.8),
-			Vector2(active_xz.x + 6.8, 33.8), Vector2(active_xz.x - 5.5, 33.8),
-			Vector2(active_xz.x - 5.5, 30.8),
-		]
-		var su: float = fposmod(sol * 100.0, 1.0)
-		var s_ev: Dictionary = _eval_smooth_path(spread_pts, 1.3, su)
-		var s_dist: float = floor(sol * 100.0) * float(s_ev["total_len"]) + float(s_ev["dist_m"])
-		exc_a_state = _apply_excavator_pose(
-			_exc_a, true, s_ev["pos"] as Vector2, float(s_ev["yaw"]),
-			9.2, -15.0, 0.0, 0.0, s_dist / EXCAVATOR_WHEEL_RADIUS, float(s_ev["steer_rad"]),
-			true, false, sol, "COMPACT_DRY_TOPSOIL_BED", act_pit_y
-		)
-		exc_b_state = _update_excavator_synchronized_loader(_exc_b, sol, haul_cyc_idx, cyc_u, true, false)
+		# Stage 1C (Sol 115..165 Rampless Dry Thermal Bed):
+		#  - Unit A (LANCE fitted) grades stepped parallel E-W strips inside active rampless pit (ahead of CON-PRT-01 sintering!)
+		#  - Unit B relocates TO DedicatedTopsoilStockpile (-49, +59) and pours directly into CON-HAUL-01 beside it (-52, +55.5)!
+		var grade_hab_idx: int = 0 if sol < 120.0 else (1 if sol < 146.0 else 2)
+		var grade_l: float = float(liners[grade_hab_idx])
+		var grade_pit_y: float = lerpf(PIT_FLOOR_MAX_WORLD_Y, THERMAL_BED_TOP_WORLD_Y, maxf(0.05, grade_l))
+		var gr_res_a: Dictionary = _update_excavator_pit_grader(_exc_a, HAB_CENTERS_XZ[grade_hab_idx], HAB_NAMES[grade_hab_idx], grade_pit_y, haul_cyc_total, anim_sec, sol)
+		exc_a_state = gr_res_a["state"] as Dictionary
+		exc_a_tel = str(gr_res_a["telemetry"])
+		var sp_res_b: Dictionary = _update_excavator_stockpile_reclaim(_exc_b, sol, anim_sec, haul_cyc_idx, cyc_u)
+		exc_b_state = sp_res_b["state"] as Dictionary
+		exc_b_tel = str(sp_res_b["telemetry"])
 	else:
-		# Stages 2, 3 & 4 (Sol 165..555): BOTH excavators work the Dual-Bench West Quarry (-105, +68)!
-		# Unit A scrapes Upper Dry Bench (x in [-106..-86]); Unit B scrapes Lower Permafrost Bench (x in [-124..-106])!
-		var a_is_loader: bool = (haul_cyc_idx % 2 == 0)
-		exc_a_state = _update_excavator_synchronized_loader(_exc_a, sol, haul_cyc_idx, cyc_u, a_is_loader, true)
-		exc_b_state = _update_excavator_synchronized_loader(_exc_b, sol, haul_cyc_idx, cyc_u, not a_is_loader, false)
+		# Stages 2, 3 & 4 (Sol 165..555): Dual-Bench West Quarry with Strict 1:1 Material Matching!
+		#  - Unit A (Upper Dry Bench) loads dry runs ONLY; otherwise pours onto North Quarry Windrow!
+		#  - Unit B (Lower Permafrost Bench) loads ISRU-ICE-01 runs ONLY; otherwise pours onto South Quarry Windrow!
+		var q_loader: String = str(quarry_dispatch["loader"])
+		var q_res_a3: Dictionary = _update_excavator_quarry_bench(_exc_a, true, sol, anim_sec, haul_cyc_idx, cyc_u, q_loader == "A", quarry_prog)
+		var q_res_b3: Dictionary = _update_excavator_quarry_bench(_exc_b, false, sol, anim_sec, haul_cyc_idx, cyc_u, q_loader == "B", quarry_prog)
+		exc_a_state = q_res_a3["state"] as Dictionary
+		exc_b_state = q_res_b3["state"] as Dictionary
+		exc_a_tel = str(q_res_a3["telemetry"])
+		exc_b_tel = str(q_res_b3["telemetry"])
+
+	# Smooth 15-min morning undock (06:45-07:00) & evening dock (17:15-17:30) transit ramp for BOTH excavators -> ZERO shift teleports!
+	if in_shift_transit and stage >= 1 and stage <= 5:
+		var a_pos: Vector3 = exc_a_state.get("pos", Vector3(CHARGE_BAY_EXC_A_XZ.x, PAD_Y, CHARGE_BAY_EXC_A_XZ.y)) as Vector3
+		var a_yaw: float = float(exc_a_state.get("yaw", 0.0))
+		var tr_a: Dictionary = _eval_shift_corridor(CHARGE_BAY_EXC_A_XZ, Vector2(a_pos.x, a_pos.z), a_pos.y, a_yaw, shift_blend)
+		var sh_tag: String = "SHIFT_MOBILIZE" if shift_phase == "MOBILIZING" else "SHIFT_DEMOBILIZE"
+		exc_a_state = _apply_excavator_pose(
+			_exc_a, true, tr_a["pos_xz"] as Vector2, float(tr_a["yaw"]),
+			9.2, -9.2, 0.0, 0.0, float(tr_a["dist_m"]) / EXCAVATOR_WHEEL_RADIUS, float(tr_a["steer_rad"]),
+			bool(exc_a_state.get("lance_visible", false)), false, sol, sh_tag, float(tr_a["y"]), "dry", false, anim_sec
+		)
+		exc_a_tel = "CON-EXC-01A · %s (CHARGING RAIL <-> SITE)" % ("MOBILIZING" if shift_phase == "MOBILIZING" else "RETURNING TO CHARGING RAIL")
+
+		if str(exc_b_state.get("state", "")) != "CRANE_HOIST_EXTRACTION":
+			var b_pos: Vector3 = exc_b_state.get("pos", Vector3(CHARGE_BAY_EXC_B_XZ.x, PAD_Y, CHARGE_BAY_EXC_B_XZ.y)) as Vector3
+			var b_yaw: float = float(exc_b_state.get("yaw", 0.0))
+			var tr_b: Dictionary = _eval_shift_corridor(CHARGE_BAY_EXC_B_XZ, Vector2(b_pos.x, b_pos.z), b_pos.y, b_yaw, shift_blend)
+			exc_b_state = _apply_excavator_pose(
+				_exc_b, true, tr_b["pos_xz"] as Vector2, float(tr_b["yaw"]),
+				9.2, -9.2, 0.0, 0.0, float(tr_b["dist_m"]) / EXCAVATOR_WHEEL_RADIUS, float(tr_b["steer_rad"]),
+				false, false, sol, sh_tag, float(tr_b["y"]), "dry", false, anim_sec
+			)
+			exc_b_tel = "CON-EXC-01B · %s (CHARGING RAIL <-> SITE)" % ("MOBILIZING" if shift_phase == "MOBILIZING" else "RETURNING TO CHARGING RAIL")
 
 	# -----------------------------------------------------------------------
 	# 5. NASA LaRC LSMS FOLDING ARTICULATED TRUSS CRANE (CON-ROOF-01 + CON-ROOF-02!)
@@ -2194,11 +2486,26 @@ func _update_machinery(
 				if _crane_exc_bridle != null:
 					_crane_exc_bridle.visible = true
 			else:
-				var skip_u: float = fposmod(sol * CRANE_HOIST_FREQ, 1.0)
-				slew_y = 0.0 if skip_u < 0.45 else lerpf(0.0, -1.25, _smoothstep01((skip_u - 0.45) / 0.30))
-				if skip_u > 0.75:
-					slew_y = lerpf(-1.25, 0.0, _smoothstep01((skip_u - 0.75) / 0.25))
-				sp_off_y = lerpf(-4.2, 1.4, sin(skip_u * PI))
+				# Synchronized 1:1 on shared cyc_u with CON-EXC-01B (high-pour into skip at 0.80..0.94)
+				# and CON-HAUL-01 waiting at (hx - 11.4, 20.85) (fills 0 -> 1 directly beneath skip at 0.07..0.19)!
+				if cyc_u < 0.07:
+					var f_sw: float = _smoothstep01(cyc_u / 0.07)
+					slew_y = lerpf(0.0, -1.25, f_sw)
+					sp_off_y = lerpf(-2.0, 1.4, f_sw)
+				elif cyc_u < 0.19:
+					slew_y = -1.25
+					sp_off_y = 1.4
+				elif cyc_u < 0.55:
+					var f_ret: float = _smoothstep01((cyc_u - 0.19) / 0.36)
+					slew_y = lerpf(-1.25, 0.0, minf(1.0, f_ret * 1.5))
+					sp_off_y = lerpf(1.4, -4.0, _smoothstep01((f_ret - 0.30) / 0.70))
+				elif cyc_u < 0.96:
+					slew_y = 0.0
+					sp_off_y = -4.0
+				else:
+					var f_hoist: float = _smoothstep01((cyc_u - 0.96) / 0.04)
+					slew_y = 0.0
+					sp_off_y = lerpf(-4.0, -2.0, f_hoist)
 				if _crane_spoil_skip != null:
 					_crane_spoil_skip.visible = true
 			if _crane_slewing != null:
@@ -2395,8 +2702,60 @@ func _update_machinery(
 				"wheel_rot": 0.0, "pos": _crane_rig.position,
 			}
 
+	# Smooth shift transition for deployed crane during 06:45-07:00 & 17:15-17:30 -> zero shift snaps!
+	if in_shift_transit and _crane_rig != null and bool(crane_state.get("deployed", false)):
+		var c_wpos: Vector3 = crane_state.get("pos", Vector3(CHARGE_BAY_CRANE_XZ.x, PAD_Y, CHARGE_BAY_CRANE_XZ.y)) as Vector3
+		var tr_c: Dictionary = _eval_shift_corridor(CHARGE_BAY_CRANE_XZ, Vector2(c_wpos.x, c_wpos.z), c_wpos.y, 0.0, shift_blend)
+		_set_crane_mode(false)
+		_hide_crane_aux_payloads()
+		if _crane_payload != null:
+			_crane_payload.visible = false
+		if _crane_staging_panel != null:
+			_crane_staging_panel.visible = false
+		var tr_cxz: Vector2 = tr_c["pos_xz"] as Vector2
+		_crane_rig.position = Vector3(tr_cxz.x, float(tr_c["y"]), tr_cxz.y)
+		_crane_rig.rotation.y = float(tr_c["yaw"])
+		var cw_rot_tr: float = float(tr_c["dist_m"]) / CRANE_WHEEL_RADIUS
+		for cw in _crane_wheels:
+			cw.rotation.x = cw_rot_tr
+		crane_state["mode"] = "MODE_A_STOWED_TRANSIT"
+		crane_state["state"] = "SHIFT_MOBILIZE" if shift_phase == "MOBILIZING" else "SHIFT_DEMOBILIZE"
+		crane_state["deployed"] = false
+		crane_state["payload_visible"] = false
+		crane_state["pos"] = _crane_rig.position
+
+	# Populate crisp reticle-hover telemetry for all construction vehicles (used by walk_camera.gd within ~15 m!)
+	var crane_tel: String = "CON-ROOF-01 · %s" % str(crane_state.get("state", "STOWED"))
+	var crane_st_name: String = str(crane_state.get("state", ""))
+	if crane_st_name == "CHARGING_RAIL":
+		crane_tel = "CON-ROOF-01 · NIGHT RECHARGE (WEST YARD RAIL · 06:45 DEPLOY)"
+	elif crane_st_name == "HEAVY_LIFT_SPOIL_SKIP":
+		crane_tel = "CON-ROOF-01 · HOISTING %s RAMP SPOIL SKIP -> CON-HAUL-01" % active_hab_name
+	elif crane_st_name == "HOIST_CON_EXC_01B":
+		crane_tel = "CON-ROOF-01 · HOISTING CON-EXC-01B FROM RAMPLESS %s PIT" % active_hab_name
+	elif crane_st_name.begins_with("LOWER_"):
+		crane_tel = "CON-ROOF-01 · LOWERING %s HARDWARE INTO %s" % [str(crane_state.get("hardware_key", "SKID")).to_upper(), active_hab_name]
+	elif str(crane_state.get("mode", "")) == "MODE_B_DEPLOYED_HOIST":
+		crane_tel = "CON-ROOF-01 · HOISTING %s CURVED ROOF PANEL %d/12" % [active_hab_name, int(crane_state.get("target_panel_idx", 0)) + 1]
+
+	var gantry_tel: String = "CON-PRT-01 · %s (%s)" % [str(gantry_state.get("mode", "STOWED")), active_hab_name]
+	if str(gantry_state.get("mode", "")) == "MICROWAVE_SINTER":
+		gantry_tel = "CON-PRT-01 · MICROWAVE SINTERING %s DRY THERMAL BED" % active_hab_name
+	elif str(gantry_state.get("mode", "")) == "LAVACRETE_PRINT":
+		gantry_tel = "CON-PRT-01 · 3D PRINTING %s LAVACRETE SHELL (%.2f m)" % [active_hab_name, float(wall_heights[active_idx])]
+
+	_vehicle_telemetry = {
+		"exc_a": exc_a_tel,
+		"exc_b": exc_b_tel,
+		"hauler": hauler_telemetry,
+		"crane": crane_tel,
+		"gantry": gantry_tel,
+	}
+
 	last_machinery_state = {
 		"solar_shift": "NIGHT_RECHARGE" if night_recharge else "DAY_SOLAR_WORK",
+		"shift_phase": shift_phase,
+		"shift_blend": shift_blend,
 		"exc_a": exc_a_state,
 		"exc_b": exc_b_state,
 		"hauler": hauler_state,
@@ -2688,182 +3047,546 @@ func _update_interior_human_crew(
 	}
 
 
-func _update_excavator_dig_pour_loop(
+func _update_excavator_pit_tandem(
 	exc: Dictionary,
+	is_unit_a: bool,
+	active_xz: Vector2,
+	hab_name: String,
+	pit_y: float,
+	cyc_total: float,
+	anim_sec: float,
 	sol: float,
-	freq: float,
-	dig_to_pour_pts: Array[Vector2],
-	pour_xz: Vector2,
-	pour_yaw: float,
-	lance_vis: bool,
-	tag: String
+	material_kind: String
 ) -> Dictionary:
-	var cyc_tot: float = sol * freq
-	var cyc_idx: float = floor(cyc_tot)
-	var u: float = fposmod(cyc_tot, 1.0)
+	## Zero-teleport 2-cycle super-period tandem pit excavation (Stage 1A Topsoil & Stage 1B Permafrost):
+	##  - Unit A (North Cut Zone z=33.4/34.7, hub hx+8.6,31.6) & Unit B (Center Cut Zone z=29.0/30.2, hub hx+1.0,29.0)
+	##  - Guaranteed >= 3.2 m center-to-center separation at all phases; 0.000 m wrap jump across cycles & lane steps!
+	##  - Alternates high-pouring directly into waiting CON-HAUL-01 at (hx+3.5, 25.0) during u in [0.07..0.19]!
+	var phase_shift: float = 0.0 if is_unit_a else 1.0
+	var super_tot: float = cyc_total + phase_shift
+	var super_idx: int = int(floor(super_tot * 0.5))
+	var u2: float = fposmod(super_tot, 2.0)
 
-	var rev_pts: Array[Vector2] = []
-	for i in range(dig_to_pour_pts.size() - 1, -1, -1):
-		rev_pts.append(dig_to_pour_pts[i])
+	var hx: float = active_xz.x
+	var pour_xz := Vector2(hx + 3.5, 27.68) # 2.68 m standoff: tires clear hauler fender, raised drum overhangs bed!
+	var pour_yaw: float = PI
 
-	var out_len: float = float(_eval_smooth_path(dig_to_pour_pts, 1.2, 1.0)["total_len"])
-	var base_dist: float = cyc_idx * (out_len * 2.0)
+	var stage_xz: Vector2 = Vector2(hx + 8.6, 31.8) if is_unit_a else Vector2(hx + 0.5, 29.5)
+	var app_pts: Array[Vector2] = []
+	var bak_pts: Array[Vector2] = []
+	if is_unit_a:
+		app_pts = [stage_xz, Vector2(hx + 8.6, 27.68), pour_xz]
+		bak_pts = [pour_xz, Vector2(hx + 8.6, 27.68), stage_xz]
+	else:
+		app_pts = [stage_xz, Vector2(hx + 3.5, 29.5), pour_xz]
+		bak_pts = [pour_xz, Vector2(hx + 3.5, 29.5), stage_xz]
 
-	var pos_xz: Vector2 = pour_xz
+	var flip_order: bool = (super_idx % 2 == 1)
+	var z_a: float = (34.8 if flip_order else 33.6) if is_unit_a else (30.4 if flip_order else 29.4)
+	var z_b: float = (33.6 if flip_order else 34.8) if is_unit_a else (29.4 if flip_order else 30.4)
+	var cut_pts: Array[Vector2] = []
+	if is_unit_a:
+		# 4-leg stepped S-cut (~66.2 m across 150 s = 0.44 m/s cutting speed!)
+		cut_pts = [
+			Vector2(hx + 8.6, z_a), Vector2(hx - 9.0, z_a),
+			Vector2(hx - 9.0, z_b), Vector2(hx + 8.6, z_b),
+			Vector2(hx + 8.6, z_a), Vector2(hx - 9.0, z_a),
+			Vector2(hx - 9.0, z_b), Vector2(hx + 4.0, z_b),
+		]
+	else:
+		# 6-leg stepped S-cut inside West/Center pit x in [hx-9.8 .. hx+0.5] (~66.8 m across 150 s = 0.445 m/s,
+		# guaranteed >= 3.20 m clear of Unit A & >= 3.58 m clear of pour_xz (hx+3.5, 27.45) at ALL phases!)
+		cut_pts = [
+			Vector2(hx - 9.8, z_a), Vector2(hx + 0.5, z_a),
+			Vector2(hx + 0.5, z_b), Vector2(hx - 9.8, z_b),
+			Vector2(hx - 9.8, z_a), Vector2(hx + 0.5, z_a),
+			Vector2(hx + 0.5, z_b), Vector2(hx - 9.8, z_b),
+			Vector2(hx - 9.8, z_a), Vector2(hx + 0.5, z_a),
+			Vector2(hx + 0.5, z_b), Vector2(hx - 9.8, z_b),
+		]
+	var tr_out_pts: Array[Vector2] = [stage_xz, cut_pts[0]]
+	var tr_in_pts: Array[Vector2] = [cut_pts[cut_pts.size() - 1], stage_xz]
+
+	var base_dist: float = float(super_idx) * 95.0
+	var pos_xz: Vector2 = stage_xz
 	var yaw_rad: float = pour_yaw
 	var front_arm: float = 9.2
 	var rear_arm: float = -9.2
 	var front_drum: float = 0.0
 	var rear_drum: float = 0.0
+	var drums_spin: bool = false
 	var dist_m: float = base_dist
 	var steer_rad: float = 0.0
 	var pour_on: bool = false
-	var st_name: String = tag + "_DIG"
 
-	if u < 0.36:
-		st_name = tag + "_DIG"
-		var f: float = u / 0.36
-		var ev: Dictionary = _eval_smooth_path(dig_to_pour_pts, 1.2, f * 0.55)
+	var is_ice: bool = (material_kind == "permafrost")
+	var unit_id: String = "CON-EXC-01A" if is_unit_a else "CON-EXC-01B"
+	var mat_word: String = "PERMAFROST" if is_ice else "TOPSOIL"
+	var cut_state_tag: String = "EXCAVATE_PERMAFROST_PIT" if is_ice else "STRIP_PIT_TOPSOIL"
+	var st_name: String = cut_state_tag
+	var lane_num: int = (1 if is_unit_a else 3) + (super_idx % 2)
+	var tel: String = ""
+
+	if u2 < 0.07:
+		st_name = "PIT_APPROACH_POUR"
+		var f: float = _smoothstep01(u2 / 0.07)
+		var ev: Dictionary = _eval_smooth_path(app_pts, 1.1, f)
 		pos_xz = ev["pos"] as Vector2
-		yaw_rad = float(ev["yaw"])
+		yaw_rad = _lerp_angle_shortest(float(ev["yaw"]), pour_yaw, _smoothstep01((f - 0.65) / 0.35))
 		dist_m = base_dist + float(ev["dist_m"])
 		steer_rad = float(ev["steer_rad"])
-		var dig_blend: float = sin(f * PI)
-		front_arm = lerpf(9.2, 32.0, minf(1.0, dig_blend * 2.2))
-		rear_arm = lerpf(-9.2, -32.0, minf(1.0, dig_blend * 2.2))
-		front_drum = sol * 260.0
-		rear_drum = -sol * 260.0
-	elif u < 0.56:
-		st_name = tag + "_CARRY"
-		var f: float = _smoothstep01((u - 0.36) / 0.20)
-		var ev: Dictionary = _eval_smooth_path(dig_to_pour_pts, 1.2, lerpf(0.55, 1.0, f))
-		pos_xz = ev["pos"] as Vector2
-		yaw_rad = _lerp_angle_shortest(float(ev["yaw"]), pour_yaw, _smoothstep01((f - 0.7) / 0.3))
-		dist_m = base_dist + float(ev["dist_m"])
-		steer_rad = float(ev["steer_rad"])
-	elif u < 0.78:
-		st_name = tag + "_HIGH_POUR"
+		front_arm = lerpf(9.2, -68.0, _smoothstep01((f - 0.50) / 0.50))
+		tel = "%s · APPROACHING CON-HAUL-01 (%s %s)" % [unit_id, hab_name, mat_word]
+	elif u2 < 0.19:
+		st_name = "PIT_HIGH_POUR_LOAD"
 		pos_xz = pour_xz
 		yaw_rad = pour_yaw
-		dist_m = base_dist + out_len
-		if u < 0.62:
-			front_arm = lerpf(9.2, -68.0, _smoothstep01((u - 0.56) / 0.06))
-		elif u < 0.73:
-			front_arm = -68.0
-			front_drum = -sol * 300.0
-			pour_on = true
-		else:
-			front_arm = lerpf(-68.0, 9.2, _smoothstep01((u - 0.73) / 0.05))
-	else:
-		st_name = tag + "_RETURN"
-		var f: float = _smoothstep01((u - 0.78) / 0.22)
-		var ev: Dictionary = _eval_smooth_path(rev_pts, 1.2, f)
+		front_arm = -68.0
+		front_drum = -anim_sec * 3.2
+		drums_spin = true
+		pour_on = true
+		dist_m = base_dist + 9.0
+		tel = "%s · HIGH-POUR %s -> CON-HAUL-01 (%s PIT)" % [unit_id, mat_word, hab_name]
+	elif u2 < 0.26:
+		st_name = "PIT_BACKOFF_POUR"
+		var f: float = _smoothstep01((u2 - 0.19) / 0.07)
+		var ev: Dictionary = _eval_smooth_path(bak_pts, 1.1, f)
 		pos_xz = ev["pos"] as Vector2
 		yaw_rad = float(ev["yaw"])
-		dist_m = base_dist + out_len + float(ev["dist_m"])
+		dist_m = base_dist + 9.0 + float(ev["dist_m"])
 		steer_rad = float(ev["steer_rad"])
+		front_arm = lerpf(-68.0, 9.2, minf(1.0, f * 1.8))
+		tel = "%s · CLEARING LOAD POCKET -> %s CUT FACE" % [unit_id, hab_name]
+	elif u2 < 0.34:
+		st_name = "PIT_TRANSIT_CUT"
+		var f: float = _smoothstep01((u2 - 0.26) / 0.08)
+		var ev: Dictionary = _eval_smooth_path(tr_out_pts, 0.8, f)
+		pos_xz = ev["pos"] as Vector2
+		yaw_rad = float(ev["yaw"])
+		dist_m = base_dist + 18.0 + float(ev["dist_m"])
+		steer_rad = float(ev["steer_rad"])
+		tel = "%s · TRANSIT TO %s %s LANE %d/4" % [unit_id, hab_name, mat_word, lane_num]
+	elif u2 < 1.84:
+		st_name = cut_state_tag
+		var f: float = (u2 - 0.34) / 1.50
+		var ev: Dictionary = _eval_smooth_path(cut_pts, 0.55, f)
+		pos_xz = ev["pos"] as Vector2
+		yaw_rad = float(ev["yaw"])
+		dist_m = base_dist + 26.0 + float(ev["dist_m"])
+		steer_rad = float(ev["steer_rad"])
+		var dig_w: float = minf(1.0, minf(f * 20.0, (1.0 - f) * 20.0))
+		front_arm = lerpf(9.2, 32.0, dig_w)
+		rear_arm = lerpf(-9.2, -32.0, dig_w)
+		front_drum = anim_sec * 2.4
+		rear_drum = -anim_sec * 2.4
+		drums_spin = true
+		var cut_mps: float = float(ev["total_len"]) / (WORK_CYCLE_BASE_SEC * 1.50)
+		var verb: String = "MINING" if is_ice else "STRIPPING"
+		tel = "%s · %s %s %s (LANE %d/4 · %.2f m/s) -> NEXT: LOAD CON-HAUL-01" % [unit_id, verb, hab_name, mat_word, lane_num, cut_mps]
+	else:
+		st_name = "PIT_CARRY_STAGE"
+		var f: float = _smoothstep01((u2 - 1.84) / 0.16)
+		var ev: Dictionary = _eval_smooth_path(tr_in_pts, 0.8, f)
+		pos_xz = ev["pos"] as Vector2
+		yaw_rad = float(ev["yaw"])
+		dist_m = base_dist + 82.0 + float(ev["dist_m"])
+		steer_rad = float(ev["steer_rad"])
+		tel = "%s · CARRYING FULL DRUMS -> CON-HAUL-01 RENDEZVOUS" % unit_id
 
-	return _apply_excavator_pose(
+	var st: Dictionary = _apply_excavator_pose(
 		exc, true, pos_xz, yaw_rad,
 		front_arm, rear_arm, front_drum, rear_drum,
 		dist_m / EXCAVATOR_WHEEL_RADIUS, steer_rad,
-		lance_vis, pour_on, sol, st_name
+		false, pour_on, sol, st_name, pit_y, material_kind, drums_spin, anim_sec
 	)
+	return {"state": st, "telemetry": tel}
 
 
-func _update_excavator_synchronized_loader(
+func _update_excavator_ramp_stub_skip(
 	exc: Dictionary,
+	ext_xz: Vector2,
+	hab_name: String,
 	sol: float,
+	anim_sec: float,
 	haul_cyc_idx: int,
-	cyc_u: float,
-	is_active_loader: bool,
-	is_unit_a: bool
+	cyc_u: float
 ) -> Dictionary:
-	# Dual-Bench West Quarry (-105, +68):
-	#  - Unit A scrapes Upper Dry Topsoil Bench East (x in [-105..-87], z = 72.8)
-	#  - Unit B scrapes South Upper Dry Bench early, then advances onto Lower Permafrost Bench West (x in [-122..-106], z = 63.0) for Sol >= 200!
-	var dig_pts: Array[Vector2] = []
-	if is_unit_a:
-		dig_pts = [Vector2(-105.0, 72.8), Vector2(-89.0, 72.8), Vector2(-86.5, 69.2)]
-	elif sol >= 200.0:
-		dig_pts = [Vector2(-122.0, 63.0), Vector2(-105.0, 63.0), Vector2(-89.0, 63.6), Vector2(-86.5, 65.5)]
-	else:
-		dig_pts = [Vector2(-105.0, 63.0), Vector2(-89.0, 63.0), Vector2(-86.5, 65.5)]
-	var stage_xz: Vector2 = dig_pts[dig_pts.size() - 1]
-	var out_len: float = float(_eval_smooth_path(dig_pts, 2.0, 1.0)["total_len"])
-	var base_dist: float = float(haul_cyc_idx) * (out_len * 2.0 + 6.0)
-
+	## Stage 1B Final 5..2 Sols (SPOIL_SKIP): CON-EXC-01B actively cuts the shrinking SW ramp stub
+	## and high-pours frost-grey permafrost directly into CON-ROOF-01's lowered 1.1 m^3 spoil skip!
+	var hx: float = ext_xz.x
+	var stage_xz := Vector2(hx - 2.0, 29.2)
+	var pour_skip_xz := Vector2(hx - 4.8, 28.25) # pour slot drops at z=26.77 -> squarely inside crane skip!
+	var cut_pts: Array[Vector2] = [
+		Vector2(hx - 8.5, 25.2), Vector2(hx - 4.8, 25.2),
+		Vector2(hx - 4.8, 26.4), Vector2(hx - 8.5, 26.4),
+		Vector2(hx - 4.8, 26.4),
+	]
+	var base_dist: float = float(haul_cyc_idx) * 28.0
 	var pos_xz: Vector2 = stage_xz
 	var yaw_rad: float = PI
 	var front_arm: float = 9.2
 	var rear_arm: float = -9.2
 	var front_drum: float = 0.0
 	var rear_drum: float = 0.0
+	var drums_spin: bool = false
 	var dist_m: float = base_dist
 	var steer_rad: float = 0.0
 	var pour_on: bool = false
-	var st_name: String = "QUARRY_STAGE_READY"
+	var st_name: String = "CUT_RAMP_STUB"
+	var tel: String = ""
 
-	if is_active_loader:
-		if cyc_u < 0.05:
-			st_name = "QUARRY_APPROACH_POUR"
-			var f: float = _smoothstep01(cyc_u / 0.05)
-			pos_xz = stage_xz.lerp(QUARRY_EXC_POUR_XZ, f)
-			yaw_rad = PI
-			front_arm = lerpf(9.2, -68.0, f)
-			dist_m = base_dist + f * stage_xz.distance_to(QUARRY_EXC_POUR_XZ)
-		elif cyc_u < 0.18:
-			st_name = "QUARRY_HIGH_POUR_LOAD"
-			pos_xz = QUARRY_EXC_POUR_XZ
-			yaw_rad = PI
-			front_arm = -68.0
-			front_drum = -sol * 320.0
-			pour_on = true
-			dist_m = base_dist + stage_xz.distance_to(QUARRY_EXC_POUR_XZ)
-		elif cyc_u < 0.26:
-			st_name = "QUARRY_BACKOFF_POUR"
-			var f: float = _smoothstep01((cyc_u - 0.18) / 0.08)
-			pos_xz = QUARRY_EXC_POUR_XZ.lerp(stage_xz, f)
-			yaw_rad = PI
-			front_arm = lerpf(-68.0, 9.2, minf(1.0, f * 1.5))
-			dist_m = base_dist + (1.0 - f) * stage_xz.distance_to(QUARRY_EXC_POUR_XZ)
-		else:
-			st_name = "QUARRY_REFILL_SCRAPE"
-			var f: float = (cyc_u - 0.26) / 0.74
-			var ping: float = 1.0 - absf(f * 2.0 - 1.0)
-			var ev: Dictionary = _eval_smooth_path(dig_pts, 2.0, 1.0 - ping)
-			pos_xz = ev["pos"] as Vector2
-			var rev_leg: bool = (f < 0.5)
-			yaw_rad = float(ev["yaw"]) + (PI if rev_leg else 0.0)
-			steer_rad = -float(ev["steer_rad"]) if rev_leg else float(ev["steer_rad"])
-			dist_m = base_dist + 4.0 + f * out_len * 2.0
-			var dig_w: float = sin(f * PI)
-			front_arm = lerpf(9.2, 32.0, minf(1.0, dig_w * 2.0))
-			rear_arm = lerpf(-9.2, -32.0, minf(1.0, dig_w * 2.0))
-			front_drum = sol * 280.0
-			rear_drum = -sol * 280.0
-	else:
-		st_name = "QUARRY_TANDEM_SCRAPE"
-		var ping: float = 1.0 - absf(cyc_u * 2.0 - 1.0)
-		var ev: Dictionary = _eval_smooth_path(dig_pts, 2.0, ping)
+	if cyc_u < 0.18:
+		st_name = "HOLD_CLEAR_CRANE_HOIST"
+		pos_xz = stage_xz
+		yaw_rad = -PI * 0.5
+		tel = "CON-EXC-01B · HOLDING CLEAR WHILE CON-ROOF-01 HOISTS %s SKIP" % hab_name
+	elif cyc_u < 0.26:
+		st_name = "APPROACH_RAMP_STUB"
+		var f: float = _smoothstep01((cyc_u - 0.18) / 0.08)
+		var ap_pts: Array[Vector2] = [stage_xz, cut_pts[0]]
+		var ev: Dictionary = _eval_smooth_path(ap_pts, 0.8, f)
 		pos_xz = ev["pos"] as Vector2
-		var rev_leg_t: bool = (cyc_u >= 0.5)
-		yaw_rad = float(ev["yaw"]) + (PI if rev_leg_t else 0.0)
-		steer_rad = -float(ev["steer_rad"]) if rev_leg_t else float(ev["steer_rad"])
-		dist_m = base_dist + cyc_u * out_len * 2.0
-		var in_dig: bool = (cyc_u > 0.12 and cyc_u < 0.85)
-		front_arm = 32.0 if in_dig else 9.2
-		rear_arm = -32.0 if in_dig else -9.2
-		if in_dig:
-			front_drum = sol * 280.0
-			rear_drum = -sol * 280.0
+		yaw_rad = float(ev["yaw"])
+		dist_m = base_dist + float(ev["dist_m"])
+		steer_rad = float(ev["steer_rad"])
+		tel = "CON-EXC-01B · MOVING TO %s RAMP STUB" % hab_name
+	elif cyc_u < 0.72:
+		st_name = "CUT_RAMP_STUB"
+		var f: float = (cyc_u - 0.26) / 0.46
+		var ev: Dictionary = _eval_smooth_path(cut_pts, 0.5, f)
+		pos_xz = ev["pos"] as Vector2
+		yaw_rad = float(ev["yaw"])
+		dist_m = base_dist + 7.5 + float(ev["dist_m"])
+		steer_rad = float(ev["steer_rad"])
+		front_arm = 30.0
+		rear_arm = -30.0
+		front_drum = anim_sec * 2.4
+		rear_drum = -anim_sec * 2.4
+		drums_spin = true
+		tel = "CON-EXC-01B · CUTTING %s RAMP STUB -> NEXT: LOAD CRANE SKIP" % hab_name
+	elif cyc_u < 0.80:
+		st_name = "APPROACH_CRANE_SKIP"
+		var f: float = _smoothstep01((cyc_u - 0.72) / 0.08)
+		var sk_app_pts: Array[Vector2] = [cut_pts[cut_pts.size() - 1], pour_skip_xz]
+		var ev: Dictionary = _eval_smooth_path(sk_app_pts, 0.6, f)
+		pos_xz = ev["pos"] as Vector2
+		yaw_rad = _lerp_angle_shortest(float(ev["yaw"]), PI, _smoothstep01((f - 0.4) / 0.6))
+		dist_m = base_dist + 22.0 + float(ev["dist_m"])
+		front_arm = lerpf(9.2, -68.0, _smoothstep01((f - 0.4) / 0.6))
+		tel = "CON-EXC-01B · ALIGNING WITH CON-ROOF-01 SPOIL SKIP"
+	elif cyc_u < 0.94:
+		st_name = "HIGH_POUR_CRANE_SKIP"
+		pos_xz = pour_skip_xz
+		yaw_rad = PI
+		front_arm = -68.0
+		front_drum = -anim_sec * 3.2
+		drums_spin = true
+		pour_on = true
+		dist_m = base_dist + 24.5
+		tel = "CON-EXC-01B · POURING RAMP PERMAFROST -> CON-ROOF-01 SKIP"
+	else:
+		st_name = "CLEAR_FOR_SKIP_HOIST"
+		var f: float = _smoothstep01((cyc_u - 0.94) / 0.06)
+		var clr_pts: Array[Vector2] = [pour_skip_xz, stage_xz]
+		var ev: Dictionary = _eval_smooth_path(clr_pts, 0.6, f)
+		pos_xz = ev["pos"] as Vector2
+		yaw_rad = float(ev["yaw"])
+		dist_m = base_dist + 24.5 + float(ev["dist_m"])
+		front_arm = lerpf(-68.0, 9.2, minf(1.0, f * 1.8))
+		tel = "CON-EXC-01B · BACKING CLEAR FOR CRANE SKIP HOIST"
 
-	return _apply_excavator_pose(
+	var st: Dictionary = _apply_excavator_pose(
 		exc, true, pos_xz, yaw_rad,
 		front_arm, rear_arm, front_drum, rear_drum,
 		dist_m / EXCAVATOR_WHEEL_RADIUS, steer_rad,
-		false, pour_on, sol, st_name
+		false, pour_on, sol, st_name, PIT_FLOOR_MAX_WORLD_Y, "permafrost", drums_spin, anim_sec
 	)
+	return {"state": st, "telemetry": tel}
+
+
+func _update_excavator_pit_grader(
+	exc: Dictionary,
+	hab_xz: Vector2,
+	hab_name: String,
+	pit_y: float,
+	cyc_total: float,
+	anim_sec: float,
+	sol: float
+) -> Dictionary:
+	## Stage 1C (Rampless Dry Thermal Bed): CON-EXC-01A (LANCE blade fitted) systematically grades
+	## stepped parallel E-W strips across the thermal bed floor spreading freshly dumped dry topsoil Eastward!
+	var hx: float = hab_xz.x
+	var grade_pts: Array[Vector2] = [
+		Vector2(hx - 9.0, 26.2), Vector2(hx + 9.0, 26.2),
+		Vector2(hx + 9.0, 28.6), Vector2(hx - 9.0, 28.6),
+		Vector2(hx - 9.0, 31.0), Vector2(hx + 9.0, 31.0),
+		Vector2(hx + 9.0, 33.4), Vector2(hx - 9.0, 33.4),
+		Vector2(hx - 9.0, 26.2),
+	]
+	var gu: float = fposmod(cyc_total * 0.55, 1.0) # ~182 s full 4-lane pit sweep (~0.48 m/s deliberate grading!)
+	var ev: Dictionary = _eval_smooth_path(grade_pts, 1.0, gu)
+	var dist_m: float = floor(cyc_total * 0.55) * float(ev["total_len"]) + float(ev["dist_m"])
+	var lane_i: int = clampi(int(floor(gu * 4.0)) + 1, 1, 4)
+	var st: Dictionary = _apply_excavator_pose(
+		exc, true, ev["pos"] as Vector2, float(ev["yaw"]),
+		20.0, -15.0, anim_sec * 1.4, 0.0, dist_m / EXCAVATOR_WHEEL_RADIUS, float(ev["steer_rad"]),
+		true, false, sol, "COMPACT_DRY_TOPSOIL_BED", pit_y, "dry", true, anim_sec
+	)
+	var tel: String = "CON-EXC-01A · GRADING %s DRY THERMAL BED (LANE %d/4 · LANCE BLADE)" % [hab_name, lane_i]
+	return {"state": st, "telemetry": tel}
+
+
+func _update_excavator_stockpile_reclaim(
+	exc: Dictionary,
+	sol: float,
+	anim_sec: float,
+	haul_cyc_idx: int,
+	cyc_u: float
+) -> Dictionary:
+	## Stage 1C (Sol 115..165): CON-EXC-01B works cleanly along the FLAT WEST TOE APRON of DedicatedTopsoilStockpile
+	## (strictly OUTSIDE the 2.75 m tall mound footprint x in [-64..-34], z in [50.75..67.25] -> ZERO burial!)
+	## and high-pours straight West (-PI/2) into CON-HAUL-01 waiting 2.68 m West at TOPSOIL_TIP_DOCK_XZ (-66.8, +59.0)!
+	var stage_xz: Vector2 = STOCKPILE_EXC_STAGE_XZ
+	var pour_xz: Vector2 = STOCKPILE_EXC_POUR_XZ
+	var pour_yaw: float = -PI * 0.5 # front drum faces West (-X) straight over CON-HAUL-01's open skip!
+	var lane_x_arr: Array[float] = [-63.6, -63.0, -64.1]
+	var l0: int = haul_cyc_idx % 3
+	var l1: int = (haul_cyc_idx + 1) % 3
+	var x0: float = lane_x_arr[l0]
+	var x1: float = lane_x_arr[l1]
+	# N-S parallel reclaim passes right along the West toe of the brown topsoil mound (~27 m in 54 s = 0.50 m/s!)
+	var cut_pts: Array[Vector2] = [
+		Vector2(x0, 65.5), Vector2(x0, 52.5),
+		Vector2(x1, 52.5), Vector2(x1, 64.5),
+	]
+	var base_dist: float = float(haul_cyc_idx) * 48.0
+	var pos_xz: Vector2 = stage_xz
+	var yaw_rad: float = pour_yaw
+	var front_arm: float = 9.2
+	var rear_arm: float = -9.2
+	var front_drum: float = 0.0
+	var rear_drum: float = 0.0
+	var drums_spin: bool = false
+	var dist_m: float = base_dist
+	var steer_rad: float = 0.0
+	var pour_on: bool = false
+	var st_name: String = "STOCKPILE_RECLAIM_CUT"
+	var tel: String = ""
+
+	if cyc_u < 0.07:
+		st_name = "STOCKPILE_APPROACH_POUR"
+		var f: float = _smoothstep01(cyc_u / 0.07)
+		pos_xz = stage_xz.lerp(pour_xz, f)
+		yaw_rad = pour_yaw
+		front_arm = lerpf(9.2, -68.0, f)
+		dist_m = base_dist + f * stage_xz.distance_to(pour_xz)
+		tel = "CON-EXC-01B · APPROACHING CON-HAUL-01 (TOPSOIL STOCKPILE)"
+	elif cyc_u < 0.19:
+		st_name = "STOCKPILE_HIGH_POUR_LOAD"
+		pos_xz = pour_xz
+		yaw_rad = pour_yaw
+		front_arm = -68.0
+		front_drum = -anim_sec * 3.2
+		drums_spin = true
+		pour_on = true
+		dist_m = base_dist + stage_xz.distance_to(pour_xz)
+		tel = "CON-EXC-01B · HIGH-POUR DRY TOPSOIL -> CON-HAUL-01 (STOCKPILE)"
+	elif cyc_u < 0.26:
+		st_name = "STOCKPILE_BACKOFF_POUR"
+		var f: float = _smoothstep01((cyc_u - 0.19) / 0.07)
+		pos_xz = pour_xz.lerp(stage_xz, f)
+		yaw_rad = pour_yaw
+		front_arm = lerpf(-68.0, 9.2, minf(1.0, f * 1.8))
+		dist_m = base_dist + (1.0 + f) * stage_xz.distance_to(pour_xz)
+		tel = "CON-EXC-01B · RETURNING TO STOCKPILE RECLAIM TOE"
+	elif cyc_u < 0.34:
+		st_name = "STOCKPILE_TRANSIT_CUT"
+		var f: float = _smoothstep01((cyc_u - 0.26) / 0.08)
+		var sp_tr_out: Array[Vector2] = [stage_xz, cut_pts[0]]
+		var ev: Dictionary = _eval_smooth_path(sp_tr_out, 0.8, f)
+		pos_xz = ev["pos"] as Vector2
+		yaw_rad = float(ev["yaw"])
+		dist_m = base_dist + 4.0 + float(ev["dist_m"])
+		steer_rad = float(ev["steer_rad"])
+		tel = "CON-EXC-01B · MOVING TO STOCKPILE CUT LANE %d/3" % (l0 + 1)
+	elif cyc_u < 0.88:
+		st_name = "STOCKPILE_RECLAIM_CUT"
+		var f: float = (cyc_u - 0.34) / 0.54
+		var ev: Dictionary = _eval_smooth_path(cut_pts, 0.7, f)
+		pos_xz = ev["pos"] as Vector2
+		yaw_rad = float(ev["yaw"])
+		dist_m = base_dist + 12.0 + float(ev["dist_m"])
+		steer_rad = float(ev["steer_rad"])
+		var dig_w: float = minf(1.0, minf(f * 14.0, (1.0 - f) * 14.0))
+		front_arm = lerpf(9.2, 32.0, dig_w)
+		rear_arm = lerpf(-9.2, -32.0, dig_w)
+		front_drum = anim_sec * 2.4
+		rear_drum = -anim_sec * 2.4
+		drums_spin = true
+		var cut_mps: float = float(ev["total_len"]) / (WORK_CYCLE_BASE_SEC * 0.54)
+		tel = "CON-EXC-01B · RECLAIMING TOPSOIL STOCKPILE (LANE %d/3 · %.2f m/s) -> NEXT: LOAD CON-HAUL-01" % [l0 + 1, cut_mps]
+	else:
+		st_name = "STOCKPILE_CARRY_STAGE"
+		var f: float = _smoothstep01((cyc_u - 0.88) / 0.12)
+		var sp_tr_in: Array[Vector2] = [cut_pts[cut_pts.size() - 1], stage_xz]
+		var ev: Dictionary = _eval_smooth_path(sp_tr_in, 0.8, f)
+		pos_xz = ev["pos"] as Vector2
+		yaw_rad = _lerp_angle_shortest(float(ev["yaw"]), pour_yaw, _smoothstep01((f - 0.65) / 0.35))
+		dist_m = base_dist + 40.0 + float(ev["dist_m"])
+		steer_rad = float(ev["steer_rad"])
+		tel = "CON-EXC-01B · CARRYING TOPSOIL -> CON-HAUL-01 DOCK"
+
+	var st: Dictionary = _apply_excavator_pose(
+		exc, true, pos_xz, yaw_rad,
+		front_arm, rear_arm, front_drum, rear_drum,
+		dist_m / EXCAVATOR_WHEEL_RADIUS, steer_rad,
+		false, pour_on, sol, st_name, -9999.0, "dry", drums_spin, anim_sec
+	)
+	return {"state": st, "telemetry": tel}
+
+
+func _update_excavator_quarry_bench(
+	exc: Dictionary,
+	is_unit_a: bool,
+	sol: float,
+	anim_sec: float,
+	haul_cyc_idx: int,
+	cyc_u: float,
+	is_loading_hauler: bool,
+	quarry_prog: float
+) -> Dictionary:
+	## Zero-teleport hub-and-spoke Dual-Bench West Quarry controller (Stages 2, 3, 4 & Stage 1B Unit A):
+	##  - Unit A = Upper Dry Bench (z = 70.6..77.2, hub QUARRY_STAGE_A_XZ) -> loads North Dock dry runs ONLY!
+	##  - Unit B = Lower Permafrost Bench (z = 57.8..64.4, hub QUARRY_STAGE_B_XZ) -> loads South Dock ISRU runs ONLY!
+	##  - Clamped strictly inside visible quarry shader cut edge x_west_vis + 2.5 m!
+	##  - Both loading & windrow-scrape modes start AND end at stage_xz -> 0.000 m teleport across every cycle wrap!
+	var x_west_vis: float = lerpf(-91.0, -124.5, clampf(quarry_prog, 0.0, 1.0))
+	var stage_xz: Vector2 = QUARRY_STAGE_A_XZ if is_unit_a else QUARRY_STAGE_B_XZ
+	var pour_xz: Vector2 = (
+		(QUARRY_POUR_DRY_XZ if is_loading_hauler else QUARRY_WINDROW_A_XZ) if is_unit_a
+		else (QUARRY_POUR_ICE_XZ if is_loading_hauler else QUARRY_WINDROW_B_XZ)
+	)
+	var pour_yaw: float = PI if is_loading_hauler else -PI * 0.5
+	var mat_kind: String = "dry" if is_unit_a else "permafrost"
+
+	var x_min: float = -104.5
+	var x_max: float = -90.5
+	var lanes_z: Array[float] = [70.6, 72.8, 75.0, 77.2]
+	if is_unit_a:
+		x_min = maxf(-104.5, x_west_vis + 2.5)
+		x_max = -89.5
+		if x_min > x_max - 6.0:
+			x_min = x_max - 6.0
+	else:
+		lanes_z = [57.8, 60.0, 62.2, 64.4]
+		if x_west_vis <= -111.0 and sol >= 190.0:
+			x_min = maxf(-122.0, x_west_vis + 2.5)
+			x_max = -106.0
+		else:
+			x_min = maxf(-106.0, x_west_vis + 2.5)
+			x_max = -90.5
+		if x_min > x_max - 6.0:
+			x_min = x_max - 6.0
+
+	var l0: int = haul_cyc_idx % 4
+	var l1: int = (haul_cyc_idx + 1) % 4
+	var z0: float = lanes_z[l0]
+	var z1: float = lanes_z[l1]
+	# Stepped 2-lane quarry cut (~24-31 m across 54 s -> 0.44-0.55 m/s deliberate IPEx cut speed!)
+	var cut_pts: Array[Vector2] = [
+		Vector2(x_max, z0), Vector2(x_min, z0),
+		Vector2(x_min, z1), Vector2(x_max, z1),
+	]
+
+	var base_dist: float = float(haul_cyc_idx) * 58.0
+	var pos_xz: Vector2 = stage_xz
+	var yaw_rad: float = pour_yaw
+	var front_arm: float = 9.2
+	var rear_arm: float = -9.2
+	var front_drum: float = 0.0
+	var rear_drum: float = 0.0
+	var drums_spin: bool = false
+	var dist_m: float = base_dist
+	var steer_rad: float = 0.0
+	var pour_on: bool = false
+
+	var unit_id: String = "CON-EXC-01A" if is_unit_a else "CON-EXC-01B"
+	var bench_label: String = "UPPER DRY BENCH" if is_unit_a else "LOWER PERMAFROST BENCH"
+	var st_name: String = "QUARRY_CUT_BENCH"
+	var tel: String = ""
+
+	if cyc_u < 0.07:
+		st_name = "QUARRY_APPROACH_POUR" if is_loading_hauler else "QUARRY_APPROACH_WINDROW"
+		var f: float = _smoothstep01(cyc_u / 0.07)
+		pos_xz = stage_xz.lerp(pour_xz, f)
+		yaw_rad = pour_yaw
+		front_arm = lerpf(9.2, -68.0, f)
+		dist_m = base_dist + f * stage_xz.distance_to(pour_xz)
+		tel = "%s · APPROACHING %s (%s)" % [unit_id, "CON-HAUL-01" if is_loading_hauler else "BENCH WINDROW", bench_label]
+	elif cyc_u < 0.19:
+		st_name = "QUARRY_HIGH_POUR_LOAD" if is_loading_hauler else "QUARRY_WINDROW_POUR"
+		pos_xz = pour_xz
+		yaw_rad = pour_yaw
+		front_arm = -68.0
+		front_drum = -anim_sec * 3.2
+		drums_spin = true
+		pour_on = true
+		dist_m = base_dist + stage_xz.distance_to(pour_xz)
+		var mat_w: String = "DRY AGGREGATE" if is_unit_a else "PERMAFROST"
+		tel = "%s · HIGH-POUR %s -> %s" % [unit_id, mat_w, "CON-HAUL-01" if is_loading_hauler else "QUARRY WINDROW"]
+	elif cyc_u < 0.26:
+		st_name = "QUARRY_BACKOFF_POUR"
+		var f: float = _smoothstep01((cyc_u - 0.19) / 0.07)
+		pos_xz = pour_xz.lerp(stage_xz, f)
+		yaw_rad = pour_yaw
+		front_arm = lerpf(-68.0, 9.2, minf(1.0, f * 1.8))
+		dist_m = base_dist + (1.0 + f) * stage_xz.distance_to(pour_xz)
+		tel = "%s · RETURNING TO %s" % [unit_id, bench_label]
+	elif cyc_u < 0.34:
+		st_name = "QUARRY_TRANSIT_CUT"
+		var f: float = _smoothstep01((cyc_u - 0.26) / 0.08)
+		var q_tr_out: Array[Vector2] = [stage_xz, cut_pts[0]]
+		var ev: Dictionary = _eval_smooth_path(q_tr_out, 0.9, f)
+		pos_xz = ev["pos"] as Vector2
+		yaw_rad = float(ev["yaw"])
+		dist_m = base_dist + 6.0 + float(ev["dist_m"])
+		steer_rad = float(ev["steer_rad"])
+		tel = "%s · MOVING TO %s LANE %d/4" % [unit_id, bench_label, l0 + 1]
+	elif cyc_u < 0.88:
+		st_name = "QUARRY_CUT_DRY_BENCH" if is_unit_a else "QUARRY_CUT_PERMAFROST_BENCH"
+		var f: float = (cyc_u - 0.34) / 0.54
+		var ev: Dictionary = _eval_smooth_path(cut_pts, 0.85, f)
+		pos_xz = ev["pos"] as Vector2
+		yaw_rad = float(ev["yaw"])
+		dist_m = base_dist + 16.0 + float(ev["dist_m"])
+		steer_rad = float(ev["steer_rad"])
+		var dig_w: float = minf(1.0, minf(f * 14.0, (1.0 - f) * 14.0))
+		front_arm = lerpf(9.2, 32.0, dig_w)
+		rear_arm = lerpf(-9.2, -32.0, dig_w)
+		front_drum = anim_sec * 2.4
+		rear_drum = -anim_sec * 2.4
+		drums_spin = true
+		var cut_mps: float = float(ev["total_len"]) / (WORK_CYCLE_BASE_SEC * 0.54)
+		var goal_s: String = "DRY FEEDSTOCK" if is_unit_a else "ISRU PERMAFROST"
+		tel = "%s · MINING %s (LANE %d/4 · %.2f m/s) -> %s" % [unit_id, bench_label, l0 + 1, cut_mps, goal_s]
+	else:
+		st_name = "QUARRY_CARRY_STAGE"
+		var f: float = _smoothstep01((cyc_u - 0.88) / 0.12)
+		var q_tr_in: Array[Vector2] = [cut_pts[cut_pts.size() - 1], stage_xz]
+		var ev: Dictionary = _eval_smooth_path(q_tr_in, 0.9, f)
+		pos_xz = ev["pos"] as Vector2
+		yaw_rad = _lerp_angle_shortest(float(ev["yaw"]), pour_yaw, _smoothstep01((f - 0.65) / 0.35))
+		dist_m = base_dist + 48.0 + float(ev["dist_m"])
+		steer_rad = float(ev["steer_rad"])
+		tel = "%s · CARRYING FULL DRUMS -> QUARRY LOAD BAY" % unit_id
+
+	var st: Dictionary = _apply_excavator_pose(
+		exc, true, pos_xz, yaw_rad,
+		front_arm, rear_arm, front_drum, rear_drum,
+		dist_m / EXCAVATOR_WHEEL_RADIUS, steer_rad,
+		false, pour_on, sol, st_name, -9999.0, mat_kind, drums_spin, anim_sec
+	)
+	return {"state": st, "telemetry": tel}
 
 
 # ---------------------------------------------------------------------------
@@ -3427,11 +4150,11 @@ void fragment() {
 		Vector2(-34.0, NORTH_STREET_HAUL_Z),
 		Vector2(32.0, NORTH_STREET_HAUL_Z),
 	], 4.2, 68, 2.25, 6.0, 0.018)
-	# 2. Topsoil Stockpile Spur (-70.5, 55.5) -> (-52.0, 55.5)
+	# 2. Topsoil Stockpile West Toe Spur (-70.5, 59.0) -> (-66.8, 59.0) (flush on flat apron outside mound!)
 	_append_feathered_track_ribbon(st_road, [
-		Vector2(WEST_ARTERIAL_X, 55.5),
+		Vector2(WEST_ARTERIAL_X, 59.0),
 		TOPSOIL_TIP_DOCK_XZ,
-	], 2.0, 14, 1.95, 5.5, 0.020)
+	], 1.5, 10, 1.95, 2.2, 0.020)
 	# 3. ISRU-ICE-01 Hopper Spur (-70.5, 21.5) -> (-76.0, 21.5)
 	_append_feathered_track_ribbon(st_road, [
 		Vector2(WEST_ARTERIAL_X, 21.5),
@@ -3912,6 +4635,65 @@ func _build_hab_site(idx: int, hab_name: String, center_xz: Vector2) -> Dictiona
 		Vector3(0.0, -0.20, B2_PIT_LOCAL_Z_CENTER)
 	)
 
+	# --- A2. STAGE 1A PROGRESSIVE SHALLOW TOPSOIL-FURROW SCRAPE DECAL (0 < depth <= 0.22 m, matte DIFFUSE_BURLEY!) ---
+	var scrape_sh := Shader.new()
+	scrape_sh.code = """
+shader_type spatial;
+render_mode blend_mix, depth_draw_never, cull_back, diffuse_burley;
+
+uniform float scrape_progress : hint_range(0.0, 1.0) = 0.25;
+
+varying vec2 v_uv;
+
+float h21(vec2 p) {
+	p = fract(p * vec2(127.1, 311.7));
+	p += dot(p, p + 34.5);
+	return fract(p.x * p.y);
+}
+
+float vnoise(vec2 p) {
+	vec2 i = floor(p);
+	vec2 f = fract(p);
+	vec2 u = f * f * (3.0 - 2.0 * f);
+	return mix(mix(h21(i), h21(i + vec2(1.0, 0.0)), u.x), mix(h21(i + vec2(0.0, 1.0)), h21(i + vec2(1.0, 1.0)), u.x), u.y);
+}
+
+void vertex() {
+	v_uv = UV;
+}
+
+void fragment() {
+	// Feathered organic RASSOR parallel E-W strip furrows right beneath both active excavators!
+	float n = vnoise(v_uv * vec2(14.0, 8.0)) * 0.12;
+	float edge_x = smoothstep(0.0, 0.08, v_uv.x) * smoothstep(1.0, 0.92, v_uv.x);
+	float edge_z = smoothstep(0.0, 0.10, v_uv.y) * smoothstep(1.0, 0.90, v_uv.y);
+	// Center freshly cut furrow strips across active RASSOR cut lanes (v_uv.y in [0.30..0.92])
+	float lane_band = smoothstep(0.20, 0.34, v_uv.y);
+	float prog_mask = smoothstep(scrape_progress + 0.32, scrape_progress - 0.12, abs(v_uv.x - 0.50) * 0.90 + abs(v_uv.y - 0.62) * 0.85 + n);
+	float furrow = 0.5 + 0.5 * sin(v_uv.y * 58.0 + vnoise(v_uv * 16.0) * 1.2);
+	float grit = vnoise(v_uv * vec2(48.0, 28.0));
+	vec3 fresh_ochre = mix(vec3(0.20, 0.095, 0.048), vec3(0.32, 0.155, 0.082), furrow * 0.52 + grit * 0.48);
+	ALBEDO = fresh_ochre;
+	ALPHA = clamp(edge_x * edge_z * lane_band * max(prog_mask, scrape_progress * 0.88) * 0.86, 0.0, 0.86);
+	ROUGHNESS = 0.97;
+	SPECULAR = 0.04;
+	METALLIC = 0.0;
+}
+"""
+	var scrape_mat := ShaderMaterial.new()
+	scrape_mat.shader = scrape_sh
+	scrape_mat.set_shader_parameter("scrape_progress", 0.25)
+	var scrape_pm := PlaneMesh.new()
+	scrape_pm.size = Vector2(B2_PIT_WIDTH_X - 1.2, B2_PIT_DEPTH_Z - 1.0)
+	var scrape_decal := MeshInstance3D.new()
+	scrape_decal.name = "TopsoilScrapeDecal"
+	scrape_decal.mesh = scrape_pm
+	scrape_decal.position = Vector3(0.0, 0.015, B2_PIT_LOCAL_Z_CENTER)
+	scrape_decal.material_override = scrape_mat
+	scrape_decal.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	scrape_decal.visible = false
+	h_root.add_child(scrape_decal)
+
 	# --- B. STAGE 1A/1B OVERSIZED PERMAFROST EXCAVATION PIT (25.50 x 14.10 m, depth -> 3.83 m!) ---
 	var pit := Node3D.new()
 	pit.name = "ExcavationPit"
@@ -4240,6 +5022,8 @@ func _build_hab_site(idx: int, hab_name: String, center_xz: Vector2) -> Dictiona
 		"surface_cap": surface_cap,
 		"surface_cap_mi": surface_cap_mi,
 		"surface_cap_col": surface_cap_col,
+		"scrape_decal": scrape_decal,
+		"scrape_mat": scrape_mat,
 		"pit": pit,
 		"pit_floor": pit_floor,
 		"pit_floor_col": pit_floor_col,
@@ -4605,10 +5389,13 @@ func _load_glb_scene(res_path: String) -> Node3D:
 	return GlbAssetCacheScript.instantiate_glb(res_path, GlbAssetCacheScript.DEFAULT_MAX_TEXTURE_DIM)
 
 
-func _add_solid_collider(parent: Node3D, sz: Vector3, pos: Vector3) -> CollisionShape3D:
+func _add_solid_collider(parent: Node3D, sz: Vector3, pos: Vector3, vehicle_id: String = "") -> CollisionShape3D:
 	var body := StaticBody3D.new()
 	body.collision_layer = 1
 	body.collision_mask = 0
+	if not vehicle_id.is_empty():
+		body.set_meta("construction_vehicle_id", vehicle_id)
+		body.set_meta("construction_controller", self)
 	parent.add_child(body)
 	var col := CollisionShape3D.new()
 	var shape := BoxShape3D.new()
@@ -4660,7 +5447,7 @@ func _make_grit_particles(
 	return gp
 
 
-func _build_excavator_unit(node_name: String, model_name: String, default_lance: bool) -> Dictionary:
+func _build_excavator_unit(node_name: String, model_name: String, default_lance: bool, vehicle_id: String) -> Dictionary:
 	var rig := Node3D.new()
 	rig.name = node_name
 	add_child(rig)
@@ -4733,19 +5520,20 @@ func _build_excavator_unit(node_name: String, model_name: String, default_lance:
 	var strobe: MeshInstance3D = _add_box(rig, Vector3(0.14, 0.14, 0.14), Vector3(0.0, 1.88, -0.28), _mats["beacon_amber"], false)
 	strobe.name = "SafetyStrobeBeacon"
 
-	var col: CollisionShape3D = _add_solid_collider(rig, Vector3(2.56, 1.85, 4.85), Vector3(0.0, 0.925, 0.0))
+	var col: CollisionShape3D = _add_solid_collider(rig, Vector3(2.56, 1.85, 4.85), Vector3(0.0, 0.925, 0.0), vehicle_id)
 	return {
 		"rig": rig, "col": col, "arm_f": arm_f, "arm_r": arm_r,
 		"drum_f": drum_f, "drum_r": drum_r, "lance": lance,
 		"nav_yaw": nav_yaw, "lidar": lidar, "wheels": wheels,
 		"steers": steers, "pour_stream": pour_stream,
 		"grit_f": grit_f, "grit_r": grit_r, "strobe": strobe,
+		"mat_kind": "",
 	}
 
 
 func _build_excavator_rig() -> void:
-	_exc_a = _build_excavator_unit("CON_EXC_01A_GradingExcavator", "CON_EXC_01A_Model", true)
-	_exc_b = _build_excavator_unit("CON_EXC_01_ActiveExcavator", "CON_EXC_01B_Model", false)
+	_exc_a = _build_excavator_unit("CON_EXC_01A_GradingExcavator", "CON_EXC_01A_Model", true, "exc_a")
+	_exc_b = _build_excavator_unit("CON_EXC_01_ActiveExcavator", "CON_EXC_01B_Model", false, "exc_b")
 	_excavator_rig = _exc_b.get("rig") as Node3D
 
 
@@ -4780,11 +5568,11 @@ func _build_gantry_rig() -> void:
 			_gantry_mast_base_pos = _gantry_mast.position
 
 		var col_parent: Node3D = _gantry_bridge if _gantry_bridge != null else _gantry_rig
-		_gantry_cols.append(_add_solid_collider(col_parent, Vector3(5.38, 1.00, 1.15), Vector3(0.0, 0.50, -7.74)))
-		_gantry_cols.append(_add_solid_collider(col_parent, Vector3(1.40, 5.40, 0.95), Vector3(0.0, 3.60, -7.70)))
-		_gantry_cols.append(_add_solid_collider(col_parent, Vector3(5.38, 1.00, 1.15), Vector3(0.0, 0.50, 8.84)))
-		_gantry_cols.append(_add_solid_collider(col_parent, Vector3(1.40, 5.40, 0.95), Vector3(0.0, 3.60, 8.80)))
-		_gantry_cols.append(_add_solid_collider(col_parent, Vector3(3.15, 5.80, 3.95), Vector3(0.0, 2.90, -9.25)))
+		_gantry_cols.append(_add_solid_collider(col_parent, Vector3(5.38, 1.00, 1.15), Vector3(0.0, 0.50, -7.74), "gantry"))
+		_gantry_cols.append(_add_solid_collider(col_parent, Vector3(1.40, 5.40, 0.95), Vector3(0.0, 3.60, -7.70), "gantry"))
+		_gantry_cols.append(_add_solid_collider(col_parent, Vector3(5.38, 1.00, 1.15), Vector3(0.0, 0.50, 8.84), "gantry"))
+		_gantry_cols.append(_add_solid_collider(col_parent, Vector3(1.40, 5.40, 0.95), Vector3(0.0, 3.60, 8.80), "gantry"))
+		_gantry_cols.append(_add_solid_collider(col_parent, Vector3(3.15, 5.80, 3.95), Vector3(0.0, 2.90, -9.25), "gantry"))
 
 		_gantry_beacon = _add_box(col_parent, Vector3(0.20, 0.20, 0.20), Vector3(0.0, 6.42, -7.70), _mats["beacon_amber"], false)
 		_gantry_beacon.name = "GantryStatusBeacon"
@@ -4833,6 +5621,8 @@ func _build_hauler_rig() -> void:
 	add_child(_hauler_rig)
 	_haul_wheels.clear()
 	_haul_act_nodes.clear()
+	_haul_load_meshes.clear()
+	_last_hauler_mat_kind = ""
 
 	var glb: Node3D = _load_glb_scene("res://assets/vehicles/con_haul_01.glb")
 	if glb != null:
@@ -4843,6 +5633,10 @@ func _build_hauler_rig() -> void:
 		if _haul_load != null:
 			_haul_load_base_pos = _haul_load.position
 			_haul_load_base_scale = _haul_load.scale
+			if _haul_load is MeshInstance3D:
+				_haul_load_meshes.append(_haul_load as MeshInstance3D)
+			for ch_m in _haul_load.find_children("*", "MeshInstance3D", true, false):
+				_haul_load_meshes.append(ch_m as MeshInstance3D)
 		for wn in ["SpringWheel_FL", "SpringWheel_FR", "SpringWheel_RL", "SpringWheel_RR"]:
 			var w: Node3D = glb.find_child(wn, true, false) as Node3D
 			if w != null:
@@ -4879,16 +5673,49 @@ func _build_hauler_rig() -> void:
 	_haul_dump_particles.position = Vector3(0.0, 0.85, -1.92)
 	_hauler_rig.add_child(_haul_dump_particles)
 
+	# Stage 2 Flatbed Hardware Cargo Crate (strapped titanium/white MEP skid — visible on HW_STAGING_TO_CRANE runs, ZERO dirt!)
+	_haul_flatbed_crate = Node3D.new()
+	_haul_flatbed_crate.name = "HaulerFlatbedHardwareCrate"
+	_haul_flatbed_crate.position = Vector3(0.0, 1.06, -0.05)
+	_haul_flatbed_crate.visible = false
+	_hauler_rig.add_child(_haul_flatbed_crate)
+	_add_box(_haul_flatbed_crate, Vector3(1.88, 0.14, 2.38), Vector3(0.0, 0.07, 0.0), _mats["steel_slate"], true)
+	_add_box(_haul_flatbed_crate, Vector3(1.66, 0.88, 2.04), Vector3(0.0, 0.58, 0.0), _mats["white_z93"], true)
+	_add_box(_haul_flatbed_crate, Vector3(1.72, 0.06, 0.10), Vector3(0.0, 0.62, -0.58), _mats["amber_paint"], false)
+	_add_box(_haul_flatbed_crate, Vector3(1.72, 0.06, 0.10), Vector3(0.0, 0.62, 0.58), _mats["amber_paint"], false)
+	_add_box(_haul_flatbed_crate, Vector3(0.10, 0.92, 0.10), Vector3(-0.82, 0.58, -0.58), _mats["amber_paint"], false)
+	_add_box(_haul_flatbed_crate, Vector3(0.10, 0.92, 0.10), Vector3(0.82, 0.58, -0.58), _mats["amber_paint"], false)
+	_add_box(_haul_flatbed_crate, Vector3(0.10, 0.92, 0.10), Vector3(-0.82, 0.58, 0.58), _mats["amber_paint"], false)
+	_add_box(_haul_flatbed_crate, Vector3(0.10, 0.92, 0.10), Vector3(0.82, 0.58, 0.58), _mats["amber_paint"], false)
+
 	_haul_strobe = _add_box(_hauler_rig, Vector3(0.14, 0.14, 0.14), Vector3(0.0, 1.54, 1.38), _mats["beacon_amber"], false)
 	_haul_strobe.name = "HaulerSafetyStrobe"
 
-	_hauler_col = _add_solid_collider(_hauler_rig, Vector3(2.36, 1.50, 3.45), Vector3(0.0, 0.75, 0.0))
+	_hauler_col = _add_solid_collider(_hauler_rig, Vector3(2.36, 1.50, 3.45), Vector3(0.0, 0.75, 0.0), "hauler")
 
 
-func _set_hauler_load_visual(fill_frac: float, dump_deg: float, pouring: bool) -> void:
+func _set_hauler_load_visual(fill_frac: float, dump_deg: float, pouring: bool, material_kind: String = "dry") -> void:
+	var f: float = clampf(fill_frac, 0.0, 1.0)
+	var is_hw: bool = (material_kind == "hardware")
+	var is_ice: bool = (material_kind == "permafrost")
+
+	if _haul_flatbed_crate != null:
+		_haul_flatbed_crate.visible = (is_hw and f > 0.04)
+
+	if _last_hauler_mat_kind != material_kind:
+		_last_hauler_mat_kind = material_kind
+		if not is_hw:
+			var load_mat: Material = _mats["hauler_load_ice"] if is_ice else _mats["hauler_load_dry"]
+			for lm in _haul_load_meshes:
+				if lm != null:
+					lm.material_override = load_mat
+			if _haul_pour_stream != null:
+				_haul_pour_stream.material_override = _mats["permafrost_pour"] if is_ice else _mats["regolith_pour"]
+			if _haul_dump_particles != null and _haul_dump_particles.draw_pass_1 is PrimitiveMesh:
+				(_haul_dump_particles.draw_pass_1 as PrimitiveMesh).material = _mats["grit_permafrost"] if is_ice else _mats["grit_clod"]
+
 	if _haul_load != null:
-		var f: float = clampf(fill_frac, 0.0, 1.0)
-		_haul_load.visible = (f > 0.04)
+		_haul_load.visible = (not is_hw and f > 0.04)
 		if _haul_load.visible:
 			var slide_aft: float = clampf((dump_deg - 18.0) / 34.0, 0.0, 1.0) * 0.55
 			_haul_load.scale = Vector3(
@@ -4898,9 +5725,9 @@ func _set_hauler_load_visual(fill_frac: float, dump_deg: float, pouring: bool) -
 			)
 			_haul_load.position = _haul_load_base_pos + Vector3(0.0, lerpf(-0.22, 0.0, f), -slide_aft)
 	if _haul_pour_stream != null:
-		_haul_pour_stream.visible = pouring
+		_haul_pour_stream.visible = (pouring and not is_hw)
 	if _haul_dump_particles != null:
-		_haul_dump_particles.emitting = pouring
+		_haul_dump_particles.emitting = (pouring and not is_hw)
 
 
 func _set_hauler_dump_angle(dump_deg: float) -> void:
@@ -5080,7 +5907,7 @@ func _build_crane_rig() -> void:
 	_crane_strobe = _add_box(_crane_rig, Vector3(0.16, 0.16, 0.16), Vector3(0.0, 1.56, -1.45), _mats["beacon_amber"], false)
 	_crane_strobe.name = "CraneSafetyStrobe"
 
-	_add_solid_collider(_crane_rig, Vector3(2.75, 1.45, 4.65), Vector3(0.0, 0.725, 0.0))
+	_add_solid_collider(_crane_rig, Vector3(2.75, 1.45, 4.65), Vector3(0.0, 0.725, 0.0), "crane")
 
 
 func _crane_node(nm: String) -> Node3D:
@@ -5342,9 +6169,17 @@ func _create_materials() -> Dictionary:
 	out["mortar_crumb"] = m_crumb
 
 	var grit_m := StandardMaterial3D.new()
-	grit_m.albedo_color = Color(0.44, 0.28, 0.19)
+	grit_m.albedo_color = Color(0.56, 0.34, 0.21)
 	grit_m.roughness = 0.96
 	out["grit_clod"] = grit_m
+
+	var grit_ice_m := StandardMaterial3D.new()
+	grit_ice_m.albedo_color = Color(0.66, 0.72, 0.78)
+	grit_ice_m.roughness = 0.94
+	out["grit_permafrost"] = grit_ice_m
+
+	out["hauler_load_dry"] = _make_mars_pbr_mat("gravel_regolith", Color(1.0, 0.78, 0.58), Vector3(0.45, 0.45, 0.45), 0.97, 0.60, 0.0)
+	out["hauler_load_ice"] = out["permafrost_ice"]
 
 	var bmote_m := StandardMaterial3D.new()
 	bmote_m.albedo_color = Color(0.62, 0.48, 0.37, 0.65)
@@ -5461,8 +6296,13 @@ func _create_materials() -> Dictionary:
 	out["sinter_glow"] = s_glow
 
 	var reg_pour := StandardMaterial3D.new()
-	reg_pour.albedo_color = Color(0.36, 0.22, 0.16)
+	reg_pour.albedo_color = Color(0.48, 0.28, 0.18)
 	reg_pour.roughness = 0.96
 	out["regolith_pour"] = reg_pour
+
+	var ice_pour := StandardMaterial3D.new()
+	ice_pour.albedo_color = Color(0.64, 0.70, 0.76)
+	ice_pour.roughness = 0.94
+	out["permafrost_pour"] = ice_pour
 
 	return out

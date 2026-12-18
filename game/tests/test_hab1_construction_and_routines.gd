@@ -104,11 +104,15 @@ func _run() -> void:
 	var hop_wheel: Node3D = active_gantry.find_child("Hopper_SupportWheel_Roll", true, false) as Node3D
 	var interior_crew_root: Node3D = wave2.get_node("Block2InteriorHumanCrew") as Node3D
 
-	# --- Checkpoint 1: Sol 1 (Stage 0 Survey — Flush surface caps, zero open holes, progressive quarry!) ---
+	# --- Checkpoint 1: Sol 1 (Day-1 Stage 1A Topsoil Stripping — Flush cap + scrape decal + active tandem pit work!) ---
 	wave2.set_sol_override(1.0)
-	_assert(int(wave2.last_state["stage"]) == 0, "Sol 1 -> Stage 0 (%s)" % str(wave2.last_state["phase_name"]))
+	_assert(int(wave2.last_state["stage"]) == 1 and str(wave2.last_state["stage_code"]) == "STAGE_1A_TOPSOIL_STRIP",
+		"D-036 Sol 1 -> Immediate Day-1 Stage 1A Topsoil Stripping (%s)" % str(wave2.last_state["phase_name"]))
 	_assert((h4_node.get_node("PitSurfaceCap") as Node3D).visible == true and (h5_node.get_node("ExcavationPit") as Node3D).visible == false,
 		"Sol 1: Flush PitSurfaceCap covers cutout cleanly (zero Day-1 black hole)")
+	var h4_scrape_s1: MeshInstance3D = h4_node.get_node_or_null("TopsoilScrapeDecal") as MeshInstance3D
+	_assert(h4_scrape_s1 != null and h4_scrape_s1.visible,
+		"D-036 Sol 1: Progressive matte TopsoilScrapeDecal visible immediately on H4 under cutting drums")
 	_assert(not interior_crew_root.visible, "Sol 1: Interior human fitout crew hidden")
 	# Deliverable 0: Zero flat proxy roof boxes anywhere on Block 2!
 	_assert(h4_node.get_node_or_null("PrefabRoofPanels") == null and h5_node.get_node_or_null("PrefabRoofPanels") == null and h6_node.get_node_or_null("PrefabRoofPanels") == null,
@@ -194,19 +198,39 @@ func _run() -> void:
 		min_corner_steer = minf(min_corner_steer, float(ev_c["steer_rad"]))
 	_assert(min_corner_steer < -0.05,
 		"Smooth path corner arc steers smoothly into RIGHT turn (min_steer=%.3f rad < -0.05)" % min_corner_steer)
-	# Verify live CON-EXC-01A wheel steer nodes on Stage 0 mid-straightaway (Sol 1.0025 -> gu = 0.225!)
-	wave2.set_sol_override(1.0025)
+	# Verify Day-1 (Sol 1.366 = 09:00 LMST) BOTH excavators actively work INSIDE H4 pit & pour straight into CON-HAUL-01!
 	var exc_a_node: Node3D = wave2.get_node_or_null("CON_EXC_01A_GradingExcavator") as Node3D
 	var exc_b_node: Node3D = wave2.get_node_or_null("CON_EXC_01_ActiveExcavator") as Node3D
+	var c_len_s1: float = 1.0 / Wave2Ctrl.HAUL_CYCLE_FREQ
+	var s1_even_cyc: float = floor(1.366 * Wave2Ctrl.HAUL_CYCLE_FREQ / 2.0) * 2.0 * c_len_s1
+	# Mid-pour on even cycle (u = 0.13): Unit A pours ochre topsoil directly into waiting CON-HAUL-01 while Unit B cuts H4!
+	wave2.set_sol_override(s1_even_cyc + 0.13 * c_len_s1)
+	var ms1_pour: Dictionary = wave2.last_machinery_state
+	var ea_s1p: Dictionary = ms1_pour["exc_a"] as Dictionary
+	var eb_s1p: Dictionary = ms1_pour["exc_b"] as Dictionary
+	var hl_s1p: Dictionary = ms1_pour["hauler"] as Dictionary
+	var ea_p_pos: Vector3 = ea_s1p["pos"] as Vector3
+	var eb_p_pos: Vector3 = eb_s1p["pos"] as Vector3
+	var hl_p_pos: Vector3 = hl_s1p["pos"] as Vector3
+	var pour_sep_s1: float = Vector2(ea_p_pos.x, ea_p_pos.z).distance_to(Vector2(hl_p_pos.x, hl_p_pos.z))
+	_assert(bool(ea_s1p["pouring"]) and absf(float(ea_s1p["front_arm_deg"]) - (-68.0)) < 0.5 and pour_sep_s1 <= 2.8
+		and str(hl_s1p["state"]) == "WAIT_LOAD" and str(hl_s1p["material"]) == "dry" and float(hl_s1p["fill_frac"]) > 0.25,
+		"D-036 Sol 1 Day-1 RC-1: Unit A high-pours (-68 deg) directly into waiting CON-HAUL-01 inside H4 (sep=%.2f m <= 2.8 m, fill=%.2f)" % [pour_sep_s1, float(hl_s1p["fill_frac"])])
+	_assert(eb_p_pos.x > -42.0 and eb_p_pos.x < -18.0 and eb_p_pos.z > 24.0 and eb_p_pos.z < 36.0
+		and str(eb_s1p["state"]) == "STRIP_PIT_TOPSOIL" and bool(eb_s1p["grit_emitting"]),
+		"D-036 Sol 1 Day-1 RC-1: Unit B simultaneously strips H4 topsoil with active grit plume (pos=(%.1f, %.1f))" % [eb_p_pos.x, eb_p_pos.z])
+
+	# Verify dead-straight 4WS steering on straight H4 cut lane (mid-cut u = 0.60!)
+	wave2.set_sol_override(s1_even_cyc + 0.60 * c_len_s1)
 	var max_straight_wheel_y: float = 0.0
 	for sn in ["WheelSteer_FL", "WheelSteer_FR", "WheelSteer_RL", "WheelSteer_RR"]:
 		var st_n: Node3D = exc_a_node.find_child(sn, true, false) as Node3D
 		if st_n != null:
 			max_straight_wheel_y = maxf(max_straight_wheel_y, absf(st_n.rotation.y))
 	_assert(max_straight_wheel_y < 0.001,
-		"Stage 0 mid-straightaway: CON-EXC-01A all 4 WheelSteer nodes dead straight (max |rot.y|=%.5f rad)" % max_straight_wheel_y)
+		"Sol 1 H4 cut straightaway: CON-EXC-01A all 4 WheelSteer nodes dead straight (max |rot.y|=%.5f rad)" % max_straight_wheel_y)
 
-	# --- Dedicated West Topsoil Quarry (-104, +68) Verification (Zero Ugly Cone!) ---
+	# --- Dedicated West Topsoil Quarry (-105, +68) Verification (Zero Ugly Cone!) ---
 	_assert(wave2.get_node_or_null("WestBorrowMound") == null,
 		"Old ugly WestBorrowMound CylinderMesh cone completely DELETED")
 	var quarry_root: Node3D = wave2.get_node_or_null("WestTopsoilQuarry") as Node3D
@@ -215,18 +239,16 @@ func _run() -> void:
 		and quarry_root.get_node_or_null("QuarryCollectionWindrow") != null
 		and quarry_root.get_node_or_null("QuarryHaulTrack") != null
 		and quarry_root.get_node_or_null("QuarrySiteSign") != null,
-		"WestTopsoilQuarry (-104, +68) built with scraped bench, sculpted windrow, haul track & site sign")
-	# At Sol 1.0025 (fposmod(1.0025*64, 1) = 0.16 -> mid-straight 24 m scrape lane inside quarry!), check CON-EXC-01B!
-	var exc_b_s0_pos: Vector3 = (wave2.last_machinery_state["exc_b"] as Dictionary)["pos"] as Vector3
-	var max_q_wheel_y: float = 0.0
-	for sn in ["WheelSteer_FL", "WheelSteer_FR", "WheelSteer_RL", "WheelSteer_RR"]:
-		var st_n: Node3D = exc_b_node.find_child(sn, true, false) as Node3D
-		if st_n != null:
-			max_q_wheel_y = maxf(max_q_wheel_y, absf(st_n.rotation.y))
-	_assert(exc_b_s0_pos.x < -90.0 and exc_b_s0_pos.x > -120.0 and exc_b_s0_pos.z > 58.0 and exc_b_s0_pos.z < 78.0,
-		"Sol 1: CON-EXC-01B actually scrapes inside Dedicated West Topsoil Quarry (pos=(%.1f, %.1f))" % [exc_b_s0_pos.x, exc_b_s0_pos.z])
-	_assert(max_q_wheel_y < 0.001,
-		"Sol 1 Quarry straight lane: CON-EXC-01B all 4 WheelSteer nodes dead straight (max |rot.y|=%.5f rad)" % max_q_wheel_y)
+		"WestTopsoilQuarry (-105, +68) built with scraped bench, sculpted windrow, haul track & site sign")
+
+	# Verify reticle-hover telemetry strings & collider metadata on all construction vehicles!
+	var exc_a_tel_s1: String = wave2.get_vehicle_hover_telemetry("exc_a")
+	var exc_b_tel_s1: String = wave2.get_vehicle_hover_telemetry("exc_b")
+	var haul_tel_s1: String = wave2.get_vehicle_hover_telemetry("hauler")
+	var exc_a_col_body: Node = (wave2._exc_a["col"] as CollisionShape3D).get_parent()
+	_assert(exc_a_tel_s1.contains("CON-EXC-01A") and exc_b_tel_s1.contains("CON-EXC-01B") and haul_tel_s1.contains("CON-HAUL-01")
+		and exc_a_col_body != null and str(exc_a_col_body.get_meta("construction_vehicle_id", "")) == "exc_a",
+		"D-036 Hover Telemetry: Live goal readouts & collider metadata active (%s)" % exc_a_tel_s1)
 
 	# --- Checkpoint 1B: Sol 15 (Stage 1A Topsoil Stripping 0 -> -0.80 m -> Dedicated Topsoil Stockpile!) ---
 	wave2.set_sol_override(15.0)
@@ -234,7 +256,16 @@ func _run() -> void:
 	_assert(int(st15["stage"]) == 1 and str(st15["stage_code"]) == "STAGE_1A_TOPSOIL_STRIP" and float(st15["stockpile_fill"]) > 0.20,
 		"D-035 Sol 15 -> Stage 1A Topsoil Stripping filling Topsoil Stockpile (fill=%.2f)" % float(st15["stockpile_fill"]))
 
-	# --- Checkpoint 1C: Sol 54 (Stage 1B Rampless H4 Pit + CON-ROOF-01 Hoisting CON-EXC-01B Out on 4-Leg Bridle!) ---
+	# --- Checkpoint 1C: Sol 51.5 (Stage 1B Spoil Skip) & Sol 54 (Rampless H4 Pit + CON-ROOF-01 Hoisting CON-EXC-01B!) ---
+	var sk_cyc_len: float = 1.0 / Wave2Ctrl.HAUL_CYCLE_FREQ
+	var sk_base: float = floor(51.5 * Wave2Ctrl.HAUL_CYCLE_FREQ) * sk_cyc_len
+	wave2.set_sol_override(sk_base + 0.87 * sk_cyc_len) # CON-EXC-01B pouring ramp permafrost into lowered crane skip!
+	var ms51_skip: Dictionary = wave2.last_machinery_state
+	_assert(str((ms51_skip["exc_b"] as Dictionary)["state"]) == "HIGH_POUR_CRANE_SKIP"
+		and bool((ms51_skip["exc_b"] as Dictionary)["pouring"])
+		and ((ms51_skip["exc_a"] as Dictionary)["pos"] as Vector3).x < -82.0,
+		"D-036 Sol 51.5 SPOIL_SKIP: Unit B pours ramp permafrost into crane skip while Unit A works West Quarry (not idle!)")
+
 	wave2.set_sol_override(54.0)
 	var st54: Dictionary = wave2.last_state
 	var ms54: Dictionary = wave2.last_machinery_state
@@ -246,8 +277,9 @@ func _run() -> void:
 		and exc_bridle54 != null and exc_bridle54.visible,
 		"D-035 Sol 54: H4 ramp cut back to rampless pit & CON-ROOF-01 visibly hoists CON-EXC-01B out on 4-leg bridle!")
 
-	# --- Checkpoint 2: Sol 60 (Stage 1B Deep Permafrost Dig + ISRU-ICE-01 Active + CON-EXC-01B inside H5!) ---
-	wave2.set_sol_override(60.0)
+	# --- Checkpoint 2: Sol 60 (Stage 1B Deep Permafrost Dig + ISRU-ICE-01 Active + BOTH Excavators in Tandem in H5!) ---
+	var s60_even: float = floor(60.0 * Wave2Ctrl.HAUL_CYCLE_FREQ / 2.0) * 2.0 * sk_cyc_len
+	wave2.set_sol_override(s60_even + 0.60 * sk_cyc_len) # mid-cut pass for BOTH units inside H5 permafrost pit!
 	var st60: Dictionary = wave2.last_state
 	var ms60: Dictionary = wave2.last_machinery_state
 	var h4_pf60: Node3D = h4_node.get_node("ExcavationPit/PitFloor") as Node3D
@@ -258,9 +290,10 @@ func _run() -> void:
 		"Sol 60: Oversized permafrost pits deeply excavated (H4 y=%.2f, H5 y=%.2f)" % [h4_pf60.position.y, h5_pf60.position.y])
 	_assert((h4_node.get_node("ExcavationPit/PitFloor/PermafrostIceFloor") as Node3D).visible == true,
 		"Sol 60: Dark slate-umber shallow Arcadia permafrost floor exposed at H4 pit bottom")
-	_assert(str((ms60["exc_b"] as Dictionary)["state"]) == "EXCAVATE_PERMAFROST_PIT" and ((ms60["exc_b"] as Dictionary)["pos"] as Vector3).y < -1.0,
-		"Sol 60: CON-EXC-01B physically down inside active H5 permafrost pit (y=%.2f m)" % ((ms60["exc_b"] as Dictionary)["pos"] as Vector3).y)
-	_assert(bool((ms60["exc_a"] as Dictionary)["lance_visible"]), "Sol 60: CON-EXC-01A grading spoil rim with LANCE blade")
+	_assert(str((ms60["exc_b"] as Dictionary)["state"]) == "EXCAVATE_PERMAFROST_PIT" and ((ms60["exc_b"] as Dictionary)["pos"] as Vector3).y < -1.0
+		and str((ms60["exc_a"] as Dictionary)["state"]) == "EXCAVATE_PERMAFROST_PIT" and ((ms60["exc_a"] as Dictionary)["pos"] as Vector3).y < -1.0
+		and str((ms60["exc_a"] as Dictionary)["material"]) == "permafrost",
+		"D-036 Sol 60: BOTH CON-EXC-01A & CON-EXC-01B actively mining permafrost in tandem inside H5 pit (y=%.2f m)" % ((ms60["exc_b"] as Dictionary)["pos"] as Vector3).y)
 	_assert(wave2._isru_steam_particles != null and wave2._isru_steam_particles.emitting,
 		"D-035 Sol 60: ISRU-ICE-01 Permafrost Processor actively melting ice (steam plume ON)")
 	# Deliverable 2: Ballistic 0.38 g Martian grit plumes on digging CON-EXC-01B!
@@ -269,6 +302,13 @@ func _run() -> void:
 	_assert(exc_b_grit != null and exc_b_grit.emitting and exc_b_grit.cast_shadow == GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		and exc_b_gmat != null and absf(exc_b_gmat.gravity.y - (-3.72)) < 0.05,
 		"Deliverable 2: Ballistic 0.38 g Martian grit plumes active on digging CON-EXC-01B (shadow=OFF)")
+	# Verify Stage 1B synchronized permafrost high-pour straight into CON-HAUL-01!
+	wave2.set_sol_override(s60_even + 0.13 * sk_cyc_len)
+	var ms60_pour: Dictionary = wave2.last_machinery_state
+	var p60_sep: float = Vector2(((ms60_pour["exc_a"] as Dictionary)["pos"] as Vector3).x, ((ms60_pour["exc_a"] as Dictionary)["pos"] as Vector3).z).distance_to(
+		Vector2(((ms60_pour["hauler"] as Dictionary)["pos"] as Vector3).x, ((ms60_pour["hauler"] as Dictionary)["pos"] as Vector3).z))
+	_assert(bool((ms60_pour["exc_a"] as Dictionary)["pouring"]) and p60_sep <= 2.8 and str((ms60_pour["hauler"] as Dictionary)["material"]) == "permafrost",
+		"D-036 Sol 60 RC-2: Unit A high-pours frost-grey permafrost straight into CON-HAUL-01 inside H5 pit (sep=%.2f m <= 2.8 m)" % p60_sep)
 
 	# --- Checkpoint 3: Sol 130 (Stage 1C Rampless Dry-Topsoil Thermal Bed from Stockpile + Microwave Sintering) ---
 	wave2.set_sol_override(130.0)
@@ -288,16 +328,20 @@ func _run() -> void:
 	var hop_r2: float = hop_wheel.rotation.z if hop_wheel != null else 0.0
 	_assert(absf(hop_r2 - hop_r1) > 0.1, "Sol 130: Hopper_SupportWheel_Roll rolls cleanly with GantryBridge_X")
 
-	# Verify Stage 1C (Sol 130) CON-EXC-01B works WestTopsoilQuarry & CON-HAUL-01 hauls dry topsoil Stockpile -> Block 2!
+	# Verify Stage 1C (Sol 130 RC-3 fix): CON-EXC-01B reclaims AT DedicatedTopsoilStockpile (-52, +57.95)
+	# and high-pours straight into waiting CON-HAUL-01 right beside it (-52, +55.5) -> ZERO 33.9 m wrong-site pour!
 	var q_cyc_len: float = 1.0 / Wave2Ctrl.HAUL_CYCLE_FREQ
 	var q_base: float = floor(130.0 * Wave2Ctrl.HAUL_CYCLE_FREQ) * q_cyc_len
-	wave2.set_sol_override(q_base + 0.12 * q_cyc_len) # WAIT_LOAD at Topsoil Stockpile (-52, +55.5)
-	var h_at_load: Vector3 = (wave2.last_machinery_state["hauler"] as Dictionary)["pos"] as Vector3
-	var eb_at_quarry: Vector3 = (wave2.last_machinery_state["exc_b"] as Dictionary)["pos"] as Vector3
-	wave2.set_sol_override(q_base + 0.65 * q_cyc_len) # DUMP_52DEG at Block 2 active pit!
+	wave2.set_sol_override(q_base + 0.13 * q_cyc_len) # HIGH_POUR at Topsoil Stockpile (-52, +55.5)
+	var ms130_load: Dictionary = wave2.last_machinery_state
+	var h_at_load: Vector3 = (ms130_load["hauler"] as Dictionary)["pos"] as Vector3
+	var eb_at_sp: Vector3 = (ms130_load["exc_b"] as Dictionary)["pos"] as Vector3
+	var sp_pour_sep: float = Vector2(eb_at_sp.x, eb_at_sp.z).distance_to(Vector2(h_at_load.x, h_at_load.z))
+	wave2.set_sol_override(q_base + 0.66 * q_cyc_len) # DUMP_52DEG at Block 2 active pit!
 	var h_at_b2: Vector3 = (wave2.last_machinery_state["hauler"] as Dictionary)["pos"] as Vector3
-	_assert(eb_at_quarry.x < -80.0 and eb_at_quarry.z > 58.0,
-		"Sol 130: CON-EXC-01B works WestTopsoilQuarry Upper Dry Bench (pos=(%.1f, %.1f))" % [eb_at_quarry.x, eb_at_quarry.z])
+	_assert(eb_at_sp.x > -66.0 and eb_at_sp.x < -58.0 and eb_at_sp.z > 54.0 and eb_at_sp.z < 65.0
+		and bool((ms130_load["exc_b"] as Dictionary)["pouring"]) and sp_pour_sep <= 2.8,
+		"D-036 Sol 130 RC-3: CON-EXC-01B reclaims AT DedicatedTopsoilStockpile West Toe Apron & pours directly into CON-HAUL-01 (sep=%.2f m <= 2.8 m)" % sp_pour_sep)
 	_assert(h_at_load.z > 50.0 and h_at_b2.x > -45.0,
 		"Sol 130: CON-HAUL-01 reclaims dry topsoil from Stockpile (z=%.1f) -> Block 2 pit rim (x=%.1f)" % [h_at_load.z, h_at_b2.x])
 
@@ -320,6 +364,30 @@ func _run() -> void:
 		and not (hw_root.get_node("Staged_CON_BOR_01") as Node3D).visible
 		and (hw_root.get_node("Staged_SouthAirlock_H4") as Node3D).visible,
 		"D-035 Sol 230: CON-ROOF-01 lowers MEP/UPS skids & Staging Pad depletes CON-BOR-01 while Airlocks await Stage 3")
+
+	# D-036 RC-4 Stage 2 Verification: Strict 1:1 Quarry Material Matching + Flatbed Mode (ZERO hardware dirt dump!)
+	var s2_quad: float = floor(230.0 * Wave2Ctrl.HAUL_CYCLE_FREQ / 4.0) * 4.0 * q_cyc_len
+	wave2.set_sol_override(s2_quad + 0.13 * q_cyc_len) # slot 0 -> Dry Collar loaded by Unit A!
+	var ms2_s0: Dictionary = wave2.last_machinery_state
+	var s2_sep_a: float = Vector2(((ms2_s0["exc_a"] as Dictionary)["pos"] as Vector3).x, ((ms2_s0["exc_a"] as Dictionary)["pos"] as Vector3).z).distance_to(
+		Vector2(((ms2_s0["hauler"] as Dictionary)["pos"] as Vector3).x, ((ms2_s0["hauler"] as Dictionary)["pos"] as Vector3).z))
+	_assert(str((ms2_s0["hauler"] as Dictionary)["material"]) == "dry" and str((ms2_s0["exc_a"] as Dictionary)["state"]) == "QUARRY_HIGH_POUR_LOAD"
+		and s2_sep_a <= 2.8 and str((ms2_s0["exc_b"] as Dictionary)["state"]) == "QUARRY_WINDROW_POUR",
+		"D-036 Stage 2 slot 0: Unit A pours dry into dry hauler (sep=%.2f m) while Unit B pours onto its own windrow" % s2_sep_a)
+	wave2.set_sol_override(s2_quad + 1.13 * q_cyc_len) # slot 1 -> Permafrost to ISRU loaded by Unit B!
+	var ms2_s1: Dictionary = wave2.last_machinery_state
+	var s2_sep_b: float = Vector2(((ms2_s1["exc_b"] as Dictionary)["pos"] as Vector3).x, ((ms2_s1["exc_b"] as Dictionary)["pos"] as Vector3).z).distance_to(
+		Vector2(((ms2_s1["hauler"] as Dictionary)["pos"] as Vector3).x, ((ms2_s1["hauler"] as Dictionary)["pos"] as Vector3).z))
+	_assert(str((ms2_s1["hauler"] as Dictionary)["material"]) == "permafrost" and str((ms2_s1["exc_b"] as Dictionary)["state"]) == "QUARRY_HIGH_POUR_LOAD"
+		and s2_sep_b <= 2.8 and str((ms2_s1["exc_a"] as Dictionary)["state"]) == "QUARRY_WINDROW_POUR",
+		"D-036 Stage 2 slot 1: Unit B pours permafrost into ISRU hauler (sep=%.2f m) while Unit A pours onto its own windrow" % s2_sep_b)
+	wave2.set_sol_override(s2_quad + 3.66 * q_cyc_len) # slot 3 -> Flatbed Hardware Delivery (ZERO dirt, ZERO 52-deg tip!)
+	var ms2_s3: Dictionary = wave2.last_machinery_state
+	var hw_crate_vis: bool = (wave2._haul_flatbed_crate != null and wave2._haul_flatbed_crate.visible)
+	var dirt_mesh_hidden: bool = (wave2._haul_load == null or not wave2._haul_load.visible)
+	_assert(bool((ms2_s3["hauler"] as Dictionary)["flatbed_mode"]) and str((ms2_s3["hauler"] as Dictionary)["state"]) == "UNLOAD_FLATBED"
+		and absf(float((ms2_s3["hauler"] as Dictionary)["dump_deg"])) < 0.01 and hw_crate_vis and dirt_mesh_hidden,
+		"D-036 Stage 2 slot 3: CON-HAUL-01 runs Flatbed Hardware Mode (crate ON, dirt OFF, dump_deg=0.0)")
 
 	# --- Checkpoint 4B: Sol 346 (Stage 3 Opening 10 Sols on H5 -> CON-ROOF-01 Lowers South Titanium Airlock!) ---
 	wave2.set_sol_override(346.0)
@@ -347,22 +415,28 @@ func _run() -> void:
 		"Deliverable 2: Warm glowing freshly extruded lavacrete bead + embers active under PrintNozzle_Head")
 	_assert(mock_noc.text.contains("STAGE 3") and mock_cd.text.contains("SHIP 5"), "Live NOC & Countdown telemetry boards updated")
 
-	# Verify synchronized alternating tandem loading + 52 deg dump during Stage 3!
+	# Verify Stage 3 strict 1:1 Quarry material matching (slot 0,1 = Unit A dry -> Printer Silo; slot 2 = Unit B permafrost -> ISRU) + North Bypass return!
 	var cyc_len_sol: float = 1.0 / Wave2Ctrl.HAUL_CYCLE_FREQ
-	var even_s: float = floor(360.0 * Wave2Ctrl.HAUL_CYCLE_FREQ / 2.0) * 2.0 * cyc_len_sol
-	wave2.set_sol_override(even_s + 0.14 * cyc_len_sol)
-	var ms_even: Dictionary = wave2.last_machinery_state
-	_assert(absf(float((ms_even["exc_a"] as Dictionary)["front_arm_deg"]) - (-68.0)) < 0.5 and bool((ms_even["exc_a"] as Dictionary)["pouring"]),
-		"Stage 3 (even cycle): Unit A high-pours (-68 deg) into CON-HAUL-01")
-	wave2.set_sol_override(even_s + cyc_len_sol + 0.14 * cyc_len_sol)
-	var ms_odd: Dictionary = wave2.last_machinery_state
-	_assert(absf(float((ms_odd["exc_b"] as Dictionary)["front_arm_deg"]) - (-68.0)) < 0.5 and bool((ms_odd["exc_b"] as Dictionary)["pouring"]),
-		"Stage 3 (odd cycle): Unit B alternates cleanly to high-pour (-68 deg)")
-	wave2.set_sol_override(even_s + 0.655 * cyc_len_sol)
+	var s3_tri: float = floor(360.0 * Wave2Ctrl.HAUL_CYCLE_FREQ / 3.0) * 3.0 * cyc_len_sol
+	wave2.set_sol_override(s3_tri + 0.13 * cyc_len_sol) # slot 0 -> Dry Silo loaded by Unit A!
+	var ms_s3_dry: Dictionary = wave2.last_machinery_state
+	_assert(absf(float((ms_s3_dry["exc_a"] as Dictionary)["front_arm_deg"]) - (-68.0)) < 0.5
+		and bool((ms_s3_dry["exc_a"] as Dictionary)["pouring"]) and str((ms_s3_dry["hauler"] as Dictionary)["material"]) == "dry",
+		"Stage 3 (slot 0 dry): Unit A high-pours (-68 deg) dry aggregate into CON-HAUL-01")
+	wave2.set_sol_override(s3_tri + 2.13 * cyc_len_sol) # slot 2 -> ISRU Permafrost loaded by Unit B!
+	var ms_s3_ice: Dictionary = wave2.last_machinery_state
+	_assert(absf(float((ms_s3_ice["exc_b"] as Dictionary)["front_arm_deg"]) - (-68.0)) < 0.5
+		and bool((ms_s3_ice["exc_b"] as Dictionary)["pouring"]) and str((ms_s3_ice["hauler"] as Dictionary)["material"]) == "permafrost",
+		"Stage 3 (slot 2 permafrost): Unit B high-pours (-68 deg) permafrost into ISRU CON-HAUL-01")
+	wave2.set_sol_override(s3_tri + 0.675 * cyc_len_sol)
 	var h_dump_p: GPUParticles3D = wave2.get_node_or_null("CON_HAUL_01_RegolithHauler/HaulerDumpGritPlume") as GPUParticles3D
 	_assert(str((wave2.last_machinery_state["hauler"] as Dictionary)["state"]) == "DUMP_52DEG" and float((wave2.last_machinery_state["hauler"] as Dictionary)["dump_deg"]) > 45.0
 		and h_dump_p != null and h_dump_p.emitting,
 		"Stage 3: CON-HAUL-01 executes 52 deg skip dump at gantry silo with ballistic grit plume")
+	wave2.set_sol_override(s3_tri + 0.85 * cyc_len_sol) # Mid-return from H5 silo -> must use North Service Bypass (z > 40)!
+	var h_ret_s3: Vector3 = (wave2.last_machinery_state["hauler"] as Dictionary)["pos"] as Vector3
+	_assert(h_ret_s3.z > 40.0,
+		"D-036 Stage 3 RC-5: CON-HAUL-01 return routes cleanly via North Service Bypass (z=%.1f > 40.0, clears H4 airlock)" % h_ret_s3.z)
 
 	# --- Checkpoint 6: Sol 490 (Stage 4 1:1 Curved CHAPEA Vaulted Roof Hoisting + Full Progressive Quarry!) ---
 	wave2.set_sol_override(475.75)
@@ -499,16 +573,97 @@ func _run() -> void:
 	_assert(south_collar_col != null and not south_collar_col.disabled and absf(south_collar_col.position.y - (-0.25)) < 0.05,
 		"Sol 750: Solid Layer-1 1.60 m annular SouthCollar_Col flush at grade under South-facing EVA airlock ramp")
 
-	# Reset debug override back to live MarsClock (Sol 1) and verify live daytime vs nighttime solar shift!
+	# --- D-036 ZERO-TELEPORT & REALISTIC LIVE-PLAY SPEED INVARIANTS (RC-1..RC-5) ---
+	# 1. Zero cycle-wrap teleports across Stages 1A (Sol 10), 1B (Sol 60), 1C (Sol 130), and Stage 2 (Sol 230 slots 0..3 -> 0)!
+	var max_wrap_jump_m: float = 0.0
+	for test_sol_base in [10.0, 60.0, 130.0, 230.0]:
+		var b_cyc: float = floor(test_sol_base * Wave2Ctrl.HAUL_CYCLE_FREQ / 4.0) * 4.0 * q_cyc_len
+		for slot_i in range(4):
+			var wrap_sol: float = b_cyc + float(slot_i + 1) * q_cyc_len
+			wave2.set_sol_override(wrap_sol - 0.0005 * q_cyc_len)
+			var pre_ms: Dictionary = wave2.last_machinery_state
+			var pre_a: Vector3 = (pre_ms["exc_a"] as Dictionary)["pos"] as Vector3
+			var pre_b: Vector3 = (pre_ms["exc_b"] as Dictionary)["pos"] as Vector3
+			var pre_h: Vector3 = (pre_ms["hauler"] as Dictionary)["pos"] as Vector3
+			wave2.set_sol_override(wrap_sol + 0.0005 * q_cyc_len)
+			var post_ms: Dictionary = wave2.last_machinery_state
+			var post_a: Vector3 = (post_ms["exc_a"] as Dictionary)["pos"] as Vector3
+			var post_b: Vector3 = (post_ms["exc_b"] as Dictionary)["pos"] as Vector3
+			var post_h: Vector3 = (post_ms["hauler"] as Dictionary)["pos"] as Vector3
+			max_wrap_jump_m = maxf(max_wrap_jump_m, maxf(pre_a.distance_to(post_a), maxf(pre_b.distance_to(post_b), pre_h.distance_to(post_h))))
+	_assert(max_wrap_jump_m < 0.35,
+		"D-036 Zero-Teleport Cycle Wrap: max discontinuity across Stages 1A/1B/1C/2 = %.4f m (< 0.35 m)" % max_wrap_jump_m)
+
+	# 2. Pairwise A-B pit clearance across full 2-cycle super-period on Sol 10 (never collide inside pit!)
+	var min_pit_ab_m: float = 999.0
+	var s10_base: float = floor(10.0 * Wave2Ctrl.HAUL_CYCLE_FREQ / 2.0) * 2.0 * q_cyc_len
+	for step_k in range(80):
+		wave2.set_sol_override(s10_base + (float(step_k) / 40.0) * q_cyc_len)
+		var pa10: Vector3 = (wave2.last_machinery_state["exc_a"] as Dictionary)["pos"] as Vector3
+		var pb10: Vector3 = (wave2.last_machinery_state["exc_b"] as Dictionary)["pos"] as Vector3
+		min_pit_ab_m = minf(min_pit_ab_m, Vector2(pa10.x, pa10.z).distance_to(Vector2(pb10.x, pb10.z)))
+	_assert(min_pit_ab_m >= 2.85,
+		"D-036 Tandem Pit Clearance: min A-B pairwise separation across 2-cycle super-period = %.2f m (>= 2.85 m)" % min_pit_ab_m)
+
+	# Reset debug override back to live MarsClock (Sol 1) and verify smooth shift ramps + realistic live ground speed!
 	mars_clock.call("set_time", 1, 1300.0) # 21.1 LMST Martian night!
 	wave2.set_sol_override(-1.0)
 	_assert(str(wave2.last_state.get("solar_shift", "")) == "NIGHT_RECHARGE" and str((wave2.last_machinery_state["exc_a"] as Dictionary)["state"]) == "CHARGING_RAIL",
 		"Deliverable 5: Live MarsClock 21:10 LMST automatically docks fleet at WestYardChargingRail")
-	mars_clock.call("set_time", 1, 540.0) # 08:46 LMST Martian morning!
+
+	# 3. Smooth shift transition ramp (06:44 -> 07:02 LMST in 1-min steps: zero 50-120 m instant snaps!)
+	var max_shift_step_m: float = 0.0
+	var prev_sh_a := Vector3.ZERO
+	var prev_sh_h := Vector3.ZERO
+	for m_step in range(19):
+		var lmst_h: float = 6.72 + float(m_step) * (1.0 / 60.0)
+		mars_clock.call("set_time", 1, (lmst_h / 24.0) * 1477.0)
+		wave2.step_work_clock(0.0)
+		var ca: Vector3 = (wave2.last_machinery_state["exc_a"] as Dictionary)["pos"] as Vector3
+		var ch: Vector3 = (wave2.last_machinery_state["hauler"] as Dictionary)["pos"] as Vector3
+		if m_step > 0:
+			max_shift_step_m = maxf(max_shift_step_m, maxf(ca.distance_to(prev_sh_a), ch.distance_to(prev_sh_h)))
+		prev_sh_a = ca
+		prev_sh_h = ch
+	_assert(max_shift_step_m < 14.0,
+		"D-036 Smooth Shift Mobilization (06:45-07:00): max 1-Mars-min step = %.2f m (< 14 m, zero 60 m teleport!)" % max_shift_step_m)
+
+	# 4. Live-Play Ground Speed Bounds at Normal (3.3 min/s) & Ultra 60x (198 min/s)!
+	mars_clock.call("set_time", 1, 540.0) # Sol 1, 08:46 LMST Martian morning!
+	var saved_ts_w2: float = float(mars_clock.get("time_scale_min_per_sec"))
+	mars_clock.set("time_scale_min_per_sec", 3.3)
 	wave2.set_sol_override(-1.0)
-	_assert(int(wave2.last_state["stage"]) == 0 and str(wave2.last_state.get("solar_shift", "")) == "DAY_SOLAR_WORK"
+	wave2._work_cycle_s = 50.0 # mid-cut for Unit A (u2=0.50) & HAUL_LOADED for CON-HAUL-01 (u=0.50)!
+	wave2.step_work_clock(0.0)
+	var p_ea0: Vector3 = (wave2.last_machinery_state["exc_a"] as Dictionary)["pos"] as Vector3
+	var p_hl0: Vector3 = (wave2.last_machinery_state["hauler"] as Dictionary)["pos"] as Vector3
+	for _sk in range(20):
+		wave2.step_work_clock(0.05) # 1.0 real second total!
+	var p_ea1: Vector3 = (wave2.last_machinery_state["exc_a"] as Dictionary)["pos"] as Vector3
+	var p_hl1: Vector3 = (wave2.last_machinery_state["hauler"] as Dictionary)["pos"] as Vector3
+	var v_exc_norm: float = p_ea0.distance_to(p_ea1)
+	var v_haul_norm: float = p_hl0.distance_to(p_hl1)
+	_assert(v_exc_norm >= 0.25 and v_exc_norm <= 0.70 and v_haul_norm >= 1.20 and v_haul_norm <= 4.80,
+		"D-036 Live Normal Speed (3.3 min/s): Exc cut=%.2f m/s (0.25..0.70), Hauler=%.2f m/s (1.2..4.8) — ZERO Formula-1 speeds!" % [v_exc_norm, v_haul_norm])
+
+	mars_clock.set("time_scale_min_per_sec", 198.0) # Ultra 60x!
+	wave2._work_cycle_s = 50.0
+	wave2.step_work_clock(0.0)
+	var p_ea_u0: Vector3 = (wave2.last_machinery_state["exc_a"] as Dictionary)["pos"] as Vector3
+	var p_hl_u0: Vector3 = (wave2.last_machinery_state["hauler"] as Dictionary)["pos"] as Vector3
+	for _sk2 in range(20):
+		wave2.step_work_clock(0.05)
+	var v_exc_ultra: float = p_ea_u0.distance_to((wave2.last_machinery_state["exc_a"] as Dictionary)["pos"] as Vector3)
+	var v_haul_ultra: float = p_hl_u0.distance_to((wave2.last_machinery_state["hauler"] as Dictionary)["pos"] as Vector3)
+	mars_clock.set("time_scale_min_per_sec", saved_ts_w2)
+	_assert(v_exc_ultra <= 1.65 and v_haul_ultra <= 11.5,
+		"D-036 Live Ultra 60x Speed Cap: Exc cut=%.2f m/s (<=1.65), Hauler=%.2f m/s (<=11.5) — ZERO strobe blur!" % [v_exc_ultra, v_haul_ultra])
+
+	mars_clock.call("set_time", 1, 540.0)
+	wave2.set_sol_override(-1.0)
+	_assert(int(wave2.last_state["stage"]) == 1 and str(wave2.last_state.get("solar_shift", "")) == "DAY_SOLAR_WORK"
 		and (h4_node.get_node("PitSurfaceCap") as Node3D).visible,
-		"Scrubbing back to live Sol 1 daytime cleanly resumes DAY_SOLAR_WORK with flush surface caps")
+		"Scrubbing back to live Sol 1 daytime cleanly resumes Stage 1A DAY_SOLAR_WORK with flush cap & active H4 scrape")
 	crew._snap_all_to_current_time()
 	mock_noc.queue_free()
 	mock_cd.queue_free()

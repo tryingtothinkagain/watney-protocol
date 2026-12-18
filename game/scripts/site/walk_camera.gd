@@ -42,8 +42,8 @@ const TIME_SPEED_PRESETS: Array[Dictionary] = [
 
 const CONSTRUCTION_STAGE_PRESETS: Array[Dictionary] = [
 	{"label": "Live Sol (Default)", "sol": -1.0},
-	{"label": "Stage 1A: Oversized Pits (Sol 60)", "sol": 60.0},
-	{"label": "Stage 1B: Dry-Topsoil Liner (Sol 130)", "sol": 130.0},
+	{"label": "Stage 1B: Permafrost Pits & ISRU (Sol 60)", "sol": 60.0},
+	{"label": "Stage 1C: Rampless Thermal Bed (Sol 130)", "sol": 130.0},
 	{"label": "Stage 2: Basement Walls & Backfill (Sol 230)", "sol": 230.0},
 	{"label": "Stage 3: South Airlocks & Print (Sol 360)", "sol": 360.0},
 	{"label": "Stage 4: Roof Crane (Sol 490)", "sol": 490.0},
@@ -94,6 +94,7 @@ var _toast_label: Label = null
 var _toast_timer: float = 0.0
 var _cached_gravity: float = 3.71
 var _hover_ray_query: PhysicsRayQueryParameters3D = null
+var _vehicle_ray_query: PhysicsRayQueryParameters3D = null
 var _last_prompt_text: String = ""
 var _last_prompt_box_sz: Vector2 = Vector2.ZERO
 var _last_reticle_color: Color = Color(-1.0, -1.0, -1.0, -1.0)
@@ -107,6 +108,7 @@ const SPAWN_BASEMENT := Vector3(0.0, -2.5, 0.2)
 const SPAWN_STAIR_TOP := Vector3(-1.55, 0.45, 1.35)
 const SPAWN_PLAYER_LAB := Vector3(2.79, -2.55, -1.70) # West entrance of unified H2 B-03+B-04 Executive Suite
 const INTERACT_RANGE := 3.6
+const VEHICLE_TELEMETRY_RANGE := 16.0
 
 
 func _ready() -> void:
@@ -1278,9 +1280,49 @@ func _update_interact_hover() -> void:
 		if not _prompt_box.visible:
 			_prompt_box.visible = true
 	else:
-		_set_reticle_color(Color(1.0, 1.0, 1.0, 0.45))
-		if _prompt_box.visible:
-			_prompt_box.visible = false
+		# Subtle close-range (~15 m) diegetic reticle telemetry for Block 2 autonomous construction fleet!
+		var veh_tel: String = ""
+		var veh_top := Vector3.ZERO
+		if _vehicle_ray_query == null:
+			_vehicle_ray_query = PhysicsRayQueryParameters3D.new()
+			_vehicle_ray_query.collision_mask = 1
+			_vehicle_ray_query.exclude = [get_rid()]
+		_vehicle_ray_query.from = origin
+		_vehicle_ray_query.to = origin + forward * VEHICLE_TELEMETRY_RANGE
+		var vhit := space.intersect_ray(_vehicle_ray_query)
+		if not vhit.is_empty():
+			var vcol: Object = vhit.get("collider", null)
+			if vcol != null and vcol.has_meta("construction_vehicle_id") and vcol.has_meta("construction_controller"):
+				var vctrl: Object = vcol.get_meta("construction_controller") as Object
+				var vid: String = str(vcol.get_meta("construction_vehicle_id"))
+				if vctrl != null and is_instance_valid(vctrl) and vctrl.has_method("get_vehicle_hover_telemetry"):
+					veh_tel = str(vctrl.call("get_vehicle_hover_telemetry", vid))
+					var vhit_pos: Vector3 = vhit.get("position", origin + forward * 6.0) as Vector3
+					var vpar: Node = (vcol as Node).get_parent() if vcol is Node else null
+					if vpar is Node3D and (vpar as Node3D).is_inside_tree():
+						veh_top = (vpar as Node3D).global_position + Vector3(0.0, 2.35, 0.0)
+					else:
+						veh_top = vhit_pos + Vector3(0.0, 1.35, 0.0)
+		if veh_tel != "" and not _camera.is_position_behind(veh_top):
+			_set_reticle_color(Color(1.0, 0.80, 0.36, 0.88))
+			if veh_tel != _last_prompt_text:
+				_last_prompt_text = veh_tel
+				_prompt_label.text = veh_tel
+				_prompt_box.reset_size()
+				_last_prompt_box_sz = _prompt_box.get_combined_minimum_size()
+			var vscreen := _camera.unproject_position(veh_top)
+			var vvp := get_viewport().get_visible_rect().size
+			var vbox := _last_prompt_box_sz
+			var vmargin := 16.0
+			var vpx := clampf(vscreen.x - vbox.x * 0.5, vmargin, maxf(vmargin, vvp.x - vbox.x - vmargin))
+			var vpy := clampf(vscreen.y - vbox.y - 8.0, vmargin, maxf(vmargin, vvp.y - vbox.y - vmargin))
+			_prompt_box.position = Vector2(vpx, vpy)
+			if not _prompt_box.visible:
+				_prompt_box.visible = true
+		else:
+			_set_reticle_color(Color(1.0, 1.0, 1.0, 0.45))
+			if _prompt_box.visible:
+				_prompt_box.visible = false
 
 
 func compute_horizontal_velocity(current: Vector2, wish_dir: Vector2, target_speed: float, on_floor: bool, delta: float) -> Vector2:
