@@ -4707,26 +4707,26 @@ func _build_h3_living_fitout(root: Node3D, ftop: float) -> void:
 	var felt_m := _pbr_mat("linen", Color(0.32, 0.42, 0.48))
 	var ceramic_wht_m := _pbr_mat("ceramic", Color(0.94, 0.93, 0.90))
 
-	# --- 1. ELENA'S 4-SEAT EURO BOARD-GAME TABLE (-8.40, ftop, +1.28; Z strictly inside [+0.54..+2.02]) ---
+	# --- 1. ELENA'S 4-SEAT EURO BOARD-GAME TABLE (-5.35, ftop, +3.90; behind couch, clear of airlock path!) ---
 	var gt_root := Node3D.new()
 	gt_root.name = "H3_ElenaGameTable"
 	fit.add_child(gt_root)
-	# Compact tabletop collider (0.96 x 0.76 x 0.78 m) keeping surrounding walkways completely clear
+	# Compact tabletop collider (0.96 x 0.76 x 0.78 m) keeping >= 1.0 m walkway behind couch & clear of airlock
 	var gt_body := StaticBody3D.new()
 	gt_body.name = "ElenaGameTableCollider"
 	var gt_col := CollisionShape3D.new()
 	var gt_box := BoxShape3D.new()
 	gt_box.size = Vector3(0.96, 0.76, 0.78)
 	gt_col.shape = gt_box
-	gt_col.position = Vector3(-8.40, ftop + 0.38, 1.28)
+	gt_col.position = Vector3(-5.35, ftop + 0.38, 3.90)
 	gt_body.add_child(gt_col)
 	gt_root.add_child(gt_body)
 
-	var gt_glb := _try_mount_living_glb(gt_root, "ElenaGameTable_GLB", LIVING_GLB_H3_GAME_TABLE, Vector3(-8.40, ftop, 1.28), 0.0)
+	var gt_glb := _try_mount_living_glb(gt_root, "ElenaGameTable_GLB", LIVING_GLB_H3_GAME_TABLE, Vector3(-5.35, ftop, 3.90), 0.0)
 	if gt_glb == null:
 		# Clean procedural fallback: honeycomb-walnut tabletop + 4 tucked bent-Al/felt chairs + Euro hex board game
-		var tx := -8.40
-		var tz := 1.28
+		var tx := -5.35
+		var tz := 3.90
 		var th := 0.74
 		_prop_pbr_box(Vector3(0.96, 0.040, 0.78), wood_m, Vector3(tx, ftop + th, tz), gt_root, false, true)
 		for lx: float in [tx - 0.42, tx + 0.42]:

@@ -938,9 +938,12 @@ func _test_d034_living_rooms(scene: Node) -> void:
 	if gt_col != null and gt_col.get_child_count() > 0:
 		var cs := gt_col.get_child(0) as CollisionShape3D
 		var bs := cs.shape as BoxShape3D
+		var gx0 := cs.position.x - bs.size.x * 0.5
+		var gx1 := cs.position.x + bs.size.x * 0.5
 		var gz0 := cs.position.z - bs.size.z * 0.5
 		var gz1 := cs.position.z + bs.size.z * 0.5
-		_assert(gz0 >= 0.54 and gz1 <= 2.02, "H3 Elena Game Table stays cleanly inside Z in [0.54..2.02] (got [%.2f..%.2f])" % [gz0, gz1])
+		_assert(gx0 >= -6.30 and gx1 <= -4.20, "H3 Elena Game Table sits cleanly behind couch & West of airlock path (X=[%.2f..%.2f])" % [gx0, gx1])
+		_assert(gz0 >= 3.10 and gz1 <= 4.75, "H3 Elena Game Table sits cleanly in open behind-couch zone (Z=[%.2f..%.2f])" % [gz0, gz1])
 	var lb_lbl := h3.find_child("H3_LeaderboardLabel", true, false) as Label3D
 	_assert(lb_lbl != null and lb_lbl.text.find("LEADERBOARD") >= 0, "H3 Crew Polaroid & Game-Night Leaderboard Corkboard exists")
 	_assert(h3.find_child("H3_OllieHiFiStack", true, false) != null and h3.find_child("H3_ArcadiaNasLabel", true, false) != null, "H3 Ollie Hi-Fi Speaker Stack & ARCADIA-NAS media client exist")
