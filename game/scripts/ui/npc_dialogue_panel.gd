@@ -40,6 +40,8 @@ const FAVOR_LABELS := {
 	"unlock_vertical_brackets": "3-Tier Vertical Brackets",
 	"get_rosa_tou_sheet": "Daytime ROSA TOU Sheet",
 	"deliver_compost": "Bio-Recovery Compost",
+	"unlock_compost_tea": "Compost Mineral-Tea Digester",
+	"certify_basalt_leachate": "Basalt Acid-Rinse Certified",
 	"samira_wellness_order": "Medbay Wellness Order",
 	"elena_cortisol_grant": "Aegis Biophilia Grant",
 	"mateo_taco_tomatoes": "Galley Tomato Order",
@@ -398,6 +400,17 @@ func _render_info(info: Dictionary) -> void:
 			row_box.add_child(r_lbl)
 
 
+func _play_audio_sfx(clip_id: String) -> void:
+	if not is_inside_tree():
+		return
+	var tree := get_tree()
+	if tree == null:
+		return
+	var audio := tree.get_first_node_in_group("watney_audio")
+	if audio != null and is_instance_valid(audio) and audio.has_method("play_sfx"):
+		audio.call("play_sfx", clip_id)
+
+
 func _execute_action(npc_id: String, action_id: String) -> void:
 	var econ := _get_economy()
 	if econ == null or not econ.has_method("execute_npc_action"):
@@ -406,5 +419,6 @@ func _execute_action(npc_id: String, action_id: String) -> void:
 	var res: Dictionary = res_v as Dictionary if res_v is Dictionary else {}
 	_last_action_ok = bool(res.get("ok", false))
 	_last_action_note = String(res.get("note", res.get("error", "")))
+	_play_audio_sfx("sfx_ui_beep_ok" if _last_action_ok else "sfx_ui_alert_warn")
 	action_executed.emit(npc_id, action_id, res)
 	refresh()

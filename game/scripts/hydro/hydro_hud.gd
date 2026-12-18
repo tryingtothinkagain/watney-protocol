@@ -20,9 +20,12 @@ var _clock_rate_cb: Callable = Callable()
 var _clock_pause_cb: Callable = Callable()
 var _rack_side_cb: Callable = Callable()
 
-# Always-visible compact bottom-left physical carry strip (zero top-of-screen alerts or magic summaries)
+# Always-visible compact bottom-left physical carry strip + compact Mars weather pill (zero top-of-screen clutter)
 var _carboy_lbl: Label = null
 var _carboy_bar: ProgressBar = null
+var _weather_pill: PanelContainer = null
+var _weather_lbl: Label = null
+var _last_weather_sig: String = ""
 var _build_bar: PanelContainer = null
 var _build_lbl: Label = null
 
@@ -514,17 +517,89 @@ func _make_panel_style(bg: Color, border: Color) -> StyleBoxFlat:
 	return sb
 
 
+func _play_sfx(clip_id: String) -> void:
+	if not is_inside_tree():
+		return
+	var tree := get_tree()
+	if tree == null:
+		return
+	var audio := tree.get_first_node_in_group("watney_audio")
+	if audio != null and is_instance_valid(audio) and audio.has_method("play_sfx"):
+		audio.call("play_sfx", clip_id)
+
+
+func _format_weather_badge(w: Dictionary) -> Dictionary:
+	var st := String(w.get("storm_state", "CLEAR"))
+	var tau := float(w.get("dust_tau", 0.35))
+	var rosa_pct := int(round(float(w.get("rosa_output_factor", 1.0)) * 100.0))
+	var spe := bool(w.get("spe_active", false)) or st in ["SPE_WARNING", "SPE_STORM"]
+	if spe:
+		return {
+			"text": "48-HR SPE SOLAR STORM — SHELTER IN BASEMENT",
+			"bg": Color(0.38, 0.08, 0.07, 0.95),
+			"border": Color(1.0, 0.42, 0.28, 0.96),
+			"fg": Color(1.0, 0.92, 0.84),
+			"alert": true,
+		}
+	if st == "DUST_STORM":
+		return {
+			"text": "DUST STORM τ %.2f · ROSA %d%%" % [tau, rosa_pct],
+			"bg": Color(0.30, 0.16, 0.05, 0.94),
+			"border": Color(0.98, 0.68, 0.24, 0.92),
+			"fg": Color(1.0, 0.90, 0.66),
+			"alert": true,
+		}
+	if st == "DUST_WATCH":
+		return {
+			"text": "DUST WATCH τ %.2f · ROSA %d%%" % [tau, rosa_pct],
+			"bg": Color(0.24, 0.15, 0.06, 0.90),
+			"border": Color(0.92, 0.68, 0.30, 0.84),
+			"fg": Color(0.98, 0.88, 0.66),
+			"alert": true,
+		}
+	return {
+		"text": "τ %.2f · ROSA %d%%" % [tau, rosa_pct],
+		"bg": Color(0.07, 0.10, 0.13, 0.82),
+		"border": Color(0.28, 0.56, 0.66, 0.58),
+		"fg": Color(0.76, 0.90, 0.96),
+		"alert": false,
+	}
+
+
+func refresh_weather_banner() -> void:
+	if _weather_pill == null or _weather_lbl == null:
+		return
+	if not _is_mars_economy_active():
+		_weather_pill.visible = false
+		return
+	var w: Dictionary = sim.economy.get_weather_state()
+	var b := _format_weather_badge(w)
+	var txt := String(b["text"])
+	_weather_pill.visible = true
+	if txt != _last_weather_sig:
+		_last_weather_sig = txt
+		_weather_lbl.text = txt
+		_weather_lbl.add_theme_color_override("font_color", b["fg"])
+		_weather_pill.add_theme_stylebox_override("panel", _make_panel_style(b["bg"], b["border"]))
+		_weather_pill.offset_left = -16.0
+		_weather_pill.offset_right = -16.0
+		_weather_pill.reset_size()
+
+
 func _build_ui() -> void:
 	var dark_bg := Color(0.07, 0.09, 0.12, 0.82)
 	var accent_border := Color(0.28, 0.56, 0.66, 0.55)
 
 	# --- BOTTOM-RIGHT COMPACT PHYSICAL CARRY INDICATOR (zero overlap with WalkCamera bottom-left hint; zero top alerts) ---
 	var carry_panel := PanelContainer.new()
+	carry_panel.name = "UtilityCarryPill"
 	carry_panel.anchor_left = 1.0
 	carry_panel.anchor_right = 1.0
 	carry_panel.anchor_top = 1.0
 	carry_panel.anchor_bottom = 1.0
-	carry_panel.offset_left = -268
+	carry_panel.grow_horizontal = Control.GROW_DIRECTION_BEGIN
+	carry_panel.grow_vertical = Control.GROW_DIRECTION_BEGIN
+	carry_panel.offset_left = -16
 	carry_panel.offset_right = -16
 	carry_panel.offset_top = -48
 	carry_panel.offset_bottom = -14
@@ -551,6 +626,32 @@ func _build_ui() -> void:
 	_carboy_bar.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_carboy_bar.visible = false
 	cb_row.add_child(_carboy_bar)
+
+	# --- COMPACT MARS WEATHER & SPACE-WEATHER PILL (bottom-right above Utility Water strip; hidden in Earth mode) ---
+	_weather_pill = PanelContainer.new()
+	_weather_pill.name = "MarsWeatherPill"
+	_weather_pill.anchor_left = 1.0
+	_weather_pill.anchor_right = 1.0
+	_weather_pill.anchor_top = 1.0
+	_weather_pill.anchor_bottom = 1.0
+	_weather_pill.grow_horizontal = Control.GROW_DIRECTION_BEGIN
+	_weather_pill.grow_vertical = Control.GROW_DIRECTION_BEGIN
+	_weather_pill.offset_left = -16
+	_weather_pill.offset_right = -16
+	_weather_pill.offset_top = -86
+	_weather_pill.offset_bottom = -54
+	_weather_pill.add_theme_stylebox_override("panel", _make_panel_style(dark_bg, accent_border))
+	_weather_pill.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_weather_pill.visible = false
+	add_child(_weather_pill)
+
+	_weather_lbl = Label.new()
+	_weather_lbl.name = "MarsWeatherLabel"
+	_weather_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_weather_lbl.add_theme_font_size_override("font_size", 12)
+	_weather_lbl.add_theme_color_override("font_color", Color(0.76, 0.90, 0.96))
+	_weather_lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_weather_pill.add_child(_weather_lbl)
 
 	# --- BOTTOM-CENTER BUILD MODE BAR ---
 	_build_bar = PanelContainer.new()
@@ -662,6 +763,7 @@ func refresh_status(emit_visual_sync: bool = true) -> void:
 		if cb_tenth != _last_carboy_tenth:
 			_last_carboy_tenth = cb_tenth
 			_carboy_bar.value = sim.carboy_water_l
+	refresh_weather_banner()
 	if emit_visual_sync:
 		visuals_sync_requested.emit()
 
@@ -1299,6 +1401,20 @@ func _get_build_icon(tool_id: int) -> ImageTexture:
 			_img_stroke_rect(img, 14, 10, 68, 52, Color(0.70, 0.26, 0.24, 0.70), 2)
 			_img_draw_thick_line(img, 28, 18, 68, 54, 3, red)
 			_img_draw_thick_line(img, 68, 18, 28, 54, 3, red)
+		11:
+			# Nadya CNC 3-Tier Fixed-LED Stacked NFT Rack (45 sites + 45L Sump + amber CNC brackets)
+			_img_fill_rect(img, 18, 6, 4, 60, alu)
+			_img_fill_rect(img, 74, 6, 4, 60, alu)
+			_img_fill_rect(img, 18, 6, 60, 3, amber)
+			for ty in [16, 30, 44]:
+				_img_fill_rect(img, 23, ty - 4, 50, 2, led_warm)
+				_img_fill_rect(img, 21, ty, 54, 4, pvc)
+				_img_fill_rect(img, 17, ty, 5, 4, amber)
+				_img_fill_rect(img, 74, ty, 5, 4, amber)
+				for sx in [28, 38, 48, 58, 68]:
+					_img_fill_circle(img, sx, ty - 1, 2, leaf)
+			_img_fill_rect(img, 24, 53, 44, 12, dark_tank)
+			_img_fill_rect(img, 26, 56, 34, 7, water)
 
 	var tex := ImageTexture.create_from_image(img)
 	_build_icon_cache[tool_id] = tex
@@ -1316,33 +1432,39 @@ func _build_catalog_modal() -> void:
 	var hover_bar := _add_info(default_hint, Color(0.76, 0.94, 0.86))
 
 	var grid := GridContainer.new()
-	grid.columns = 5
+	grid.columns = 4
 	grid.add_theme_constant_override("h_separation", 10)
-	grid.add_theme_constant_override("v_separation", 10)
+	grid.add_theme_constant_override("v_separation", 8)
 	grid.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_modal_body.add_child(grid)
 
 	var card_style := _make_panel_style(Color(0.08, 0.12, 0.16, 0.92), Color(0.28, 0.52, 0.62, 0.72))
 	var card_hover := _make_panel_style(Color(0.11, 0.18, 0.22, 0.98), Color(0.42, 0.90, 0.72, 0.95))
 	var card_pressed := _make_panel_style(Color(0.14, 0.24, 0.26, 0.98), Color(0.54, 0.98, 0.80, 1.0))
+	var card_locked := _make_panel_style(Color(0.09, 0.10, 0.12, 0.84), Color(0.38, 0.34, 0.30, 0.65))
+
+	var r3_unlocked := bool(sim.earth_mode) or sim.economy == null or sim.economy.is_unlock_active("nadya_3tier_unlocked")
+	var r3_desc := "Nadya CNC 3-Tier · 45 sites (3×15) · 45L sump · 3 fixed-height slim LEDs (594 W, -35% lease/kg)." if r3_unlocked else "LOCKED — Unlock via Nadya Koroleva (H1 Shop · 65 Goodwill) for 45-slot CNC 3-Tier Stacked LED Rack ($19,500)."
 
 	var catalog_items := [
-		["2-Tier NFT Rack", "1.50×0.76 m · 2× 5-4-5 (28 sites) · 30L bench sump w/ 3.6 L/min (18 W) pump · Tier 1 220W LED included.", 1],
-		["1-Tier NFT Bench", "1.50×0.76 m · 5-4-5 (14 sites) · Low-power 20L eco sump w/ 1.8 L/min (9 W) pump · Half the pump wattage.", 2],
-		["10L Carboy Loop", "Standalone 10L secondary reservoir for split A/B chemistry trials.", 3],
-		["20L DWC Bucket", "1 upper basket + air-stone pump + 110W overhead LED · 14 L upper rim line.", 8],
-		["40L Dual DWC Tub", "2 upper baskets + dual air-stones + 190W overhead LED · 28 L upper rim line.", 10],
-		["Germination Tray", "15-cell aerated Mini-DWC tray · Snaps to open rack tiers or deploys its own floor stand.", 7],
-		["NFT Channel", "Aim at Rack · Mounts the next open 110 mm NFT gully lane on a rack tier.", 4],
-		["Dual LED Rig", "Aim at Rack · Hangs a 220W height-adjustable linear LED rig on the next unlit tier.", 5],
-		["4-Head Doser", "Aim at Rack, Sump, or DWC · Bolts on a programmable 4-head peristaltic dosing controller.", 6],
-		["Remove Module", "Aim at Hardware · Decommissions racks, DWC units, reservoirs, channels, LEDs, or trays.", 9],
+		["2-Tier NFT Rack", "1.50×0.76 m · 2× 5-4-5 (28 sites) · 30L bench sump w/ 3.6 L/min (18 W) pump · Tier 1 220W LED included.", 1, false],
+		["1-Tier NFT Bench", "1.50×0.76 m · 5-4-5 (14 sites) · Low-power 20L eco sump w/ 1.8 L/min (9 W) pump · Half the pump wattage.", 2, false],
+		["3-Tier Stacked Rack" if r3_unlocked else "3-Tier Rack [Locked]", r3_desc, 11, not r3_unlocked],
+		["10L Carboy Loop", "Standalone 10L secondary reservoir for split A/B chemistry trials.", 3, false],
+		["20L DWC Bucket", "1 upper basket + air-stone pump + 110W overhead LED · 14 L upper rim line.", 8, false],
+		["40L Dual DWC Tub", "2 upper baskets + dual air-stones + 190W overhead LED · 28 L upper rim line.", 10, false],
+		["Germination Tray", "15-cell aerated Mini-DWC tray · Snaps to open rack tiers or deploys its own floor stand.", 7, false],
+		["NFT Channel", "Aim at Rack · Mounts the next open 110 mm NFT gully lane on a rack tier.", 4, false],
+		["Dual LED Rig", "Aim at Rack · Hangs a 220W height-adjustable linear LED rig on the next unlit tier.", 5, false],
+		["4-Head Doser", "Aim at Rack, Sump, or DWC · Bolts on a programmable 4-head peristaltic dosing controller.", 6, false],
+		["Remove Module", "Aim at Hardware · Decommissions racks, DWC units, reservoirs, channels, LEDs, or trays.", 9, false],
 	]
 
 	for item in catalog_items:
 		var short_name := String(item[0])
 		var desc := String(item[1])
 		var tid := int(item[2])
+		var is_locked := bool(item[3])
 		var btn := Button.new()
 		btn.name = "BuildCard_%d" % tid
 		btn.text = short_name
@@ -1350,18 +1472,20 @@ func _build_catalog_modal() -> void:
 		btn.icon_alignment = HORIZONTAL_ALIGNMENT_CENTER
 		btn.vertical_icon_alignment = VERTICAL_ALIGNMENT_TOP
 		btn.tooltip_text = desc
-		btn.custom_minimum_size = Vector2(166, 128)
+		btn.disabled = is_locked
+		btn.custom_minimum_size = Vector2(180, 108)
 		btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		btn.focus_mode = Control.FOCUS_NONE
 		btn.add_theme_font_size_override("font_size", 13)
 		btn.add_theme_color_override("font_color", Color(0.92, 0.96, 0.98))
-		btn.add_theme_stylebox_override("normal", card_style)
+		btn.add_theme_stylebox_override("normal", card_locked if is_locked else card_style)
+		btn.add_theme_stylebox_override("disabled", card_locked)
 		btn.add_theme_stylebox_override("hover", card_hover)
 		btn.add_theme_stylebox_override("pressed", card_pressed)
 		btn.pressed.connect(func(): pick.call(tid))
 		btn.mouse_entered.connect(func():
 			hover_bar.text = "%s — %s" % [short_name, desc]
-			hover_bar.add_theme_color_override("font_color", Color(0.96, 0.92, 0.62))
+			hover_bar.add_theme_color_override("font_color", Color(0.98, 0.64, 0.42) if is_locked else Color(0.96, 0.92, 0.62))
 		)
 		btn.mouse_exited.connect(func():
 			hover_bar.text = default_hint
@@ -1439,6 +1563,14 @@ func _build_lab_pc_modal() -> void:
 		grant_lbl.add_theme_font_size_override("font_size", 12)
 		strip_row.add_child(grant_lbl)
 
+		var pc_weather_panel := PanelContainer.new()
+		pc_weather_panel.name = "StripWeatherPill"
+		var pc_weather_lbl := Label.new()
+		pc_weather_lbl.name = "StripWeatherLabel"
+		pc_weather_lbl.add_theme_font_size_override("font_size", 12)
+		pc_weather_panel.add_child(pc_weather_lbl)
+		strip_row.add_child(pc_weather_panel)
+
 		var inbox_badge_btn := Button.new()
 		inbox_badge_btn.name = "StripInboxBadgeBtn"
 		inbox_badge_btn.focus_mode = Control.FOCUS_NONE
@@ -1483,6 +1615,10 @@ func _build_lab_pc_modal() -> void:
 				grant_lbl.add_theme_color_override("font_color", Color(0.96, 0.72, 0.40))
 
 			var unread := int(fin.get("unread_inbox", 0))
+			var wb := _format_weather_badge(fin.get("weather", sim.economy.get_weather_state()))
+			pc_weather_lbl.text = String(wb["text"])
+			pc_weather_lbl.add_theme_color_override("font_color", wb["fg"])
+			pc_weather_panel.add_theme_stylebox_override("panel", _make_panel_style(wb["bg"], wb["border"]))
 			inbox_badge_btn.text = ("Inbox (%d unread)" % unread) if unread > 0 else "Inbox (0 unread)"
 			inbox_badge_btn.add_theme_stylebox_override("normal", unread_style if unread > 0 else read_style)
 			inbox_badge_btn.add_theme_color_override("font_color", Color(1.0, 0.95, 0.80) if unread > 0 else Color(0.76, 0.88, 0.94))
@@ -1671,6 +1807,7 @@ func _build_pc_tab_inbox() -> void:
 					var on_choose := func():
 						var rres: Dictionary = sim.economy.resolve_choice(cap_mid, cap_cid)
 						_pc_inbox_choice_note = String(rres.get("note", rres.get("error", "")))
+						_play_sfx("sfx_ui_beep_ok" if bool(rres.get("ok", false)) else "sfx_ui_alert_warn")
 						refresh_status()
 						station_viewed.emit("lab_pc", "inbox", -1, _selected_sop_idx)
 						_rebuild_modal_contents()
@@ -1738,6 +1875,7 @@ func _build_pc_tab_market() -> void:
 	var apply_rosa_cb := func():
 		var cnt := sim.apply_rosa_daytime_tou_schedule(9.0)
 		_pc_market_note_ok = true
+		_play_sfx("sfx_ui_beep_ok")
 		if cnt > 0:
 			_pc_market_note = "Shifted %d LED rig(s) onto clear-sky Daytime ROSA TOU (08:00–17:00 LMST · $106.63/kWh)." % cnt
 		else:
@@ -1873,6 +2011,26 @@ func _build_pc_tab_market() -> void:
 	var store_card := _make_pc_card(row3, Color(0.06, 0.095, 0.13, 0.95), Color(0.78, 0.62, 0.30, 0.76))
 	_add_section("Meridian & Outpost Requisition Store", store_card)
 	var store_note_lbl := _add_info("", Color(0.68, 0.98, 0.78), store_card)
+
+	# Dedicated Mei Kiln In-Situ Martian Basalt Wool Order Strip ($193.80 / 30-pack · $6.46/plug)
+	var basalt_panel := _make_pc_card(store_card, Color(0.075, 0.13, 0.115, 0.95), Color(0.36, 0.80, 0.62, 0.82))
+	var basalt_info_lbl := _add_info("", Color(0.84, 0.96, 0.88), basalt_panel)
+	basalt_info_lbl.add_theme_font_size_override("font_size", 12)
+	var order_basalt_btn := Button.new()
+	order_basalt_btn.name = "OrderBasaltPackBtn"
+	order_basalt_btn.text = "Order Martian Basalt Wool ($193.80 / 30-pack · $6.46/plug)"
+	order_basalt_btn.focus_mode = Control.FOCUS_NONE
+	order_basalt_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	order_basalt_btn.add_theme_font_size_override("font_size", 12)
+	var order_basalt_cb := func():
+		var bres: Dictionary = sim.economy.order_martian_basalt_plugs(1, sim)
+		_pc_store_note_ok = bool(bres.get("ok", false))
+		_pc_store_note = String(bres.get("note", bres.get("error", "")))
+		_play_sfx("sfx_ui_beep_ok" if _pc_store_note_ok else "sfx_ui_alert_warn")
+		do_refresh.call()
+	order_basalt_btn.pressed.connect(order_basalt_cb)
+	basalt_panel.add_child(order_basalt_btn)
+
 	var store_rows: Dictionary = {}
 	for item: Dictionary in sim.economy.get_store_catalog():
 		var iid := String(item["id"])
@@ -1887,13 +2045,14 @@ func _build_pc_tab_market() -> void:
 		var bbtn := Button.new()
 		bbtn.name = "StoreBuy_%s" % iid
 		bbtn.focus_mode = Control.FOCUS_NONE
-		bbtn.custom_minimum_size = Vector2(108, 30)
+		bbtn.custom_minimum_size = Vector2(114, 30)
 		bbtn.add_theme_font_size_override("font_size", 12)
 		var cap_iid := iid
 		var buy_cb := func():
 			var bres: Dictionary = sim.economy.buy_store_item(cap_iid)
 			_pc_store_note_ok = bool(bres.get("ok", false))
 			_pc_store_note = String(bres.get("note", bres.get("error", "")))
+			_play_sfx("sfx_ui_beep_ok" if _pc_store_note_ok else "sfx_ui_alert_warn")
 			do_refresh.call()
 		bbtn.pressed.connect(buy_cb)
 		srow.add_child(bbtn)
@@ -1930,13 +2089,18 @@ func _build_pc_tab_market() -> void:
 			_fmt_usd(float(cogs.get("plug_salt_per_kg", 0.0))),
 			float(cogs.get("plug_unit_cost", 227.70)),
 		]
-		pnl_lbl.text = "Period P&L — Revenue: %s · Shadow Billed: %s\nPower: %s · Water: %s · Lease: %s · Dumps: %s" % [
+		var air_cycles := int(fin.get("airlock_cycles_billed", 0))
+		var air_cost := float(fin.get("total_airlock_gas_cost", 0.0))
+		var sol60_tag := ("TIST Grant Active (Sol %d / 60)" % int(fin.get("current_sol", 1))) if bool(fin.get("subsidy_active", true)) else "Sol 60 Cutoff Passed — Live Meridian Billing"
+		pnl_lbl.text = "Period P&L (%s)\nRevenue: %s · Shadow Billed: %s\nPower: %s · Water: %s · Lease: %s · Dumps: %s\nAirlock Gas Loss: %s (%d cycle%s)" % [
+			sol60_tag,
 			_fmt_usd(float(fin.get("period_revenue", 0.0))),
 			_fmt_usd(float(fin.get("shadow_billed_total", 0.0))),
 			_fmt_usd(float(fin.get("period_power_cost", 0.0))),
 			_fmt_usd(float(fin.get("period_water_cost", 0.0))),
 			_fmt_usd(float(fin.get("period_lease_cost", 0.0))),
 			_fmt_usd(float(fin.get("period_dumped_cost", 0.0))),
+			_fmt_usd(air_cost), air_cycles, "" if air_cycles == 1 else "s",
 		]
 
 		price_unlock_lbl.text = "Open Galley Pricing LIVE — set $/kg to balance cash flow vs. crew goodwill." if bool(fin.get("galley_pricing_unlocked", false)) else "Galley Pricing Preview — live orders open after first harvest (sliders active now)."
@@ -2007,6 +2171,15 @@ func _build_pc_tab_market() -> void:
 		for rg_v in man.get("review_gates", []):
 			var rg: Dictionary = rg_v
 			g_lines.append("%s %s" % ["[PASS]" if bool(rg.get("passed", false)) else "[PENDING]", String(rg.get("label", ""))])
+		if bool(fin.get("ship6_freeze_evaluated", false)):
+			var fr: Dictionary = fin.get("ship6_freeze_result", {})
+			g_lines.append("Sol 480 SHIP-06 Freeze: %s (%s)" % [
+				"LOCKED" if bool(fr.get("passed", false)) else "MISSED",
+				String(fr.get("summary", "Evaluated at Sol 480")),
+			])
+		else:
+			var sols_to_480 := maxi(0, 480 - int(fin.get("current_sol", 1)))
+			g_lines.append("Sol 480 SHIP-06 Manifest Freeze: %d sols remaining" % sols_to_480)
 		gates_lbl.text = "Review Gates:\n" + "\n".join(g_lines)
 
 		store_note_lbl.visible = _pc_store_note != ""
@@ -2014,21 +2187,45 @@ func _build_pc_tab_market() -> void:
 		store_note_lbl.add_theme_color_override("font_color", Color(0.56, 0.96, 0.72) if _pc_store_note_ok else Color(0.98, 0.52, 0.44))
 
 		var cur_cash := float(fin.get("cash_balance", 0.0))
-		var basalt_on := bool(sim.economy.unlocks.get("basalt_wool_unlocked", false))
+		var mei_funded := sim.economy.is_unlock_active("mei_kiln_funded")
+		var tessa_cert := sim.economy.is_unlock_active("tessa_leachate_certified")
+		var cert_badge := "Tessa Certified ✓ (Zero pH Drift)" if tessa_cert else "Uncertified (+0.18 pH/sol — Ask Tessa in H2 B-02)"
+		if mei_funded:
+			basalt_info_lbl.text = "Mei's Kiln Hall — Martian Basalt Wool (Stock: %d basalt · %d Earth)\nStatus: %s" % [
+				int(sim.basalt_wool_plugs), int(sim.earth_rockwool_plugs), cert_badge
+			]
+			basalt_info_lbl.add_theme_color_override("font_color", Color(0.50, 0.98, 0.70) if tessa_cert else Color(0.98, 0.84, 0.46))
+			order_basalt_btn.disabled = cur_cash < 193.80
+			order_basalt_btn.text = "Order Martian Basalt Wool ($193.80 / 30-pack · $6.46/plug)"
+		else:
+			basalt_info_lbl.text = "Mei's Kiln Hall — In-Situ Martian Basalt Wool ($6.46/plug vs. $227.70 Earth)\nLocked: Ask Kwame (H2 N-01) for basalt cores, then fund Mei's Kiln (H3 B-03)."
+			basalt_info_lbl.add_theme_color_override("font_color", Color(0.76, 0.82, 0.86))
+			order_basalt_btn.disabled = true
+			order_basalt_btn.text = "Order Martian Basalt Wool [Fund Mei's Kiln First]"
+
+		var basalt_on := tessa_cert
 		for item: Dictionary in sim.economy.get_store_catalog():
 			var iid := String(item["id"])
 			if not store_rows.has(iid):
 				continue
 			var ui_r: Dictionary = store_rows[iid]
 			var price := float(item.get("price", 0.0))
+			var is_locked := bool(item.get("locked", false))
+			var lock_reason := String(item.get("lock_reason", ""))
 			var src_tag := String(item.get("source", ""))
-			var extra := "  [LOCAL BASALT $6.46/plug!]" if (iid == "rockwool_pack_30" and basalt_on) else ("  [%s]" % src_tag if iid == "rockwool_pack_30" else "")
+			var extra := "  [LOCAL BASALT $6.46/plug!]" if (iid == "rockwool_pack_30" and basalt_on) else ("  [%s]" % src_tag if (iid == "rockwool_pack_30" or iid == "hw_rack_3tier") else "")
+			var lock_line := ("\nLOCKED: %s" % lock_reason) if (is_locked and lock_reason != "") else ""
 			var ilbl := ui_r["lbl"] as Label
-			ilbl.text = "%s%s\n%s" % [String(item.get("name", "")), extra, String(item.get("desc", ""))]
-			ilbl.add_theme_color_override("font_color", Color(0.52, 0.98, 0.72) if (iid == "rockwool_pack_30" and basalt_on) else Color(0.88, 0.92, 0.95))
+			ilbl.text = "%s%s\n%s%s" % [String(item.get("name", "")), extra, String(item.get("desc", "")), lock_line]
+			if is_locked:
+				ilbl.add_theme_color_override("font_color", Color(0.68, 0.66, 0.62))
+			elif iid == "rockwool_pack_30" and basalt_on:
+				ilbl.add_theme_color_override("font_color", Color(0.52, 0.98, 0.72))
+			else:
+				ilbl.add_theme_color_override("font_color", Color(0.88, 0.92, 0.95))
 			var bbtn := ui_r["btn"] as Button
-			bbtn.text = "Buy %s" % _fmt_usd(price)
-			bbtn.disabled = cur_cash < price
+			bbtn.text = "Locked" if is_locked else ("Buy %s" % _fmt_usd(price))
+			bbtn.disabled = is_locked or cur_cash < price
 
 		var led: Array = sim.economy.ledger_entries
 		if led.is_empty():
@@ -2851,6 +3048,7 @@ func _build_dwc_unit_modal() -> void:
 				return
 			var hres := sim.harvest_plant(pid)
 			if bool(hres.get("ok", false)):
+				_play_sfx("sfx_harvest_snip")
 				var qn := String(hres.get("quality_note", ""))
 				var ck_h := String(hres.get("crop_key", ""))
 				var flush_note := ""
@@ -2901,6 +3099,8 @@ func _build_dwc_unit_modal() -> void:
 	if site_cnt > 1:
 		var bulk_harv_dwc_cb := func():
 			var hr := sim.harvest_dwc_unit(_modal_target_id)
+			if bool(hr.get("ok", false)) and int(hr.get("harvested_count", 0)) > 0:
+				_play_sfx("sfx_harvest_snip")
 			_dwc_note = String(hr.get("note", ""))
 			do_refresh.call()
 		var bulk_clr_dwc_cb := func():
@@ -2935,15 +3135,56 @@ func _build_dwc_unit_modal() -> void:
 	var meter_lbl := _add_info("", Color(0.76, 0.82, 0.86))
 
 	_add_btn_row([
-		["+50 mL Part A", func(): sim.dose_reservoir_from_jug(res_id, "part_a", 50.0); do_refresh.call()],
-		["+50 mL Part B", func(): sim.dose_reservoir_from_jug(res_id, "part_b", 50.0); do_refresh.call()],
-		["+3 mL pH-Down", func(): sim.dose_reservoir_from_jug(res_id, "ph_down", 3.0); do_refresh.call()],
-		["+3 mL pH-Up", func(): sim.dose_reservoir_from_jug(res_id, "ph_up", 3.0); do_refresh.call()],
+		["+50 mL Part A", func(): sim.dose_reservoir_from_jug(res_id, "part_a", 50.0); _play_sfx("sfx_peristaltic_dose"); do_refresh.call()],
+		["+50 mL Part B", func(): sim.dose_reservoir_from_jug(res_id, "part_b", 50.0); _play_sfx("sfx_peristaltic_dose"); do_refresh.call()],
+		["+3 mL pH-Down", func(): sim.dose_reservoir_from_jug(res_id, "ph_down", 3.0); _play_sfx("sfx_peristaltic_dose"); do_refresh.call()],
+		["+3 mL pH-Up", func(): sim.dose_reservoir_from_jug(res_id, "ph_up", 3.0); _play_sfx("sfx_peristaltic_dose"); do_refresh.call()],
 	])
 	_add_btn_row([
 		["Full Reservoir & 4-Head Peristaltic Rules", func(): navigate_to_station("reservoir", res_id)],
 		["Adjust Overhead LED", func(): navigate_to_station("light", led_id)],
 	])
+
+	# 3B. Phase 2 Upgrades: Cal Daytime ROSA TOU & Keiko Compost Mineral-Tea
+	var dwc_tou_cb := func():
+		var cur_tou := bool(sim.dwc_units[_modal_target_id].get("tou_daytime_only", false))
+		var tres: Dictionary = sim.set_unit_tou_daytime(_modal_target_id, not cur_tou)
+		_dwc_note = String(tres.get("note", tres.get("error", "")))
+		_play_sfx("sfx_ui_beep_ok" if bool(tres.get("ok", false)) else "sfx_ui_alert_warn")
+		do_refresh.call()
+	var dwc_tou_btn: Button = _add_btn_row([["Daytime ROSA TOU (08:00–17:00 · $106.63/kWh)", dwc_tou_cb]])[0]
+	dwc_tou_btn.name = "DaytimeROSA_TOUBtn"
+	var dwc_tou_hint := _add_info("", Color(0.94, 0.78, 0.44))
+	dwc_tou_hint.add_theme_font_size_override("font_size", 12)
+
+	var dwc_keiko_box := VBoxContainer.new()
+	dwc_keiko_box.name = "KeikoCompostControls"
+	dwc_keiko_box.add_theme_constant_override("separation", 4)
+	_modal_body.add_child(dwc_keiko_box)
+	var dwc_keiko_lbl := _add_info("", Color(0.58, 0.94, 0.72), dwc_keiko_box)
+	dwc_keiko_lbl.add_theme_font_size_override("font_size", 12)
+	var dwc_compost_cb := func():
+		var res := sim.compost_harvest_waste(_modal_target_id)
+		_dwc_note = String(res.get("note", res.get("error", "")))
+		_play_sfx("sfx_ui_beep_ok" if bool(res.get("ok", false)) else "sfx_ui_alert_warn")
+		do_refresh.call()
+	var dwc_brew_cb := func():
+		var res := sim.brew_compost_tea()
+		_dwc_note = String(res.get("note", res.get("error", "")))
+		_play_sfx("sfx_ui_beep_ok" if bool(res.get("ok", false)) else "sfx_ui_alert_warn")
+		do_refresh.call()
+	var dwc_dose_tea_cb := func():
+		var res := sim.dose_compost_tea(_modal_target_id, 100.0)
+		_dwc_note = String(res.get("note", res.get("error", "")))
+		_play_sfx("sfx_peristaltic_dose" if bool(res.get("ok", false)) else "sfx_ui_alert_warn")
+		do_refresh.call()
+	var dwc_keiko_btns := _add_btn_row([
+		["Compost Harvest Waste", dwc_compost_cb],
+		["Brew Mineral Tea", dwc_brew_cb],
+		["Dose Mineral Tea (+100 mL)", dwc_dose_tea_cb],
+	], dwc_keiko_box)
+	var dwc_brew_btn: Button = dwc_keiko_btns[1]
+	var dwc_tea_btn: Button = dwc_keiko_btns[2]
 
 	# 4. Benchtop Multi-Ion Assay (15 mL frozen 7-element snapshot — strictly No-Magic)
 	_modal_body.add_child(HSeparator.new())
@@ -3058,6 +3299,20 @@ func _build_dwc_unit_modal() -> void:
 
 		_update_ion_assay_panel(dwc_ion_panel, cur_r.get("last_ion_assay", {}), _dwc_ion_note)
 
+		var cal_ok := bool(sim.earth_mode) or sim.economy == null or sim.economy.is_unlock_active("cal_tou_unlocked")
+		var cur_tou := bool(cur_u.get("tou_daytime_only", false))
+		dwc_tou_btn.disabled = not cal_ok
+		dwc_tou_btn.text = ("Daytime ROSA TOU (08:00–17:00 · $106.63/kWh): %s" % ("ON" if cur_tou else "OFF")) if cal_ok else "Daytime ROSA TOU (08:00–17:00 · $106.63/kWh) [Locked]"
+		dwc_tou_hint.visible = not cal_ok
+		dwc_tou_hint.text = "Unlock via Cal (H1 B-01 NOC)"
+
+		var keiko_ok := sim.economy != null and sim.economy.is_unlock_active("keiko_compost_unlocked")
+		dwc_keiko_box.visible = keiko_ok
+		if keiko_ok:
+			dwc_keiko_lbl.text = "Keiko Compost Mineral-Tea — Biomass: %.2f kg  ·  Mineral Tea Stock: %.0f mL" % [sim.compost_biomass_kg, sim.compost_tea_ml]
+			dwc_brew_btn.disabled = sim.compost_biomass_kg < 0.02
+			dwc_tea_btn.disabled = sim.compost_tea_ml < 1.0
+
 	refresh_holder[0] = update_fn
 	_modal_refresh_fn = update_fn
 	update_fn.call()
@@ -3126,18 +3381,18 @@ func _build_reservoir_modal() -> void:
 		var jk: String = jkey
 		if jk == "ph_down" or jk == "ph_up":
 			var ph_btns := _add_btn_row([
-				["+1 mL", func(): sim.dose_reservoir_from_jug(_modal_target_id, jk, 1.0); do_refresh.call()],
-				["+3 mL", func(): sim.dose_reservoir_from_jug(_modal_target_id, jk, 3.0); do_refresh.call()],
-				["+10 mL", func(): sim.dose_reservoir_from_jug(_modal_target_id, jk, 10.0); do_refresh.call()],
+				["+1 mL", func(): sim.dose_reservoir_from_jug(_modal_target_id, jk, 1.0); _play_sfx("sfx_peristaltic_dose"); do_refresh.call()],
+				["+3 mL", func(): sim.dose_reservoir_from_jug(_modal_target_id, jk, 3.0); _play_sfx("sfx_peristaltic_dose"); do_refresh.call()],
+				["+10 mL", func(): sim.dose_reservoir_from_jug(_modal_target_id, jk, 10.0); _play_sfx("sfx_peristaltic_dose"); do_refresh.call()],
 			])
 			if jk == "ph_down":
 				for pb: Button in ph_btns:
 					_register_tutorial_btn(pb, "res_dose_ph_down")
 		else:
 			var npk_btns := _add_btn_row([
-				["+10 mL", func(): sim.dose_reservoir_from_jug(_modal_target_id, jk, 10.0); do_refresh.call()],
-				["+50 mL", func(): sim.dose_reservoir_from_jug(_modal_target_id, jk, 50.0); do_refresh.call()],
-				["+100 mL", func(): sim.dose_reservoir_from_jug(_modal_target_id, jk, 100.0); do_refresh.call()],
+				["+10 mL", func(): sim.dose_reservoir_from_jug(_modal_target_id, jk, 10.0); _play_sfx("sfx_peristaltic_dose"); do_refresh.call()],
+				["+50 mL", func(): sim.dose_reservoir_from_jug(_modal_target_id, jk, 50.0); _play_sfx("sfx_peristaltic_dose"); do_refresh.call()],
+				["+100 mL", func(): sim.dose_reservoir_from_jug(_modal_target_id, jk, 100.0); _play_sfx("sfx_peristaltic_dose"); do_refresh.call()],
 			])
 			if jk == "part_a":
 				_register_tutorial_btn(npk_btns[1], "res_dose_a")
@@ -3196,6 +3451,8 @@ func _build_reservoir_modal() -> void:
 	var peri_installed := bool(r["peristaltic_installed"])
 	var peri_lbl: Label = null
 	var peri_toggle_btn: Button = null
+	var doser_v2_btn: Button = null
+	var doser_v2_lbl: Label = null
 	var inline_cal_lbl: Label = null
 	var ruleset_clip_lbl: Label = null
 	var rule_row_lbls: Dictionary = {}
@@ -3227,6 +3484,22 @@ func _build_reservoir_modal() -> void:
 		])
 		peri_toggle_btn = peri_btns[0]
 		_register_tutorial_btn(peri_toggle_btn, "peristaltic_arm")
+
+		# Ollie v2.0 Phase-Aware Doser Firmware (stage-adaptive EC/pH + gypsum-safe interlock)
+		var doser_v2_cb := func():
+			var cur_v2 := bool(sim.reservoirs[_modal_target_id].get("doser_firmware_v2", false))
+			var vres: Dictionary = sim.set_reservoir_doser_v2(_modal_target_id, not cur_v2)
+			if bool(vres.get("ok", false)):
+				_inline_cal_note = "Ollie v2.0 Phase-Aware Firmware %s." % ("ENABLED" if not cur_v2 else "DISABLED")
+				_play_sfx("sfx_ui_beep_ok")
+			else:
+				_inline_cal_note = String(vres.get("error", "Unlock via Ollie (H3 B-02)"))
+				_play_sfx("sfx_ui_alert_warn")
+			do_refresh.call()
+		doser_v2_btn = _add_btn_row([["Ollie v2.0 Phase-Aware Firmware: OFF", doser_v2_cb]])[0]
+		doser_v2_btn.name = "OllieDoserV2Btn"
+		doser_v2_lbl = _add_info("", Color(0.56, 0.94, 0.84))
+		doser_v2_lbl.add_theme_font_size_override("font_size", 12)
 
 		# Probe Check Interval (default 30 min) so solutions mix cleanly between doses
 		var poll_row := HBoxContainer.new()
@@ -3576,6 +3849,27 @@ func _build_reservoir_modal() -> void:
 			]
 			if peri_toggle_btn != null:
 				peri_toggle_btn.text = "Disable Controller" if bool(cur["peristaltic_enabled"]) else "Enable Controller"
+			if doser_v2_btn != null and doser_v2_lbl != null:
+				var ollie_ok := bool(sim.earth_mode) or sim.economy == null or sim.economy.is_unlock_active("ollie_doser_v2_unlocked")
+				var v2_on := bool(cur.get("doser_firmware_v2", false))
+				doser_v2_btn.disabled = not ollie_ok
+				doser_v2_btn.text = ("Ollie v2.0 Phase-Aware Firmware: %s" % ("ON" if v2_on else "OFF")) if ollie_ok else "Ollie v2.0 Phase-Aware Firmware [Locked]"
+				if not ollie_ok:
+					doser_v2_lbl.text = "Unlock via Ollie (H3 B-02)"
+					doser_v2_lbl.add_theme_color_override("font_color", Color(0.94, 0.78, 0.44))
+				elif v2_on:
+					var prof: Dictionary = sim.get_reservoir_v2_crop_profile(_modal_target_id)
+					doser_v2_lbl.text = "Active Profile: %s · Target EC %.2f / pH %.2f · Part A %.2f× / Part B %.2f× · Gypsum Safe" % [
+						String(prof.get("phase_label", "Lettuce Vegetative")),
+						float(prof.get("target_ec", 1.25)),
+						float(prof.get("target_ph", 5.85)),
+						float(prof.get("part_a_ratio", 1.0)),
+						float(prof.get("part_b_ratio", 1.0)),
+					]
+					doser_v2_lbl.add_theme_color_override("font_color", Color(0.50, 0.98, 0.78))
+				else:
+					doser_v2_lbl.text = "Standby — Enable v2.0 for automatic crop-stage EC/pH ratios & gypsum-safe Part A/B stagger."
+					doser_v2_lbl.add_theme_color_override("font_color", Color(0.74, 0.84, 0.90))
 			if inline_cal_lbl != null:
 				inline_cal_lbl.visible = _inline_cal_note != ""
 				inline_cal_lbl.text = _inline_cal_note
@@ -3872,7 +4166,12 @@ func _build_light_modal() -> void:
 	var photo_cb := func(v: float):
 		sim.set_light_params(_modal_target_id, bool(l["enabled"]), float(l["height_above_tray_m"]), float(l["dimmer_pct"]), v)
 		do_refresh.call()
-	_add_slider("Lamp Height Above Tray (m)", 0.18, 0.65, 0.02, float(l["height_above_tray_m"]), h_cb)
+	var is_fixed_h := bool(l.get("fixed_height", false))
+	if is_fixed_h:
+		var fixed_lbl := _add_info("Lamp Height: Fixed CNC Bracket (Nadya 3-Tier · %.2f m)" % float(l["height_above_tray_m"]), Color(0.56, 0.92, 0.88))
+		fixed_lbl.name = "FixedHeightBracketLabel"
+	else:
+		_add_slider("Lamp Height Above Tray (m)", 0.18, 0.65, 0.02, float(l["height_above_tray_m"]), h_cb)
 	_add_slider("Dimmer Output (%)", 0.0, 100.0, 5.0, float(l["dimmer_pct"]), dim_cb)
 	_add_slider("Photoperiod (hours/day)", 0.0, 24.0, 1.0, float(l["photoperiod_h"]), photo_cb)
 
@@ -3907,9 +4206,17 @@ func _build_prep_bench_modal() -> void:
 			_prep_note = String(rres.get("reason", "No reserve packs left."))
 		refresh_status()
 		_refresh_modal_in_place()
-	_add_btn_row([
+	var toggle_bench_basalt_cb := func():
+		sim.set_use_basalt_plugs(not bool(sim.use_basalt_plugs))
+		_play_sfx("sfx_ui_beep_ok")
+		refresh_status()
+		_refresh_modal_in_place()
+	var bench_plug_btns := _add_btn_row([
 		["Open Fresh 30-Plug Pack from Reserve", restock_cb],
+		["Plug Media: Earth Rockwool", toggle_bench_basalt_cb],
 	])
+	var bench_basalt_btn: Button = bench_plug_btns[1]
+	bench_basalt_btn.name = "BasaltPlugToggleBtn"
 
 	_modal_body.add_child(HSeparator.new())
 	_add_section("4-Jug Stock Inventory")
@@ -3939,10 +4246,14 @@ func _build_prep_bench_modal() -> void:
 					String(gb["label"]), String(gb.get("mount_kind", "bench")).replace("_", " ").capitalize(),
 					int(c["rooted"]), int(c["sprouting"]), int(c["empty"])
 				]
-		plug_lbl.text = "Sterile Rockwool Plugs Ready: %d  ·  Used Plugs Bin: %d\nBulk Agronomy Reserves: %d sealed packs (%d plugs)" % [
-			sim.sterile_rockwool_plugs, sim.used_rockwool_plugs,
-			sim.rockwool_reserve_packs, sim.rockwool_reserve_packs * HydroSimScript.ROCKWOOL_PACK_SIZE,
+		var tessa_cert_p := sim.economy != null and sim.economy.is_unlock_active("tessa_leachate_certified")
+		var b_cert_s := (" [Tessa Certified ✓]" if tessa_cert_p else " [Uncertified +0.18 pH/sol]") if int(sim.basalt_wool_plugs) > 0 else ""
+		plug_lbl.text = "Sterile Plugs Ready: %d Earth Rockwool · %d Martian Basalt Wool%s (Total: %d)\nUsed Plugs Bin: %d  ·  Bulk Agronomy Reserves: %d sealed packs (%d plugs)" % [
+			int(sim.earth_rockwool_plugs), int(sim.basalt_wool_plugs), b_cert_s, sim.sterile_rockwool_plugs,
+			sim.used_rockwool_plugs, sim.rockwool_reserve_packs, sim.rockwool_reserve_packs * HydroSimScript.ROCKWOOL_PACK_SIZE,
 		]
+		bench_basalt_btn.disabled = int(sim.basalt_wool_plugs) <= 0 and not bool(sim.use_basalt_plugs)
+		bench_basalt_btn.text = "Active Plug: Martian Basalt Wool" if bool(sim.use_basalt_plugs) else "Active Plug: Earth Rockwool"
 		prep_note_lbl.visible = _prep_note != ""
 		prep_note_lbl.text = _prep_note
 		for jk: String in jug_lbls:
@@ -4053,6 +4364,13 @@ func _build_germination_bath_modal() -> void:
 	crop_opt.item_selected.connect(func(sel_i: int): _bath_crop_key = "tomato" if sel_i == 1 else "lettuce"; do_refresh.call())
 	crop_row.add_child(crop_opt)
 
+	var bath_basalt_cb := func():
+		sim.set_use_basalt_plugs(not bool(sim.use_basalt_plugs))
+		_play_sfx("sfx_ui_beep_ok")
+		do_refresh.call()
+	var bath_basalt_btn: Button = _add_btn_row([["Active Plug: Earth Rockwool", bath_basalt_cb]])[0]
+	bath_basalt_btn.name = "BathBasaltPlugToggleBtn"
+
 	# Count stepper row (1..15) + plain static Sow button
 	var cnt_row := HBoxContainer.new()
 	cnt_row.add_theme_constant_override("separation", 6)
@@ -4160,9 +4478,14 @@ func _build_germination_bath_modal() -> void:
 			started_lbl.text = "Tray Started: Empty — sow sterile rockwool plugs below."
 			started_lbl.add_theme_color_override("font_color", Color(0.74, 0.80, 0.84))
 
-		stock_lbl.text = "Sterile Rockwool Available: %d plugs  ·  %d Used (Autoclave)  ·  %d Reserve Packs" % [
-			sim.sterile_rockwool_plugs, sim.used_rockwool_plugs, sim.rockwool_reserve_packs
+		var tessa_cert_b := sim.economy != null and sim.economy.is_unlock_active("tessa_leachate_certified")
+		var b_tag := (" [Tessa Certified ✓]" if tessa_cert_b else " [Uncertified +0.18 pH/sol]") if int(sim.basalt_wool_plugs) > 0 else ""
+		stock_lbl.text = "Sterile Plugs: %d Earth · %d Basalt Wool%s (Total %d)  ·  %d Used (Autoclave)" % [
+			int(sim.earth_rockwool_plugs), int(sim.basalt_wool_plugs), b_tag,
+			sim.sterile_rockwool_plugs, sim.used_rockwool_plugs,
 		]
+		bath_basalt_btn.disabled = int(sim.basalt_wool_plugs) <= 0 and not bool(sim.use_basalt_plugs)
+		bath_basalt_btn.text = "Active Plug Media: Martian Basalt Wool ($6.46)" if bool(sim.use_basalt_plugs) else "Active Plug Media: Earth Rockwool ($227.70)"
 		summary_lbl.text = "Tray Status: %d Rooted (NFT-ready) · %d Sprouting · %d Dormant · %d Empty" % [
 			int(counts["rooted"]), int(counts["sprouting"]), int(counts["dormant"]), int(counts["empty"])
 		]
@@ -4412,6 +4735,8 @@ func _build_rack_modal() -> void:
 		do_refresh.call()
 	var do_rack_harvest := func():
 		var res := sim.harvest_rack_mature(_modal_target_id, _rack_scope_tier)
+		if bool(res.get("ok", false)) and int(res.get("harvested_count", 0)) > 0:
+			_play_sfx("sfx_harvest_snip")
 		_rack_note = String(res.get("note", ""))
 		do_refresh.call()
 	var do_rack_clear_dead := func():
@@ -4440,6 +4765,47 @@ func _build_rack_modal() -> void:
 	var clear_all_btn: Button = bulk_row2[1]
 
 	var rack_note_lbl := _add_info("", Color(0.98, 0.84, 0.48))
+
+	# 1B. Phase 2 Upgrades: Cal Daytime ROSA TOU Photoperiod & Keiko Compost Mineral-Tea
+	var rack_tou_cb := func():
+		var cur_tou := bool(sim.racks[_modal_target_id].get("tou_daytime_only", false))
+		var tres: Dictionary = sim.set_unit_tou_daytime(_modal_target_id, not cur_tou)
+		_rack_note = String(tres.get("note", tres.get("error", "")))
+		_play_sfx("sfx_ui_beep_ok" if bool(tres.get("ok", false)) else "sfx_ui_alert_warn")
+		do_refresh.call()
+	var rack_tou_btn: Button = _add_btn_row([["Daytime ROSA TOU (08:00–17:00 · $106.63/kWh)", rack_tou_cb]])[0]
+	rack_tou_btn.name = "DaytimeROSA_TOUBtn"
+	var rack_tou_hint := _add_info("", Color(0.94, 0.78, 0.44))
+	rack_tou_hint.add_theme_font_size_override("font_size", 12)
+
+	var rack_keiko_box := VBoxContainer.new()
+	rack_keiko_box.name = "KeikoCompostControls"
+	rack_keiko_box.add_theme_constant_override("separation", 4)
+	_modal_body.add_child(rack_keiko_box)
+	var rack_keiko_lbl := _add_info("", Color(0.58, 0.94, 0.72), rack_keiko_box)
+	rack_keiko_lbl.add_theme_font_size_override("font_size", 12)
+	var rack_compost_cb := func():
+		var res := sim.compost_harvest_waste(_modal_target_id)
+		_rack_note = String(res.get("note", res.get("error", "")))
+		_play_sfx("sfx_ui_beep_ok" if bool(res.get("ok", false)) else "sfx_ui_alert_warn")
+		do_refresh.call()
+	var rack_brew_cb := func():
+		var res := sim.brew_compost_tea()
+		_rack_note = String(res.get("note", res.get("error", "")))
+		_play_sfx("sfx_ui_beep_ok" if bool(res.get("ok", false)) else "sfx_ui_alert_warn")
+		do_refresh.call()
+	var rack_dose_tea_cb := func():
+		var res := sim.dose_compost_tea(_modal_target_id, 100.0)
+		_rack_note = String(res.get("note", res.get("error", "")))
+		_play_sfx("sfx_peristaltic_dose" if bool(res.get("ok", false)) else "sfx_ui_alert_warn")
+		do_refresh.call()
+	var rack_keiko_btns := _add_btn_row([
+		["Compost Harvest Waste", rack_compost_cb],
+		["Brew Mineral Tea", rack_brew_cb],
+		["Dose Mineral Tea (+100 mL)", rack_dose_tea_cb],
+	], rack_keiko_box)
+	var rack_brew_btn: Button = rack_keiko_btns[1]
+	var rack_tea_btn: Button = rack_keiko_btns[2]
 
 	# 2. Collapsible Per-Plant Symptom Inspector (inspect any site across all 3 rows in place!)
 	_modal_body.add_child(HSeparator.new())
@@ -4686,6 +5052,21 @@ func _build_rack_modal() -> void:
 			if sim.reservoirs.has(rid):
 				var rr: Dictionary = sim.reservoirs[rid]
 				(res_btns[rid] as Button).text = "Inspect " + _format_reservoir_summary(rr)
+
+		var cur_rk: Dictionary = sim.racks[_modal_target_id]
+		var cal_ok_r := bool(sim.earth_mode) or sim.economy == null or sim.economy.is_unlock_active("cal_tou_unlocked")
+		var cur_tou_r := bool(cur_rk.get("tou_daytime_only", false))
+		rack_tou_btn.disabled = not cal_ok_r
+		rack_tou_btn.text = ("Daytime ROSA TOU (08:00–17:00 · $106.63/kWh): %s" % ("ON" if cur_tou_r else "OFF")) if cal_ok_r else "Daytime ROSA TOU (08:00–17:00 · $106.63/kWh) [Locked]"
+		rack_tou_hint.visible = not cal_ok_r
+		rack_tou_hint.text = "Unlock via Cal (H1 B-01 NOC)"
+
+		var keiko_ok_r := sim.economy != null and sim.economy.is_unlock_active("keiko_compost_unlocked")
+		rack_keiko_box.visible = keiko_ok_r
+		if keiko_ok_r:
+			rack_keiko_lbl.text = "Keiko Compost Mineral-Tea — Biomass: %.2f kg  ·  Mineral Tea Stock: %.0f mL" % [sim.compost_biomass_kg, sim.compost_tea_ml]
+			rack_brew_btn.disabled = sim.compost_biomass_kg < 0.02
+			rack_tea_btn.disabled = sim.compost_tea_ml < 1.0
 
 	refresh_holder[0] = update_fn
 	_modal_refresh_fn = update_fn

@@ -64,6 +64,9 @@ var _autoclave_visuals: Dictionary = {} # Benchtop steam autoclave visuals
 var _pc_visuals: Dictionary = {}   # Full-size 24" Lab Workstation PC live screen visuals
 var _rockwool_stack_root: Node3D = null
 var _last_rendered_sterile_plugs: int = -1
+var _last_rendered_use_basalt: bool = false
+var _last_weather_storm_state: String = "CLEAR"
+var _audio_options_injected: bool = false
 var _ion_photometer_root: Node3D = null
 var _last_pc_signature: String = ""
 var _bubble_phase: float = 0.0
@@ -159,14 +162,177 @@ func _ready() -> void:
 			if _is_camera_near(PREP_BENCH_POS, PC_SCREEN_ACTIVE_DIST_SQ):
 				_sync_pc_screen(false)
 		)
+	if sim.economy != null and sim.economy.has_signal("weather_changed"):
+		sim.economy.weather_changed.connect(_on_weather_changed)
 
 	_try_auto_bind_mars_clock()
 	if mars_clock == null:
 		call_deferred("_try_auto_bind_mars_clock")
 	if not earth_tutorial_mode:
 		call_deferred("attach_crew_npc_interactables")
+	call_deferred("_inject_audio_options_into_settings")
 	_sync_pc_screen(true)
 	print("HydroLabManager ready in %s." % ("Earth TIST Training Bay" if earth_tutorial_mode else "H2 Player Lab"))
+
+
+func _play_sfx(clip_id: String, world_pos: Vector3 = Vector3.ZERO) -> void:
+	if not is_inside_tree():
+		return
+	var tree := get_tree()
+	if tree == null:
+		return
+	var audio := tree.get_first_node_in_group("watney_audio")
+	if audio != null and is_instance_valid(audio) and audio.has_method("play_sfx"):
+		audio.call("play_sfx", clip_id, world_pos)
+
+
+func _on_weather_changed(w_state: Dictionary) -> void:
+	_pc_screen_dirty = true
+	var st := String(w_state.get("storm_state", "CLEAR"))
+	var is_alert := st in ["DUST_WATCH", "DUST_STORM", "SPE_WARNING", "SPE_STORM"] or bool(w_state.get("spe_active", false))
+	if is_alert and st != _last_weather_storm_state:
+		_play_sfx("sfx_ui_alert_warn")
+	_last_weather_storm_state = st
+	if hud != null and hud.has_method("refresh_weather_banner"):
+		hud.call("refresh_weather_banner")
+	if _is_camera_near(PREP_BENCH_POS, PC_SCREEN_ACTIVE_DIST_SQ):
+		_sync_pc_screen(false)
+
+
+func _inject_audio_options_into_settings() -> void:
+	## Safely injects Master / Ambient / SFX Volume sliders & Mute checkbox into WalkPlayer's
+	## existing O-key Options panel (zero edits to walk_camera.gd!).
+	if _audio_options_injected or not is_inside_tree():
+		return
+	var p := get_parent()
+	if p == null:
+		return
+	var walk_player := p.get_node_or_null("WalkPlayer")
+	if walk_player == null:
+		return
+	var settings_panel := walk_player.find_child("SettingsPanel", true, false) as PanelContainer
+	if settings_panel == null:
+		return
+	if settings_panel.find_child("AudioMixerSection", true, false) != null:
+		_audio_options_injected = true
+		return
+	var vbox: VBoxContainer = null
+	for child in settings_panel.get_children():
+		if child is VBoxContainer:
+			vbox = child as VBoxContainer
+			break
+	if vbox == null:
+		return
+
+	_audio_options_injected = true
+	settings_panel.offset_top = minf(settings_panel.offset_top, -338.0)
+	settings_panel.offset_bottom = maxf(settings_panel.offset_bottom, 338.0)
+
+	var sec := VBoxContainer.new()
+	sec.name = "AudioMixerSection"
+	sec.add_theme_constant_override("separation", 5)
+	vbox.add_child(sec)
+	sec.add_child(HSeparator.new())
+
+	var hdr_row := HBoxContainer.new()
+	hdr_row.add_theme_constant_override("separation", 8)
+	sec.add_child(hdr_row)
+	var hdr_lbl := Label.new()
+	hdr_lbl.text = "Audio Mixer"
+	hdr_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	hdr_lbl.add_theme_font_size_override("font_size", 14)
+	hdr_row.add_child(hdr_lbl)
+
+	var mute_cb := CheckBox.new()
+	mute_cb.name = "AudioMuteCheckBox"
+	mute_cb.text = "Mute All"
+	mute_cb.focus_mode = Control.FOCUS_NONE
+	mute_cb.add_theme_font_size_override("font_size", 12)
+	hdr_row.add_child(mute_cb)
+
+	var get_audio := func() -> Node:
+		if not is_inside_tree():
+			return null
+		var tr := get_tree()
+		return tr.get_first_node_in_group("watney_audio") if tr != null else null
+
+	var sliders := {}
+	var val_lbls := {}
+	for cfg in [
+		["master", "Master Volume", "set_master_volume", 0.85],
+		["ambient", "Ambient Volume", "set_ambient_volume", 0.70],
+		["sfx", "SFX Volume", "set_sfx_volume", 0.85],
+	]:
+		var key := String(cfg[0])
+		var lbl_txt := String(cfg[1])
+		var setter_name := String(cfg[2])
+		var def_v := float(cfg[3])
+
+		var row := HBoxContainer.new()
+		row.add_theme_constant_override("separation", 8)
+		sec.add_child(row)
+
+		var l := Label.new()
+		l.text = lbl_txt
+		l.custom_minimum_size = Vector2(126, 0)
+		l.add_theme_font_size_override("font_size", 12)
+		row.add_child(l)
+
+		var sl := HSlider.new()
+		sl.name = "AudioSlider_%s" % key
+		sl.min_value = 0.0
+		sl.max_value = 1.0
+		sl.step = 0.05
+		sl.value = def_v
+		sl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		row.add_child(sl)
+		sliders[key] = sl
+
+		var vl := Label.new()
+		vl.text = "%d%%" % int(round(def_v * 100.0))
+		vl.custom_minimum_size = Vector2(40, 0)
+		vl.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+		vl.add_theme_font_size_override("font_size", 12)
+		vl.add_theme_color_override("font_color", Color(0.92, 0.72, 0.46))
+		row.add_child(vl)
+		val_lbls[key] = vl
+
+		var cap_setter := setter_name
+		var cap_vl := vl
+		sl.value_changed.connect(func(v: float) -> void:
+			cap_vl.text = "%d%%" % int(round(v * 100.0))
+			var am: Node = get_audio.call()
+			if am != null and am.has_method(cap_setter):
+				am.call(cap_setter, v)
+		)
+
+	mute_cb.toggled.connect(func(pressed: bool) -> void:
+		var am: Node = get_audio.call()
+		if am != null and am.has_method("set_muted"):
+			am.call("set_muted", pressed)
+	)
+
+	var sync_audio_ui := func() -> void:
+		var am: Node = get_audio.call()
+		if am == null or not am.has_method("get_audio_settings"):
+			return
+		var st_v: Variant = am.call("get_audio_settings")
+		if not (st_v is Dictionary):
+			return
+		var st := st_v as Dictionary
+		for key: String in sliders:
+			if st.has(key):
+				var v := clampf(float(st[key]), 0.0, 1.0)
+				(sliders[key] as HSlider).set_value_no_signal(v)
+				(val_lbls[key] as Label).text = "%d%%" % int(round(v * 100.0))
+		if st.has("muted"):
+			mute_cb.set_pressed_no_signal(bool(st["muted"]))
+
+	sync_audio_ui.call()
+	settings_panel.visibility_changed.connect(func() -> void:
+		if settings_panel.visible:
+			sync_audio_ui.call()
+	)
 
 
 func _try_auto_bind_mars_clock() -> void:
@@ -1101,6 +1267,8 @@ func _sync_all_visuals(dt: float) -> void:
 			var plug_vis := st != "empty"
 			if plug_n.visible != plug_vis:
 				plug_n.visible = plug_vis
+			if plug_vis:
+				HydroMeshFactoryScript.update_bath_slot_plug_material(sn, sd)
 			if sn.has("dormant_seed") and sn["dormant_seed"] != null:
 				var dseed: Node3D = sn["dormant_seed"]
 				var dseed_vis := (st == "dormant")
@@ -1314,13 +1482,15 @@ func _sync_rockwool_pack_stack(force: bool = false) -> void:
 	if _rockwool_stack_root == null or not is_instance_valid(_rockwool_stack_root) or sim == null:
 		return
 	var cur_plugs := maxi(0, int(sim.sterile_rockwool_plugs))
-	if not force and cur_plugs == _last_rendered_sterile_plugs:
+	var use_basalt := bool(sim.use_basalt_plugs) and int(sim.basalt_wool_plugs) > 0
+	if not force and cur_plugs == _last_rendered_sterile_plugs and use_basalt == _last_rendered_use_basalt:
 		return
 	_last_rendered_sterile_plugs = cur_plugs
+	_last_rendered_use_basalt = use_basalt
 	for c in _rockwool_stack_root.get_children():
 		_rockwool_stack_root.remove_child(c)
 		c.queue_free()
-	var stack_mesh := HydroMeshFactoryScript.build_rockwool_pack_stack(cur_plugs)
+	var stack_mesh := HydroMeshFactoryScript.build_rockwool_pack_stack(cur_plugs, use_basalt)
 	_rockwool_stack_root.add_child(stack_mesh)
 
 
@@ -1577,6 +1747,22 @@ func _ensure_ghost_mesh(tool_id: int, mount_kind: String = "floor") -> void:
 			var dl := {"id": "gl", "bar_length_m": 0.84, "bar_z_offsets": [0.0]}
 			var dvis := factory.build_dwc_bucket_visual(_ghost_content, du, dr, dc, dl, dummy_cb, dummy_cb)
 			((dvis["led_vis"] as Dictionary)["bar_node"] as Node3D).position.y = 0.42
+		11:
+			# Nadya's CNC 3-Tier Fixed-Height Stacked LED NFT Rack (45 slots, 45L sump, 3 fixed LEDs)
+			var rk3 := {"id": "ghost_rk3", "type": "nft_3tier", "tiers": 3, "width_m": 1.50, "depth_m": 0.76, "height_m": 2.18, "tier_heights": [0.58, 1.12, 1.66]}
+			var rnode3 := factory.build_rack_visual(_ghost_content, rk3, dummy_cb, dummy_cb)
+			var rvis3 := factory.build_reservoir_visual(rnode3, {"id": "ghost_res45", "capacity_l": 45.0, "rack_id": "ghost_rk3", "peristaltic_installed": false}, dummy_cb, dummy_cb)
+			(rvis3["root"] as Node3D).position = Vector3(-0.08, 0.125, 0.0)
+			for ti3 in range(3):
+				var ty3 := float(rk3["tier_heights"][ti3])
+				for li3 in range(3):
+					var ch3 := {"id": "ghost_ch3_%d_%d" % [ti3, li3], "site_count": 5, "site_x_offsets": sim.compute_hex_site_offsets(1.36, li3)}
+					var cvis3 := factory.build_channel_visual(rnode3, ch3, 1.50, dummy_cb, dummy_cb)
+					(cvis3["root"] as Node3D).position = Vector3(0.0, ty3, sim.get_lane_z_offset(li3))
+				var g_h3 := (float(rk3["tier_heights"][ti3 + 1]) - 0.06 - ty3) if ti3 < 2 else (2.18 - 0.05 - ty3)
+				var lvis3 := factory.build_led_bar_visual(rnode3, {"id": "ghost_led3_%d" % ti3, "bar_length_m": 1.34, "bar_z_offsets": [-0.165, 0.165], "fixed_height": true}, 1.50, g_h3, dummy_cb, dummy_cb)
+				(lvis3["root"] as Node3D).position = Vector3(0.0, ty3, 0.0)
+				(lvis3["bar_node"] as Node3D).position.y = 0.30
 	_ghostify_subtree(_ghost_content)
 
 
@@ -1584,6 +1770,7 @@ func _update_build_bar_text() -> void:
 	var names := {
 		1: "2-Tier NFT Rack + 30L Sump · 3.6 L/min, 18 W (Bright Cyan = Front Water Meter)",
 		2: "1-Tier NFT Bench + 20L Eco Sump · 1.8 L/min, 9 W (Bright Cyan = Front Water Meter)",
+		11: "Nadya 3-Tier Stacked NFT Rack · 45 Sites · 45L Sump · Fixed LEDs",
 		3: "Standalone 10L Carboy Loop",
 		4: "Mount NFT Channel (Aim at Rack)",
 		5: "Hang Dual Linear LED Rig (Aim at Rack)",
@@ -1886,8 +2073,8 @@ func _update_build_ghost() -> void:
 		_update_build_bar_text()
 		return
 
-	# Floor-placed modules (1=2-Tier Rack, 2=1-Tier Bench, 3=10L Carboy, 8=20L DWC Bucket, 10=40L Dual DWC Tub)
-	if build_tool in [1, 2, 3, 8, 10]:
+	# Floor-placed modules (1=2-Tier Rack, 2=1-Tier Bench, 11=Nadya 3-Tier Stacked Rack, 3=10L Carboy, 8=20L DWC Bucket, 10=40L Dual DWC Tub)
+	if build_tool in [1, 2, 3, 8, 10, 11]:
 		if fwd.y >= -0.04:
 			_ghost_node.visible = false
 			_ghost_block_reason = "Aim downward at the lab floor"
@@ -1913,6 +2100,7 @@ func _update_build_ghost() -> void:
 			3: sz = Vector3(0.42, 0.44, 0.42)
 			8: sz = Vector3(0.48, 1.32, 0.46)
 			10: sz = Vector3(0.90, 1.32, 0.50)
+			11: sz = Vector3(1.50, 2.18, 0.76)
 		_ensure_ghost_mesh(build_tool, "floor")
 		_ghost_node.position = hit_p
 		_ghost_node.rotation.y = build_yaw
@@ -1925,6 +2113,9 @@ func _update_build_ghost() -> void:
 		var chk := _floor_pos_clear_for_footprint(hit_p, half_x, half_z)
 		_ghost_valid = bool(chk["ok"])
 		_ghost_block_reason = String(chk["reason"])
+		if _ghost_valid and build_tool == 11 and not earth_tutorial_mode and sim.economy != null and not sim.economy.is_unlock_active("nadya_3tier_unlocked"):
+			_ghost_valid = false
+			_ghost_block_reason = "Unlock Nadya's 3-Tier CNC Rack in H1 Shop first"
 		_set_ghost_color(_ghost_valid)
 		_update_build_bar_text()
 	else:
@@ -2014,7 +2205,18 @@ func try_build_action() -> bool:
 		10:
 			sim.add_dwc_bucket("dwc_40l", _ghost_world_pos, build_yaw)
 			rebuild_all_hardware_visuals()
+			_play_sfx("sfx_ui_beep_ok")
 			return true
+		11:
+			var r3: Dictionary = sim.build_complete_nft_3tier_rack(_ghost_world_pos, build_yaw)
+			if bool(r3.get("ok", false)):
+				rebuild_all_hardware_visuals()
+				_play_sfx("sfx_ui_beep_ok")
+				return true
+			_ghost_block_reason = String(r3.get("error", "Unable to place 3-Tier Stacked NFT Rack"))
+			_play_sfx("sfx_ui_alert_warn")
+			_update_build_bar_text()
+			return false
 		9:
 			var parts := _ghost_target_id.split(":")
 			if parts.size() == 2:

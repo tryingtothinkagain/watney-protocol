@@ -3,6 +3,10 @@ extends RefCounted
 ## Avoids flat untextured rectangular prisms; uses pooled procedural textures and cached meshes for high FPS.
 
 const HydroInteractableScript := preload("res://scripts/hydro/hydro_interactable.gd")
+const GlbAssetCacheScript := preload("res://scripts/core/glb_asset_cache.gd")
+
+const BASALT_WOOL_ALBEDO_PATH := "res://assets/textures/tatami/isru_basalt_fiber_wool_basecolor.png"
+const BASALT_WOOL_NORMAL_PATH := "res://assets/textures/tatami/isru_basalt_fiber_wool_normal.png"
 
 var _tex_sets: Dictionary = {}
 var _mats: Dictionary = {}
@@ -635,7 +639,32 @@ static func _static_add_box(parent: Node3D, size: Vector3, pos: Vector3, mat: Ma
 # STANDALONE STATIC PROP BUILDERS (ROCKWOOL 30-PACK STACK & ION PHOTOMETER)
 # ==============================================================================
 
-static func build_rockwool_pack_stack(sterile_plug_count: int) -> Node3D:
+static func get_basalt_wool_plug_material() -> StandardMaterial3D:
+	## Dark felted in-situ Martian Basalt Wool PBR material (Mei's Kiln + Kwame outcrop cores),
+	## loaded cleanly via GlbAssetCache with deduplicated S3TC/RGTC texture caching.
+	if _static_mats.has("isru_martian_basalt_wool"):
+		return _static_mats["isru_martian_basalt_wool"]
+	var m := StandardMaterial3D.new()
+	var tex_alb: Texture2D = GlbAssetCacheScript.load_compressed_texture(BASALT_WOOL_ALBEDO_PATH, 1024, false, false)
+	var tex_nrm: Texture2D = GlbAssetCacheScript.load_compressed_texture(BASALT_WOOL_NORMAL_PATH, 1024, true, false)
+	if tex_alb != null:
+		m.albedo_color = Color(0.86, 0.87, 0.90)
+		m.albedo_texture = tex_alb
+	else:
+		m.albedo_color = Color(0.24, 0.25, 0.29)
+	if tex_nrm != null:
+		m.normal_enabled = true
+		m.normal_texture = tex_nrm
+		m.normal_scale = 0.72
+	m.uv1_triplanar = true
+	m.uv1_scale = Vector3(12.0, 12.0, 12.0)
+	m.roughness = 0.94
+	m.metallic = 0.0
+	_static_mats["isru_martian_basalt_wool"] = m
+	return m
+
+
+static func build_rockwool_pack_stack(sterile_plug_count: int, use_basalt: bool = false) -> Node3D:
 	## Visual stacks of molded 30-pack (6x5) horticultural rockwool propagation trays.
 	## Single tray footprint: 0.260 m W (X) x 0.214 m D (Z) x 0.044 m H (Y), origin at base center y = 0.
 	## - 0 plugs: 1 empty open dark-cell tray.
@@ -788,7 +817,9 @@ static func build_rockwool_pack_stack(sterile_plug_count: int) -> Node3D:
 	var label_mat := _static_mat("rw_tray_label", Color(0.84, 0.90, 0.88), 0.42, 0.02)
 
 	var cube_mat: StandardMaterial3D
-	if _static_mats.has("rw_basalt_cube"):
+	if use_basalt:
+		cube_mat = get_basalt_wool_plug_material()
+	elif _static_mats.has("rw_basalt_cube"):
 		cube_mat = _static_mats["rw_basalt_cube"]
 	else:
 		var rtex := _static_make_rockwool_tex()
@@ -2995,17 +3026,18 @@ func build_germination_bath_visual(parent: Node3D, bath_data: Dictionary, prompt
 	_ensure_hero_sprout_meshes()
 	var tray_y := tub_h - 0.014
 	add_extrusion(bath, Vector3(tub_w - 0.024, 0.012, tub_d - 0.024), Vector3(0.0, tray_y, 0.0), tray_mat)
+	var basalt_plug_mat := get_basalt_wool_plug_material()
 	var slot_nodes: Array[Dictionary] = []
 	for ix in range(5):
 		for iz in range(3):
 			var px := -0.132 + float(ix) * 0.066
 			var pz := -0.070 + float(iz) * 0.070
 			add_cyl(bath, 0.020, 0.018, 0.014, Vector3(px, tray_y + 0.002, pz), pbr_mat("rubber", Color(0.10, 0.11, 0.13)), Vector3.ZERO, 12)
-			# Basalt rockwool plug with flush damp moisture halo ring & recessed dark seed dibble cavity
+			# Growing plug (olive-tan Earth rockwool or dark felted Martian basalt wool) with flush damp moisture halo ring & recessed dark seed dibble cavity
 			var plug := Node3D.new()
 			plug.position = Vector3(px, tray_y + 0.011, pz)
 			bath.add_child(plug)
-			add_cyl(plug, 0.0165, 0.0145, 0.028, Vector3.ZERO, plug_mat, Vector3.ZERO, 12)
+			var plug_mesh := add_cyl(plug, 0.0165, 0.0145, 0.028, Vector3.ZERO, plug_mat, Vector3.ZERO, 12)
 			add_cyl(plug, 0.0110, 0.0110, 0.0005, Vector3(0.0, 0.0141, 0.0), plug_damp_mat, Vector3.ZERO, 12)
 			add_cyl(plug, 0.0046, 0.0038, 0.0006, Vector3(0.0, 0.0143, 0.0), plug_cavity_mat, Vector3.ZERO, 10)
 			var dormant_seed := add_cyl(plug, 0.0017, 0.0013, 0.0026, Vector3(0.0, 0.0148, 0.0), seed_speck_mat, Vector3(24, 15, 18), 6)
@@ -3042,6 +3074,9 @@ func build_germination_bath_visual(parent: Node3D, bath_data: Dictionary, prompt
 			roots.visible = false
 			slot_nodes.append({
 				"plug": plug,
+				"plug_mesh": plug_mesh,
+				"earth_plug_mat": plug_mat,
+				"basalt_plug_mat": basalt_plug_mat,
 				"dormant_seed": dormant_seed,
 				"sprout": sprout,
 				"sprout_rig": sprout_rig,
@@ -3317,10 +3352,12 @@ func build_rack_visual(parent: Node3D, rack: Dictionary, prompt_cb: Callable, in
 	var w: float = float(rack["width_m"])
 	var d: float = float(rack["depth_m"])
 	var h: float = float(rack["height_m"])
+	var is_3tier := (String(rack.get("type", "")) == "nft_3tier") or (int(rack.get("tiers", 1)) >= 3)
 	var alu := pbr_mat("anodized_alu", Color(0.74, 0.78, 0.82))
+	var cnc_steel := pbr_mat("brushed_steel", Color(0.56, 0.60, 0.65))
 	var joint := pbr_mat("anodized_alu", Color(0.24, 0.27, 0.30))
 	var rubber := pbr_mat("rubber", Color(0.15, 0.16, 0.18))
-	var post_r := 0.020
+	var post_r := 0.022 if is_3tier else 0.020
 
 	# 4 vertical extruded corner posts (octagonal/cylindrical profile + corner collars + rubber feet)
 	for sx in [-w * 0.5 + 0.03, w * 0.5 - 0.03]:
@@ -3346,6 +3383,29 @@ func build_rack_visual(parent: Node3D, rack: Dictionary, prompt_cb: Callable, in
 			add_cyl(root, 0.025, 0.025, 0.036, Vector3(sx, ry, -d * 0.5 + 0.03), joint, Vector3.ZERO, 8)
 			add_cyl(root, 0.025, 0.025, 0.036, Vector3(sx, ry, d * 0.5 - 0.03), joint, Vector3.ZERO, 8)
 
+	# Nadya's CNC-machined 3-Tier Fixed-Height Stacked LED structural hardware:
+	# Corner CNC gusset brackets + fixed under-tier slim LED carrier bars + rear diagonal X-brace!
+	if is_3tier:
+		var cnc_node := Node3D.new()
+		cnc_node.name = "NadyaCnc3TierBrackets"
+		root.add_child(cnc_node)
+		var tier_hs: Array = rack.get("tier_heights", [0.58, 1.12, 1.66])
+		var led_mount_ys: Array[float] = []
+		if tier_hs.size() >= 3:
+			led_mount_ys = [float(tier_hs[1]) - 0.085, float(tier_hs[2]) - 0.085, h - 0.065]
+		else:
+			led_mount_ys = [1.04, 1.58, h - 0.065]
+		for my in led_mount_ys:
+			# Rigid fixed-height slim twin LED carrier rails mounted directly beneath each upper shelf & top gantry
+			for bz in [-0.165, 0.165]:
+				add_extrusion(cnc_node, Vector3(w - 0.12, 0.016, 0.026), Vector3(0.0, my, bz), cnc_steel)
+			# CNC machined side gusset plates clamping fixed LED carrier to vertical posts
+			for sx in [-w * 0.5 + 0.048, w * 0.5 - 0.048]:
+				add_extrusion(cnc_node, Vector3(0.022, 0.060, d - 0.10), Vector3(sx, my + 0.014, 0.0), cnc_steel)
+		# Rear anti-racking steel tension diagonal struts
+		add_tube_segment(cnc_node, Vector3(-w * 0.5 + 0.04, 0.14, -d * 0.5 + 0.03), Vector3(w * 0.5 - 0.04, h - 0.08, -d * 0.5 + 0.03), 0.008, cnc_steel)
+		add_tube_segment(cnc_node, Vector3(w * 0.5 - 0.04, 0.14, -d * 0.5 + 0.03), Vector3(-w * 0.5 + 0.04, h - 0.08, -d * 0.5 + 0.03), 0.008, cnc_steel)
+
 	# Slotted sump deck plate at y = 0.11
 	add_extrusion(root, Vector3(w - 0.08, 0.020, d - 0.08), Vector3(0.0, 0.11, 0.0), pbr_mat("brushed_steel", Color(0.42, 0.45, 0.48)))
 
@@ -3367,7 +3427,7 @@ func build_rack_visual(parent: Node3D, rack: Dictionary, prompt_cb: Callable, in
 	inter.setup("rack", String(rack["id"]), prompt_cb, interact_cb, -1, false)
 	var cs := CollisionShape3D.new()
 	var bs := BoxShape3D.new()
-	var inter_y0 := 0.62
+	var inter_y0 := 0.48 if is_3tier else 0.62
 	var inter_h := maxf(0.30, h - inter_y0)
 	bs.size = Vector3(w, inter_h, d)
 	cs.shape = bs
@@ -3750,6 +3810,7 @@ func build_channel_visual(parent: Node3D, ch: Dictionary, rack_width: float, pro
 	var cap_mat := pbr_mat("hdpe", Color(0.24, 0.28, 0.32))
 	var net_cup := pbr_mat("rubber", Color(0.13, 0.14, 0.16))
 	var plug_mat := pbr_mat("rockwool", Color(0.58, 0.52, 0.37))
+	var basalt_plug_mat := get_basalt_wool_plug_material()
 	var hose_mat := pbr_mat("rubber", Color(0.12, 0.13, 0.15))
 
 	# Gently sloped NFT gully (1.4 deg gravity drainage toward -X drain end)
@@ -3818,8 +3879,8 @@ func build_channel_visual(parent: Node3D, ch: Dictionary, rack_width: float, pro
 		# Black flanged 50 mm net-cup rim resting cleanly over the cutout + snug inner cup sleeve
 		add_cyl(plug_node, 0.0305, 0.0285, 0.0055, Vector3(0.0, 0.0032, 0.0), net_cup, Vector3.ZERO, 16)
 		add_cyl(plug_node, 0.0245, 0.0215, 0.016, Vector3(0.0, -0.005, 0.0), net_cup, Vector3.ZERO, 14)
-		# Snug fibrous olive-tan basalt rockwool plug cube seated inside the net cup
-		add_extrusion(plug_node, Vector3(0.031, 0.016, 0.031), Vector3(0.0, 0.0055, 0.0), plug_mat)
+		# Snug fibrous rockwool or dark felted Martian basalt wool plug cube seated inside the net cup
+		var plug_cube_mi := add_extrusion(plug_node, Vector3(0.031, 0.016, 0.031), Vector3(0.0, 0.0055, 0.0), plug_mat)
 
 		# Live procedural plant visual root
 		var p_root := Node3D.new()
@@ -3829,6 +3890,9 @@ func build_channel_visual(parent: Node3D, ch: Dictionary, rack_width: float, pro
 
 		var pvis := _populate_lettuce_rosette(p_root)
 		pvis["plug_node"] = plug_node
+		pvis["plug_cube_mi"] = plug_cube_mi
+		pvis["earth_plug_mat"] = plug_mat
+		pvis["basalt_plug_mat"] = basalt_plug_mat
 		plant_nodes.append(p_root)
 		plant_visuals.append(pvis)
 
@@ -4466,6 +4530,11 @@ func update_plant_visual(p_root: Node3D, pvis: Dictionary, plant: Dictionary, en
 	p_root.visible = true
 	if pvis.has("plug_node") and pvis["plug_node"] != null:
 		(pvis["plug_node"] as Node3D).visible = true
+	if pvis.has("plug_cube_mi") and pvis["plug_cube_mi"] != null:
+		var is_basalt_plug := String(plant.get("plug_material", "earth")) == "basalt"
+		var target_pmat: Material = pvis.get("basalt_plug_mat", get_basalt_wool_plug_material()) if is_basalt_plug else pvis.get("earth_plug_mat", null)
+		if target_pmat != null:
+			(pvis["plug_cube_mi"] as MeshInstance3D).material_override = target_pmat
 
 	var crop_key := String(plant.get("crop_key", "lettuce"))
 	var fresh_g := (float(plant["dry_kg"]) + float(plant["tissue_water_kg"])) * 1000.0
@@ -4963,18 +5032,28 @@ func build_led_bar_visual(parent: Node3D, led: Dictionary, rack_width: float, ga
 		bar_node.add_child(spot)
 		spots.append(spot)
 
-	# Dynamic vertical braided steel suspension cables from gantry_y down to rig corners
+	var is_fixed_led := bool(led.get("fixed_height", false))
 	var cables: Array[MeshInstance3D] = []
 	var cable_zs: Array[float] = []
 	if bar_zs.size() >= 2:
 		cable_zs = [-0.165, 0.165]
 	else:
 		cable_zs = [0.0]
-	for sx in [-bar_len * 0.42, bar_len * 0.42]:
-		for cz in cable_zs:
-			add_cyl(bar_node, 0.012, 0.012, 0.018, Vector3(sx, 0.040, cz), cap, Vector3(90, 0, 0), 10)
-			var cmi := add_cyl(root, 0.003, 0.003, 0.30, Vector3(sx, gantry_y - 0.15, cz), wire_mat, Vector3.ZERO, 6)
-			cables.append(cmi)
+	if is_fixed_led:
+		# Rigid CNC mounting clips for Nadya's fixed-height 3-tier stacked LED bars (no loose cables)
+		var clip_node := Node3D.new()
+		clip_node.name = "FixedMountClips"
+		bar_node.add_child(clip_node)
+		for sx in [-bar_len * 0.45, bar_len * 0.45]:
+			for cz in cable_zs:
+				add_extrusion(clip_node, Vector3(0.032, 0.026, 0.044), Vector3(sx, 0.034, cz), cap)
+	else:
+		# Dynamic vertical braided steel suspension cables from gantry_y down to rig corners
+		for sx in [-bar_len * 0.42, bar_len * 0.42]:
+			for cz in cable_zs:
+				add_cyl(bar_node, 0.012, 0.012, 0.018, Vector3(sx, 0.040, cz), cap, Vector3(90, 0, 0), 10)
+				var cmi := add_cyl(root, 0.003, 0.003, 0.30, Vector3(sx, gantry_y - 0.15, cz), wire_mat, Vector3.ZERO, 6)
+				cables.append(cmi)
 
 	# Interactive collider attached directly to bar_node so it moves with the rig
 	var inter := HydroInteractableScript.new()
@@ -5623,4 +5702,17 @@ func update_hero_sprout_rig(rig: Dictionary, slot_data: Dictionary) -> void:
 	if true_mi.visible:
 		var tc := _smoothstep01(minf(c_t, 1.0)) * (1.0 + maxf(0.0, c_t - 1.0) * 0.55)
 		true_mi.scale = Vector3(tc, tc * 0.96, tc)
+
+
+static func update_bath_slot_plug_material(slot_vis: Dictionary, slot_data: Dictionary) -> void:
+	## Swaps a Mini-DWC germination tray cell's plug cylinder between olive-tan Earth rockwool
+	## and dark felted Martian Basalt Wool (isru_basalt_fiber_wool PBR maps).
+	var pmi: MeshInstance3D = slot_vis.get("plug_mesh", null) as MeshInstance3D
+	if pmi == null:
+		return
+	var is_basalt := String(slot_data.get("plug_material", "earth")) == "basalt"
+	var target_mat: Material = slot_vis.get("basalt_plug_mat", get_basalt_wool_plug_material()) if is_basalt else slot_vis.get("earth_plug_mat", null)
+	if target_mat != null:
+		pmi.material_override = target_mat
+
 

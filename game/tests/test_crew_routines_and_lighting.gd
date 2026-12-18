@@ -440,6 +440,156 @@ func _run() -> void:
 			break
 	_assert(any_mug, "Crew visibly carry personal mugs / Cal's steel thermos during meals")
 
+	# ------------------------------------------------------------------
+	# 5. WAVE 1: ARTICULATED PUPPETS, HYGIENE DWELL, MULTI-STATION SHIFTS,
+	#    H3 EURO GAME TABLE, SPE SHELTER & LOW-CPU FRAME-TIME BENCHMARK
+	# ------------------------------------------------------------------
+	print("\n[5/5] Verifying Wave 1 articulated puppets, hygiene dwell, multi-station shifts, H3 game table, SPE shelter & CPU budget...")
+	var req_pivots: Array[String] = [
+		"Pelvis", "Torso", "Head",
+		"ShoulderL", "UpperArmL", "ElbowL", "ForearmL",
+		"ShoulderR", "UpperArmR", "ElbowR", "ForearmR",
+		"HipL", "ThighL", "KneeL", "ShinL", "FootL",
+		"HipR", "ThighR", "KneeR", "ShinR", "FootR",
+		"PropSocketR", "BackSocket", "StatusLabel",
+	]
+	var heights_seen: Array[float] = []
+	var all_limbs_ok := true
+	for cid in expected_ids:
+		var pn: Node3D = crew.get_crew_node(cid)
+		if pn == null:
+			all_limbs_ok = false
+			continue
+		heights_seen.append(float(pn.get("height_m")))
+		for jname in req_pivots:
+			if pn.find_child(jname, true, false) == null:
+				push_error("Missing articulated pivot %s on %s" % [jname, cid])
+				all_limbs_ok = false
+	_assert(all_limbs_ok, "All 11 crew puppets have complete articulated limb hierarchies & prop sockets")
+	_assert(heights_seen.min() >= 1.59 and heights_seen.max() <= 1.90 and (heights_seen.max() - heights_seen.min()) >= 0.22,
+		"Individualized crew heights span %.2f..%.2f m" % [heights_seen.min(), heights_seen.max()])
+
+	# Verify articulated poses visibly articulate joints (SIT_DINING vs SLEEP vs WORK!)
+	clock.call("set_time", 1, 735.0)
+	crew._snap_all_to_current_time()
+	var nadya_sit_pose: String = crew.get_crew_pose("nadya")
+	var nadya_hip: Node3D = crew.get_crew_node("nadya").find_child("HipL", true, false) as Node3D
+	var nadya_pel: Node3D = crew.get_crew_node("nadya").find_child("Pelvis", true, false) as Node3D
+	_assert(nadya_sit_pose == "SIT_DINING" and nadya_hip != null and nadya_hip.rotation.x > 1.0,
+		"Lunch seated pose bends hips cleanly (pose=%s, hip_x=%.2f rad)" % [nadya_sit_pose, nadya_hip.rotation.x if nadya_hip != null else 0.0])
+
+	clock.call("set_time", 1, 120.0)
+	crew._snap_all_to_current_time()
+	_assert(crew.get_crew_pose("nadya") == "SLEEP" and nadya_pel != null and absf(nadya_pel.rotation.x) > 1.2,
+		"Sleeping pose lies supine horizontally on berth mattress (pelvis_x=%.2f rad)" % (nadya_pel.rotation.x if nadya_pel != null else 0.0))
+
+	# Realistic Hygiene Dwell (>= 8 sim min continuously inside :hygiene_w or :hygiene_e + SHOWER & VANITY poses!)
+	var sol1_sched: Dictionary = CrewRoutines.build_sol_schedule(1)
+	var min_hyg_dwell: float = 999.0
+	var all_have_shower_and_vanity := true
+	for cid in expected_ids:
+		var blks: Array = (sol1_sched["blocks"] as Dictionary)[cid] as Array
+		var shower_min := 0.0
+		var vanity_min := 0.0
+		var saw_shower_pose := false
+		var saw_vanity_pose := false
+		for b_v in blks:
+			var b: Dictionary = b_v as Dictionary
+			var lbl_s: String = str(b["label"])
+			if lbl_s == "Morning Hygiene (Shower)":
+				shower_min += float(b["end"]) - float(b["start"])
+				if str(b.get("pose", "")) == "HYGIENE_SHOWER":
+					saw_shower_pose = true
+				# Spot-check live world position inside :hygiene_w / :hygiene_e
+				var mid_m: float = (float(b["start"]) + float(b["end"])) * 0.5
+				clock.call("set_time", 1, mid_m)
+				crew._snap_all_to_current_time()
+				var hroom: String = crew.get_crew_room(cid)
+				if not (hroom.ends_with(":hygiene_w") or hroom.ends_with(":hygiene_e")):
+					all_have_shower_and_vanity = false
+			elif lbl_s == "Morning Hygiene (Vanity)":
+				vanity_min += float(b["end"]) - float(b["start"])
+				if str(b.get("pose", "")) == "HYGIENE_VANITY":
+					saw_vanity_pose = true
+		min_hyg_dwell = minf(min_hyg_dwell, shower_min + vanity_min)
+		if not (saw_shower_pose and saw_vanity_pose):
+			all_have_shower_and_vanity = false
+	_assert(min_hyg_dwell >= 8.0 and all_have_shower_and_vanity,
+		"All 11 crew have realistic morning hygiene dwell >= 8 sim min (min=%.1f min) using BOTH Shower & Vanity inside hygiene pods!" % min_hyg_dwell)
+
+	# Multi-station specialist workday movement & ZERO player-room intrusion across daytime samples
+	var sample_mins: Array[float] = [540.0, 650.0, 800.0, 910.0, 1020.0]
+	var visited_wps_by_cid: Dictionary = {}
+	for cid in expected_ids:
+		visited_wps_by_cid[cid] = {}
+	var any_player_intrusion := false
+	for sm in sample_mins:
+		clock.call("set_time", 1, sm)
+		crew._snap_all_to_current_time()
+		for cid in expected_ids:
+			var wp_now: String = str((crew._crew_state[cid] as Dictionary).get("target_wp", ""))
+			(visited_wps_by_cid[cid] as Dictionary)[wp_now] = true
+			var rk_now: String = crew.get_crew_room(cid)
+			if rk_now == "H2_PLAYER:berth4" or rk_now == "H2_PLAYER:lab_c" or rk_now == "H2_PLAYER:player_lab":
+				any_player_intrusion = true
+	var multi_station_crew := 0
+	for cid in expected_ids:
+		if (visited_wps_by_cid[cid] as Dictionary).size() >= 2:
+			multi_station_crew += 1
+	_assert(multi_station_crew == 11, "All 11 specialists rotate across >= 2 authentic workday stations (%d/11)" % multi_station_crew)
+	_assert(not any_player_intrusion, "ZERO NPC intrusion into Player Berth 4 or Player Executive Suite across multi-station shifts")
+
+	# D-034 H3 Game Night at relocated behind-couch Euro board-game table: world (+24.65, 0.19, +3.90)!
+	var h3_game_sol := -1
+	for s in range(1, 51):
+		var rec := CrewRoutines.compute_evening_rec(s)
+		if int((rec["cards_by_hab"] as Dictionary).get("H3", 0)) >= 2:
+			h3_game_sol = s
+			break
+	_assert(h3_game_sol > 0, "Found H3 Game Night sol (%d)" % h3_game_sol)
+	if h3_game_sol > 0:
+		clock.call("set_time", h3_game_sol, 1210.0)
+		crew._snap_all_to_current_time()
+		var rec_h3 := CrewRoutines.compute_evening_rec(h3_game_sol)
+		var asg_h3: Dictionary = rec_h3["assignments"] as Dictionary
+		var h3_table_world := Vector3(24.65, 0.19, 3.90)
+		var h3_seated_ok := true
+		var h3_seated_cnt := 0
+		for cid in ["elena", "lukas", "mei", "ollie"]:
+			if str(asg_h3.get(cid, "")) == "CARDS":
+				h3_seated_cnt += 1
+				var p3: Vector3 = crew.get_crew_node(cid).position
+				if p3.distance_to(h3_table_world) > 0.90 or crew.get_crew_pose(cid) != "SIT_GAME":
+					h3_seated_ok = false
+		_assert(h3_seated_cnt >= 2 and h3_seated_ok,
+			"H3 Game Night seats %d crew around behind-couch Euro table (+24.65, +3.90) in SIT_GAME pose" % h3_seated_cnt)
+
+	# SPE Solar-Storm Shelter Reaction
+	clock.call("set_time", 1, 540.0)
+	crew.set_spe_shelter_override(1)
+	crew._snap_all_to_current_time()
+	var all_sheltered := true
+	for cid in expected_ids:
+		if not crew.get_crew_room(cid).ends_with(":storm_haven") or crew.get_crew_activity(cid) != "SPE Storm Shelter":
+			all_sheltered = false
+	_assert(all_sheltered, "Active SPE storm routes all 11 awake crew into their hab's basement :storm_haven")
+	crew.set_spe_shelter_override(-1)
+	crew._snap_all_to_current_time()
+
+	# Low-CPU Frame-Time Benchmark (< 1.0 ms/frame avg across all 11 active articulated crew!)
+	clock.call("set_time", 1, 610.0)
+	crew._snap_all_to_current_time()
+	crew.force_crew_walk_test("kwame", "h2_lab_n01", "h3_lab_c")
+	crew.force_crew_walk_test("nadya", "berth_nadya", "bsmt_fab")
+	crew.force_crew_walk_test("mateo", "bsmt_util_w", "h2_bsmt_chx")
+	var bench_frames := 60
+	var t0_us := Time.get_ticks_usec()
+	for _fi in range(bench_frames):
+		crew.step_real(1.0 / 60.0)
+	var elapsed_us := Time.get_ticks_usec() - t0_us
+	var avg_ms := float(elapsed_us) / (float(bench_frames) * 1000.0)
+	_assert(avg_ms < 1.0, "Average step_real() CPU time across all 11 articulated crew = %.3f ms (< 1.0 ms budget)" % avg_ms)
+
 	print("==============================================")
 	if _failures == 0:
 		print("[ALL PASS] test_crew_routines_and_lighting.gd: 0 failures!")

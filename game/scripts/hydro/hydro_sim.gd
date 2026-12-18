@@ -392,12 +392,43 @@ const AUTOCLAVE_HOLD_WATTS := 320.0
 const AUTOCLAVE_VENT_WATTS := 15.0
 const AUTOCLAVE_YIELD_RATIO := 0.87        # ~87% basalt rockwool survival (13% root-bound/crumbled fiber attrition)
 
-# Rockwool plug consumable inventory
-var sterile_rockwool_plugs: int = INITIAL_STERILE_PLUGS
+# Rockwool & Martian Basalt Wool plug consumable inventory
+var earth_rockwool_plugs: int = INITIAL_STERILE_PLUGS
+var basalt_wool_plugs: int = 0
+var use_basalt_plugs: bool = false
+var sterile_rockwool_plugs: int:
+	get:
+		return earth_rockwool_plugs + basalt_wool_plugs
+	set(val):
+		var target := maxi(0, val)
+		var cur := earth_rockwool_plugs + basalt_wool_plugs
+		var delta := target - cur
+		if delta > 0:
+			if use_basalt_plugs and economy != null and economy.is_unlock_active("tessa_leachate_certified"):
+				basalt_wool_plugs += delta
+			else:
+				earth_rockwool_plugs += delta
+		elif delta < 0:
+			var rem := -delta
+			if use_basalt_plugs:
+				var take_b := mini(rem, basalt_wool_plugs)
+				basalt_wool_plugs -= take_b
+				rem -= take_b
+				earth_rockwool_plugs = maxi(0, earth_rockwool_plugs - rem)
+			else:
+				var take_e := mini(rem, earth_rockwool_plugs)
+				earth_rockwool_plugs -= take_e
+				rem -= take_e
+				basalt_wool_plugs = maxi(0, basalt_wool_plugs - rem)
 var used_rockwool_plugs: int = 0
 var rockwool_reserve_packs: int = INITIAL_RESERVE_PACKS
 var total_plugs_autoclaved: int = 0
 var total_plugs_discarded_attrition: int = 0
+
+# Keiko (H2 B-01) Compost Mineral-Tea Nutrient Recovery state
+var compost_biomass_kg: float = 0.0
+var compost_tea_ml: float = 0.0
+var total_compost_tea_dosed_ml: float = 0.0
 
 # 4-head peristaltic dosing ruleset clipboard schema & in-session buffer
 const DOSING_RULESET_SCHEMA := "watney.dosing_ruleset"
@@ -579,21 +610,44 @@ func _gen_id(prefix: String) -> String:
 # HARDWARE CREATION / MODULAR ASSEMBLY
 # ==============================================================================
 
+func set_use_basalt_plugs(enabled: bool) -> void:
+	use_basalt_plugs = enabled
+
+
+func _consume_sterile_plug() -> Dictionary:
+	## Consumes 1 sterile growing plug from Martian Basalt Wool or Earth Rockwool inventory.
+	if sterile_rockwool_plugs <= 0:
+		return {"ok": false, "plug_material": "earth", "plug_certified": true}
+	var pick_basalt := (use_basalt_plugs and basalt_wool_plugs > 0) or (earth_rockwool_plugs <= 0 and basalt_wool_plugs > 0)
+	if pick_basalt:
+		basalt_wool_plugs = maxi(0, basalt_wool_plugs - 1)
+		var cert := true
+		if economy != null and not earth_mode:
+			cert = economy.is_unlock_active("tessa_leachate_certified")
+		return {"ok": true, "plug_material": "basalt", "plug_certified": cert}
+	earth_rockwool_plugs = maxi(0, earth_rockwool_plugs - 1)
+	return {"ok": true, "plug_material": "earth", "plug_certified": true}
+
+
 func add_rack(rack_type: String, pos: Vector3, yaw: float) -> String:
 	var id := _gen_id("rack")
-	var tiers := 2 if rack_type == "rack_2tier" else 1
-	var width_m := 1.50 # Both 2-tier and 1-tier racks use the 5-4-5 (14-site/shelf) hex layout
+	var norm_type := "nft_3tier" if (rack_type == "nft_3tier" or rack_type == "rack_3tier") else rack_type
+	var tiers := 3 if norm_type == "nft_3tier" else (2 if norm_type == "rack_2tier" else 1)
+	var width_m := 1.50 # Same 1.50 x 0.76 m floor footprint across 1-tier, 2-tier, and Nadya's 3-tier stacked rack
 	var depth_m := 0.76 # Fits 3 parallel NFT channels (d_y=0.215m) + rear plumbing corridor
-	var height_m := 2.08 if rack_type == "rack_2tier" else 1.56
+	var height_m := 2.18 if tiers == 3 else (2.08 if tiers == 2 else 1.56)
 	var tier_heights: Array[float] = []
-	if tiers == 2:
+	if tiers == 3:
+		tier_heights = [0.58, 1.12, 1.66]
+	elif tiers == 2:
 		tier_heights = [0.76, 1.44]
 	else:
 		tier_heights = [0.84]
+	var lbl := "3-Tier Stacked NFT Rack" if tiers == 3 else ("2-Tier NFT Rack" if tiers == 2 else "1-Tier Trial Bench")
 	racks[id] = {
 		"id": id,
-		"type": rack_type,
-		"label": ("2-Tier NFT Rack" if tiers == 2 else "1-Tier Trial Bench") + " #" + str(racks.size() + 1),
+		"type": norm_type,
+		"label": lbl + " #" + str(racks.size() + 1),
 		"pos": pos,
 		"yaw": yaw,
 		"tiers": tiers,
@@ -601,9 +655,40 @@ func add_rack(rack_type: String, pos: Vector3, yaw: float) -> String:
 		"depth_m": depth_m,
 		"height_m": height_m,
 		"tier_heights": tier_heights,
+		"fixed_led_height": tiers == 3,
+		"tou_daytime_only": false,
 		"tier_notes": {}, # tier_idx (int) -> {started_sol, started_date, crop_key, side (+1/-1)}
 	}
 	return id
+
+
+func build_complete_nft_3tier_rack(pos: Vector3, yaw: float = 0.0) -> Dictionary:
+	## Assemble Nadya's CNC-fabricated 3-Tier Fixed-Height Stacked LED NFT Rack:
+	## 45 lettuce slots (3 tiers x 15 sites = 3x5-5-5), 45L high-flow sump (5.4 L/min = 0.60 L/min/ch),
+	## and 3 fixed-height slim LED fixtures (3 x 198 W = 594 W rated = 1.35x of a 2-tier rack!).
+	if not earth_mode and economy != null and not economy.is_unlock_active("nadya_3tier_unlocked"):
+		return {"ok": false, "error": "Unlock Nadya's CNC 3-Tier Fixed-LED Rack in H1 Shop first."}
+	var rk_id := add_rack("nft_3tier", pos, yaw)
+	var res_id := add_reservoir("sump_45l", rk_id, Vector3.ZERO, 0.0)
+	var ch_ids: Array[String] = []
+	var led_ids: Array[String] = []
+	for ti in range(3):
+		var tier_chs := add_tier_channels(rk_id, ti, res_id)
+		for cid in tier_chs:
+			ch_ids.append(cid)
+		led_ids.append(add_light(rk_id, ti, 198.0, 2))
+	var total_sites := 0
+	for cid in ch_ids:
+		total_sites += int(channels[cid]["site_count"])
+	_recompute_instant_power()
+	return {
+		"ok": true,
+		"rack_id": rk_id,
+		"reservoir_id": res_id,
+		"channel_ids": ch_ids,
+		"light_ids": led_ids,
+		"site_count": total_sites,
+	}
 
 
 func add_reservoir(size_type: String, rack_id: String, pos: Vector3, yaw: float = 0.0) -> String:
@@ -616,6 +701,11 @@ func add_reservoir(size_type: String, rack_id: String, pos: Vector3, yaw: float 
 	var air_gap_max_l := 0.0
 	var min_root_water_l := 0.0
 	match size_type:
+		"sump_45l":
+			cap_l = 45.0
+			pump_w = 22.0
+			flow_lpm = 5.4
+			label_prefix = "45L 3-Tier Sump"
 		"sump_30l":
 			cap_l = 30.0
 			pump_w = 18.0
@@ -687,6 +777,8 @@ func add_reservoir(size_type: String, rack_id: String, pos: Vector3, yaw: float 
 		"pump_fault": false,
 		"peristaltic_installed": false,
 		"peristaltic_enabled": false,
+		"doser_firmware_v2": false,
+		"doser_v2_active_phase": "",
 		"peristaltic_poll_interval_min": 30.0,
 		"peristaltic_last_poll_h": -999.0,
 		"peristaltic_target_ec": 1.20,
@@ -810,6 +902,8 @@ func add_channel(rack_id: String, tier_idx: int, reservoir_id: String, site_coun
 
 func add_tier_channels(rack_id: String, tier_idx: int, reservoir_id: String) -> Array[String]:
 	var ids: Array[String] = []
+	var is_3tier := racks.has(rack_id) and String(racks[rack_id].get("type", "")) == "nft_3tier"
+	var forced_sites := 5 if is_3tier else -1 # 3-tier stacked rack fits 5-5-5 (15 sites/tier -> 45 total)
 	for li in range(HEX_CHANNELS_PER_TIER):
 		var exists := false
 		for cid: String in channels:
@@ -818,13 +912,17 @@ func add_tier_channels(rack_id: String, tier_idx: int, reservoir_id: String) -> 
 				exists = true
 				break
 		if not exists:
-			ids.append(add_channel(rack_id, tier_idx, reservoir_id, -1, li))
+			ids.append(add_channel(rack_id, tier_idx, reservoir_id, forced_sites, li))
 	return ids
 
 
 func add_light(rack_id: String, tier_idx: int, rated_watts: float = 220.0, bar_count: int = 2) -> String:
 	var id := _gen_id("led")
 	var rack_w := float(racks[rack_id]["width_m"]) if racks.has(rack_id) else 1.50
+	var is_fixed := racks.has(rack_id) and bool(racks[rack_id].get("fixed_led_height", false))
+	var eff_watts := rated_watts
+	if is_fixed and absf(rated_watts - 220.0) < 0.01:
+		eff_watts = 198.0 # 3 x 198 W = 594 W rated = exact 1.35x of 2-tier's 440 W
 	var bar_len := maxf(0.60, rack_w - 0.16)
 	var bc := clampi(bar_count, 1, 2)
 	var bar_zs: Array[float] = []
@@ -834,16 +932,18 @@ func add_light(rack_id: String, tier_idx: int, rated_watts: float = 220.0, bar_c
 		bar_zs = [0.0]
 	lights[id] = {
 		"id": id,
-		"label": "Linear LED Rig T%d #%d" % [tier_idx + 1, lights.size() + 1],
+		"label": ("Fixed Slim LED T%d #%d" if is_fixed else "Linear LED Rig T%d #%d") % [tier_idx + 1, lights.size() + 1],
 		"rack_id": rack_id,
 		"tier_idx": tier_idx,
-		"rated_watts": rated_watts,
+		"rated_watts": eff_watts,
 		"bar_count": bc,
 		"bar_length_m": bar_len,
 		"bar_z_offsets": bar_zs,
 		"efficacy_umol_per_j": 2.65, # Samsung LM301H-class horticultural linear LEDs
 		"dimmer_pct": 70.0,          # ~154 W on 220 W twin-bar rig -> ~310 umol/m2/s across all 3 hex lanes
-		"height_above_tray_m": 0.34, # 0.18 .. 0.65 m
+		"height_above_tray_m": 0.30 if is_fixed else 0.34, # fixed 0.30 m on nft_3tier; 0.18..0.65 m adjustable otherwise
+		"fixed_height": is_fixed,
+		"tou_daytime_only": false,
 		"photoperiod_h": 16.0,       # 16h on / 8h off
 		"phase_offset_h": 0.0,
 		"enabled": true,
@@ -918,6 +1018,8 @@ func add_dwc_bucket(dwc_type: String, pos: Vector3, yaw: float = 0.0) -> String:
 		"efficacy_umol_per_j": 2.65,
 		"dimmer_pct": 85.0,
 		"height_above_tray_m": 0.42,
+		"fixed_height": false,
+		"tou_daytime_only": false,
 		"photoperiod_h": 16.0,
 		"phase_offset_h": 0.0,
 		"enabled": true,
@@ -940,6 +1042,7 @@ func add_dwc_bucket(dwc_type: String, pos: Vector3, yaw: float = 0.0) -> String:
 		"reservoir_id": res_id,
 		"channel_id": ch_id,
 		"light_id": led_id,
+		"tou_daytime_only": false,
 		"started_sol": 0,
 		"started_date": "",
 		"crop_key": "",
@@ -1796,7 +1899,8 @@ func set_light_params(led_id: String, enabled: bool, height_m: float, dimmer_pct
 		return
 	var l: Dictionary = lights[led_id]
 	l["enabled"] = enabled
-	l["height_above_tray_m"] = clampf(height_m, 0.18, 0.65)
+	if not bool(l.get("fixed_height", false)):
+		l["height_above_tray_m"] = clampf(height_m, 0.18, 0.65)
 	l["dimmer_pct"] = clampf(dimmer_pct, 0.0, 100.0)
 	l["photoperiod_h"] = clampf(photoperiod_h, 0.0, 24.0)
 	invalidate_ppfd_cache()
@@ -1833,6 +1937,294 @@ func apply_rosa_daytime_tou_schedule(photoperiod_h: float = 9.0) -> int:
 			set_light_schedule(led_id, 8.0, photoperiod_h)
 			updated += 1
 	return updated
+
+
+func set_unit_tou_daytime(unit_id: String, enabled: bool) -> Dictionary:
+	## Cal (H1 NOC) Daytime ROSA TOU Photoperiod Scheduling (-26.7% power cost: $106.63 vs $145.46/kWh).
+	## Shifts the rack or DWC unit's grow lights strictly inside 08:00-17:00 LMST clear-sky solar surplus.
+	if enabled and not earth_mode and economy != null and not economy.is_unlock_active("cal_tou_unlocked"):
+		return {"ok": false, "error": "Unlock Cal's Daytime ROSA TOU schedule sheet in H1 B-01 NOC first."}
+	var target_unit: Dictionary = {}
+	var unit_kind := ""
+	if racks.has(unit_id):
+		target_unit = racks[unit_id]
+		unit_kind = "rack"
+	elif dwc_units.has(unit_id):
+		target_unit = dwc_units[unit_id]
+		unit_kind = "dwc"
+	else:
+		return {"ok": false, "error": "Unit '%s' not found (expected rack or DWC ID)." % unit_id}
+
+	target_unit["tou_daytime_only"] = enabled
+	var lights_updated := 0
+	for led_id: String in lights:
+		var l: Dictionary = lights[led_id]
+		var matches := (String(l.get("rack_id", "")) == unit_id) or (String(l.get("dwc_id", "")) == unit_id)
+		if not matches:
+			continue
+		l["tou_daytime_only"] = enabled
+		if enabled:
+			if not l.has("prev_photoperiod_h"):
+				l["prev_photoperiod_h"] = float(l.get("photoperiod_h", 16.0))
+			if not l.has("prev_start_hour_lmst"):
+				l["prev_start_hour_lmst"] = float(l.get("start_hour_lmst", 6.0))
+			set_light_schedule(led_id, 8.0, minf(float(l.get("photoperiod_h", 16.0)), 9.0))
+		else:
+			var restore_start := float(l.get("prev_start_hour_lmst", 6.0))
+			var restore_photo := float(l.get("prev_photoperiod_h", 16.0))
+			set_light_schedule(led_id, restore_start, restore_photo)
+		lights_updated += 1
+	_recompute_instant_power()
+	return {
+		"ok": true,
+		"unit_id": unit_id,
+		"unit_kind": unit_kind,
+		"tou_daytime_only": enabled,
+		"lights_updated": lights_updated,
+		"note": "Daytime ROSA TOU (08:00–17:00 LMST, $106.63/kWh) %s on %s." % ["ENABLED" if enabled else "DISABLED", String(target_unit.get("label", unit_id))],
+	}
+
+
+func set_reservoir_doser_v2(res_id: String, enabled: bool) -> Dictionary:
+	## Ollie (H3 B-02) Phase-Aware 4-Head Peristaltic Doser v2.0 Firmware.
+	## Auto-enforces gypsum mixing cooldown between Part A & Part B and adapts EC + A:B ratios by crop growth stage.
+	if not reservoirs.has(res_id):
+		return {"ok": false, "error": "Reservoir '%s' not found." % res_id}
+	if enabled and not earth_mode and economy != null and not economy.is_unlock_active("ollie_doser_v2_unlocked"):
+		return {"ok": false, "error": "Unlock Ollie's v2.0 Phase-Aware Doser Firmware in H3 B-02 first."}
+	var r: Dictionary = reservoirs[res_id]
+	if enabled and not bool(r.get("peristaltic_installed", false)):
+		return {"ok": false, "error": "Install a 4-Head Peristaltic Controller on this vessel first."}
+	r["doser_firmware_v2"] = enabled
+	var prof := get_reservoir_v2_crop_profile(res_id)
+	if enabled:
+		r["doser_v2_active_phase"] = String(prof["phase_label"])
+		r["peristaltic_target_ec"] = float(prof["target_ec"])
+		r["peristaltic_target_ph"] = float(prof["target_ph"])
+	else:
+		r["doser_v2_active_phase"] = ""
+	return {
+		"ok": true,
+		"res_id": res_id,
+		"doser_firmware_v2": enabled,
+		"profile": prof,
+	}
+
+
+func get_reservoir_v2_crop_profile(res_id: String) -> Dictionary:
+	## Inspects living crops served by res_id and returns Ollie v2.0 stage-adaptive target EC, pH, and Part A/B dosing multipliers.
+	var crop_counts := {"lettuce": 0, "tomato": 0, "potato": 0}
+	var dominant_stage := "vegetative"
+	var repro_votes := 0
+	var total_living := 0
+	for ch_id: String in channels:
+		var ch: Dictionary = channels[ch_id]
+		if String(ch.get("reservoir_id", "")) != res_id:
+			continue
+		for pid: String in ch.get("site_plants", []):
+			if pid == "" or not plants.has(pid):
+				continue
+			var pl: Dictionary = plants[pid]
+			if not bool(pl.get("alive", false)):
+				continue
+			total_living += 1
+			var ck := String(pl.get("crop_key", "lettuce"))
+			crop_counts[ck] = int(crop_counts.get(ck, 0)) + 1
+			var stg := String(pl.get("stage", "vegetative"))
+			if stg in ["flowering", "fruiting", "harvestable", "stolon", "tuberizing"]:
+				repro_votes += 1
+	var dom_crop := "lettuce"
+	var best_n := -1
+	for ck in ["tomato", "potato", "lettuce"]:
+		var n := int(crop_counts.get(ck, 0))
+		if n > best_n and n > 0:
+			best_n = n
+			dom_crop = ck
+	var is_repro := total_living > 0 and repro_votes * 2 >= total_living
+	if dom_crop == "tomato":
+		if is_repro:
+			dominant_stage = "fruiting"
+			return {
+				"crop_key": "tomato", "stage": dominant_stage, "phase_label": "Tomato Fruiting (High Ca / Anti-BER)",
+				"target_ec": 2.15, "target_ph": 5.95, "acid_band": 6.20, "part_a_ratio": 1.30, "part_b_ratio": 1.05,
+			}
+		return {
+			"crop_key": "tomato", "stage": "vegetative", "phase_label": "Tomato Vegetative",
+			"target_ec": 1.75, "target_ph": 5.90, "acid_band": 6.15, "part_a_ratio": 1.05, "part_b_ratio": 1.00,
+		}
+	elif dom_crop == "potato":
+		if is_repro:
+			dominant_stage = "tuberizing"
+			return {
+				"crop_key": "potato", "stage": dominant_stage, "phase_label": "Potato Tuber Bulking (High K/P)",
+				"target_ec": 2.05, "target_ph": 5.75, "acid_band": 6.00, "part_a_ratio": 0.85, "part_b_ratio": 1.30,
+			}
+		return {
+			"crop_key": "potato", "stage": "vegetative", "phase_label": "Potato Vegetative",
+			"target_ec": 1.60, "target_ph": 5.80, "acid_band": 6.05, "part_a_ratio": 1.00, "part_b_ratio": 1.05,
+		}
+	return {
+		"crop_key": "lettuce", "stage": "vegetative", "phase_label": "Lettuce Vegetative (Balanced 1/2-Hoagland)",
+		"target_ec": 1.25, "target_ph": 5.85, "acid_band": 6.05, "part_a_ratio": 1.00, "part_b_ratio": 1.00,
+	}
+
+
+# ==============================================================================
+# KEIKO (H2 B-01) COMPOST MINERAL-TEA NUTRIENT RECOVERY
+# ==============================================================================
+
+func _resolve_unit_reservoir_id(unit_id: String) -> String:
+	if reservoirs.has(unit_id):
+		return unit_id
+	if dwc_units.has(unit_id):
+		return String(dwc_units[unit_id].get("reservoir_id", ""))
+	if channels.has(unit_id):
+		return String(channels[unit_id].get("reservoir_id", ""))
+	if racks.has(unit_id):
+		for rid: String in reservoirs:
+			if String(reservoirs[rid].get("rack_id", "")) == unit_id:
+				return rid
+		for cid: String in channels:
+			if String(channels[cid].get("rack_id", "")) == unit_id:
+				var cr := String(channels[cid].get("reservoir_id", ""))
+				if cr != "" and reservoirs.has(cr):
+					return cr
+	return ""
+
+
+func compost_harvest_waste(unit_id: String = "") -> Dictionary:
+	## Collect pruned stems, root mats, dead plants, and senescent foliage into Keiko's compost bin.
+	if not earth_mode and economy != null and not economy.is_unlock_active("keiko_compost_unlocked"):
+		return {"ok": false, "error": "Unlock Keiko's Compost Mineral-Tea Digester in H2 B-01 first."}
+	var target_chs: Array[String] = []
+	if unit_id == "":
+		for cid: String in channels:
+			target_chs.append(cid)
+	elif racks.has(unit_id):
+		target_chs = get_rack_channels(unit_id, -1)
+	elif dwc_units.has(unit_id):
+		target_chs.append(String(dwc_units[unit_id].get("channel_id", "")))
+	elif channels.has(unit_id):
+		target_chs.append(unit_id)
+	else:
+		return {"ok": false, "error": "Unit '%s' not found." % unit_id}
+
+	var collected_kg := 0.0
+	var cleared_dead := 0
+	var living_trimmed := 0
+	for cid in target_chs:
+		if not channels.has(cid):
+			continue
+		var ch: Dictionary = channels[cid]
+		for i in range(int(ch["site_count"])):
+			var pid := String(ch["site_plants"][i])
+			if pid == "" or not plants.has(pid):
+				continue
+			var pl: Dictionary = plants[pid]
+			var alive := bool(pl.get("alive", false))
+			var stg := String(pl.get("stage", ""))
+			if not alive or stg == "senescent":
+				var mass_kg := maxf(0.06, float(pl.get("dry_kg", 0.0)) + float(pl.get("tissue_water_kg", 0.0)))
+				collected_kg += mass_kg
+				clear_site(cid, i)
+				cleared_dead += 1
+			else:
+				# Routine lower-leaf & root-mat pruning yields ~0.04 kg wet trim per mature living plant
+				living_trimmed += 1
+				collected_kg += 0.04
+
+	# Also sweep Grade C biomass from cold storage when running lab-wide sweep
+	if unit_id == "" and economy != null:
+		for ck in ["lettuce", "tomato", "potato"]:
+			var g_c := float((economy.inventory.get(ck, {}) as Dictionary).get("C", 0.0))
+			if g_c > 0.001:
+				economy.inventory[ck]["C"] = 0.0
+				collected_kg += g_c
+
+	if collected_kg <= 0.001:
+		return {"ok": false, "collected_kg": 0.0, "compost_biomass_kg": compost_biomass_kg, "cleared_dead": 0, "error": "No compostable biomass or dead plants found on this unit."}
+
+	compost_biomass_kg += collected_kg
+	return {
+		"ok": true,
+		"collected_kg": collected_kg,
+		"compost_biomass_kg": compost_biomass_kg,
+		"cleared_dead": cleared_dead,
+		"living_trimmed": living_trimmed,
+		"note": "Collected %.2f kg organic waste into Keiko's compost bin (total %.2f kg)." % [collected_kg, compost_biomass_kg],
+	}
+
+
+func brew_compost_tea(biomass_kg: float = -1.0) -> Dictionary:
+	## Aerobically mineralize accumulated compost biomass into concentrated Keiko Mineral Tea
+	## (600 mL nutrient tea per 1.0 kg wet biomass) for dosing back into hydroponic sumps.
+	if not earth_mode and economy != null and not economy.is_unlock_active("keiko_compost_unlocked"):
+		return {"ok": false, "error": "Unlock Keiko's Compost Mineral-Tea Digester in H2 B-01 first."}
+	var take_kg := compost_biomass_kg if biomass_kg < 0.0 else minf(maxf(biomass_kg, 0.0), compost_biomass_kg)
+	if take_kg < 0.02:
+		return {"ok": false, "error": "Need at least 0.02 kg of composted biomass to brew Mineral Tea (current %.2f kg)." % compost_biomass_kg}
+	compost_biomass_kg = maxf(0.0, compost_biomass_kg - take_kg)
+	var brewed_ml := take_kg * 600.0
+	compost_tea_ml += brewed_ml
+	_append_sample_log("compost_tea", "Keiko B-01 Digester", "Brewed %.0f mL Keiko Mineral Tea from %.2f kg biomass" % [brewed_ml, take_kg])
+	return {
+		"ok": true,
+		"used_biomass_kg": take_kg,
+		"brewed_ml": brewed_ml,
+		"compost_tea_ml": compost_tea_ml,
+		"compost_biomass_kg": compost_biomass_kg,
+		"note": "Brewed %.0f mL Keiko Mineral Tea (stock: %.0f mL)." % [brewed_ml, compost_tea_ml],
+	}
+
+
+func dose_compost_tea(unit_id: String, ml: float) -> Dictionary:
+	## Dose brewed Keiko Mineral Tea into a reservoir, rack sump, or DWC bucket — restoring
+	## real bio-mineralized N, P, K, Ca, Mg, Fe, and B ions while trimming Earth Hoagland spend!
+	if not earth_mode and economy != null and not economy.is_unlock_active("keiko_compost_unlocked"):
+		return {"ok": false, "error": "Unlock Keiko's Compost Mineral-Tea Digester in H2 B-01 first."}
+	var res_id := _resolve_unit_reservoir_id(unit_id)
+	if res_id == "" or not reservoirs.has(res_id):
+		return {"ok": false, "error": "No reservoir found for unit '%s'." % unit_id}
+	var r: Dictionary = reservoirs[res_id]
+	if float(r["water_l"]) <= 0.15:
+		return {"ok": false, "error": "Fill reservoir with water before dosing Keiko Mineral Tea."}
+	var req_ml := minf(maxf(ml, 0.0), compost_tea_ml)
+	if req_ml <= 0.5:
+		return {"ok": false, "error": "No brewed Keiko Mineral Tea available (brew compost waste first)."}
+
+	compost_tea_ml = maxf(0.0, compost_tea_ml - req_ml)
+	total_compost_tea_dosed_ml += req_ml
+	var liters := req_ml / 1000.0
+	# Balanced mineralized plant-ash / aerobic digestate molar concentrations (mol/L of concentrated tea)
+	var tea_mol_per_l := {
+		"N": 0.180,
+		"P": 0.028,
+		"K": 0.115,
+		"Ca": 0.045,
+		"Mg": 0.024,
+		"Fe": 0.0012,
+		"B": 0.0004,
+	}
+	var added_mmol := {}
+	for e in ELEMENTS:
+		var dmol := float(tea_mol_per_l.get(e, 0.0)) * liters
+		r["ions_mol"][e] = float(r["ions_mol"][e]) + dmol
+		added_mmol[e] = dmol * 1000.0
+	# Gentle chelated tea adds tiny fraction of ammonium (~8% of N) and negligible gypsum risk
+	r["nh4_mol"] = float(r.get("nh4_mol", 0.0)) + float(tea_mol_per_l["N"]) * liters * 0.08
+	r["water_l"] = minf(float(r["capacity_l"]), float(r["water_l"]) + liters)
+	_recompute_solution_state(r)
+	_append_sample_log("compost_tea", String(r["label"]), "Dosed %.0f mL Keiko Mineral Tea -> EC %.2f dS/m, pH %.2f" % [req_ml, float(r["ec_ds_m"]), float(r["ph"])], float(r["ec_ds_m"]), float(r["ph"]), float(r["temp_c"]))
+	return {
+		"ok": true,
+		"res_id": res_id,
+		"dosed_ml": req_ml,
+		"compost_tea_ml": compost_tea_ml,
+		"ec_ds_m": float(r["ec_ds_m"]),
+		"ph": float(r["ph"]),
+		"ions_added_mmol": added_mmol,
+		"note": "Dosed %.0f mL Keiko Mineral Tea into %s (EC %.2f dS/m)." % [req_ml, String(r["label"]), float(r["ec_ds_m"])],
+	}
 
 
 func _normalize_crop_key(crop_key: String) -> String:
@@ -2003,6 +2395,8 @@ func seed_site(ch_id: String, site_idx: int, crop_key: String = "lettuce", note_
 		"planted_clock": format_clock(),
 		"planted_sol": cur_sol,
 		"planted_date": cur_date,
+		"plug_material": "earth",
+		"plug_certified": true,
 	}
 	ch["site_plants"][site_idx] = pid
 	if is_dwc_c and dwc_id != "" and dwc_units.has(dwc_id):
@@ -2037,20 +2431,29 @@ func seed_dwc_site(dwc_id: String, site_idx: int, crop_key: String) -> Dictionar
 		return {"ok": false, "reason": "DWC basket is already occupied."}
 	var ck := _normalize_crop_key(crop_key)
 	var source_note := ""
+	var plug_mat := "earth"
+	var plug_cert := true
 	if ck == "potato":
 		source_note = "Planted Norland seed tuber in upper air-gap basket."
 	else:
-		# Prefer matching rooted plug from germination tray if one exists; otherwise direct-sow with a sterile rockwool plug
+		# Prefer matching rooted plug from germination tray if one exists; otherwise direct-sow with a sterile plug
 		var plug := take_rooted_plug_from_bath("", ck)
 		if bool(plug.get("ok", false)):
+			plug_mat = String(plug.get("plug_material", "earth"))
+			plug_cert = bool(plug.get("plug_certified", true))
 			source_note = "Transplanted rooted %s plug from %s." % [CROP_SPECS[ck]["short_name"], String(plug["bath_label"])]
 		else:
-			if sterile_rockwool_plugs <= 0:
+			var used_plug := _consume_sterile_plug()
+			if not bool(used_plug.get("ok", false)):
 				return {"ok": false, "reason": "No sterile rockwool plugs left — open a reserve pack or autoclave used plugs."}
-			sterile_rockwool_plugs -= 1
-			source_note = "Direct-seeded %s in sterile basalt rockwool net cup." % CROP_SPECS[ck]["short_name"]
+			plug_mat = String(used_plug.get("plug_material", "earth"))
+			plug_cert = bool(used_plug.get("plug_certified", true))
+			source_note = "Direct-seeded %s in sterile %s net cup." % [CROP_SPECS[ck]["short_name"], "Martian basalt wool" if plug_mat == "basalt" else "basalt rockwool"]
 	var pid := seed_site(ch_id, site_idx, ck)
-	return {"ok": pid != "", "plant_id": pid, "crop_key": ck, "note": source_note}
+	if pid != "" and plants.has(pid):
+		plants[pid]["plug_material"] = plug_mat
+		plants[pid]["plug_certified"] = plug_cert
+	return {"ok": pid != "", "plant_id": pid, "crop_key": ck, "plug_material": plug_mat, "note": source_note}
 
 
 func seed_all_empty(ch_id: String, crop_key: String = "lettuce") -> int:
@@ -2111,6 +2514,9 @@ func harvest_site(ch_id: String, site_idx: int) -> Dictionary:
 		p["total_harvested_g"] = float(p.get("total_harvested_g", 0.0)) + edible_fresh_g
 		if economy != null and not earth_mode:
 			grade_info = economy.record_harvest_yield(ck, edible_fresh_g, p)
+			if economy.is_unlock_active("keiko_compost_unlocked"):
+				# Retain ~18% inedible roots & outer stem trim for Keiko's mineral-tea digester
+				compost_biomass_kg += (edible_fresh_g / 1000.0) * 0.18
 	var harvest_grade := String(grade_info.get("grade", "B"))
 	var harvest_health := float(grade_info.get("health", 0.8))
 	var harvest_grade_reason := String(grade_info.get("reason", ""))
@@ -2635,10 +3041,14 @@ func sow_bath_slot(slot_idx: int, bath_id: String = "", crop_key: String = "lett
 	var ck := _normalize_crop_key(crop_key)
 	if ck == "potato":
 		ck = "lettuce" # Potatoes are started from seed tubers in Air-Gap DWC baskets, not 15-cell rockwool trays
-	sterile_rockwool_plugs -= 1
+	var consumed := _consume_sterile_plug()
+	if not bool(consumed.get("ok", false)):
+		return false
 	s["state"] = "dormant"
 	s["crop_key"] = ck
 	s["cultivar"] = String(CROP_SPECS[ck]["cultivar"])
+	s["plug_material"] = String(consumed.get("plug_material", "earth"))
+	s["plug_certified"] = bool(consumed.get("plug_certified", true))
 	s["age_h"] = 0.0
 	s["progress_h"] = 0.0
 	s["sown_sol"] = get_current_sol()
@@ -2892,11 +3302,14 @@ func take_rooted_plug_from_bath(preferred_bath_id: String = "", required_crop_ke
 				var y_rad := float(s.get("yaw_rad", 0.0))
 				var t_deg := float(s.get("tilt_deg", 4.0))
 				var l_spr := float(s.get("leaf_spread", 1.0))
+				var p_mat := String(s.get("plug_material", "earth"))
+				var p_cert := bool(s.get("plug_certified", true))
 				clear_bath_slot(i, bid, false)
 				return {
 					"ok": true, "bath_id": bid, "bath_label": String(gb["label"]),
 					"slot_idx": i, "cultivar": cult, "crop_key": ck,
 					"height_scale": h_sc, "yaw_rad": y_rad, "tilt_deg": t_deg, "leaf_spread": l_spr,
+					"plug_material": p_mat, "plug_certified": p_cert,
 				}
 	return {"ok": false}
 
@@ -2928,6 +3341,10 @@ func transplant_from_bath(ch_id: String, site_idx: int, preferred_bath_id: Strin
 			plants[pid]["tilt_deg"] = float(plug["tilt_deg"])
 		if plug.has("leaf_spread"):
 			plants[pid]["leaf_spread"] = float(plug["leaf_spread"])
+		if plug.has("plug_material"):
+			plants[pid]["plug_material"] = String(plug["plug_material"])
+		if plug.has("plug_certified"):
+			plants[pid]["plug_certified"] = bool(plug["plug_certified"])
 	return {
 		"ok": pid != "",
 		"plant_id": pid,
@@ -3028,10 +3445,14 @@ func _step_germination_bath(dt_h: float) -> float:
 		if has_contact:
 			rate = (1.0 if air_on else 0.35) * (1.0 if light_on else 0.55)
 
+		var has_uncert_basalt := false
+		var tessa_certified := earth_mode or (economy != null and economy.is_unlock_active("tessa_leachate_certified"))
 		for s: Dictionary in gb.get("slots", []):
 			var st := String(s.get("state", "empty"))
 			if st == "empty":
 				continue
+			if String(s.get("plug_material", "earth")) == "basalt" and not bool(s.get("plug_certified", true)) and not tessa_certified:
+				has_uncert_basalt = true
 			s["age_h"] = float(s.get("age_h", 0.0)) + dt_h
 			if rate > 0.0:
 				var prog := float(s.get("progress_h", 0.0)) + dt_h * rate
@@ -3052,6 +3473,8 @@ func _step_germination_bath(dt_h: float) -> float:
 					s["state"] = "dormant"
 				if gp >= 0.05 and not earth_mode and not first_mars_sprout_logged:
 					_record_first_mars_sprout(bid, int(s.get("idx", 0)), String(s.get("crop_key", "lettuce")))
+		if has_contact and has_uncert_basalt:
+			gb["ph"] = clampf(float(gb.get("ph", 6.0)) + (0.18 / MARS_SOL_HOURS) * dt_h, 4.0, 8.6)
 	return total_w
 
 
@@ -3687,6 +4110,11 @@ func is_light_on_now(led: Dictionary) -> bool:
 	var photo := float(led["photoperiod_h"])
 	if photo <= 0.01:
 		return false
+	if bool(led.get("tou_daytime_only", false)):
+		# Cal's Daytime ROSA TOU schedule locks grow bars strictly inside 08:00-17:00 LMST
+		var lmst_h := get_current_lmst_hour()
+		var win_len := clampf(photo, 0.0, 9.0)
+		return lmst_h >= 8.0 and lmst_h < (8.0 + win_len)
 	if photo >= 23.99:
 		return true
 	if mars_clock_linked:
@@ -4335,11 +4763,45 @@ func step_hour(dt_h: float) -> void:
 					site_ppfd = cached_ppfds[site_idx] if site_idx < cached_ppfds.size() else 18.0
 				_step_plant(plants[pid], ch, r, dt_h, ph_avail, site_ppfd, vpd_kpa, f_co2, f_temp, ch_photoperiod)
 
-	# 4. Recompute reservoir chemistry & check critical alerts
+	# 4. Recompute reservoir chemistry, uncertified basalt wool CaO/FeO leachate drift & critical alerts
+	var tessa_certified_now := earth_mode or (economy != null and economy.is_unlock_active("tessa_leachate_certified"))
+	var res_has_uncert_basalt := {}
+	if not tessa_certified_now:
+		for ch_id_b: String in channels:
+			var ch_b: Dictionary = channels[ch_id_b]
+			var rid_b := String(ch_b.get("reservoir_id", ""))
+			if rid_b == "":
+				continue
+			for pid_b: String in ch_b.get("site_plants", []):
+				if pid_b != "" and plants.has(pid_b):
+					var pl_b: Dictionary = plants[pid_b]
+					if bool(pl_b.get("alive", false)) and String(pl_b.get("plug_material", "earth")) == "basalt" and not bool(pl_b.get("plug_certified", true)):
+						res_has_uncert_basalt[rid_b] = true
+						break
+
 	for res_id: String in reservoirs:
 		var r: Dictionary = reservoirs[res_id]
 		var old_ph := float(r["ph"])
 		_recompute_solution_state(r)
+		# Raw uncertified Martian Basalt Wool leaches mild CaO/FeO alkalinity (+0.18 pH/sol) until Tessa certifies rinse protocol!
+		if bool(res_has_uncert_basalt.get(res_id, false)) and float(r["water_l"]) > 0.15:
+			var vol_b := float(r["water_l"])
+			var cur_ph_b := float(r["ph"])
+			var target_ph_b := minf(8.4, cur_ph_b + (0.18 / MARS_SOL_HOURS) * dt_h)
+			if target_ph_b > cur_ph_b + 1e-5:
+				var dic_m_b := float(r.get("dic_mol", vol_b * UTILITY_WATER_DIC_MOL_L)) / vol_b
+				var p_m_b := float(r["ions_mol"]["P"]) / vol_b
+				var alk_lo := float(r["alkalinity_meq"])
+				var alk_hi := alk_lo + maxf(0.25, vol_b * 0.45)
+				for _it in range(14):
+					var alk_mid := 0.5 * (alk_lo + alk_hi)
+					var ph_mid := _solve_carbonate_phosphate_ph((alk_mid / vol_b) * 0.001, dic_m_b, p_m_b)
+					if ph_mid < target_ph_b:
+						alk_lo = alk_mid
+					else:
+						alk_hi = alk_mid
+				r["alkalinity_meq"] = 0.5 * (alk_lo + alk_hi)
+				_recompute_solution_state(r)
 		if float(r["water_l"]) > 0.15 and float(r["ph"]) > old_ph + 0.002:
 			if float(r["ph"]) >= 6.25 and _reservoir_has_living_plants(res_id):
 				r["ph_drift_observed"] = true
@@ -4403,6 +4865,19 @@ func _run_peristaltic_step(r: Dictionary, dt_h: float, pump_running: bool) -> bo
 	var measured_ec := get_inline_measured_ec(r)
 	var measured_ph := get_inline_measured_ph(r)
 
+	# Ollie (H3 B-02) v2.0 Phase-Aware Doser Firmware:
+	# (a) Auto-enforces gypsum mixing cooldown between Part A & Part B (zero gypsum precipitate!),
+	# (b) Adapts target EC, pH upper band, and Part A/B dose ratios automatically to dominant crop growth stage!
+	var v2_active := bool(r.get("doser_firmware_v2", false))
+	var v2_profile: Dictionary = {}
+	if v2_active:
+		v2_profile = get_reservoir_v2_crop_profile(String(r["id"]))
+		r["doser_v2_active_phase"] = String(v2_profile["phase_label"])
+		r["peristaltic_target_ec"] = float(v2_profile["target_ec"])
+		r["peristaltic_target_ph"] = float(v2_profile["target_ph"])
+	var fired_a_this_step := false
+	var fired_b_this_step := false
+
 	for rule: Dictionary in rules:
 		if not bool(rule.get("enabled", true)):
 			rule["pending_since_h"] = -1.0
@@ -4417,6 +4892,18 @@ func _run_peristaltic_step(r: Dictionary, dt_h: float, pump_running: bool) -> bo
 		var cd_min := float(rule.get("cooldown_min", 15.0))
 		var delay_min := float(rule.get("delay_min", 0.0))
 
+		if v2_active:
+			if metric == "ec" and op == "<":
+				thr = float(v2_profile["target_ec"])
+			elif metric == "ph" and op == ">":
+				thr = float(v2_profile["acid_band"])
+			if ch_key == "part_a":
+				dose_ml *= float(v2_profile["part_a_ratio"])
+			elif ch_key == "part_b":
+				dose_ml *= float(v2_profile["part_b_ratio"])
+				# Auto-enforce at least 6 min circulation mixing cooldown between Part A and Part B
+				delay_min = maxf(delay_min, 6.0)
+
 		# Cooldown lockout check (minutes since this rule last fired)
 		var since_fire_min := (sim_hours - float(rule.get("last_fired_h", -999.0))) * 60.0
 		if since_fire_min < cd_min - 0.01:
@@ -4427,6 +4914,30 @@ func _run_peristaltic_step(r: Dictionary, dt_h: float, pump_running: bool) -> bo
 		if not triggered:
 			rule["pending_since_h"] = -1.0
 			continue
+
+		# Ollie v2.0 Gypsum Mixing Safety Interlock: never collide unmixed Part A and Part B!
+		if v2_active and (ch_key == "part_a" or ch_key == "part_b"):
+			var opp_unmixed := float(r.get("unmixed_a_ml", 0.0)) if ch_key == "part_b" else float(r.get("unmixed_b_ml", 0.0))
+			var opp_fired := fired_a_this_step if ch_key == "part_b" else fired_b_this_step
+			if opp_unmixed > MIX_SAFE_THRESHOLD_ML or opp_fired:
+				if not pump_running or vol < 1.5:
+					# Refuse A/B dosing into stagnant tank where concentrate cannot mix safely
+					continue
+				var safe_wait_h := maxf(6.0, delay_min) / 60.0
+				if dt_h + 1e-6 >= safe_wait_h:
+					# Coarse bunk-skip tick: circulation pump clears unmixed opposite concentrate before dosing!
+					var mix_clear := exp(-safe_wait_h / 0.024)
+					r["unmixed_a_ml"] = float(r.get("unmixed_a_ml", 0.0)) * mix_clear
+					r["unmixed_b_ml"] = float(r.get("unmixed_b_ml", 0.0)) * mix_clear
+					if float(r["unmixed_a_ml"]) < MIX_SAFE_THRESHOLD_ML:
+						r["unmixed_a_ml"] = 0.0
+					if float(r["unmixed_b_ml"]) < MIX_SAFE_THRESHOLD_ML:
+						r["unmixed_b_ml"] = 0.0
+				else:
+					# Fine live tick: hold pending until real circulation mixing drops opposite concentrate < 2.0 mL!
+					if float(rule.get("pending_since_h", -1.0)) < 0.0:
+						rule["pending_since_h"] = sim_hours
+					continue
 
 		# Stagger / mixing delay check:
 		# On fine live ticks (dt_h < delay), count real elapsed sim minutes in pending_since_h.
@@ -4468,6 +4979,10 @@ func _run_peristaltic_step(r: Dictionary, dt_h: float, pump_running: bool) -> bo
 		if actual > 0.0:
 			dosed = true
 			head_active[head_idx] = true
+			if ch_key == "part_a":
+				fired_a_this_step = true
+			elif ch_key == "part_b":
+				fired_b_this_step = true
 			rule["last_fired_h"] = sim_hours
 			rule["pending_since_h"] = -1.0
 			rule["fired_count"] = int(rule.get("fired_count", 0)) + 1
@@ -5357,11 +5872,16 @@ func reset_state() -> void:
 	acid_cliff_observed = false
 	manual_ph_up_recoveries = 0
 	acid_cliff_recovered_verified = false
-	sterile_rockwool_plugs = INITIAL_STERILE_PLUGS
+	earth_rockwool_plugs = INITIAL_STERILE_PLUGS
+	basalt_wool_plugs = 0
+	use_basalt_plugs = false
 	used_rockwool_plugs = 0
 	rockwool_reserve_packs = INITIAL_RESERVE_PACKS
 	total_plugs_autoclaved = 0
 	total_plugs_discarded_attrition = 0
+	compost_biomass_kg = 0.0
+	compost_tea_ml = 0.0
+	total_compost_tea_dosed_ml = 0.0
 	has_copied_dosing_ruleset = false
 	copied_dosing_ruleset_json = ""
 	racks.clear()
@@ -5434,10 +5954,16 @@ func serialize_state() -> Dictionary:
 		"jugs": _to_json_safe(jugs),
 		"handheld_probe": _to_json_safe(handheld_probe),
 		"sterile_rockwool_plugs": sterile_rockwool_plugs,
+		"earth_rockwool_plugs": earth_rockwool_plugs,
+		"basalt_wool_plugs": basalt_wool_plugs,
+		"use_basalt_plugs": use_basalt_plugs,
 		"used_rockwool_plugs": used_rockwool_plugs,
 		"rockwool_reserve_packs": rockwool_reserve_packs,
 		"total_plugs_autoclaved": total_plugs_autoclaved,
 		"total_plugs_discarded_attrition": total_plugs_discarded_attrition,
+		"compost_biomass_kg": compost_biomass_kg,
+		"compost_tea_ml": compost_tea_ml,
+		"total_compost_tea_dosed_ml": total_compost_tea_dosed_ml,
 		"autoclave": _to_json_safe(autoclave),
 		"has_copied_dosing_ruleset": has_copied_dosing_ruleset,
 		"copied_dosing_ruleset_json": copied_dosing_ruleset_json,
@@ -5532,12 +6058,21 @@ func deserialize_state(data: Dictionary) -> bool:
 		var lbc: Variant = sp.get("last_buffer_check", {})
 		handheld_probe["last_buffer_check"] = (lbc as Dictionary).duplicate(true) if lbc is Dictionary else {}
 
-	# Rockwool & autoclave
-	sterile_rockwool_plugs = maxi(0, int(data.get("sterile_rockwool_plugs", INITIAL_STERILE_PLUGS)))
+	# Rockwool, Martian Basalt Wool, Keiko compost tea & autoclave (100% legacy save compatible!)
+	if data.has("earth_rockwool_plugs") or data.has("basalt_wool_plugs"):
+		earth_rockwool_plugs = maxi(0, int(data.get("earth_rockwool_plugs", INITIAL_STERILE_PLUGS)))
+		basalt_wool_plugs = maxi(0, int(data.get("basalt_wool_plugs", 0)))
+	else:
+		earth_rockwool_plugs = maxi(0, int(data.get("sterile_rockwool_plugs", INITIAL_STERILE_PLUGS)))
+		basalt_wool_plugs = 0
+	use_basalt_plugs = bool(data.get("use_basalt_plugs", false))
 	used_rockwool_plugs = maxi(0, int(data.get("used_rockwool_plugs", 0)))
 	rockwool_reserve_packs = maxi(0, int(data.get("rockwool_reserve_packs", INITIAL_RESERVE_PACKS)))
 	total_plugs_autoclaved = maxi(0, int(data.get("total_plugs_autoclaved", 0)))
 	total_plugs_discarded_attrition = maxi(0, int(data.get("total_plugs_discarded_attrition", 0)))
+	compost_biomass_kg = maxf(0.0, float(data.get("compost_biomass_kg", 0.0)))
+	compost_tea_ml = maxf(0.0, float(data.get("compost_tea_ml", 0.0)))
+	total_compost_tea_dosed_ml = maxf(0.0, float(data.get("total_compost_tea_dosed_ml", 0.0)))
 	var raw_ac: Variant = data.get("autoclave", null)
 	if raw_ac is Dictionary:
 		var sac: Dictionary = raw_ac
@@ -5591,6 +6126,8 @@ func deserialize_state(data: Dictionary) -> bool:
 			src["pos"] = _vec3_from_variant(src.get("pos", Vector3.ZERO))
 			src["yaw"] = float(src.get("yaw", 0.0))
 			src["tiers"] = int(src.get("tiers", 1))
+			src["fixed_led_height"] = bool(src.get("fixed_led_height", int(src["tiers"]) >= 3))
+			src["tou_daytime_only"] = bool(src.get("tou_daytime_only", false))
 			src["tier_heights"] = _to_float_array(src.get("tier_heights", [0.84]))
 			var restored_notes: Dictionary = {}
 			var raw_notes: Variant = src.get("tier_notes", {})
@@ -5618,6 +6155,7 @@ func deserialize_state(data: Dictionary) -> bool:
 			src["pos"] = _vec3_from_variant(src.get("pos", Vector3.ZERO))
 			src["yaw"] = float(src.get("yaw", 0.0))
 			src["site_count"] = int(src.get("site_count", 1))
+			src["tou_daytime_only"] = bool(src.get("tou_daytime_only", false))
 			src["started_sol"] = int(src.get("started_sol", 0))
 			src["started_date"] = String(src.get("started_date", ""))
 			src["crop_key"] = String(src.get("crop_key", ""))
@@ -5637,6 +6175,8 @@ func deserialize_state(data: Dictionary) -> bool:
 			src["pump_fault"] = bool(src.get("pump_fault", false))
 			src["peristaltic_installed"] = bool(src.get("peristaltic_installed", false))
 			src["peristaltic_enabled"] = bool(src.get("peristaltic_enabled", false))
+			src["doser_firmware_v2"] = bool(src.get("doser_firmware_v2", false))
+			src["doser_v2_active_phase"] = String(src.get("doser_v2_active_phase", ""))
 			src["peristaltic_poll_interval_min"] = clampf(float(src.get("peristaltic_poll_interval_min", 30.0)), 5.0, 180.0)
 			src["peristaltic_last_poll_h"] = float(src.get("peristaltic_last_poll_h", -999.0))
 			src["peristaltic_head_active"] = _to_bool_array(src.get("peristaltic_head_active", [false, false, false, false]), 4)
@@ -5678,6 +6218,8 @@ func deserialize_state(data: Dictionary) -> bool:
 			src["tier_idx"] = int(src.get("tier_idx", 0))
 			src["bar_count"] = int(src.get("bar_count", 2))
 			src["bar_z_offsets"] = _to_float_array(src.get("bar_z_offsets", [0.0]))
+			src["fixed_height"] = bool(src.get("fixed_height", false))
+			src["tou_daytime_only"] = bool(src.get("tou_daytime_only", false))
 			src["enabled"] = bool(src.get("enabled", true))
 			lights[led_id] = src
 
@@ -5695,6 +6237,8 @@ func deserialize_state(data: Dictionary) -> bool:
 			src["flush_age_h"] = maxf(0.0, float(src.get("flush_age_h", 0.0)))
 			src["planted_sol"] = maxi(1, int(src.get("planted_sol", 1)))
 			src["planted_date"] = String(src.get("planted_date", "Sol 1"))
+			src["plug_material"] = String(src.get("plug_material", "earth"))
+			src["plug_certified"] = bool(src.get("plug_certified", true))
 			src["germ_offset_h"] = float(src.get("germ_offset_h", 0.0))
 			src["germ_progress"] = float(src.get("germ_progress", 1.0 if String(src.get("stage", "germinating")) != "germinating" else 0.5))
 			src["visual_seed"] = int(src.get("visual_seed", _sim_hash_int(pid, 17)))
@@ -5743,6 +6287,8 @@ func deserialize_state(data: Dictionary) -> bool:
 						sd["sown_clock"] = String(sd.get("sown_clock", ""))
 						sd["sown_date"] = String(sd.get("sown_date", ""))
 						sd["sown_sim_h"] = float(sd.get("sown_sim_h", -1.0))
+						sd["plug_material"] = String(sd.get("plug_material", "earth"))
+						sd["plug_certified"] = bool(sd.get("plug_certified", true))
 						restored_slots.append(sd)
 			src["slots"] = restored_slots
 			germination_baths[bid] = src
@@ -5820,6 +6366,8 @@ func get_save_summary() -> Dictionary:
 		"earth_mode": earth_mode,
 		"cash_balance": economy.cash_balance if economy != null else 45000.0,
 		"unread_inbox": economy.get_unread_count() if economy != null else 0,
+		"storm_state": economy.storm_state if economy != null else "CLEAR",
+		"dust_tau": economy.dust_tau if economy != null else 0.35,
 	}
 
 

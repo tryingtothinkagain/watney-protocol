@@ -632,6 +632,8 @@ static func collect_scene_state(scene_root: Node, slot_id: String, label: String
 		"dwc_units": int(hydro_sum.get("dwc_units", 0)),
 		"cash_balance": float(hydro_sum.get("cash_balance", 45000.0)),
 		"unread_inbox": int(hydro_sum.get("unread_inbox", 0)),
+		"storm_state": String(hydro_sum.get("storm_state", "CLEAR")),
+		"dust_tau": float(hydro_sum.get("dust_tau", 0.35)),
 	}
 
 	return {

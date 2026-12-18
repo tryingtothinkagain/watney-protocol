@@ -18,6 +18,7 @@ extends CharacterBody3D
 
 const SETTINGS_PATH := "user://settings.cfg"
 const HOVER_OUTLINE_SHADER := preload("res://shaders/hover_outline.gdshader")
+const EvaSuitControllerScript := preload("res://scripts/core/eva_suit_controller.gd")
 const BASE_LOOK_SENS := 0.0012
 const DEFAULT_SENS_SCALE := 0.75
 const MIN_SENS_SCALE := 0.05
@@ -72,6 +73,7 @@ var _hydro_mgr: Node = null
 var _mars_clock: Node = null
 var _menu_ctrl: Node = null
 var _earth_ctrl: Node = null
+var eva_suit: EvaSuitControllerScript = null
 
 var _sens_scale: float = DEFAULT_SENS_SCALE
 var _settings_open: bool = false
@@ -121,6 +123,9 @@ func _ready() -> void:
 	_build_interact_hud()
 	_build_settings_ui()
 	_spawn_player_lab()
+	eva_suit = EvaSuitControllerScript.new()
+	add_child(eva_suit)
+	eva_suit.setup(self, not _is_earth_tutorial(), false)
 	Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
 	call_deferred("_bind_hydro_manager")
 	print("WalkCamera ready in H2 Player Lab at ", global_position)
@@ -143,6 +148,12 @@ func _bind_hydro_manager() -> void:
 	_refresh_time_speed_ui()
 	_refresh_construction_scrubber_ui()
 	_append_hyperspeed_to_bottom_left_hint()
+	if eva_suit != null:
+		eva_suit.set_enabled(not _is_earth_tutorial())
+		if not eva_suit.is_initial_suit_synced():
+			eva_suit.sync_initial_suit_for_position(global_position)
+		else:
+			eva_suit.reset_position_tracking(global_position)
 
 
 func _append_hyperspeed_to_bottom_left_hint() -> void:
@@ -197,13 +208,20 @@ func _is_earth_tutorial() -> bool:
 	return false
 
 
+func get_eva_suit_controller() -> EvaSuitControllerScript:
+	return eva_suit
+
+
 func serialize_player_state() -> Dictionary:
-	return {
+	var out := {
 		"pos": [global_position.x, global_position.y, global_position.z],
 		"yaw": _yaw,
 		"pitch": _pitch,
 		"crouching": _crouching,
 	}
+	if eva_suit != null:
+		out["eva_suit"] = eva_suit.get_state_dict()
+	return out
 
 
 func deserialize_player_state(state: Dictionary) -> void:
@@ -225,6 +243,12 @@ func deserialize_player_state(state: Dictionary) -> void:
 		_crouching = bool(state["crouching"])
 		_apply_crouch()
 	reset_physics_interpolation()
+	if eva_suit != null and not bool(state.get("skip_eva_sync", false)):
+		var eva_v: Variant = state.get("eva_suit", null)
+		if eva_v is Dictionary and not (eva_v as Dictionary).is_empty():
+			eva_suit.load_state_dict(eva_v as Dictionary)
+		else:
+			eva_suit.sync_initial_suit_for_position(global_position)
 
 
 func _ensure_mars_clock() -> Node:
@@ -479,6 +503,10 @@ func set_sensitivity_scale(new_scale: float, show_toast: bool = false) -> void:
 func _step_sensitivity(dir: int) -> void:
 	var step := 0.05 if (_sens_scale < 0.30 or (_sens_scale <= 0.30 and dir < 0)) else 0.10
 	set_sensitivity_scale(_sens_scale + float(dir) * step, true)
+
+
+func show_toast(msg: String) -> void:
+	_show_toast(msg)
 
 
 func _show_toast(msg: String) -> void:
@@ -816,6 +844,8 @@ func _process(delta: float) -> void:
 			_toast_box.visible = false
 		elif _toast_timer < 0.55:
 			_toast_box.modulate.a = clampf(_toast_timer / 0.55, 0.0, 1.0)
+	if eva_suit != null:
+		eva_suit.update_visuals(delta, _is_modal_open(), _is_menu_blocking())
 
 
 func _build_interact_hud() -> void:
@@ -1004,6 +1034,12 @@ func _unhandled_input(event: InputEvent) -> void:
 				_apply_crouch()
 			KEY_F:
 				_try_interact()
+			KEY_G:
+				if not _is_earth_tutorial() and eva_suit != null:
+					var vp_g := get_viewport()
+					var focus_g: Control = vp_g.gui_get_focus_owner() if vp_g != null else null
+					if not (focus_g is LineEdit or focus_g is TextEdit):
+						eva_suit.toggle_suit_at_airlock()
 	elif event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_RIGHT:
 		if _is_modal_open():
 			var h_r: Object = _hydro_mgr.get("hud") if _hydro_mgr != null else null
@@ -1349,7 +1385,10 @@ func _physics_process(delta: float) -> void:
 	if wish != Vector3.ZERO:
 		wish = wish.normalized()
 
-	step_movement(wish, Input.is_key_pressed(KEY_SHIFT), Input.is_key_pressed(KEY_SPACE), delta)
+	var sprinting := Input.is_key_pressed(KEY_SHIFT)
+	step_movement(wish, sprinting, Input.is_key_pressed(KEY_SPACE), delta)
+	if eva_suit != null:
+		eva_suit.step_from_player(delta, sprinting, hyperspeed_enabled)
 	_update_interact_hover()
 
 
@@ -1378,6 +1417,8 @@ func _spawn_living() -> void:
 	_crouching = false
 	_apply_crouch()
 	reset_physics_interpolation()
+	if eva_suit != null:
+		eva_suit.reset_position_tracking(global_position)
 
 
 func _spawn_basement() -> void:
@@ -1391,6 +1432,8 @@ func _spawn_basement() -> void:
 	_crouching = false
 	_apply_crouch()
 	reset_physics_interpolation()
+	if eva_suit != null:
+		eva_suit.reset_position_tracking(global_position)
 
 
 func _spawn_stair_top() -> void:
@@ -1404,6 +1447,8 @@ func _spawn_stair_top() -> void:
 	_crouching = false
 	_apply_crouch()
 	reset_physics_interpolation()
+	if eva_suit != null:
+		eva_suit.reset_position_tracking(global_position)
 
 
 func _spawn_player_lab() -> void:
@@ -1417,3 +1462,5 @@ func _spawn_player_lab() -> void:
 	_crouching = false
 	_apply_crouch()
 	reset_physics_interpolation()
+	if eva_suit != null:
+		eva_suit.reset_position_tracking(global_position)

@@ -1,0 +1,285 @@
+{
+  "asset": "ISRU-ICE-01",
+  "glb_filename": "isru_ice_01_melter.glb",
+  "display_name": "Permafrost Ice Melter & Slurry Processor (65 kWth FSP-3 Co-Gen)",
+  "world_site_xz": [
+    -84.0,
+    21.5
+  ],
+  "origin_contract": "Centered at (0,0,0), strictly floor-flush y_min = 0.0000 m on Mars grade.",
+  "total_tris": 20602,
+  "tri_budget": [
+    14000,
+    22000
+  ],
+  "tri_budget_pass": true,
+  "material_count": 6,
+  "material_budget_max": 6,
+  "material_budget_pass": true,
+  "materials": [
+    "Mat_ISRU_GaugeGlass",
+    "Mat_ISRU_GoldMLI_2K",
+    "Mat_ISRU_GratingDeck_2K",
+    "Mat_ISRU_SCADA_Placards_2K",
+    "Mat_ISRU_SafetyPipes_2K",
+    "Mat_ISRU_TiSteel_2K"
+  ],
+  "overall_bounds_godot": {
+    "min": [
+      -4.78,
+      0.0,
+      -3.166
+    ],
+    "max": [
+      4.8,
+      3.85,
+      3.1742
+    ],
+    "size": [
+      9.58,
+      3.85,
+      6.3402
+    ],
+    "envelope_target": {
+      "x": [
+        -4.8,
+        4.8
+      ],
+      "y": [
+        0.0,
+        3.85
+      ],
+      "z": [
+        -3.2,
+        3.2
+      ]
+    },
+    "bounds_pass": true
+  },
+  "sockets_godot": {
+    "Condenser_SteamVent_Top": [
+      -3.96,
+      3.85,
+      -1.66
+    ],
+    "FSP3_Syltherm_Supply_West": [
+      -4.75,
+      0.54,
+      -0.22
+    ],
+    "FSP3_Syltherm_Return_West": [
+      -4.75,
+      0.54,
+      0.22
+    ],
+    "FSP3_Syltherm_Header_Mid_West": [
+      -4.75,
+      0.54,
+      0.0
+    ],
+    "Meltwater_50mm_Outlet_South": [
+      -2.18,
+      0.64,
+      -3.15
+    ],
+    "DryTailings_RotaryChute_North": [
+      -3.15,
+      0.92,
+      3.15
+    ],
+    "EastGrizzly_DumpTarget_Center": [
+      3.65,
+      1.15,
+      0.0
+    ],
+    "ISRU_StatusBeacon_Pivot": [
+      -3.96,
+      3.68,
+      -1.22
+    ]
+  },
+  "wave2_construction_controller_notes": {
+    "steam_particles_local_offset": [
+      -3.96,
+      3.85,
+      -1.66
+    ],
+    "glass_nodes_disable_shadows": [
+      "ISRU_GaugeGlass",
+      "ISRU_StatusBeacon"
+    ],
+    "hopper_east_rim_y_m": 1.15,
+    "rotary_drum_diameter_m": 1.35,
+    "rotary_drum_length_m": 4.4
+  },
+  "subnodes": {
+    "ISRU_EastHopper_Airlock": {
+      "tris": 2502,
+      "local_pivot_godot": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "aabb_min_godot": [
+        1.9027,
+        0.0,
+        -2.01
+      ],
+      "aabb_max_godot": [
+        4.8,
+        2.5479,
+        2.01
+      ],
+      "aabb_size_godot": [
+        2.8973,
+        2.5479,
+        4.02
+      ],
+      "cast_shadow_recommended": "ON"
+    },
+    "ISRU_GaugeGlass": {
+      "tris": 42,
+      "local_pivot_godot": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "aabb_min_godot": [
+        -1.6432,
+        1.0892,
+        -2.7712
+      ],
+      "aabb_max_godot": [
+        -0.525,
+        1.925,
+        -2.708
+      ],
+      "aabb_size_godot": [
+        1.1182,
+        0.8358,
+        0.0632
+      ],
+      "cast_shadow_recommended": "OFF"
+    },
+    "ISRU_Hydrocyclone_Condenser": {
+      "tris": 4728,
+      "local_pivot_godot": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "aabb_min_godot": [
+        -4.385,
+        0.56,
+        -2.334
+      ],
+      "aabb_max_godot": [
+        -0.7663,
+        3.85,
+        3.1742
+      ],
+      "aabb_size_godot": [
+        3.6187,
+        3.29,
+        5.5082
+      ],
+      "cast_shadow_recommended": "ON"
+    },
+    "ISRU_RotaryMeltDrum_MLI": {
+      "tris": 6426,
+      "local_pivot_godot": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "aabb_min_godot": [
+        -4.766,
+        0.22,
+        -1.58
+      ],
+      "aabb_max_godot": [
+        2.24,
+        3.12,
+        1.58
+      ],
+      "aabb_size_godot": [
+        7.006,
+        2.9,
+        3.16
+      ],
+      "cast_shadow_recommended": "ON"
+    },
+    "ISRU_SCADA_MeltwaterManifold": {
+      "tris": 2700,
+      "local_pivot_godot": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "aabb_min_godot": [
+        -2.492,
+        0.0,
+        -3.166
+      ],
+      "aabb_max_godot": [
+        -0.39,
+        2.3216,
+        -2.148
+      ],
+      "aabb_size_godot": [
+        2.102,
+        2.3216,
+        1.018
+      ],
+      "cast_shadow_recommended": "ON"
+    },
+    "ISRU_Skid_Chassis": {
+      "tris": 4116,
+      "local_pivot_godot": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "aabb_min_godot": [
+        -4.78,
+        0.0,
+        -3.16
+      ],
+      "aabb_max_godot": [
+        4.78,
+        1.642,
+        3.16
+      ],
+      "aabb_size_godot": [
+        9.56,
+        1.642,
+        6.32
+      ],
+      "cast_shadow_recommended": "ON"
+    },
+    "ISRU_StatusBeacon": {
+      "tris": 88,
+      "local_pivot_godot": [
+        -3.96,
+        3.68,
+        -1.22
+      ],
+      "aabb_min_godot": [
+        -4.026,
+        3.64,
+        -1.286
+      ],
+      "aabb_max_godot": [
+        -3.894,
+        3.775,
+        -1.154
+      ],
+      "aabb_size_godot": [
+        0.132,
+        0.135,
+        0.132
+      ],
+      "cast_shadow_recommended": "OFF"
+    }
+  }
+}

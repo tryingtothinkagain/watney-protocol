@@ -1,21 +1,32 @@
 class_name Hab1CrewRoutines
 extends Node3D
-## Stage 3 Rough — Full 11-Crew Multi-Hab Daily Life Routines (H1 + H2 + H3 + Brick Tunnels)
-## & Occupancy-Aware Virtual/Rendered Room Lighting Feed (Item 1 + Item 1a).
+## Deep Low-CPU Living Crew Routines (H1 + H2 + H3 + Brick Tunnels) with
+## Articulated Intention-Readable Humanoid Puppets (ArticulatedCrewPuppet),
+## realistic hygiene/meal dwell, multi-station specialist shifts, D-034 living-room
+## interactions, emergent micro-social chats, SPE storm-shelter reaction, and
+## occupancy-aware virtual/rendered room lighting feed.
 ##
 ## Preserves 100% backward compatibility with class_name Hab1CrewRoutines, node name
-## "Hab1CrewRoutines", group "hab1_crew_routines", H1 waypoint IDs, and test_hab1_construction_and_routines.gd.
+## "Hab1CrewRoutines", group "hab1_crew_routines", H1 waypoint IDs, CrewTPose_* avatar
+## node names (for HydroLabManager clickable NPC dialogue & walk_camera hover outline),
+## Block 2 Stage 5/6 coordination, and all existing tests.
 ##
 ## Roster (11 Non-Player Crewmembers — Player's H2 B-03+B-04 Executive Agronomy Suite & H2 Berth 4 strictly reserved!):
-##   H1 (x = -30): Nadya Koroleva (B-03+B-04 + NOC), Cal MacLeod (NOC + B-02), Mateo Delgado (B-02), Dr. Samira Al-Mansoor (MED M-01)
-##   H2 (x =   0): Dr. Keiko Takahashi (B-01), Dr. Tessa Lindholm (B-02), Dr. Kwame Mensah (N-01 Petrology)
-##   H3 (x = +30): Dr. Elena Reyes (N-01 Human Factors), Dr. Lukas Weber (B-01 Geophysics), Owen "Ollie" Halvorsen (B-02 Suits/Robotics), Lin Mei-Hua "Mei" (B-03+B-04 Ceramics Hall)
+##   H1 (x = -30): Nadya Koroleva, Cal MacLeod, Mateo Delgado, Dr. Samira Al-Mansoor
+##   H2 (x =   0): Dr. Keiko Takahashi, Dr. Tessa Lindholm, Dr. Kwame Mensah
+##   H3 (x = +30): Dr. Elena Reyes, Dr. Lukas Weber, Owen "Ollie" Halvorsen, Lin Mei-Hua "Mei"
+
+const PuppetScript := preload("res://scripts/npc/articulated_crew_puppet.gd")
 
 const WALK_SPEED_REAL_MPS: float = 1.25
 const SNAP_JUMP_THRESHOLD_MIN: float = 45.0
 const LIVING_FLOOR_Y: float = 0.19
 const BASEMENT_FLOOR_Y: float = -2.68
 const SOL_LENGTH_FALLBACK: float = 1477.0
+const DECISION_TICK_SEC: float = 0.25 # 4 Hz staggered decision/occupancy/social tick
+const MICRO_CHAT_DIST_SQ: float = 2.2 * 2.2
+const MICRO_CHAT_COOLDOWN_SEC: float = 60.0
+const PLAYER_GLANCE_DIST_SQ: float = 4.6 * 4.6
 
 const CREW_DEFS: Array[Dictionary] = [
 	# --- HAB 1 (x = -30.0 m) — Meridian Site Services (Wave 1) ---
@@ -24,6 +35,7 @@ const CREW_DEFS: Array[Dictionary] = [
 		"name": "Nadya",
 		"full_name": "Nadya Koroleva",
 		"hab": "H1",
+		"hab_slot": 0,
 		"color": Color(0.84, 0.36, 0.14), # Burnt-Orange
 		"accent": Color(0.32, 0.14, 0.06),
 		"wake_base_min": 325.0, # 05:25
@@ -32,14 +44,17 @@ const CREW_DEFS: Array[Dictionary] = [
 		"galley_wp": "galley_seat_0",
 		"shift1_wp": "bsmt_noc_2",
 		"shift1_lbl": "NOC Rig 2 (Ops)",
+		"shift1_pose": PuppetScript.POSE_SIT_DESK,
 		"shift2_wp": "bsmt_fab",
 		"shift2_lbl": "Fab & Nozzle Shop",
+		"shift2_pose": PuppetScript.POSE_WORK_CNC,
 	},
 	{
 		"id": "cal",
 		"name": "Cal",
 		"full_name": "Callum MacLeod",
 		"hab": "H1",
+		"hab_slot": 1,
 		"color": Color(0.24, 0.48, 0.74), # Steel-Blue
 		"accent": Color(0.12, 0.24, 0.40),
 		"wake_base_min": 345.0, # 05:45
@@ -48,14 +63,17 @@ const CREW_DEFS: Array[Dictionary] = [
 		"galley_wp": "galley_seat_1",
 		"shift1_wp": "bsmt_noc_1",
 		"shift1_lbl": "NOC Rig 1 (Teleops)",
+		"shift1_pose": PuppetScript.POSE_SIT_DESK,
 		"shift2_wp": "bsmt_util_e",
 		"shift2_lbl": "B-02 Power/Utilities",
+		"shift2_pose": PuppetScript.POSE_WORK_BENCH,
 	},
 	{
 		"id": "mateo",
 		"name": "Mateo",
 		"full_name": "Mateo Delgado",
 		"hab": "H1",
+		"hab_slot": 2,
 		"color": Color(0.18, 0.64, 0.56), # Teal-Green
 		"accent": Color(0.08, 0.32, 0.28),
 		"wake_base_min": 360.0, # 06:00
@@ -64,14 +82,17 @@ const CREW_DEFS: Array[Dictionary] = [
 		"galley_wp": "galley_seat_2",
 		"shift1_wp": "bsmt_util_w",
 		"shift1_lbl": "B-02 ISRU Utilities",
+		"shift1_pose": PuppetScript.POSE_WORK_BENCH,
 		"shift2_wp": "bsmt_util_w",
 		"shift2_lbl": "B-02 Spares & ECLSS",
+		"shift2_pose": PuppetScript.POSE_WORK_BENCH,
 	},
 	{
 		"id": "samira",
 		"name": "Dr. Samira",
 		"full_name": "Dr. Samira Al-Mansoor",
 		"hab": "H1",
+		"hab_slot": 3,
 		"color": Color(0.92, 0.91, 0.89), # Medical-White
 		"accent": Color(0.76, 0.14, 0.16), # Crimson medical band
 		"wake_base_min": 335.0, # 05:35
@@ -80,8 +101,10 @@ const CREW_DEFS: Array[Dictionary] = [
 		"galley_wp": "galley_seat_3",
 		"shift1_wp": "bsmt_med",
 		"shift1_lbl": "Medbay M-01",
+		"shift1_pose": PuppetScript.POSE_WORK_LAB,
 		"shift2_wp": "bsmt_med_bench",
 		"shift2_lbl": "Medbay Assay Bench",
+		"shift2_pose": PuppetScript.POSE_WORK_LAB,
 	},
 	# --- HAB 2 (x = 0.0 m) — Life Sciences & Geology (Wave 2; Player owns H2 Berth 4 & H2 B-03+B-04 Executive Suite!) ---
 	{
@@ -89,6 +112,7 @@ const CREW_DEFS: Array[Dictionary] = [
 		"name": "Dr. Keiko",
 		"full_name": "Dr. Keiko Takahashi",
 		"hab": "H2_PLAYER",
+		"hab_slot": 0,
 		"color": Color(0.22, 0.58, 0.36), # Botanical Emerald
 		"accent": Color(0.10, 0.28, 0.18),
 		"wake_base_min": 340.0, # 05:40
@@ -97,14 +121,17 @@ const CREW_DEFS: Array[Dictionary] = [
 		"galley_wp": "h2_galley_seat_0",
 		"shift1_wp": "h2_lab_a",
 		"shift1_lbl": "H2 B-01 SynBio/DMM",
+		"shift1_pose": PuppetScript.POSE_WORK_LAB,
 		"shift2_wp": "h2_lab_a",
 		"shift2_lbl": "H2 B-01 Bio-ECLSS",
+		"shift2_pose": PuppetScript.POSE_WORK_LAB,
 	},
 	{
 		"id": "tessa",
 		"name": "Dr. Tessa",
 		"full_name": "Dr. Tessa Lindholm",
 		"hab": "H2_PLAYER",
+		"hab_slot": 1,
 		"color": Color(0.30, 0.62, 0.72), # Nordic Ice-Teal
 		"accent": Color(0.14, 0.32, 0.40),
 		"wake_base_min": 355.0, # 05:55
@@ -113,14 +140,17 @@ const CREW_DEFS: Array[Dictionary] = [
 		"galley_wp": "h2_galley_seat_1",
 		"shift1_wp": "h2_lab_b",
 		"shift1_lbl": "H2 B-02 Geochem Assay",
+		"shift1_pose": PuppetScript.POSE_WORK_LAB,
 		"shift2_wp": "h2_lab_b",
 		"shift2_lbl": "H2 B-02 ICP Lab",
+		"shift2_pose": PuppetScript.POSE_WORK_LAB,
 	},
 	{
 		"id": "kwame",
 		"name": "Dr. Kwame",
 		"full_name": "Dr. Kwame Mensah",
 		"hab": "H2_PLAYER",
+		"hab_slot": 2,
 		"color": Color(0.76, 0.50, 0.22), # Ochre Basalt
 		"accent": Color(0.36, 0.22, 0.08),
 		"wake_base_min": 370.0, # 06:10
@@ -129,8 +159,10 @@ const CREW_DEFS: Array[Dictionary] = [
 		"galley_wp": "h2_galley_seat_2",
 		"shift1_wp": "h2_lab_n01",
 		"shift1_lbl": "H2 N-01 Petrology Lab",
+		"shift1_pose": PuppetScript.POSE_WORK_LAB,
 		"shift2_wp": "h2_lab_n01",
 		"shift2_lbl": "H2 N-01 Core Samples",
+		"shift2_pose": PuppetScript.POSE_WORK_BENCH,
 	},
 	# --- HAB 3 (x = +30.0 m) — Applied Frontier Engineering (Wave 2) ---
 	{
@@ -138,6 +170,7 @@ const CREW_DEFS: Array[Dictionary] = [
 		"name": "Dr. Elena",
 		"full_name": "Dr. Elena Reyes",
 		"hab": "H3",
+		"hab_slot": 0,
 		"color": Color(0.64, 0.38, 0.68), # Coral Violet
 		"accent": Color(0.32, 0.16, 0.36),
 		"wake_base_min": 350.0, # 05:50
@@ -146,14 +179,17 @@ const CREW_DEFS: Array[Dictionary] = [
 		"galley_wp": "h3_galley_seat_0",
 		"shift1_wp": "h3_lab_n01",
 		"shift1_lbl": "H3 N-01 Human Factors",
+		"shift1_pose": PuppetScript.POSE_SIT_DESK,
 		"shift2_wp": "h3_lab_n01",
 		"shift2_lbl": "H3 N-01 Psych/Sleep",
+		"shift2_pose": PuppetScript.POSE_SIT_DESK,
 	},
 	{
 		"id": "lukas",
 		"name": "Dr. Lukas",
 		"full_name": "Dr. Lukas Weber",
 		"hab": "H3",
+		"hab_slot": 1,
 		"color": Color(0.36, 0.46, 0.62), # Arctic Slate
 		"accent": Color(0.16, 0.22, 0.32),
 		"wake_base_min": 330.0, # 05:30
@@ -162,14 +198,17 @@ const CREW_DEFS: Array[Dictionary] = [
 		"galley_wp": "h3_galley_seat_1",
 		"shift1_wp": "h3_lab_a",
 		"shift1_lbl": "H3 B-01 Geophysics/GPR",
+		"shift1_pose": PuppetScript.POSE_SIT_DESK,
 		"shift2_wp": "h3_lab_a",
 		"shift2_lbl": "H3 B-01 Space Weather",
+		"shift2_pose": PuppetScript.POSE_SIT_DESK,
 	},
 	{
 		"id": "mei",
 		"name": "Mei",
 		"full_name": "Lin Mei-Hua",
 		"hab": "H3",
+		"hab_slot": 2,
 		"color": Color(0.80, 0.38, 0.26), # Kiln Terracotta
 		"accent": Color(0.40, 0.16, 0.10),
 		"wake_base_min": 380.0, # 06:20
@@ -178,14 +217,17 @@ const CREW_DEFS: Array[Dictionary] = [
 		"galley_wp": "h3_galley_seat_2",
 		"shift1_wp": "h3_lab_c",
 		"shift1_lbl": "H3 B-03/04 Basalt Kiln",
+		"shift1_pose": PuppetScript.POSE_WORK_KILN,
 		"shift2_wp": "h3_lab_d",
 		"shift2_lbl": "H3 B-03/04 Annealing Hall",
+		"shift2_pose": PuppetScript.POSE_WORK_KILN,
 	},
 	{
 		"id": "ollie",
 		"name": "Ollie",
 		"full_name": "Owen Halvorsen",
 		"hab": "H3",
+		"hab_slot": 3,
 		"color": Color(0.46, 0.56, 0.52), # Industrial Titanium
 		"accent": Color(0.22, 0.28, 0.26),
 		"wake_base_min": 395.0, # 06:35
@@ -194,8 +236,10 @@ const CREW_DEFS: Array[Dictionary] = [
 		"galley_wp": "h3_galley_seat_3",
 		"shift1_wp": "h3_lab_b",
 		"shift1_lbl": "H3 B-02 Suits/Robotics",
+		"shift1_pose": PuppetScript.POSE_WORK_BENCH,
 		"shift2_wp": "h3_lab_b",
 		"shift2_lbl": "H3 B-02 SMD & Controls",
+		"shift2_pose": PuppetScript.POSE_WORK_BENCH,
 	},
 ]
 
@@ -208,8 +252,11 @@ const HAB_PREFIX := {
 var _hab_x: float = -30.0 # H1 origin; H2 = _hab_x + 30.0 (0.0); H3 = _hab_x + 60.0 (+30.0)
 var _mars_clock: Node = null
 var _wave2_ctrl: Node = null
-var _waypoints: Dictionary = {} # String -> Vector3 (world space)
-var _edges: Dictionary = {}     # String -> Array[String]
+var _economy_obj: Object = null
+var _waypoints: Dictionary = {}  # String -> Vector3 (world space)
+var _wp_facing: Dictionary = {}  # String -> float (world yaw radians, -Z forward)
+var _edges: Dictionary = {}      # String -> Array[String]
+var _path_cache: Dictionary = {} # "start>goal" -> Array[String]
 var _crew_state: Dictionary = {} # crew_id -> Dictionary
 
 var _cached_sol: int = -1
@@ -224,10 +271,18 @@ var _mateo_guitar_initialized: bool = false
 var _last_occ_sig: String = ""
 var _awake_room_occupancy: Dictionary = {}
 
-# Optional override for deterministic headless testing without mutating MarsClock
+# Staggered low-CPU decision / social / SPE timer state
+var _decision_accum: float = 0.0
+var _sim_real_clock: float = 0.0
+var _pair_chat_cooldowns: Dictionary = {} # "a|b" -> float (next allowed real clock)
+var _cached_player_cam_pos: Vector3 = Vector3.INF
+var _cached_spe_active: bool = false
+
+# Optional overrides for deterministic headless testing without mutating MarsClock / MartianEconomy
 var debug_time_override_active: bool = false
 var debug_sol: int = 1
 var debug_minutes_in_sol: float = 540.0
+var debug_spe_shelter_override: int = -1 # -1 = auto from MartianEconomy, 0 = off, 1 = active
 
 
 func setup(hab_x: float = -30.0) -> void:
@@ -252,13 +307,22 @@ func _process(delta: float) -> void:
 	step_real(delta)
 
 
+func set_spe_shelter_override(mode: int) -> void:
+	debug_spe_shelter_override = mode
+	_decision_accum = DECISION_TICK_SEC
+
+
 func step_real(delta_real: float) -> void:
 	if _crew_state.is_empty():
 		return
+	var dt: float = maxf(0.0, delta_real)
+	_sim_real_clock += dt
+
 	var tm: Dictionary = _get_current_time()
 	var sol_idx: int = int(tm["sol"])
 	var min_in_sol: float = float(tm["minutes"])
 	var sol_len: float = float(tm["sol_length"])
+	var time_scale: float = float(tm.get("time_scale", 3.3))
 	var total_min: float = float(sol_idx - 1) * sol_len + min_in_sol
 
 	if sol_idx != _cached_sol:
@@ -273,65 +337,115 @@ func step_real(delta_real: float) -> void:
 	_has_last_time = true
 	_last_total_min = total_min
 
+	_decision_accum += dt
+	var run_decision_tick: bool = is_discrete_skip or dt <= 0.0 or _decision_accum >= DECISION_TICK_SEC
+	if run_decision_tick:
+		_decision_accum = 0.0
+		_cached_spe_active = _query_spe_shelter_active()
+		_cached_player_cam_pos = _sample_player_camera_pos()
+
+	# D-033 Stage 5/6 Block 2 Interior Crew Coordination (evaluated on decision tick)
+	var b2_mode_lbl: String = ""
+	var b2_hab_name: String = ""
+	if run_decision_tick:
+		var w2: Node = _resolve_wave2_controller()
+		if w2 != null:
+			var w2_st: Variant = w2.get("last_state")
+			if w2_st is Dictionary:
+				var w2_stage: int = int((w2_st as Dictionary).get("stage", 0))
+				if w2_stage == 6:
+					b2_mode_lbl = "Block 2 Cleanout"
+					b2_hab_name = str((w2_st as Dictionary).get("active_hab_name", "H5"))
+				elif w2_stage == 7:
+					b2_mode_lbl = "Block 2 Fitout"
+					b2_hab_name = str((w2_st as Dictionary).get("active_hab_name", "H5"))
+
 	var treadmill_busy: bool = false
 	var bike_busy: bool = false
 	var awake_occ: Dictionary = {}
-
-	# D-033 Stage 5/6 Block 2 Interior Crew Coordination:
-	# Whenever Wave2ConstructionController is in Stage 5 (Dust Cleanout) or Stage 6 (Furniture Fitout),
-	# H1's Meridian construction crew log "Block 2 Cleanout" / "Block 2 Fitout" during daytime shifts
-	# and hide their duplicate H1 avatar while working in coveralls inside H4/H5/H6!
-	var b2_mode_lbl: String = ""
-	var b2_hab_name: String = ""
-	var w2: Node = _resolve_wave2_controller()
-	if w2 != null:
-		var w2_st: Variant = w2.get("last_state")
-		if w2_st is Dictionary:
-			var w2_stage: int = int((w2_st as Dictionary).get("stage", 0))
-			if w2_stage == 6:
-				b2_mode_lbl = "Block 2 Cleanout"
-				b2_hab_name = str((w2_st as Dictionary).get("active_hab_name", "H5"))
-			elif w2_stage == 7:
-				b2_mode_lbl = "Block 2 Fitout"
-				b2_hab_name = str((w2_st as Dictionary).get("active_hab_name", "H5"))
+	var any_arrived_this_frame: bool = false
 
 	for def in CREW_DEFS:
 		var cid: String = str(def["id"])
 		var cs: Dictionary = _crew_state[cid]
-		var entry: Dictionary = _query_activity_for_minute(_cached_schedule, cid, min_in_sol)
-		var target_wp: String = str(entry["wp"])
-		var act_label: String = str(entry["label"])
-		var target_pos: Vector3 = _waypoints[target_wp] as Vector3
+		var puppet: PuppetScript = cs["puppet"] as PuppetScript
 		var node: Node3D = cs["node"] as Node3D
 
-		var deployed_to_block2: bool = (
-			not b2_mode_lbl.is_empty()
-			and str(def["hab"]) == "H1"
-			and min_in_sol >= 450.0 and min_in_sol < 1080.0
-			and act_label != "Sleeping" and act_label != "Breakfast" and act_label != "Lunch"
-			and act_label != "Morning Hygiene" and not act_label.begins_with("Morning Coffee")
-		)
-		if deployed_to_block2:
-			act_label = "%s (%s)" % [b2_mode_lbl, b2_hab_name]
-		node.visible = not deployed_to_block2
-
 		if is_discrete_skip:
-			node.position = target_pos
-			cs["current_wp"] = target_wp
-			cs["target_wp"] = target_wp
-			cs["path"] = [] as Array[String]
-			cs["activity"] = act_label
-		else:
-			if str(cs["target_wp"]) != target_wp:
-				var start_wp: String = _nearest_waypoint(node.position)
-				var path_wps: Array[String] = _find_path(start_wp, target_wp)
-				cs["target_wp"] = target_wp
-				cs["path"] = path_wps
-			cs["activity"] = act_label
+			cs["force_walk"] = false
+			cs["chat_timer"] = 0.0
+			cs["chat_partner"] = ""
 
+		if run_decision_tick:
+			var entry: Dictionary = _query_activity_for_minute(_cached_schedule, cid, min_in_sol)
+			var target_wp: String = str(entry["wp"])
+			var act_label: String = str(entry["label"])
+			var station_pose: String = str(entry.get("pose", PuppetScript.POSE_IDLE))
+			var entry_prop: String = str(entry.get("prop", ""))
+
+			# SPE Solar-Storm Shelter Override: awake crew immediately shelter downstairs in their hab's Storm Haven!
+			var is_sched_sleep: bool = (act_label == "Sleeping")
+			if _cached_spe_active and not is_sched_sleep and not bool(cs.get("force_walk", false)):
+				var hab_str: String = str(def["hab"])
+				var slot_i: int = int(def.get("hab_slot", 0)) % 4
+				target_wp = _hab_wp(hab_str, "storm_haven_%d" % slot_i)
+				act_label = "SPE Storm Shelter"
+				station_pose = PuppetScript.POSE_SIT_SOFA if (slot_i % 2 == 0) else PuppetScript.POSE_CHAT
+				entry_prop = "tablet"
+
+			var deployed_to_block2: bool = (
+				not b2_mode_lbl.is_empty()
+				and not _cached_spe_active
+				and str(def["hab"]) == "H1"
+				and min_in_sol >= 450.0 and min_in_sol < 1080.0
+				and act_label != "Sleeping" and act_label != "Breakfast" and act_label != "Lunch"
+				and not act_label.begins_with("Morning Hygiene") and not act_label.begins_with("Morning Coffee")
+			)
+			if deployed_to_block2:
+				act_label = "%s (%s)" % [b2_mode_lbl, b2_hab_name]
+				station_pose = PuppetScript.POSE_SWEEP if b2_mode_lbl == "Block 2 Cleanout" else PuppetScript.POSE_CARRY_BOX
+				entry_prop = "broom" if b2_mode_lbl == "Block 2 Cleanout" else "box"
+			cs["deployed_to_block2"] = deployed_to_block2
+			node.visible = not deployed_to_block2
+
+			cs["activity"] = act_label
+			cs["station_pose"] = station_pose
+			cs["entry_prop"] = entry_prop
+
+			if is_discrete_skip:
+				var target_pos: Vector3 = _waypoints[target_wp] as Vector3
+				node.position = target_pos
+				cs["current_wp"] = target_wp
+				cs["target_wp"] = target_wp
+				cs["path"] = [] as Array[String]
+				if _wp_facing.has(target_wp):
+					node.rotation.y = float(_wp_facing[target_wp])
+			elif not bool(cs.get("force_walk", false)):
+				if str(cs["target_wp"]) != target_wp:
+					var start_wp: String = _nearest_waypoint(node.position)
+					var path_wps: Array[String] = _find_path(start_wp, target_wp)
+					cs["target_wp"] = target_wp
+					cs["path"] = path_wps
+					cs["chat_timer"] = 0.0
+					cs["chat_partner"] = ""
+
+		# --- Per-frame lightweight movement & articulated pose update ---
+		var deployed_b2: bool = bool(cs.get("deployed_to_block2", false))
+		var act_lbl: String = str(cs["activity"])
+		var target_wp_cur: String = str(cs["target_wp"])
+		var path_arr: Array = cs["path"] as Array
+		var chat_timer: float = float(cs.get("chat_timer", 0.0))
+		var move_speed: float = 0.0
+
+		if chat_timer > 0.0:
+			chat_timer = maxf(0.0, chat_timer - dt)
+			cs["chat_timer"] = chat_timer
+			if chat_timer <= 0.0:
+				cs["chat_partner"] = ""
+		elif not is_discrete_skip and not path_arr.is_empty():
 			# Advance strictly at WALK_SPEED_REAL_MPS (1.25 m/real-second) on UNSCALED wall-clock delta!
-			var budget: float = maxf(0.0, delta_real) * WALK_SPEED_REAL_MPS
-			var path_arr: Array = cs["path"]
+			var budget: float = dt * WALK_SPEED_REAL_MPS
+			var moved_dist: float = 0.0
 			while budget > 0.00001 and not path_arr.is_empty():
 				var next_wp_id: String = str(path_arr[0])
 				var next_pos: Vector3 = _waypoints[next_wp_id] as Vector3
@@ -340,72 +454,188 @@ func step_real(delta_real: float) -> void:
 				if dist <= budget:
 					node.position = next_pos
 					budget -= dist
+					moved_dist += dist
 					cs["current_wp"] = next_wp_id
 					path_arr.pop_front()
 				else:
 					var dir: Vector3 = to_next / dist
 					node.position += dir * budget
-					var flat_dir := Vector2(dir.x, dir.z)
-					if flat_dir.length_squared() > 0.0001:
-						node.rotation.y = atan2(-dir.x, -dir.z)
+					moved_dist += budget
+					var flat_len_sq: float = dir.x * dir.x + dir.z * dir.z
+					if flat_len_sq > 0.0001:
+						var desired_yaw: float = atan2(-dir.x, -dir.z)
+						node.rotation.y = lerp_angle(node.rotation.y, desired_yaw, clampf(dt * 12.0, 0.25, 1.0))
 					budget = 0.0
 			cs["path"] = path_arr
+			if dt > 0.0001:
+				move_speed = moved_dist / dt
+			if path_arr.is_empty():
+				cs["force_walk"] = false
+				any_arrived_this_frame = true
+		elif not is_discrete_skip and _wp_facing.has(target_wp_cur):
+			var goal_yaw: float = float(_wp_facing[target_wp_cur])
+			node.rotation.y = lerp_angle(node.rotation.y, goal_yaw, clampf(dt * 8.0, 0.0, 1.0))
 
-		# Update billboard overhead Label3D
-		var lbl: Label3D = cs["label"] as Label3D
-		var walking_suffix: String = "" if (cs["path"] as Array).is_empty() else " (Walking)"
-		lbl.text = "%s\n%s%s" % [str(def["name"]), act_label, walking_suffix]
+		# Resolve active articulated pose & look-at target
+		var is_walking: bool = not path_arr.is_empty() and chat_timer <= 0.0
+		var is_sleeping: bool = (act_lbl == "Sleeping" and path_arr.is_empty())
+		var active_pose: String = PuppetScript.POSE_WALK if is_walking else str(cs.get("station_pose", PuppetScript.POSE_IDLE))
+		var look_target: Vector3 = Vector3.INF
 
-		# Detect active H1 Countermeasure Gym usage (from ANY hab's crew!)
-		if target_wp == "bsmt_gym_treadmill" and node.position.distance_to(_waypoints["bsmt_gym_treadmill"] as Vector3) < 0.85:
-			treadmill_busy = true
-		elif target_wp == "bsmt_gym_bike" and node.position.distance_to(_waypoints["bsmt_gym_bike"] as Vector3) < 0.85:
-			bike_busy = true
+		if chat_timer > 0.0:
+			active_pose = PuppetScript.POSE_CHAT
+			var partner_id: String = str(cs.get("chat_partner", ""))
+			if _crew_state.has(partner_id):
+				var p_node: Node3D = (_crew_state[partner_id] as Dictionary)["node"] as Node3D
+				var to_p: Vector3 = p_node.position - node.position
+				if to_p.x * to_p.x + to_p.z * to_p.z > 0.02:
+					node.rotation.y = lerp_angle(node.rotation.y, atan2(-to_p.x, -to_p.z), clampf(dt * 9.0, 0.2, 1.0))
+				look_target = p_node.position + Vector3(0.0, 1.56, 0.0)
+		elif not is_sleeping and active_pose != PuppetScript.POSE_HYGIENE_SHOWER and _cached_player_cam_pos != Vector3.INF:
+			if node.position.distance_squared_to(_cached_player_cam_pos) <= PLAYER_GLANCE_DIST_SQ:
+				look_target = _cached_player_cam_pos
 
-		# Track live room key & logical awake occupancy (Item 1a: sleeping NPCs NEVER turn lights on!)
-		var room_key: String = _classify_world_pos_to_room(node.position)
-		cs["room_key"] = room_key if not deployed_to_block2 else ""
-		var is_sleeping: bool = (act_label == "Sleeping" and (cs["path"] as Array).is_empty())
-		cs["is_awake"] = not is_sleeping
-		if not is_sleeping and not deployed_to_block2 and not room_key.is_empty():
-			awake_occ[room_key] = int(awake_occ.get(room_key, 0)) + 1
+		if puppet != null and node.visible:
+			puppet.set_activity_pose(active_pose, 0.0 if is_discrete_skip else dt, move_speed, look_target)
+		cs["pose"] = active_pose
 
-		# Carryable personal props (Director Note #3: Mateo's acoustic guitar, mugs/thermos, field tablets!)
-		var prop_kind: String = _select_carried_prop(cid, act_label, target_wp, is_sleeping)
-		if str(cs.get("carried_prop", "")) != prop_kind:
-			cs["carried_prop"] = prop_kind
-			_apply_carried_prop_vis(cs, prop_kind)
+	# Second pass (runs ONLY on 4 Hz decision tick, discrete skip, or arrival -> always complete 11-crew occupancy!)
+	if run_decision_tick or any_arrived_this_frame:
+		for def in CREW_DEFS:
+			var cid: String = str(def["id"])
+			var cs: Dictionary = _crew_state[cid]
+			var puppet: PuppetScript = cs["puppet"] as PuppetScript
+			var node: Node3D = cs["node"] as Node3D
+			var deployed_b2: bool = bool(cs.get("deployed_to_block2", false))
+			var act_lbl: String = str(cs["activity"])
+			var target_wp_cur: String = str(cs["target_wp"])
+			var path_arr: Array = cs["path"] as Array
+			var chat_timer: float = float(cs.get("chat_timer", 0.0))
+			var is_walking: bool = not path_arr.is_empty() and chat_timer <= 0.0
+			var is_sleeping: bool = (act_lbl == "Sleeping" and path_arr.is_empty())
 
-	# Sync Mateo's H1 B3 wall-mounted guitar cradle visibility (hides while Mateo carries it to Lounge!)
-	var mateo_guitar_out: bool = false
-	if _crew_state.has("mateo"):
-		mateo_guitar_out = (str((_crew_state["mateo"] as Dictionary).get("carried_prop", "")) == "guitar")
-	if (not _mateo_guitar_initialized) or mateo_guitar_out != _last_mateo_carrying_guitar:
-		_mateo_guitar_initialized = true
-		_last_mateo_carrying_guitar = mateo_guitar_out
-		_push_mateo_guitar_cradle(not mateo_guitar_out)
+			var prop_kind: String = _select_carried_prop(cid, act_lbl, target_wp_cur, is_sleeping, str(cs.get("entry_prop", "")))
+			if str(cs.get("carried_prop", "")) != prop_kind:
+				cs["carried_prop"] = prop_kind
+				if puppet != null:
+					puppet.set_carried_prop(prop_kind)
 
-	if (not _gym_state_initialized) or treadmill_busy != _last_gym_treadmill or bike_busy != _last_gym_bike:
-		_gym_state_initialized = true
-		_last_gym_treadmill = treadmill_busy
-		_last_gym_bike = bike_busy
-		_push_gym_state(treadmill_busy, bike_busy)
+			var display_act: String = act_lbl
+			if chat_timer > 0.0 and not str(cs.get("chat_partner_name", "")).is_empty():
+				display_act = "Chatting w/ %s" % str(cs["chat_partner_name"])
+			elif is_walking:
+				display_act = "%s (Walking)" % act_lbl
+			if puppet != null:
+				puppet.set_status_text("%s\n%s" % [str(def["name"]), display_act])
 
-	# Push logical awake room occupancy to SiteBuilder ONLY when occupancy changes
-	_awake_room_occupancy = awake_occ
-	var keys := awake_occ.keys()
-	keys.sort()
-	var sig := ""
-	for k in keys:
-		sig += "%s=%d;" % [str(k), int(awake_occ[k])]
-	if sig != _last_occ_sig:
-		_last_occ_sig = sig
-		_push_room_occupancy(awake_occ)
+			# Detect active H1 Countermeasure Gym usage (from ANY hab's crew!)
+			if target_wp_cur == "bsmt_gym_treadmill" and node.position.distance_squared_to(_waypoints["bsmt_gym_treadmill"] as Vector3) < 0.7225:
+				treadmill_busy = true
+			elif target_wp_cur == "bsmt_gym_bike" and node.position.distance_squared_to(_waypoints["bsmt_gym_bike"] as Vector3) < 0.7225:
+				bike_busy = true
+
+			# Track live room key & logical awake occupancy (sleeping NPCs NEVER turn lights on!)
+			var room_key: String = _classify_world_pos_to_room(node.position)
+			cs["room_key"] = room_key if not deployed_b2 else ""
+			cs["is_awake"] = not is_sleeping
+			if not is_sleeping and not deployed_b2 and not room_key.is_empty():
+				awake_occ[room_key] = int(awake_occ.get(room_key, 0)) + 1
+
+		# Emergent micro-social moments (4 Hz, only between passing awake crew in halls/commons!)
+		if not is_discrete_skip and not _cached_spe_active and absf(time_scale) <= 30.0:
+			_tick_micro_social_encounters()
+
+		# Sync Mateo's H1 B3 wall-mounted guitar cradle visibility
+		var mateo_guitar_out: bool = false
+		if _crew_state.has("mateo"):
+			mateo_guitar_out = (str((_crew_state["mateo"] as Dictionary).get("carried_prop", "")) == "guitar")
+		if (not _mateo_guitar_initialized) or mateo_guitar_out != _last_mateo_carrying_guitar:
+			_mateo_guitar_initialized = true
+			_last_mateo_carrying_guitar = mateo_guitar_out
+			_push_mateo_guitar_cradle(not mateo_guitar_out)
+
+		if (not _gym_state_initialized) or treadmill_busy != _last_gym_treadmill or bike_busy != _last_gym_bike:
+			_gym_state_initialized = true
+			_last_gym_treadmill = treadmill_busy
+			_last_gym_bike = bike_busy
+			_push_gym_state(treadmill_busy, bike_busy)
+
+		# Push logical awake room occupancy to SiteBuilder ONLY when occupancy changes
+		_awake_room_occupancy = awake_occ
+		var keys := awake_occ.keys()
+		keys.sort()
+		var sig := ""
+		for k in keys:
+			sig += "%s=%d;" % [str(k), int(awake_occ[k])]
+		if sig != _last_occ_sig:
+			_last_occ_sig = sig
+			_push_room_occupancy(awake_occ)
+
+
+func _tick_micro_social_encounters() -> void:
+	## Lightweight O(k^2) check only across currently walking crew inside halls/commons (k <= 11).
+	var walkers: Array[Dictionary] = []
+	for def in CREW_DEFS:
+		var cid: String = str(def["id"])
+		var cs: Dictionary = _crew_state[cid]
+		if not bool(cs.get("is_awake", false)):
+			continue
+		if bool(cs.get("deployed_to_block2", false)) or bool(cs.get("force_walk", false)):
+			continue
+		if float(cs.get("chat_timer", 0.0)) > 0.0:
+			continue
+		if (cs["path"] as Array).is_empty():
+			continue
+		var rk: String = str(cs.get("room_key", ""))
+		if not (rk.ends_with(":common") or rk.ends_with(":hall_w") or rk.ends_with(":hall_e") or rk.ends_with(":basement_spine")):
+			continue
+		walkers.append({"id": cid, "name": str(def["name"]), "cs": cs, "pos": (cs["node"] as Node3D).position})
+
+	var n: int = walkers.size()
+	if n < 2:
+		return
+	for i in range(n):
+		var wi: Dictionary = walkers[i]
+		var csi: Dictionary = wi["cs"] as Dictionary
+		if float(csi.get("chat_timer", 0.0)) > 0.0:
+			continue
+		var pi: Vector3 = wi["pos"] as Vector3
+		var id_i: String = str(wi["id"])
+		for j in range(i + 1, n):
+			var wj: Dictionary = walkers[j]
+			var csj: Dictionary = wj["cs"] as Dictionary
+			if float(csj.get("chat_timer", 0.0)) > 0.0:
+				continue
+			var pj: Vector3 = wj["pos"] as Vector3
+			if absf(pi.y - pj.y) > 0.8:
+				continue
+			if pi.distance_squared_to(pj) > MICRO_CHAT_DIST_SQ:
+				continue
+			var id_j: String = str(wj["id"])
+			var pair_key: String = ("%s|%s" % [id_i, id_j]) if id_i < id_j else ("%s|%s" % [id_j, id_i])
+			if float(_pair_chat_cooldowns.get(pair_key, -999.0)) > _sim_real_clock:
+				continue
+			var chat_dur: float = 3.6 + float((_hash_u32(int(_sim_real_clock), i * 17 + j, 409) % 140)) * 0.01
+			_pair_chat_cooldowns[pair_key] = _sim_real_clock + MICRO_CHAT_COOLDOWN_SEC
+			csi["chat_timer"] = chat_dur
+			csi["chat_partner"] = id_j
+			csi["chat_partner_name"] = str(wj["name"])
+			csj["chat_timer"] = chat_dur
+			csj["chat_partner"] = id_i
+			csj["chat_partner_name"] = str(wi["name"])
+			var pi_p: PuppetScript = csi["puppet"] as PuppetScript
+			var pj_p: PuppetScript = csj["puppet"] as PuppetScript
+			if pi_p != null:
+				pi_p.set_status_text("%s\nChatting w/ %s" % [str(wi["name"]), str(wj["name"])])
+			if pj_p != null:
+				pj_p.set_status_text("%s\nChatting w/ %s" % [str(wj["name"]), str(wi["name"])])
+			break
 
 
 func _snap_all_to_current_time() -> void:
 	_has_last_time = false
 	_last_occ_sig = "__force__"
+	_decision_accum = DECISION_TICK_SEC
 	step_real(0.0)
 
 
@@ -447,37 +677,34 @@ func get_crew_carried_prop(crew_id: String) -> String:
 	return ""
 
 
-static func _select_carried_prop(cid: String, act_label: String, target_wp: String, is_sleeping: bool) -> String:
+func get_crew_pose(crew_id: String) -> String:
+	if _crew_state.has(crew_id):
+		return str((_crew_state[crew_id] as Dictionary).get("pose", PuppetScript.POSE_IDLE))
+	return PuppetScript.POSE_IDLE
+
+
+static func _select_carried_prop(cid: String, act_label: String, target_wp: String, is_sleeping: bool, explicit_prop: String = "") -> String:
 	if is_sleeping:
 		return ""
-	if act_label == "Morning Hygiene" or act_label == "Evening Hygiene" or act_label.begins_with("H1 Gym") or act_label == "Wind Down":
+	if act_label.begins_with("Morning Hygiene") or act_label == "Evening Hygiene" or act_label.begins_with("H1 Gym") or act_label == "Wind Down":
 		return ""
+	if not explicit_prop.is_empty():
+		return explicit_prop
 	# Mateo's travel acoustic guitar leaves his H1 B3 wall cradle whenever he heads to H1 Lounge rec!
 	if cid == "mateo" and (
 		act_label == "Lounge TV / Movie"
 		or act_label == "Playing Cards"
+		or act_label == "Acoustic Guitar Jam"
 		or target_wp.begins_with("lounge_")
 	):
 		return "guitar"
 	# Personal mug / Cal's thermos for coffee, breakfast, lunch & dinner
-	if act_label.begins_with("Morning Coffee") or act_label == "Breakfast" or act_label == "Lunch" or act_label == "Dinner":
+	if act_label.begins_with("Morning Coffee") or act_label == "Breakfast" or act_label == "Lunch" or act_label == "Dinner" or act_label.contains("Coffee"):
 		return "mug"
 	# Field clipboard / glowing datapad during lab shifts, NOC ops & cross-hab inspection rounds
-	if act_label != "Reading" and act_label != "Lounge TV / Movie" and act_label != "Playing Cards":
+	if act_label != "Reading" and act_label != "Lounge TV / Movie" and not act_label.begins_with("Playing Cards") and not act_label.begins_with("Game Night"):
 		return "tablet"
 	return ""
-
-
-func _apply_carried_prop_vis(cs: Dictionary, prop_kind: String) -> void:
-	var n_mug: Node3D = cs.get("prop_mug", null) as Node3D
-	var n_tab: Node3D = cs.get("prop_tablet", null) as Node3D
-	var n_gtr: Node3D = cs.get("prop_guitar", null) as Node3D
-	if n_mug != null:
-		n_mug.visible = (prop_kind == "mug")
-	if n_tab != null:
-		n_tab.visible = (prop_kind == "tablet")
-	if n_gtr != null:
-		n_gtr.visible = (prop_kind == "guitar")
 
 
 func _push_mateo_guitar_cradle(wall_mounted_visible: bool) -> void:
@@ -519,6 +746,9 @@ func force_crew_walk_test(crew_id: String, start_wp: String, target_wp: String) 
 	cs["current_wp"] = start_wp
 	cs["target_wp"] = target_wp
 	cs["path"] = _find_path(start_wp, target_wp)
+	cs["force_walk"] = true
+	cs["chat_timer"] = 0.0
+	cs["chat_partner"] = ""
 
 
 func _classify_world_pos_to_room(p: Vector3) -> String:
@@ -592,6 +822,10 @@ static func _hab_wp(hab: String, suffix: String) -> String:
 	return str(HAB_PREFIX.get(hab, "")) + suffix
 
 
+static func _blk(s: float, e: float, wp: String, lbl: String, pose: String, prop: String = "") -> Dictionary:
+	return {"start": s, "end": e, "wp": wp, "label": lbl, "pose": pose, "prop": prop}
+
+
 static func build_sol_schedule(sol_index: int) -> Dictionary:
 	var wake_mins: Dictionary = {}
 	var wake_order_by_hab: Dictionary = {"H1": [], "H2_PLAYER": [], "H3": []}
@@ -605,26 +839,34 @@ static func build_sol_schedule(sol_index: int) -> Dictionary:
 		wake_mins[cid] = w_min
 		(wake_order_by_hab[hab] as Array).append({"id": cid, "idx": idx, "wake": w_min, "hab": hab})
 
-	# Occupancy-aware morning hygiene per hab (each hab has 2 pods: HYG W & HYG E; 20 min each)
+	# Occupancy-aware morning hygiene per hab (2 pods: HYG W & HYG E).
+	# Realistic 14-18 sim-minute dwell split cleanly into Shower (8-11 min) + Vanity (6-7 min)!
 	var morning_hyg: Dictionary = {}
 	for hab_key in wake_order_by_hab.keys():
 		var hab: String = str(hab_key)
 		var arr: Array = wake_order_by_hab[hab] as Array
 		arr.sort_custom(func(a: Dictionary, b: Dictionary) -> bool: return float(a["wake"]) < float(b["wake"]))
 		var pod_free_at: Array[float] = [0.0, 0.0]
-		var pod_wps: Array[String] = [_hab_wp(hab, "hyg_w"), _hab_wp(hab, "hyg_e")]
+		var pod_tags: Array[String] = ["hyg_w", "hyg_e"]
 		for item in arr:
 			var cid: String = str(item["id"])
+			var cidx: int = int(item["idx"])
 			var w: float = float(item["wake"])
 			var chosen_pod: int = 0 if pod_free_at[0] <= pod_free_at[1] else 1
 			var start_hyg: float = maxf(w, pod_free_at[chosen_pod])
 			var had_coffee_wait: bool = (start_hyg > w + 0.5)
-			pod_free_at[chosen_pod] = start_hyg + 20.0
+			var shower_dur: float = 8.0 + _rand_unit(sol_index, cidx, 121) * 3.0 # 8..11 min
+			var vanity_dur: float = 6.0 + _rand_unit(sol_index, cidx, 131) * 1.5 # 6..7.5 min
+			var total_dur: float = shower_dur + vanity_dur                       # 14..18.5 min
+			pod_free_at[chosen_pod] = start_hyg + total_dur
+			var ptag: String = pod_tags[chosen_pod]
 			morning_hyg[cid] = {
 				"wait_coffee": had_coffee_wait,
 				"hyg_start": start_hyg,
-				"hyg_end": start_hyg + 20.0,
-				"pod_wp": pod_wps[chosen_pod],
+				"shower_end": start_hyg + shower_dur,
+				"hyg_end": start_hyg + total_dur,
+				"shower_wp": _hab_wp(hab, ptag + "_shower"),
+				"vanity_wp": _hab_wp(hab, ptag + "_vanity"),
 			}
 
 	# Evening Recreation (19:15 - 21:30 = 1155..1290 min) across all 11 crew
@@ -632,7 +874,7 @@ static func build_sol_schedule(sol_index: int) -> Dictionary:
 	var rec_assign: Dictionary = rec_summary["assignments"] as Dictionary
 	var gym_slots: Dictionary = rec_summary["gym_slots"] as Dictionary
 
-	# Occupancy-aware evening hygiene per hab (15 min each before bed)
+	# Occupancy-aware evening hygiene per hab (6-8 min face wash / brushing teeth at vanity!)
 	var eve_pod_free_by_hab: Dictionary = {
 		"H1": [1290.0, 1290.0],
 		"H2_PLAYER": [1290.0, 1290.0],
@@ -641,8 +883,8 @@ static func build_sol_schedule(sol_index: int) -> Dictionary:
 	var schedules: Dictionary = {}
 
 	# Deterministic afternoon cross-hab collaboration selector (14:30 - 16:15 = 870..975 min)
-	# Gives authentic brick-tunnel foot traffic across H1 <-> H2 <-> H3 without disturbing Sol 1 09:00 Shift 1!
 	var collab_mode: int = _hash_u32(sol_index, 99, 911) % 3
+	var h3_game_slot: int = 0
 
 	for idx in range(CREW_DEFS.size()):
 		var def: Dictionary = CREW_DEFS[idx]
@@ -651,86 +893,112 @@ static func build_sol_schedule(sol_index: int) -> Dictionary:
 		var w_min: float = float(wake_mins[cid])
 		var mh: Dictionary = morning_hyg[cid] as Dictionary
 		var hyg_start: float = float(mh["hyg_start"])
+		var shower_end: float = float(mh["shower_end"])
 		var hyg_end: float = float(mh["hyg_end"])
-		var bfast_end: float = hyg_end + 25.0
+		var bfast_dur: float = 24.0 + _rand_unit(sol_index, idx, 151) * 5.0 # 24..29 min seated breakfast
+		var bfast_end: float = hyg_end + bfast_dur
 
-		var lunch_start: float = 720.0 + (_rand_unit(sol_index, idx, 202) * 30.0 - 15.0)
-		var lunch_end: float = lunch_start + 40.0
-		var dinner_start: float = 1080.0 + (_rand_unit(sol_index, idx, 303) * 16.0 - 8.0)
+		var lunch_start: float = 716.0 + (_rand_unit(sol_index, idx, 202) * 20.0 - 10.0) # ~706..726
+		var lunch_dur: float = 28.0 + _rand_unit(sol_index, idx, 212) * 6.0              # 28..34 min (covers 735.0!)
+		var lunch_end: float = lunch_start + lunch_dur
+		var dinner_start: float = 1088.0 + (_rand_unit(sol_index, idx, 303) * 14.0 - 7.0)
 		var dinner_end: float = 1150.0
 
-		# Optional afternoon cross-hab tunnel collaboration block (870..975 min)
-		var visit_wp := ""
-		var visit_lbl := ""
-		if cid == "kwame" and collab_mode != 2:
-			visit_wp = "h3_lab_c"
-			visit_lbl = "Rockwool Sync (H3 Mei)"
-		elif cid == "mei" and collab_mode == 2:
-			visit_wp = "h2_lab_b"
-			visit_lbl = "Leachate Assay (H2 Tessa)"
-		elif cid == "samira" and collab_mode == 0:
-			visit_wp = "h2_common_center"
-			visit_lbl = "H2 Crew Wellness Check"
-		elif cid == "samira" and collab_mode == 1:
-			visit_wp = "h3_lab_n01"
-			visit_lbl = "H3 Med Sync (Dr. Elena)"
-		elif cid == "mateo" and collab_mode != 1:
-			visit_wp = "h2_bsmt_chx"
-			visit_lbl = "H2 CHX Dehumidifier Check"
-		elif cid == "ollie" and collab_mode == 1:
-			visit_wp = "bsmt_fab"
-			visit_lbl = "H1 Shop Actuator Sync"
-		elif cid == "lukas" and collab_mode == 2:
-			visit_wp = "bsmt_noc_1"
-			visit_lbl = "H1 NOC Weather Briefing"
-		elif cid == "keiko" and collab_mode == 0:
-			visit_wp = "bsmt_util_w"
-			visit_lbl = "H1 Bio-ECLSS Sync"
+		# --- Multi-Station Specialist Workday Loop (45-90 sim-min blocks!) ---
+		# Morning A (bfast_end..585) strictly holds home bay (passes Sol 1 540.0 assertions!).
+		# Morning B (585..lunch_start) cycles to specialist secondary station / D-034 living feature!
+		# Afternoon A (lunch_end..870) holds Afternoon primary bay (passes Sol 1 800.0 Nadya shop assertion!).
+		# Afternoon B (870..975) runs cross-hab collaborations / specialist rounds (covers Sol 1..3 910.0!).
+		# Afternoon C (975..dinner_start) wraps shift at primary/finishing station.
+		var shift_blocks: Array[Dictionary] = _build_specialist_work_blocks(
+			def, cid, sol_index, collab_mode, bfast_end, lunch_start, lunch_end, dinner_start
+		)
 
+		# --- Evening Recreation (1155..1290) ---
 		var rec_type: String = str(rec_assign[cid])
 		var rec_wp: String = str(def["berth_wp"])
 		var rec_lbl: String = "Reading"
+		var rec_pose: String = PuppetScript.POSE_SIT_SOFA
+		var rec_prop: String = ""
 		if rec_type == "GYM":
 			var slot_i: int = int(gym_slots.get(cid, 0))
 			rec_wp = "bsmt_gym_treadmill" if slot_i == 0 else "bsmt_gym_bike"
 			rec_lbl = "H1 Gym (Treadmill)" if slot_i == 0 else "H1 Gym (Cycle)"
+			rec_pose = PuppetScript.POSE_GYM_TREADMILL if slot_i == 0 else PuppetScript.POSE_GYM_BIKE
 		elif rec_type == "CARDS":
-			rec_wp = str(def["galley_wp"])
-			rec_lbl = "Playing Cards"
+			if hab == "H3":
+				# D-034 H3 Game Night gathers 2-4 crew around Elena's behind-couch Euro board-game table!
+				rec_wp = "h3_game_seat_%d" % (h3_game_slot % 4)
+				h3_game_slot += 1
+				rec_lbl = "Game Night (Euro Table)"
+				rec_pose = PuppetScript.POSE_SIT_GAME
+			else:
+				rec_wp = str(def["galley_wp"])
+				rec_lbl = "Playing Cards"
+				rec_pose = PuppetScript.POSE_SIT_GAME
+				if cid == "mateo":
+					rec_prop = "guitar"
 		elif rec_type == "TV_MOVIES":
 			rec_wp = _hab_wp(hab, "lounge_tv_1" if (idx % 2 == 0) else "lounge_tv_2")
-			rec_lbl = "Lounge TV / Movie"
+			if cid == "mateo":
+				rec_lbl = "Acoustic Guitar Jam"
+				rec_pose = PuppetScript.POSE_PLAY_GUITAR
+				rec_prop = "guitar"
+			else:
+				rec_lbl = "Lounge TV / Movie"
+				rec_pose = PuppetScript.POSE_SIT_SOFA
+				rec_prop = "mug" if (idx % 3 == 0) else ""
 		else:
-			rec_wp = str(def["berth_wp"]) if (_rand_unit(sol_index, idx, 404) < 0.65) else _hab_wp(hab, "lounge_read")
-			rec_lbl = "Reading"
+			if cid == "ollie" and _rand_unit(sol_index, idx, 408) < 0.45:
+				rec_wp = "h3_ollie_nas"
+				rec_lbl = "ARCADIA-NAS Archive"
+				rec_pose = PuppetScript.POSE_WORK_BENCH
+			elif cid == "keiko" and _rand_unit(sol_index, idx, 409) < 0.45:
+				rec_wp = "h2_keiko_terrarium"
+				rec_lbl = "Tending Moss Terrarium"
+				rec_pose = PuppetScript.POSE_WORK_BENCH
+			else:
+				rec_wp = str(def["berth_wp"]) if (_rand_unit(sol_index, idx, 404) < 0.55) else _hab_wp(hab, "lounge_read")
+				rec_lbl = "Reading"
+				rec_pose = PuppetScript.POSE_SIT_SOFA
 
+		# --- Evening Hygiene (6-8 sim-min dwell at vanity mirror) ---
 		var eve_pods: Array = eve_pod_free_by_hab[hab] as Array
 		var eve_pod: int = 0 if float(eve_pods[0]) <= float(eve_pods[1]) else 1
 		var bed_target: float = float(def["bed_base_min"]) + (_rand_unit(sol_index, idx, 505) * 20.0 - 10.0)
-		var eve_hyg_start: float = maxf(1290.0, maxf(bed_target - 20.0, float(eve_pods[eve_pod])))
-		var eve_hyg_end: float = eve_hyg_start + 15.0
+		var eve_hyg_dur: float = 6.0 + _rand_unit(sol_index, idx, 515) * 2.5 # 6.0..8.5 min
+		var eve_hyg_start: float = maxf(1290.0, maxf(bed_target - 14.0, float(eve_pods[eve_pod])))
+		var eve_hyg_end: float = eve_hyg_start + eve_hyg_dur
 		eve_pods[eve_pod] = eve_hyg_end
-		var eve_pod_wp: String = _hab_wp(hab, "hyg_w" if eve_pod == 0 else "hyg_e")
+		var eve_pod_wp: String = _hab_wp(hab, "hyg_w_vanity" if eve_pod == 0 else "hyg_e_vanity")
+
+		var coffee_wp: String = "h2_tessa_coffee" if cid == "tessa" else _hab_wp(hab, "galley_coffee")
 
 		var blocks: Array[Dictionary] = []
-		blocks.append({"start": 0.0, "end": w_min, "wp": str(def["berth_wp"]), "label": "Sleeping"})
+		blocks.append(_blk(0.0, w_min, str(def["berth_wp"]), "Sleeping", PuppetScript.POSE_SLEEP))
 		if bool(mh["wait_coffee"]):
-			blocks.append({"start": w_min, "end": hyg_start, "wp": _hab_wp(hab, "galley_coffee"), "label": "Morning Coffee (HYG Full)"})
-		blocks.append({"start": hyg_start, "end": hyg_end, "wp": str(mh["pod_wp"]), "label": "Morning Hygiene"})
-		blocks.append({"start": hyg_end, "end": bfast_end, "wp": str(def["galley_wp"]), "label": "Breakfast"})
-		blocks.append({"start": bfast_end, "end": lunch_start, "wp": str(def["shift1_wp"]), "label": str(def["shift1_lbl"])})
-		blocks.append({"start": lunch_start, "end": lunch_end, "wp": str(def["galley_wp"]), "label": "Lunch"})
-		if not visit_wp.is_empty():
-			blocks.append({"start": lunch_end, "end": 870.0, "wp": str(def["shift2_wp"]), "label": str(def["shift2_lbl"])})
-			blocks.append({"start": 870.0, "end": 975.0, "wp": visit_wp, "label": visit_lbl})
-			blocks.append({"start": 975.0, "end": dinner_start, "wp": str(def["shift2_wp"]), "label": str(def["shift2_lbl"])})
-		else:
-			blocks.append({"start": lunch_end, "end": dinner_start, "wp": str(def["shift2_wp"]), "label": str(def["shift2_lbl"])})
-		blocks.append({"start": dinner_start, "end": dinner_end, "wp": str(def["galley_wp"]), "label": "Dinner"})
-		blocks.append({"start": dinner_end, "end": 1290.0, "wp": rec_wp, "label": rec_lbl})
-		blocks.append({"start": 1290.0, "end": eve_hyg_start, "wp": str(def["berth_wp"]), "label": "Wind Down"})
-		blocks.append({"start": eve_hyg_start, "end": eve_hyg_end, "wp": eve_pod_wp, "label": "Evening Hygiene"})
-		blocks.append({"start": eve_hyg_end, "end": 1600.0, "wp": str(def["berth_wp"]), "label": "Sleeping"})
+			blocks.append(_blk(w_min, hyg_start, coffee_wp, "Morning Coffee (HYG Full)", PuppetScript.POSE_IDLE, "mug"))
+		blocks.append(_blk(hyg_start, shower_end, str(mh["shower_wp"]), "Morning Hygiene (Shower)", PuppetScript.POSE_HYGIENE_SHOWER))
+		blocks.append(_blk(shower_end, hyg_end, str(mh["vanity_wp"]), "Morning Hygiene (Vanity)", PuppetScript.POSE_HYGIENE_VANITY))
+		blocks.append(_blk(hyg_end, bfast_end, str(def["galley_wp"]), "Breakfast", PuppetScript.POSE_SIT_DINING, "mug"))
+
+		# Morning work blocks (Morning A + Morning B)
+		for wb in shift_blocks:
+			if float(wb["end"]) <= lunch_start + 0.01:
+				blocks.append(wb)
+
+		blocks.append(_blk(lunch_start, lunch_end, str(def["galley_wp"]), "Lunch", PuppetScript.POSE_SIT_DINING, "mug"))
+
+		# Afternoon work blocks (Afternoon A + Afternoon B + Afternoon C)
+		for wb in shift_blocks:
+			if float(wb["start"]) >= lunch_end - 0.01:
+				blocks.append(wb)
+
+		blocks.append(_blk(dinner_start, dinner_end, str(def["galley_wp"]), "Dinner", PuppetScript.POSE_SIT_DINING, "mug"))
+		blocks.append(_blk(dinner_end, 1290.0, rec_wp, rec_lbl, rec_pose, rec_prop))
+		blocks.append(_blk(1290.0, eve_hyg_start, str(def["berth_wp"]), "Wind Down", PuppetScript.POSE_SIT_SOFA))
+		blocks.append(_blk(eve_hyg_start, eve_hyg_end, eve_pod_wp, "Evening Hygiene", PuppetScript.POSE_HYGIENE_VANITY))
+		blocks.append(_blk(eve_hyg_end, 1600.0, str(def["berth_wp"]), "Sleeping", PuppetScript.POSE_SLEEP))
 
 		schedules[cid] = blocks
 
@@ -740,6 +1008,130 @@ static func build_sol_schedule(sol_index: int) -> Dictionary:
 		"evening_rec": rec_summary,
 		"blocks": schedules,
 	}
+
+
+static func _build_specialist_work_blocks(
+	def: Dictionary, cid: String, sol_index: int, collab_mode: int,
+	bfast_end: float, lunch_start: float, lunch_end: float, dinner_start: float
+) -> Array[Dictionary]:
+	## Builds 5 authentic 45-90 sim-minute multi-station specialist work blocks per crewmember!
+	## Guarantees Morning A covers Sol 1 09:00 (540.0) in home bay & Afternoon A covers 13:20 (800.0).
+	var m_split: float = 590.0 + float(_hash_u32(sol_index, int(def.get("hab_slot", 0)), 613) % 24) # 590..614
+	var a_split1: float = 870.0
+	var a_split2: float = 975.0
+	var s1_wp: String = str(def["shift1_wp"])
+	var s1_lbl: String = str(def["shift1_lbl"])
+	var s1_pose: String = str(def.get("shift1_pose", PuppetScript.POSE_WORK_BENCH))
+	var s2_wp: String = str(def["shift2_wp"])
+	var s2_lbl: String = str(def["shift2_lbl"])
+	var s2_pose: String = str(def.get("shift2_pose", PuppetScript.POSE_WORK_BENCH))
+
+	var out: Array[Dictionary] = []
+	match cid:
+		"nadya":
+			out.append(_blk(bfast_end, m_split, s1_wp, s1_lbl, s1_pose, "tablet"))
+			out.append(_blk(m_split, lunch_start, "bsmt_fab", "H1 5-Axis CNC Bay", PuppetScript.POSE_WORK_CNC, "tablet"))
+			out.append(_blk(lunch_end, a_split1, "bsmt_fab_jig", "H1 Drill & Weld Bench", PuppetScript.POSE_WORK_BENCH, "tablet"))
+			if collab_mode == 0:
+				out.append(_blk(a_split1, a_split2, "bsmt_noc_2", "NOC Sync w/ Cal", PuppetScript.POSE_CHAT, "tablet"))
+			else:
+				out.append(_blk(a_split1, a_split2, "bsmt_fab", "Lavacrete Nozzle Cal", PuppetScript.POSE_WORK_CNC, "tablet"))
+			out.append(_blk(a_split2, dinner_start, s2_wp, s2_lbl, s2_pose, "tablet"))
+		"cal":
+			out.append(_blk(bfast_end, m_split, s1_wp, s1_lbl, s1_pose, "tablet"))
+			out.append(_blk(m_split, lunch_start, "bsmt_util_e", "H1 HVDC / UPS Riser", PuppetScript.POSE_WORK_BENCH, "tablet"))
+			out.append(_blk(lunch_end, a_split1, "bsmt_noc_1", "NOC SCADA Metering", PuppetScript.POSE_SIT_DESK, "tablet"))
+			var cal_riser_wp: String = "h2_bsmt_chx" if (collab_mode % 2 == 0) else "h3_bsmt_ups"
+			var cal_riser_lbl: String = "H2 MEP & UPS Check" if (collab_mode % 2 == 0) else "H3 MEP & UPS Check"
+			out.append(_blk(a_split1, a_split2, cal_riser_wp, cal_riser_lbl, PuppetScript.POSE_WORK_BENCH, "tablet"))
+			out.append(_blk(a_split2, dinner_start, s2_wp, s2_lbl, s2_pose, "tablet"))
+		"mateo":
+			out.append(_blk(bfast_end, m_split, s1_wp, s1_lbl, s1_pose, "tablet"))
+			out.append(_blk(m_split, lunch_start, "airlock_console", "H1 Airlock Pressure Check", PuppetScript.POSE_WORK_BENCH, "tablet"))
+			out.append(_blk(lunch_end, a_split1, "bsmt_util_w", "B-02 UPA/OGA Spares", PuppetScript.POSE_WORK_BENCH, "tablet"))
+			if collab_mode != 1:
+				out.append(_blk(a_split1, a_split2, "h2_bsmt_chx", "H2 CHX Dehumidifier Check", PuppetScript.POSE_WORK_BENCH, "tablet"))
+			else:
+				out.append(_blk(a_split1, a_split2, "h3_airlock_console", "H3 Airlock Console Check", PuppetScript.POSE_WORK_BENCH, "tablet"))
+			out.append(_blk(a_split2, dinner_start, s2_wp, s2_lbl, s2_pose, "tablet"))
+		"samira":
+			out.append(_blk(bfast_end, m_split, s1_wp, s1_lbl, s1_pose, "tablet"))
+			out.append(_blk(m_split, lunch_start, "bsmt_med_bench", "Medbay Assay Bench", PuppetScript.POSE_WORK_LAB, "tablet"))
+			out.append(_blk(lunch_end, a_split1, "bsmt_med", "Flight Surgeon Logs", PuppetScript.POSE_SIT_DESK, "tablet"))
+			if collab_mode == 0:
+				out.append(_blk(a_split1, a_split2, "h2_common_center", "H2 Crew Wellness Check", PuppetScript.POSE_CHAT, "tablet"))
+			elif collab_mode == 1:
+				out.append(_blk(a_split1, a_split2, "h3_common_center", "H3 Crew Wellness Check", PuppetScript.POSE_CHAT, "tablet"))
+			else:
+				out.append(_blk(a_split1, a_split2, "bsmt_gym_rack", "H1 Gym Compliance Check", PuppetScript.POSE_WORK_BENCH, "tablet"))
+			out.append(_blk(a_split2, dinner_start, s2_wp, s2_lbl, s2_pose, "tablet"))
+		"keiko":
+			out.append(_blk(bfast_end, m_split, s1_wp, s1_lbl, s1_pose, "tablet"))
+			out.append(_blk(m_split, lunch_start, "h2_keiko_terrarium", "H2 Moss Terrarium Check", PuppetScript.POSE_WORK_BENCH))
+			out.append(_blk(lunch_end, a_split1, "h2_lab_a", "H2 B-01 Bioreactor", PuppetScript.POSE_WORK_LAB, "tablet"))
+			if collab_mode == 0:
+				out.append(_blk(a_split1, a_split2, "bsmt_util_w", "H1 Bio-ECLSS Sync", PuppetScript.POSE_CHAT, "tablet"))
+			else:
+				out.append(_blk(a_split1, a_split2, "h2_lab_b", "H2 B-02 Sync w/ Tessa", PuppetScript.POSE_CHAT, "tablet"))
+			out.append(_blk(a_split2, dinner_start, s2_wp, s2_lbl, s2_pose, "tablet"))
+		"tessa":
+			out.append(_blk(bfast_end, m_split, s1_wp, s1_lbl, s1_pose, "tablet"))
+			if sol_index % 2 == 1:
+				out.append(_blk(m_split, lunch_start, "h2_tessa_whiteboard", "Checking Produce Board", PuppetScript.POSE_IDLE, "mug"))
+			else:
+				out.append(_blk(m_split, lunch_start, "h2_tessa_coffee", "H2 Galley Coffee & Sourdough", PuppetScript.POSE_WORK_BENCH, "mug"))
+			out.append(_blk(lunch_end, a_split1, "h2_lab_b", "H2 B-02 ICP Lab", PuppetScript.POSE_WORK_LAB, "tablet"))
+			out.append(_blk(a_split1, a_split2, "h2_lab_n01", "Core Assay w/ Kwame", PuppetScript.POSE_WORK_LAB, "core"))
+			out.append(_blk(a_split2, dinner_start, s2_wp, s2_lbl, s2_pose, "tablet"))
+		"kwame":
+			out.append(_blk(bfast_end, m_split, s1_wp, s1_lbl, s1_pose, "core"))
+			out.append(_blk(m_split, lunch_start, "h2_kwame_shelf", "H2 Core Display Shelf", PuppetScript.POSE_WORK_BENCH, "core"))
+			out.append(_blk(lunch_end, a_split1, "h2_lab_n01", "H2 N-01 Core Samples", PuppetScript.POSE_WORK_LAB, "core"))
+			if collab_mode != 2:
+				out.append(_blk(a_split1, a_split2, "h3_lab_c", "Rockwool Sync (H3 Mei)", PuppetScript.POSE_CHAT, "core"))
+			else:
+				out.append(_blk(a_split1, a_split2, "h2_lab_b", "Basalt Assay (Tessa)", PuppetScript.POSE_CHAT, "core"))
+			out.append(_blk(a_split2, dinner_start, s2_wp, s2_lbl, s2_pose, "core"))
+		"elena":
+			out.append(_blk(bfast_end, m_split, s1_wp, s1_lbl, s1_pose, "tablet"))
+			out.append(_blk(m_split, lunch_start, "h3_lab_n01", "H3 Cortisol & Sleep Logs", PuppetScript.POSE_WORK_LAB, "tablet"))
+			out.append(_blk(lunch_end, a_split1, "h3_lab_n01", "H3 N-01 Psych/Sleep", PuppetScript.POSE_SIT_DESK, "tablet"))
+			if collab_mode == 1:
+				out.append(_blk(a_split1, a_split2, "lounge_entry", "H1 Crew Lounge Interview", PuppetScript.POSE_CHAT, "tablet"))
+			else:
+				out.append(_blk(a_split1, a_split2, "h2_lounge_entry", "H2 Crew Lounge Interview", PuppetScript.POSE_CHAT, "tablet"))
+			out.append(_blk(a_split2, dinner_start, s2_wp, s2_lbl, s2_pose, "tablet"))
+		"lukas":
+			out.append(_blk(bfast_end, m_split, s1_wp, s1_lbl, s1_pose, "tablet"))
+			out.append(_blk(m_split, lunch_start, "h3_airlock_console", "Met Mast Telemetry Check", PuppetScript.POSE_WORK_BENCH, "tablet"))
+			out.append(_blk(lunch_end, a_split1, "h3_lab_a", "H3 B-01 Space Weather", PuppetScript.POSE_SIT_DESK, "tablet"))
+			if collab_mode != 0:
+				out.append(_blk(a_split1, a_split2, "bsmt_noc_1", "H1 NOC Weather Briefing", PuppetScript.POSE_CHAT, "tablet"))
+			else:
+				out.append(_blk(a_split1, a_split2, "h3_lab_a", "SHARAD Glacier Analysis", PuppetScript.POSE_WORK_LAB, "tablet"))
+			out.append(_blk(a_split2, dinner_start, s2_wp, s2_lbl, s2_pose, "tablet"))
+		"mei":
+			out.append(_blk(bfast_end, m_split, s1_wp, s1_lbl, s1_pose, "core"))
+			out.append(_blk(m_split, lunch_start, "h3_lab_d", "H3 Potter's Wheel & Glaze", PuppetScript.POSE_WORK_BENCH, "core"))
+			out.append(_blk(lunch_end, a_split1, "h3_lab_c", "H3 Basalt Fiber Spinning", PuppetScript.POSE_WORK_KILN, "core"))
+			if collab_mode == 2:
+				out.append(_blk(a_split1, a_split2, "h2_lab_b", "Leachate Assay (H2 Tessa)", PuppetScript.POSE_CHAT, "core"))
+			else:
+				out.append(_blk(a_split1, a_split2, "h3_mei_shelf", "H3 Basalt Ceramics Shelf", PuppetScript.POSE_WORK_BENCH, "core"))
+			out.append(_blk(a_split2, dinner_start, s2_wp, s2_lbl, s2_pose, "core"))
+		"ollie":
+			out.append(_blk(bfast_end, m_split, s1_wp, s1_lbl, s1_pose, "tablet"))
+			out.append(_blk(m_split, lunch_start, "h3_airlock_console", "H3 Airlock Suit Docks", PuppetScript.POSE_WORK_BENCH, "tablet"))
+			out.append(_blk(lunch_end, a_split1, "h3_lab_b", "H3 B-02 SMD & Controls", PuppetScript.POSE_WORK_BENCH, "tablet"))
+			if collab_mode == 1:
+				out.append(_blk(a_split1, a_split2, "bsmt_fab", "H1 Shop Actuator Sync", PuppetScript.POSE_WORK_CNC, "tablet"))
+			else:
+				out.append(_blk(a_split1, a_split2, "h3_ollie_nas", "H3 ARCADIA-NAS Console", PuppetScript.POSE_WORK_BENCH, "tablet"))
+			out.append(_blk(a_split2, dinner_start, s2_wp, s2_lbl, s2_pose, "tablet"))
+		_:
+			out.append(_blk(bfast_end, lunch_start, s1_wp, s1_lbl, s1_pose, "tablet"))
+			out.append(_blk(lunch_end, dinner_start, s2_wp, s2_lbl, s2_pose, "tablet"))
+	return out
 
 
 static func compute_evening_rec(sol_index: int) -> Dictionary:
@@ -765,7 +1157,6 @@ static func compute_evening_rec(sol_index: int) -> Dictionary:
 		picks[cid] = pref_list[0]
 
 	# Step 1: Enforce global shared H1-GYM-01 max 2 concurrent slots across all 11 crew!
-	# Prioritize by deterministic per-sol roll order so H1, H2, AND H3 crew share the H1 gym fairly!
 	var gym_candidates: Array[Dictionary] = []
 	for idx in range(CREW_DEFS.size()):
 		var cid: String = str(CREW_DEFS[idx]["id"])
@@ -845,12 +1236,14 @@ static func _query_activity_for_minute(sched: Dictionary, cid: String, minute_in
 
 
 # ---------------------------------------------------------------------------
-# FULL 3-HAB + PRESSURIZED BRICK-TUNNEL WAYPOINT GRAPH & BFS PATHFINDER
+# FULL 3-HAB + PRESSURIZED BRICK-TUNNEL WAYPOINT GRAPH & CACHED BFS PATHFINDER
 # ---------------------------------------------------------------------------
 
 func _build_waypoint_graph() -> void:
 	_waypoints.clear()
+	_wp_facing.clear()
 	_edges.clear()
+	_path_cache.clear()
 
 	var h1_x := _hab_x
 	var h2_x := _hab_x + 30.0
@@ -860,7 +1253,7 @@ func _build_waypoint_graph() -> void:
 	_build_hab_living_graph(h1_x, "", ["berth_nadya", "berth_cal", "berth_mateo", "berth_samira"])
 	_build_hab_stair_graph(h1_x, "")
 
-	# H1 Basement Spine & Workstations / Gym (Swapped per Director approval: Compact NOC in B-01, Unified Machine Shop in B-03+B-04!)
+	# H1 Basement Spine & Workstations / Gym / Storm Haven
 	_add_wp_at(h1_x, "bsmt_spine_fab", -8.36, BASEMENT_FLOOR_Y, 0.00)
 	_add_wp_at(h1_x, "bsmt_spine_med", -4.55, BASEMENT_FLOOR_Y, 0.00)
 	_add_wp_at(h1_x, "bsmt_spine_util", -2.79, BASEMENT_FLOOR_Y, 0.00)
@@ -868,26 +1261,26 @@ func _build_waypoint_graph() -> void:
 	_add_wp_at(h1_x, "bsmt_spine_noc1", 2.79, BASEMENT_FLOOR_Y, 0.00)
 	_add_wp_at(h1_x, "bsmt_spine_noc2", 8.36, BASEMENT_FLOOR_Y, 0.00)
 
-	# B-01 (SW): Compact NOC / SOC Command Bay (Cal Rig 1 at -9.52, Nadya Rig 2 at -7.08)
+	# B-01 (SW): Compact NOC / SOC Command Bay
 	_add_wp_at(h1_x, "door_noc_b01", -8.36, BASEMENT_FLOOR_Y, -0.80)
-	_add_wp_at(h1_x, "bsmt_noc_1", -9.52, BASEMENT_FLOOR_Y, -3.18)
-	_add_wp_at(h1_x, "bsmt_noc_2", -7.08, BASEMENT_FLOOR_Y, -3.18)
+	_add_wp_at(h1_x, "bsmt_noc_1", -9.52, BASEMENT_FLOOR_Y, -3.18, 0.0)
+	_add_wp_at(h1_x, "bsmt_noc_2", -7.08, BASEMENT_FLOOR_Y, -3.18, 0.0)
 	# B-02 (South-Center): Outpost Utilities Core
 	_add_wp_at(h1_x, "door_util", -2.79, BASEMENT_FLOOR_Y, -0.80)
-	_add_wp_at(h1_x, "bsmt_util_w", -4.05, BASEMENT_FLOOR_Y, -3.40)
-	_add_wp_at(h1_x, "bsmt_util_e", -1.55, BASEMENT_FLOOR_Y, -3.40)
-	# Merged B-03 + B-04 (SE, 44.5 m2): Nadya's Full-Scale Heavy Machine, CNC & Nozzle Shop!
+	_add_wp_at(h1_x, "bsmt_util_w", -4.05, BASEMENT_FLOOR_Y, -3.40, 0.0)
+	_add_wp_at(h1_x, "bsmt_util_e", -1.55, BASEMENT_FLOOR_Y, -3.40, 0.0)
+	# Merged B-03 + B-04 (SE, 44.5 m2): Nadya's Heavy Machine, CNC & Nozzle Shop!
 	_add_wp_at(h1_x, "door_fab", 2.79, BASEMENT_FLOOR_Y, -0.80)
-	_add_wp_at(h1_x, "bsmt_fab", 3.55, BASEMENT_FLOOR_Y, -1.68)
+	_add_wp_at(h1_x, "bsmt_fab", 3.55, BASEMENT_FLOOR_Y, -1.68, 0.0)
 	_add_wp_at(h1_x, "door_fab_e", 8.36, BASEMENT_FLOOR_Y, -0.80)
-	_add_wp_at(h1_x, "bsmt_fab_jig", 7.80, BASEMENT_FLOOR_Y, -2.55)
+	_add_wp_at(h1_x, "bsmt_fab_jig", 7.80, BASEMENT_FLOOR_Y, -2.55, 0.0)
 	_add_wp_at(h1_x, "door_med", -4.55, BASEMENT_FLOOR_Y, 0.80)
-	_add_wp_at(h1_x, "bsmt_med", -3.65, BASEMENT_FLOOR_Y, 3.60)
-	_add_wp_at(h1_x, "bsmt_med_bench", -5.45, BASEMENT_FLOOR_Y, 2.65)
+	_add_wp_at(h1_x, "bsmt_med", -3.65, BASEMENT_FLOOR_Y, 3.60, PI)
+	_add_wp_at(h1_x, "bsmt_med_bench", -5.45, BASEMENT_FLOOR_Y, 2.65, PI)
 	_add_wp_at(h1_x, "bsmt_gym_entry", 8.36, BASEMENT_FLOOR_Y, 2.50)
-	_add_wp_at(h1_x, "bsmt_gym_treadmill", 7.95, BASEMENT_FLOOR_Y, 4.54)
-	_add_wp_at(h1_x, "bsmt_gym_bike", 9.35, BASEMENT_FLOOR_Y, 4.58)
-	_add_wp_at(h1_x, "bsmt_gym_rack", 10.12, BASEMENT_FLOOR_Y, 3.95)
+	_add_wp_at(h1_x, "bsmt_gym_treadmill", 7.95, BASEMENT_FLOOR_Y, 4.54, PI)
+	_add_wp_at(h1_x, "bsmt_gym_bike", 9.35, BASEMENT_FLOOR_Y, 4.58, PI)
+	_add_wp_at(h1_x, "bsmt_gym_rack", 10.12, BASEMENT_FLOOR_Y, 3.95, -PI * 0.5)
 
 	_connect("stair_foot", "bsmt_spine_c")
 	_connect("bsmt_spine_fab", "bsmt_spine_med")
@@ -914,19 +1307,52 @@ func _build_waypoint_graph() -> void:
 	_connect("bsmt_gym_entry", "bsmt_gym_treadmill")
 	_connect("bsmt_gym_entry", "bsmt_gym_bike")
 	_connect("bsmt_gym_entry", "bsmt_gym_rack")
+	_build_storm_haven_graph(h1_x, "", "bsmt_spine_fab")
 
 	# --- HAB 2 (x = 0.0 m; H2 Berth 4 & ENTIRE H2 B-03+B-04 Player Executive Suite STRICTLY EXCLUDED!) ---
 	_build_hab_living_graph(h2_x, "h2_", ["h2_berth_tessa", "h2_berth_keiko", "h2_berth_kwame", ""])
 	_build_hab_stair_graph(h2_x, "h2_")
 	_build_standard_basement_labs_graph(h2_x, "h2_", false)
-	# Mateo's H2 CHX dehumidifier inspection spot (in open North basement utility bay, OUTSIDE Player Lab!)
-	_add_wp_at(h2_x, "h2_bsmt_chx", 7.50, BASEMENT_FLOOR_Y, 4.20)
+	# Mateo/Cal's H2 CHX dehumidifier & MEP inspection spot (open North utility bay, OUTSIDE Player Lab!)
+	_add_wp_at(h2_x, "h2_bsmt_chx", 7.50, BASEMENT_FLOOR_Y, 4.20, PI)
 	_connect("h2_bsmt_spine_d", "h2_bsmt_chx")
+	# D-034 Hab 2 Living Room custom interaction spots
+	_add_wp_at(h2_x, "h2_keiko_terrarium", -9.20, LIVING_FLOOR_Y, 1.52, 0.0)   # faces -Z toward credenza (-9.20, +0.76)
+	_add_wp_at(h2_x, "h2_kwame_shelf", -6.20, LIVING_FLOOR_Y, 1.32, 0.0)       # faces -Z toward core shelf (-6.20, +0.57)
+	_add_wp_at(h2_x, "h2_tessa_coffee", 9.75, LIVING_FLOOR_Y, 2.12, -PI * 0.5) # faces +X toward coffee/sourdough (10.80, +2.12)
+	_add_wp_at(h2_x, "h2_tessa_whiteboard", 9.05, LIVING_FLOOR_Y, 4.55, PI)    # faces +Z toward H2_ProduceWhiteboard (9.05, +5.45)
+	_connect("h2_lounge_entry", "h2_keiko_terrarium")
+	_connect("h2_corridor_w_mid", "h2_kwame_shelf")
+	_connect("h2_lounge_entry", "h2_kwame_shelf")
+	_connect("h2_galley_coffee", "h2_tessa_coffee")
+	_connect("h2_tessa_coffee", "h2_tessa_whiteboard")
+	_connect("h2_galley_seat_3", "h2_tessa_whiteboard")
 
 	# --- HAB 3 (x = +30.0 m; all 4 berths, N-01 Elena, B-01 Lukas, B-02 Ollie, unified B-03+B-04 Mei!) ---
 	_build_hab_living_graph(h3_x, "h3_", ["h3_berth_elena", "h3_berth_lukas", "h3_berth_mei", "h3_berth_ollie"])
 	_build_hab_stair_graph(h3_x, "h3_")
 	_build_standard_basement_labs_graph(h3_x, "h3_", true)
+	# Cal's H3 basement MEP/UPS riser check spot
+	_add_wp_at(h3_x, "h3_bsmt_ups", 7.50, BASEMENT_FLOOR_Y, 4.20, PI)
+	_connect("h3_bsmt_spine_d", "h3_bsmt_ups")
+	# D-034 Hab 3 Living Room: Elena's 4-Seat behind-couch Euro Game Table (-5.35, +3.90 => world +24.65, +3.90)!
+	_add_wp_at(h3_x, "h3_game_entry", -4.25, LIVING_FLOOR_Y, 3.90)
+	_add_wp_at(h3_x, "h3_game_seat_0", -5.59, LIVING_FLOOR_Y, 3.40, PI)   # South-West chair, faces +Z toward table
+	_add_wp_at(h3_x, "h3_game_seat_1", -5.11, LIVING_FLOOR_Y, 3.40, PI)   # South-East chair, faces +Z toward table
+	_add_wp_at(h3_x, "h3_game_seat_2", -5.59, LIVING_FLOOR_Y, 4.40, 0.0)  # North-West chair, faces -Z toward table
+	_add_wp_at(h3_x, "h3_game_seat_3", -5.11, LIVING_FLOOR_Y, 4.40, 0.0)  # North-East chair, faces -Z toward table
+	_connect("h3_corridor_w_mid", "h3_game_entry")
+	_connect("h3_lounge_entry", "h3_game_entry")
+	_connect("h3_game_entry", "h3_game_seat_0")
+	_connect("h3_game_entry", "h3_game_seat_1")
+	_connect("h3_game_entry", "h3_game_seat_2")
+	_connect("h3_game_entry", "h3_game_seat_3")
+	# D-034 Hab 3 Mei's basalt ceramics shelf (-6.12, +0.48) & Ollie's media/NAS console (-10.74, +3.45)
+	_add_wp_at(h3_x, "h3_mei_shelf", -6.12, LIVING_FLOOR_Y, 1.25, 0.0)      # faces -Z toward shelf
+	_add_wp_at(h3_x, "h3_ollie_nas", -9.85, LIVING_FLOOR_Y, 3.45, PI * 0.5) # faces -X toward NAS console
+	_connect("h3_corridor_w_mid", "h3_mei_shelf")
+	_connect("h3_lounge_entry", "h3_mei_shelf")
+	_connect("h3_lounge_entry", "h3_ollie_nas")
 
 	# --- PRESSURIZED CIRCULAR MARTIAN-BRICK BASEMENT TUNNELS (z = 0.0, y = -2.68 m) ---
 	_add_wp_world("tunnel_h1_h2_w", h1_x + 11.15, BASEMENT_FLOOR_Y, 0.00)
@@ -954,12 +1380,13 @@ func _build_hab_living_graph(hx: float, pfx: String, berth_ids: Array[String]) -
 	_add_wp_at(hx, pfx + "corridor_e_n", 3.40, LIVING_FLOOR_Y, -0.60)
 	_add_wp_at(hx, pfx + "corridor_e_mid", 3.40, LIVING_FLOOR_Y, 2.50)
 	_add_wp_at(hx, pfx + "common_center", 0.00, LIVING_FLOOR_Y, 2.50)
+	_add_wp_at(hx, pfx + "airlock_console", 0.00, LIVING_FLOOR_Y, 4.90, PI) # faces +Z toward inner airlock hatch/console
 
 	var berth_coords := [
-		[-4.60, -3.375, -9.20, -4.06, pfx + "corridor_w_s"],
-		[-4.60, -0.60, -9.20, -1.29, pfx + "corridor_w_n"],
-		[4.60, -3.375, 9.20, -4.06, pfx + "corridor_e_s"],
-		[4.60, -0.60, 9.20, -1.29, pfx + "corridor_e_n"],
+		[-4.60, -3.375, -9.20, -4.06, pfx + "corridor_w_s", -PI * 0.5],
+		[-4.60, -0.60, -9.20, -1.29, pfx + "corridor_w_n", -PI * 0.5],
+		[4.60, -3.375, 9.20, -4.06, pfx + "corridor_e_s", PI * 0.5],
+		[4.60, -0.60, 9.20, -1.29, pfx + "corridor_e_n", PI * 0.5],
 	]
 	for bi in range(4):
 		var bid: String = berth_ids[bi]
@@ -967,47 +1394,58 @@ func _build_hab_living_graph(hx: float, pfx: String, berth_ids: Array[String]) -
 			continue # Reserved Player Bedroom in H2!
 		var bc: Array = berth_coords[bi]
 		_add_wp_at(hx, bid + "_door", float(bc[0]), LIVING_FLOOR_Y, float(bc[1]))
-		_add_wp_at(hx, bid, float(bc[2]), LIVING_FLOOR_Y, float(bc[3]))
+		_add_wp_at(hx, bid, float(bc[2]), LIVING_FLOOR_Y, float(bc[3]), float(bc[5]))
 		_connect(str(bc[4]), bid + "_door")
 		_connect(bid + "_door", bid)
 
+	# Dedicated inside-pod hygiene stations (vanity mirror + shower stall strictly inside :hygiene_w / :hygiene_e!)
 	_add_wp_at(hx, pfx + "hyg_w_door", -2.15, LIVING_FLOOR_Y, -2.25)
-	_add_wp_at(hx, pfx + "hyg_w", -1.05, LIVING_FLOOR_Y, -2.25)
+	_add_wp_at(hx, pfx + "hyg_w", -1.12, LIVING_FLOOR_Y, -2.25, -PI * 0.5)
+	_add_wp_at(hx, pfx + "hyg_w_vanity", -1.12, LIVING_FLOOR_Y, -2.25, -PI * 0.5)       # faces +X toward mirror/sink
+	_add_wp_at(hx, pfx + "hyg_w_shower_entry", -1.55, LIVING_FLOOR_Y, -3.15)
+	_add_wp_at(hx, pfx + "hyg_w_shower", -1.10, LIVING_FLOOR_Y, -4.15, -PI * 0.5)       # faces +X toward shower column
+
 	_add_wp_at(hx, pfx + "hyg_e_door", 2.15, LIVING_FLOOR_Y, -2.25)
-	_add_wp_at(hx, pfx + "hyg_e", 1.05, LIVING_FLOOR_Y, -2.25)
+	_add_wp_at(hx, pfx + "hyg_e", 1.12, LIVING_FLOOR_Y, -2.25, PI * 0.5)
+	_add_wp_at(hx, pfx + "hyg_e_vanity", 1.12, LIVING_FLOOR_Y, -2.25, PI * 0.5)         # faces -X toward mirror/sink
+	_add_wp_at(hx, pfx + "hyg_e_shower_entry", 1.55, LIVING_FLOOR_Y, -3.15)
+	_add_wp_at(hx, pfx + "hyg_e_shower", 1.10, LIVING_FLOOR_Y, -4.15, PI * 0.5)         # faces -X toward shower column
 
-	if pfx.is_empty():
-		# Hab 1 90-deg rotated lounge: East sofa faces West (-X) toward SHELL_W TV; North return along SHELL_N
-		_add_wp_at(hx, "lounge_entry", -6.35, LIVING_FLOOR_Y, 3.45)
-		_add_wp_at(hx, "lounge_tv_1", -7.48, LIVING_FLOOR_Y, 3.05)
-		_add_wp_at(hx, "lounge_tv_2", -7.48, LIVING_FLOOR_Y, 4.05)
-		_add_wp_at(hx, "lounge_read", -8.80, LIVING_FLOOR_Y, 4.95)
-	else:
-		_add_wp_at(hx, pfx + "lounge_entry", -6.80, LIVING_FLOOR_Y, 3.30)
-		_add_wp_at(hx, pfx + "lounge_tv_1", -9.20, LIVING_FLOOR_Y, 4.95)
-		_add_wp_at(hx, pfx + "lounge_tv_2", -8.00, LIVING_FLOOR_Y, 4.95)
-		_add_wp_at(hx, pfx + "lounge_read", -10.45, LIVING_FLOOR_Y, 4.20)
+	# Standardized D-034 Lounge across H1/H2/H3: East main sofa at x=-7.48 facing West (-X) toward SHELL_W TV!
+	_add_wp_at(hx, pfx + "lounge_entry", -6.35, LIVING_FLOOR_Y, 3.30)
+	_add_wp_at(hx, pfx + "lounge_tv_1", -7.48, LIVING_FLOOR_Y, 3.05, PI * 0.5)
+	_add_wp_at(hx, pfx + "lounge_tv_2", -7.48, LIVING_FLOOR_Y, 4.05, PI * 0.5)
+	_add_wp_at(hx, pfx + "lounge_read", -8.80, LIVING_FLOOR_Y, 4.95, 0.0) # North chaise facing South (-Z)
 
-	_add_wp_at(hx, pfx + "galley_coffee", 4.35, LIVING_FLOOR_Y, 2.50)
-	_add_wp_at(hx, pfx + "galley_seat_0", 5.00, LIVING_FLOOR_Y, 2.93)
-	_add_wp_at(hx, pfx + "galley_seat_1", 6.10, LIVING_FLOOR_Y, 2.93)
-	_add_wp_at(hx, pfx + "galley_seat_2", 5.00, LIVING_FLOOR_Y, 4.17)
-	_add_wp_at(hx, pfx + "galley_seat_3", 6.10, LIVING_FLOOR_Y, 4.17)
+	_add_wp_at(hx, pfx + "galley_coffee", 4.35, LIVING_FLOOR_Y, 2.50, -PI * 0.5)
+	_add_wp_at(hx, pfx + "galley_seat_0", 5.00, LIVING_FLOOR_Y, 2.93, PI)   # faces +Z toward table (z=3.55)
+	_add_wp_at(hx, pfx + "galley_seat_1", 6.10, LIVING_FLOOR_Y, 2.93, PI)   # faces +Z toward table
+	_add_wp_at(hx, pfx + "galley_seat_2", 5.00, LIVING_FLOOR_Y, 4.17, 0.0)  # faces -Z toward table
+	_add_wp_at(hx, pfx + "galley_seat_3", 6.10, LIVING_FLOOR_Y, 4.17, 0.0)  # faces -Z toward table
 
 	_connect(pfx + "corridor_w_s", pfx + "corridor_w_n")
 	_connect(pfx + "corridor_w_s", pfx + "hyg_w_door")
 	_connect(pfx + "corridor_w_n", pfx + "hyg_w_door")
 	_connect(pfx + "hyg_w_door", pfx + "hyg_w")
+	_connect(pfx + "hyg_w_door", pfx + "hyg_w_vanity")
+	_connect(pfx + "hyg_w", pfx + "hyg_w_vanity")
+	_connect(pfx + "hyg_w_vanity", pfx + "hyg_w_shower_entry")
+	_connect(pfx + "hyg_w_shower_entry", pfx + "hyg_w_shower")
 	_connect(pfx + "corridor_w_n", pfx + "corridor_w_mid")
 
 	_connect(pfx + "corridor_e_s", pfx + "corridor_e_n")
 	_connect(pfx + "corridor_e_s", pfx + "hyg_e_door")
 	_connect(pfx + "corridor_e_n", pfx + "hyg_e_door")
 	_connect(pfx + "hyg_e_door", pfx + "hyg_e")
+	_connect(pfx + "hyg_e_door", pfx + "hyg_e_vanity")
+	_connect(pfx + "hyg_e", pfx + "hyg_e_vanity")
+	_connect(pfx + "hyg_e_vanity", pfx + "hyg_e_shower_entry")
+	_connect(pfx + "hyg_e_shower_entry", pfx + "hyg_e_shower")
 	_connect(pfx + "corridor_e_n", pfx + "corridor_e_mid")
 
 	_connect(pfx + "corridor_w_mid", pfx + "common_center")
 	_connect(pfx + "common_center", pfx + "corridor_e_mid")
+	_connect(pfx + "common_center", pfx + "airlock_console")
 	_connect(pfx + "corridor_w_mid", pfx + "lounge_entry")
 	_connect(pfx + "lounge_entry", pfx + "lounge_tv_1")
 	_connect(pfx + "lounge_entry", pfx + "lounge_tv_2")
@@ -1031,6 +1469,21 @@ func _build_hab_stair_graph(hx: float, pfx: String) -> void:
 	_connect(pfx + "stair_mid", pfx + "stair_foot")
 
 
+func _build_storm_haven_graph(hx: float, pfx: String, spine_anchor_wp: String) -> void:
+	## Connects basement spine cleanly through the Storm Haven door (-8.85, +0.80) into 4 shelter seats
+	## strictly inside <hab>:storm_haven (lx in [-11.0..-6.7], lz in [+0.80..+5.50]).
+	_add_wp_at(hx, pfx + "door_storm_haven", -8.85, BASEMENT_FLOOR_Y, 0.80)
+	_add_wp_at(hx, pfx + "storm_haven_0", -9.75, BASEMENT_FLOOR_Y, 2.35, -PI * 0.5)
+	_add_wp_at(hx, pfx + "storm_haven_1", -7.95, BASEMENT_FLOOR_Y, 2.35, PI * 0.5)
+	_add_wp_at(hx, pfx + "storm_haven_2", -9.75, BASEMENT_FLOOR_Y, 3.85, -PI * 0.5)
+	_add_wp_at(hx, pfx + "storm_haven_3", -7.95, BASEMENT_FLOOR_Y, 3.85, PI * 0.5)
+	_connect(spine_anchor_wp, pfx + "door_storm_haven")
+	_connect(pfx + "door_storm_haven", pfx + "storm_haven_0")
+	_connect(pfx + "door_storm_haven", pfx + "storm_haven_1")
+	_connect(pfx + "storm_haven_0", pfx + "storm_haven_2")
+	_connect(pfx + "storm_haven_1", pfx + "storm_haven_3")
+
+
 func _build_standard_basement_labs_graph(hx: float, pfx: String, include_exec_suite: bool) -> void:
 	_add_wp_at(hx, pfx + "bsmt_spine_a", -8.36, BASEMENT_FLOOR_Y, 0.00)
 	_add_wp_at(hx, pfx + "bsmt_spine_n01", -4.55, BASEMENT_FLOOR_Y, 0.00)
@@ -1046,29 +1499,31 @@ func _build_standard_basement_labs_graph(hx: float, pfx: String, include_exec_su
 	_connect(pfx + "bsmt_spine_c", pfx + "bsmt_spine_c2")
 	_connect(pfx + "bsmt_spine_c2", pfx + "bsmt_spine_d")
 
+	_build_storm_haven_graph(hx, pfx, pfx + "bsmt_spine_a")
+
 	# North-West Enclosed Bay N-01 (H2: Dr. Kwame Petrology; H3: Dr. Elena Human Factors)
 	_add_wp_at(hx, pfx + "door_lab_n01", -4.55, BASEMENT_FLOOR_Y, 0.80)
-	_add_wp_at(hx, pfx + "lab_n01", -4.55, BASEMENT_FLOOR_Y, 3.25)
+	_add_wp_at(hx, pfx + "lab_n01", -4.55, BASEMENT_FLOOR_Y, 3.25, PI)
 	_connect(pfx + "bsmt_spine_n01", pfx + "door_lab_n01")
 	_connect(pfx + "door_lab_n01", pfx + "lab_n01")
 
 	_add_wp_at(hx, pfx + "door_lab_a", -8.36, BASEMENT_FLOOR_Y, -0.80)
-	_add_wp_at(hx, pfx + "lab_a", -8.36, BASEMENT_FLOOR_Y, -3.10)
+	_add_wp_at(hx, pfx + "lab_a", -8.36, BASEMENT_FLOOR_Y, -3.10, 0.0)
 	_connect(pfx + "bsmt_spine_a", pfx + "door_lab_a")
 	_connect(pfx + "door_lab_a", pfx + "lab_a")
 
 	_add_wp_at(hx, pfx + "door_lab_b", -2.79, BASEMENT_FLOOR_Y, -0.80)
-	_add_wp_at(hx, pfx + "lab_b", -2.79, BASEMENT_FLOOR_Y, -3.10)
+	_add_wp_at(hx, pfx + "lab_b", -2.79, BASEMENT_FLOOR_Y, -3.10, 0.0)
 	_connect(pfx + "bsmt_spine_b", pfx + "door_lab_b")
 	_connect(pfx + "door_lab_b", pfx + "lab_b")
 
 	# Unified Double-Width B-03+B-04 Executive Suite (strictly OMITTED for H2_PLAYER so ZERO NPCs ever enter Player's Suite!)
 	if include_exec_suite:
 		_add_wp_at(hx, pfx + "door_lab_c", 2.79, BASEMENT_FLOOR_Y, -0.80)
-		_add_wp_at(hx, pfx + "lab_c", 2.79, BASEMENT_FLOOR_Y, -2.65)
+		_add_wp_at(hx, pfx + "lab_c", 2.79, BASEMENT_FLOOR_Y, -2.65, 0.0)
 		_add_wp_at(hx, pfx + "lab_cd_aisle", 5.60, BASEMENT_FLOOR_Y, -1.62)
 		_add_wp_at(hx, pfx + "door_lab_d", 8.36, BASEMENT_FLOOR_Y, -0.80)
-		_add_wp_at(hx, pfx + "lab_d", 8.36, BASEMENT_FLOOR_Y, -2.65)
+		_add_wp_at(hx, pfx + "lab_d", 8.36, BASEMENT_FLOOR_Y, -2.65, 0.0)
 		_connect(pfx + "bsmt_spine_c2", pfx + "door_lab_c")
 		_connect(pfx + "door_lab_c", pfx + "lab_c")
 		_connect(pfx + "bsmt_spine_d", pfx + "door_lab_d")
@@ -1077,17 +1532,19 @@ func _build_standard_basement_labs_graph(hx: float, pfx: String, include_exec_su
 		_connect(pfx + "lab_cd_aisle", pfx + "lab_d")
 
 
-func _add_wp(wp_id: String, lx: float, ly: float, lz: float) -> void:
-	_add_wp_at(_hab_x, wp_id, lx, ly, lz)
+func _add_wp(wp_id: String, lx: float, ly: float, lz: float, facing_yaw: float = INF) -> void:
+	_add_wp_at(_hab_x, wp_id, lx, ly, lz, facing_yaw)
 
 
-func _add_wp_at(hx: float, wp_id: String, lx: float, ly: float, lz: float) -> void:
-	_add_wp_world(wp_id, hx + lx, ly, lz)
+func _add_wp_at(hx: float, wp_id: String, lx: float, ly: float, lz: float, facing_yaw: float = INF) -> void:
+	_add_wp_world(wp_id, hx + lx, ly, lz, facing_yaw)
 
 
-func _add_wp_world(wp_id: String, wx: float, wy: float, wz: float) -> void:
+func _add_wp_world(wp_id: String, wx: float, wy: float, wz: float, facing_yaw: float = INF) -> void:
 	_waypoints[wp_id] = Vector3(wx, wy, wz)
 	_edges[wp_id] = [] as Array[String]
+	if facing_yaw != INF:
+		_wp_facing[wp_id] = facing_yaw
 
 
 func _connect(a: String, b: String) -> void:
@@ -1113,6 +1570,10 @@ func _nearest_waypoint(world_pos: Vector3) -> String:
 func _find_path(start_wp: String, goal_wp: String) -> Array[String]:
 	if start_wp == goal_wp:
 		return [goal_wp]
+	var cache_key: String = "%s>%s" % [start_wp, goal_wp]
+	if _path_cache.has(cache_key):
+		return (_path_cache[cache_key] as Array[String]).duplicate()
+
 	var queue: Array[String] = [start_wp]
 	var came_from: Dictionary = {start_wp: ""}
 	var head: int = 0
@@ -1135,158 +1596,106 @@ func _find_path(start_wp: String, goal_wp: String) -> Array[String]:
 		rev.append(step)
 		step = str(came_from[step])
 	rev.reverse()
-	return rev
+	_path_cache[cache_key] = rev
+	return rev.duplicate()
 
 
 # ---------------------------------------------------------------------------
-# ZERO-RIGGING FLOATING T-POSE PLACEHOLDER BUILDER (ALL 11 CREW)
+# ARTICULATED INTENTION-READABLE HUMANOID PUPPET SPAWNER (ALL 11 CREW)
 # ---------------------------------------------------------------------------
 
 func _spawn_crew_placeholders() -> void:
 	_crew_state.clear()
-	for def in CREW_DEFS:
+	for idx in range(CREW_DEFS.size()):
+		var def: Dictionary = CREW_DEFS[idx]
 		var cid: String = str(def["id"])
-		var crew_root := Node3D.new()
-		crew_root.name = "CrewTPose_%s" % cid.capitalize()
-		add_child(crew_root)
-
-		var body_mat := StandardMaterial3D.new()
-		body_mat.albedo_color = def["color"] as Color
-		body_mat.roughness = 0.65
-
-		var accent_mat := StandardMaterial3D.new()
-		accent_mat.albedo_color = def["accent"] as Color
-		accent_mat.roughness = 0.58
-
-		# 1. Head sphere (y = 1.63 m)
-		var head_m := SphereMesh.new()
-		head_m.radius = 0.115
-		head_m.height = 0.23
-		head_m.radial_segments = 12
-		head_m.rings = 8
-		var head_mi := MeshInstance3D.new()
-		head_mi.mesh = head_m
-		head_mi.position = Vector3(0.0, 1.63, 0.0)
-		head_mi.material_override = body_mat
-		head_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-		crew_root.add_child(head_mi)
-
-		# 2. Facing visor dot on -Z front
-		_add_prim_box(crew_root, Vector3(0.14, 0.05, 0.05), Vector3(0.0, 1.64, -0.105), accent_mat)
-		# 3. Torso
-		_add_prim_box(crew_root, Vector3(0.36, 0.56, 0.20), Vector3(0.0, 1.20, 0.0), body_mat)
-		# 4. Chest accent stripe
-		_add_prim_box(crew_root, Vector3(0.37, 0.10, 0.21), Vector3(0.0, 1.32, 0.0), accent_mat)
-		# 5. Outstretched T-pose arms bar (1.46 m wingspan)
-		_add_prim_box(crew_root, Vector3(1.46, 0.10, 0.10), Vector3(0.0, 1.39, 0.0), body_mat)
-		# 6-7. Floating legs
-		_add_prim_box(crew_root, Vector3(0.12, 0.72, 0.13), Vector3(-0.10, 0.50, 0.0), accent_mat)
-		_add_prim_box(crew_root, Vector3(0.12, 0.72, 0.13), Vector3(0.10, 0.50, 0.0), accent_mat)
-
-		# Overhead billboarded Label3D
-		var lbl := Label3D.new()
-		lbl.name = "StatusLabel"
-		lbl.billboard = BaseMaterial3D.BILLBOARD_ENABLED
-		lbl.font_size = 34
-		lbl.pixel_size = 0.0045
-		lbl.outline_size = 8
-		lbl.modulate = Color(0.96, 0.97, 0.98)
-		lbl.position = Vector3(0.0, 2.02, 0.0)
-		lbl.text = "%s\nInitializing" % str(def["name"])
-		crew_root.add_child(lbl)
-
-		# Carryable personal prop sockets (Director Note #3: mug/thermos, field tablet, Mateo's acoustic guitar!)
-		var prop_right := Node3D.new()
-		prop_right.name = "CarryPropRight"
-		prop_right.position = Vector3(0.76, 1.36, -0.06)
-		crew_root.add_child(prop_right)
-
-		var prop_mug := Node3D.new()
-		prop_mug.name = "CarryMug"
-		prop_mug.visible = false
-		prop_right.add_child(prop_mug)
-		var mug_mat := StandardMaterial3D.new()
-		mug_mat.albedo_color = Color(0.72, 0.76, 0.80) if cid == "cal" else Color(0.84, 0.44, 0.24)
-		mug_mat.metallic = 0.75 if cid == "cal" else 0.05
-		mug_mat.roughness = 0.30
-		var mug_h := 0.22 if cid == "cal" else 0.11 # Cal carries his tall stainless thermos!
-		var mug_cm := CylinderMesh.new()
-		mug_cm.top_radius = 0.042
-		mug_cm.bottom_radius = 0.040
-		mug_cm.height = mug_h
-		var mug_mi := MeshInstance3D.new()
-		mug_mi.mesh = mug_cm
-		mug_mi.material_override = mug_mat
-		mug_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-		prop_mug.add_child(mug_mi)
-
-		var prop_tab := Node3D.new()
-		prop_tab.name = "CarryTablet"
-		prop_tab.visible = false
-		prop_right.add_child(prop_tab)
-		var tab_m := StandardMaterial3D.new()
-		tab_m.albedo_color = Color(0.14, 0.16, 0.20)
-		tab_m.roughness = 0.40
-		var tab_scr := StandardMaterial3D.new()
-		tab_scr.albedo_color = Color(0.14, 0.32, 0.42)
-		tab_scr.emission_enabled = true
-		tab_scr.emission = Color(0.24, 0.76, 0.90)
-		tab_scr.emission_energy_multiplier = 0.85
-		_add_prim_box(prop_tab, Vector3(0.024, 0.28, 0.21), Vector3.ZERO, tab_m)
-		_add_prim_box(prop_tab, Vector3(0.008, 0.23, 0.17), Vector3(-0.014, 0.0, 0.0), tab_scr)
-
-		var prop_gtr: Node3D = null
-		if cid == "mateo":
-			var prop_back := Node3D.new()
-			prop_back.name = "CarryPropBack"
-			prop_back.position = Vector3(0.02, 1.18, 0.17)
-			prop_back.rotation_degrees = Vector3(0.0, 0.0, -24.0)
-			crew_root.add_child(prop_back)
-			prop_gtr = Node3D.new()
-			prop_gtr.name = "CarryGuitar"
-			prop_gtr.visible = false
-			prop_back.add_child(prop_gtr)
-			var gtr_wood := StandardMaterial3D.new()
-			gtr_wood.albedo_color = Color(0.68, 0.46, 0.26)
-			gtr_wood.roughness = 0.45
-			var gtr_neck := StandardMaterial3D.new()
-			gtr_neck.albedo_color = Color(0.16, 0.14, 0.13)
-			gtr_neck.roughness = 0.55
-			_add_prim_box(prop_gtr, Vector3(0.32, 0.42, 0.09), Vector3(0.0, -0.14, 0.0), gtr_wood)
-			_add_prim_box(prop_gtr, Vector3(0.055, 0.48, 0.028), Vector3(0.0, 0.28, 0.0), gtr_neck)
+		var puppet: PuppetScript = PuppetScript.new()
+		# Preserve exact "CrewTPose_<Name>" node name for HydroLabManager NPC interactable & walk_camera hover outline!
+		puppet.name = "CrewTPose_%s" % cid.capitalize()
+		add_child(puppet)
+		puppet.build_puppet(def, idx)
 
 		var start_wp: String = str(def["berth_wp"])
-		crew_root.position = _waypoints[start_wp] as Vector3
+		puppet.position = _waypoints[start_wp] as Vector3
 		_crew_state[cid] = {
-			"node": crew_root,
-			"label": lbl,
+			"node": puppet,
+			"puppet": puppet,
+			"label": puppet.status_label,
 			"current_wp": start_wp,
 			"target_wp": start_wp,
 			"path": [] as Array[String],
 			"activity": "Initializing",
+			"station_pose": PuppetScript.POSE_IDLE,
+			"pose": PuppetScript.POSE_IDLE,
+			"entry_prop": "",
 			"room_key": "",
 			"is_awake": false,
 			"carried_prop": "",
-			"prop_mug": prop_mug,
-			"prop_tablet": prop_tab,
-			"prop_guitar": prop_gtr,
+			"deployed_to_block2": false,
+			"force_walk": false,
+			"chat_timer": 0.0,
+			"chat_partner": "",
+			"chat_partner_name": "",
 		}
 
 
-func _add_prim_box(parent: Node3D, sz: Vector3, pos: Vector3, mat: Material) -> void:
-	var bm := BoxMesh.new()
-	bm.size = sz
-	var mi := MeshInstance3D.new()
-	mi.mesh = bm
-	mi.position = pos
-	mi.material_override = mat
-	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	parent.add_child(mi)
+# ---------------------------------------------------------------------------
+# MARS CLOCK, WAVE 2 CONTROLLER, PLAYER CAMERA & SPE ECONOMY RESOLVERS
+# ---------------------------------------------------------------------------
+
+func _sample_player_camera_pos() -> Vector3:
+	if not is_inside_tree():
+		return Vector3.INF
+	var vp := get_viewport()
+	if vp == null:
+		return Vector3.INF
+	var cam := vp.get_camera_3d()
+	if cam == null or not is_instance_valid(cam):
+		return Vector3.INF
+	return cam.global_position
 
 
-# ---------------------------------------------------------------------------
-# MARS CLOCK RESOLUTION
-# ---------------------------------------------------------------------------
+func _query_spe_shelter_active() -> bool:
+	if debug_spe_shelter_override == 1:
+		return true
+	if debug_spe_shelter_override == 0:
+		return false
+	var econ: Object = _resolve_economy()
+	if econ != null and econ.has_method("is_spe_shelter_active"):
+		return bool(econ.call("is_spe_shelter_active"))
+	return false
+
+
+func _resolve_economy() -> Object:
+	if _economy_obj != null and is_instance_valid(_economy_obj):
+		return _economy_obj
+	if not is_inside_tree():
+		return null
+	var tree := get_tree()
+	for gname: String in ["martian_economy", "hydro_lab_manager"]:
+		var nodes := tree.get_nodes_in_group(gname)
+		for nd in nodes:
+			if nd.has_method("is_spe_shelter_active"):
+				_economy_obj = nd
+				return _economy_obj
+			var sim_v: Variant = nd.get("sim")
+			if sim_v is Object and ("economy" in sim_v):
+				var ec: Variant = (sim_v as Object).get("economy")
+				if ec is Object and is_instance_valid(ec):
+					_economy_obj = ec as Object
+					return _economy_obj
+	var root_n := tree.current_scene
+	if root_n != null:
+		var hlm := root_n.find_child("HydroLabManager", true, false)
+		if hlm != null:
+			var sim_v: Variant = hlm.get("sim")
+			if sim_v is Object and ("economy" in sim_v):
+				var ec: Variant = (sim_v as Object).get("economy")
+				if ec is Object and is_instance_valid(ec):
+					_economy_obj = ec as Object
+					return _economy_obj
+	return null
+
 
 func _resolve_wave2_controller() -> Node:
 	if _wave2_ctrl != null and is_instance_valid(_wave2_ctrl):
@@ -1329,6 +1738,7 @@ func _get_current_time() -> Dictionary:
 			"sol": debug_sol,
 			"minutes": debug_minutes_in_sol,
 			"sol_length": SOL_LENGTH_FALLBACK,
+			"time_scale": 3.3,
 		}
 	var clk: Node = _resolve_mars_clock()
 	if clk != null:
@@ -1336,9 +1746,11 @@ func _get_current_time() -> Dictionary:
 			"sol": int(clk.get("sol")),
 			"minutes": float(clk.get("minutes_in_sol")),
 			"sol_length": float(clk.get("sol_length_minutes")),
+			"time_scale": float(clk.get("time_scale_min_per_sec")),
 		}
 	return {
 		"sol": 1,
 		"minutes": 540.0,
 		"sol_length": SOL_LENGTH_FALLBACK,
+		"time_scale": 3.3,
 	}

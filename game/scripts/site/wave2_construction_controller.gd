@@ -3579,12 +3579,16 @@ func _build_topsoil_stockpile() -> void:
 
 
 func _build_isru_ice_processor() -> void:
-	## ISRU-ICE-01 Permafrost Melter & Water Recovery Plant (-84.0, +21.5):
-	##  - 9.6 x 6.4 x 3.8 m industrial skid w/ East grizzly dump hopper (-76.0, +21.5) & double-flap pressure lock
-	##  - Gold-MLI/Pyrogel rotary melt drum, hydrocyclone & dewatering tower w/ steam condenser plume
-	##  - Insulated 65 kWth Syltherm-XLT thermal loop piped from FSP-3 (-147, +10)
-	##  - 2 x 25 m^3 Gold-MLI Meltwater Surge Bladders (-84, +13) piped 18 m to WTR-ROD-01 (-72, +8)
-	##  - Permafrost Cold-Buffer Pad (-98, +21.5) w/ white sublimation tarp & Dry Basalt Tailings Pad (-84, +31.5)
+	## ISRU-ICE-01 Permafrost Melter & Slurry Processor (-84.0, +21.5):
+	##  - Hero Stage 3 Pure-Gemini-Neon GLB (isru_ice_01_melter.glb via GlbAssetCache, floor-flush y_min = 0.0000 m!)
+	##  - Exact pivot_manifest.json socket alignment:
+	##      * Condenser_SteamVent_Top       (-3.96, 3.85, -1.66) -> GPUParticles3D condenser steam plume
+	##      * FSP3_Syltherm_Supply_West     (-4.75, 0.54, -0.22) -> orange 65 kWth Syltherm-XLT supply pipe to FSP-3
+	##      * FSP3_Syltherm_Return_West     (-4.75, 0.54, +0.22) -> blue   65 kWth Syltherm-XLT return pipe to FSP-3
+	##      * Meltwater_50mm_Outlet_South   (-2.18, 0.64, -3.15) -> insulated South meltwater line -> 2x25 m^3 Surge Bladders
+	##      * EastGrizzly_DumpTarget_Center (+3.65, 1.15,  0.00) -> CON-HAUL-01 rear-dump target anchor
+	##      * DryTailings_RotaryChute_North (-3.15, 0.92, +3.15) -> North dry-tailings discharge anchor
+	##  - Permafrost Cold-Buffer Pad (-98, +21.5) & Dry Basalt Tailings Pad (-84, +31.5)
 	_isru_ice_root = Node3D.new()
 	_isru_ice_root.name = "ISRU_ICE_01_PermafrostProcessor"
 	var cx: float = ISRU_ICE_XZ.x
@@ -3593,100 +3597,107 @@ func _build_isru_ice_processor() -> void:
 	_isru_ice_root.position = Vector3(cx, by, cz)
 	add_child(_isru_ice_root)
 
-	# 1. Compacted sintered equipment pad & heavy skid base + Layer-1 collider
-	_add_box(_isru_ice_root, Vector3(11.4, 0.18, 7.6), Vector3(0.0, 0.04, 0.0), _mats["sintered_basalt"], false)
-	_add_box(_isru_ice_root, Vector3(9.6, 0.42, 6.2), Vector3(-0.3, 0.34, 0.0), _mats["steel_slate"], true)
-	_add_solid_collider(_isru_ice_root, Vector3(9.8, 3.6, 6.4), Vector3(-0.2, 1.8, 0.0))
+	# 1. Flush compacted sintered basalt equipment pad (top strictly at y = 0.000 m -> zero GLB z-fight!) + Layer-1 collider
+	_add_box(_isru_ice_root, Vector3(11.4, 0.16, 7.6), Vector3(0.0, -0.08, 0.0), _mats["sintered_basalt"], false)
+	_add_solid_collider(_isru_ice_root, Vector3(9.58, 3.85, 6.34), Vector3(0.01, 1.925, 0.004))
 
-	# 2. Gold-MLI / Pyrogel Horizontal Rotary Melt Drum (L = 4.8 m, R = 1.15 m) + Steel Cradle Rings
-	var drum_c := CylinderMesh.new()
-	drum_c.top_radius = 1.15
-	drum_c.bottom_radius = 1.15
-	drum_c.height = 4.80
-	drum_c.radial_segments = 18
-	var drum_mi := MeshInstance3D.new()
-	drum_mi.name = "RotaryMeltDrum_MLI"
-	drum_mi.mesh = drum_c
-	drum_mi.position = Vector3(-0.6, 1.95, 0.0)
-	drum_mi.rotation_degrees = Vector3(0.0, 0.0, 90.0)
-	drum_mi.material_override = _mats["gold_mli"]
-	drum_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
-	_isru_ice_root.add_child(drum_mi)
-	for rx: float in [-2.3, -0.6, 1.1]:
-		_add_box(_isru_ice_root, Vector3(0.24, 2.48, 2.55), Vector3(rx, 1.70, 0.0), _mats["steel_slate"], true)
-	# Overhead gantry frame & amber safety trim
-	_add_box(_isru_ice_root, Vector3(9.2, 0.16, 0.16), Vector3(-0.3, 3.72, -2.85), _mats["amber_paint"], false)
-	_add_box(_isru_ice_root, Vector3(9.2, 0.16, 0.16), Vector3(-0.3, 3.72, 2.85), _mats["amber_paint"], false)
-	for px: float in [-4.8, 0.2, 4.2]:
-		for pz: float in [-2.85, 2.85]:
-			_add_box(_isru_ice_root, Vector3(0.18, 3.30, 0.18), Vector3(px, 2.10, pz), _mats["steel_slate"], false)
+	# 2. Mount Hero Stage 3 GLB (isru_ice_01_melter.glb via GlbAssetCache) floor-flush at y = 0.0000 m!
+	_isru_status_beacon = null
+	var melter_glb: Node3D = _load_glb_scene("res://assets/infra/isru_ice_01_melter.glb")
+	if melter_glb != null:
+		melter_glb.name = "ISRU_ICE_01_Model"
+		melter_glb.position = Vector3.ZERO
+		_isru_ice_root.add_child(melter_glb)
 
-	# 3. Hydrocyclone & Dewatering Tower (West side of skid, H = 4.8 m) + Steam Condenser Plume + Status Beacon
-	var twr_c := CylinderMesh.new()
-	twr_c.top_radius = 0.68
-	twr_c.bottom_radius = 0.78
-	twr_c.height = 3.90
-	twr_c.radial_segments = 16
-	var twr_mi := MeshInstance3D.new()
-	twr_mi.name = "HydrocycloneDewateringTower"
-	twr_mi.mesh = twr_c
-	twr_mi.position = Vector3(-3.65, 2.45, -1.25)
-	twr_mi.material_override = _mats["titanium"]
-	twr_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
-	_isru_ice_root.add_child(twr_mi)
-	_add_box(_isru_ice_root, Vector3(1.65, 2.60, 1.55), Vector3(-3.65, 1.85, 1.35), _mats["white_z93"], true) # Condenser radiator fin cabinet
-	_isru_status_beacon = _add_box(_isru_ice_root, Vector3(0.24, 0.24, 0.24), Vector3(-3.65, 4.62, -1.25), _mats["beacon_amber"], false)
-	_isru_status_beacon.name = "ISRU_StatusBeacon"
+		# Disable shadow casting on glass & emissive beacon subnodes per pivot_manifest.json!
+		for no_sh_name in ["ISRU_GaugeGlass", "ISRU_StatusBeacon"]:
+			var ns_node: Node = melter_glb.find_child(no_sh_name, true, false)
+			if ns_node is GeometryInstance3D:
+				(ns_node as GeometryInstance3D).cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			if ns_node != null:
+				for ch in ns_node.find_children("*", "GeometryInstance3D", true, false):
+					(ch as GeometryInstance3D).cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+
+		var beacon_nd: Node = melter_glb.find_child("ISRU_StatusBeacon", true, false)
+		if beacon_nd is MeshInstance3D:
+			_isru_status_beacon = beacon_nd as MeshInstance3D
+		elif beacon_nd != null:
+			for ch_b in beacon_nd.find_children("*", "MeshInstance3D", true, false):
+				_isru_status_beacon = ch_b as MeshInstance3D
+				break
+
+		# Semantic socket anchors (zero overlapping geometry; preserves test/script socket contracts!)
+		var hop_anchor := Marker3D.new()
+		hop_anchor.name = "EastGrizzlyDumpHopper"
+		hop_anchor.position = Vector3(3.65, 1.15, 0.0)
+		_isru_ice_root.add_child(hop_anchor)
+
+		var drum_anchor := Marker3D.new()
+		drum_anchor.name = "RotaryMeltDrum_MLI"
+		drum_anchor.position = Vector3(-1.26, 1.67, 0.0)
+		_isru_ice_root.add_child(drum_anchor)
+
+		var chute_anchor := Marker3D.new()
+		chute_anchor.name = "DryTailings_RotaryChute_North"
+		chute_anchor.position = Vector3(-3.15, 0.92, 3.15)
+		_isru_ice_root.add_child(chute_anchor)
+	else:
+		# Defensive fallback if GLB is ever absent
+		_add_box(_isru_ice_root, Vector3(9.58, 1.64, 6.32), Vector3(0.0, 0.82, 0.0), _mats["steel_slate"], true)
+		var fb_drum := _add_box(_isru_ice_root, Vector3(4.4, 1.35, 1.35), Vector3(-0.6, 1.95, 0.0), _mats["gold_mli"], true)
+		fb_drum.name = "RotaryMeltDrum_MLI"
+		var fb_hop := _add_box(_isru_ice_root, Vector3(2.8, 1.45, 3.2), Vector3(3.65, 0.72, 0.0), _mats["steel_slate"], true)
+		fb_hop.name = "EastGrizzlyDumpHopper"
+		_isru_status_beacon = _add_box(_isru_ice_root, Vector3(0.14, 0.14, 0.14), Vector3(-3.96, 3.68, -1.22), _mats["beacon_amber"], false)
+		_isru_status_beacon.name = "ISRU_StatusBeacon"
+
+	# 3. Condenser Steam Plume at exact pivot_manifest.json Condenser_SteamVent_Top (-3.96, 3.85, -1.66)
 	_isru_steam_particles = _make_grit_particles(
 		"ISRU_CondenserSteamPlume", 18, 1.35, 0.55, 1.25, 22.0,
-		Vector3(0.0, 1.0, 0.0), Vector3(0.22, 0.06, 0.22),
-		Vector3(0.18, 0.35, 0.0), _mats["steam_vapor"], 0.14, 0.34
+		Vector3(0.0, 1.0, 0.0), Vector3(0.18, 0.05, 0.18),
+		Vector3(0.18, 0.35, 0.0), _mats["steam_vapor"], 0.14, 0.32
 	)
-	_isru_steam_particles.position = Vector3(-3.65, 4.48, -1.25)
+	_isru_steam_particles.position = Vector3(-3.96, 3.85, -1.66)
 	_isru_ice_root.add_child(_isru_steam_particles)
 
-	# 4. East Grizzly Dump Hopper (world (-76.0, +21.5) -> local (+8.0, 0, 0) backed up to by CON-HAUL-01!)
-	var hop := Node3D.new()
-	hop.name = "EastGrizzlyDumpHopper"
-	var hop_rel_y: float = _sample_ground(cx + 5.8, cz) - by
-	hop.position = Vector3(5.8, hop_rel_y, 0.0)
-	_isru_ice_root.add_child(hop)
-	_add_box(hop, Vector3(2.8, 1.45, 3.2), Vector3(0.0, 0.72, 0.0), _mats["steel_slate"], true)
-	_add_box(hop, Vector3(2.4, 0.18, 2.8), Vector3(0.0, 1.52, 0.0), _mats["amber_paint"], false)
-	# Grizzly steel screen bars
-	for gi in range(-4, 5):
-		_add_box(hop, Vector3(2.3, 0.06, 0.06), Vector3(0.0, 1.62, float(gi) * 0.30), _mats["titanium"], false)
-	# Double-flap pressure-lock feed chute connecting hopper into rotary melt drum
-	_add_box(hop, Vector3(3.2, 0.95, 1.15), Vector3(-2.6, 1.55, 0.0), _mats["steel_slate"], true)
-	_add_box(hop, Vector3(0.28, 1.12, 1.28), Vector3(-1.8, 1.55, 0.0), _mats["amber_paint"], false)
-	_add_box(hop, Vector3(0.28, 1.12, 1.28), Vector3(-3.4, 1.55, 0.0), _mats["amber_paint"], false)
-	# Hauler wheel-stop bumper rail at East apron edge
-	_add_box(hop, Vector3(0.22, 0.24, 3.2), Vector3(1.65, 0.14, 0.0), _mats["amber_paint"], false)
+	# Low hauler wheel-stop bumper rail cleanly East of ISRU_EastHopper_Airlock (x_max = 4.80 -> bumper at +5.10)
+	_add_box(_isru_ice_root, Vector3(0.20, 0.22, 3.4), Vector3(5.10, 0.11, 0.0), _mats["amber_paint"], false)
 
-	# 5. Insulated 65 kWth Syltherm-XLT Thermal Pipe Loop West to FSP-3 (-147, +10)
-	var fsp_rel := Vector2(FSP3_WORLD_XZ.x - cx, FSP3_WORLD_XZ.y - cz)
-	var fsp_dist: float = fsp_rel.length()
-	var fsp_dir: Vector2 = fsp_rel.normalized()
+	# 4. Insulated 65 kWth Syltherm-XLT Thermal Pipe Loop snapped flush into West flanges:
+	#    FSP3_Syltherm_Supply_West (-4.75, 0.54, -0.22) [orange] & FSP3_Syltherm_Return_West (-4.75, 0.54, +0.22) [blue]
+	const WEST_FLANGE_X: float = -4.75
+	const WEST_STUB_X: float = -6.15
+	var stub_len: float = absf(WEST_STUB_X - WEST_FLANGE_X)
+	var stub_mid_x: float = (WEST_FLANGE_X + WEST_STUB_X) * 0.5
+	_add_box(_isru_ice_root, Vector3(stub_len + 0.06, 0.14, 0.14), Vector3(stub_mid_x, 0.54, -0.22), _mats["glycol_return"], false)
+	_add_box(_isru_ice_root, Vector3(stub_len + 0.06, 0.14, 0.14), Vector3(stub_mid_x, 0.54, 0.22), _mats["glycol_supply"], false)
+	_add_box(_isru_ice_root, Vector3(0.14, 0.56, 0.72), Vector3(WEST_STUB_X, 0.26, 0.0), _mats["steel_slate"], false)
+
+	var fsp_start := Vector2(WEST_STUB_X, 0.0)
+	var fsp_end := Vector2(FSP3_WORLD_XZ.x - cx, FSP3_WORLD_XZ.y - cz)
+	var fsp_vec := fsp_end - fsp_start
+	var fsp_dist: float = fsp_vec.length()
+	var fsp_dir: Vector2 = fsp_vec.normalized()
 	var fsp_yaw: float = atan2(fsp_dir.x, fsp_dir.y)
 	var pipe_segs: int = 8
 	var seg_l: float = fsp_dist / float(pipe_segs)
 	for pi in range(pipe_segs):
 		var mid_d: float = (float(pi) + 0.5) * seg_l
-		var mp: Vector2 = fsp_dir * mid_d
+		var mp: Vector2 = fsp_start + fsp_dir * mid_d
 		var my: float = _sample_ground(cx + mp.x, cz + mp.y) - by
 		var p_seg := Node3D.new()
 		p_seg.position = Vector3(mp.x, my, mp.y)
 		p_seg.rotation.y = fsp_yaw
 		_isru_ice_root.add_child(p_seg)
-		# Supply & Return insulated pipes on grounded steel A-stanchions
-		_add_box(p_seg, Vector3(0.16, 0.16, seg_l + 0.05), Vector3(-0.22, 0.44, 0.0), _mats["glycol_return"], false)
-		_add_box(p_seg, Vector3(0.16, 0.16, seg_l + 0.05), Vector3(0.22, 0.44, 0.0), _mats["glycol_supply"], false)
-		_add_box(p_seg, Vector3(0.76, 0.72, 0.14), Vector3(0.0, 0.16, 0.0), _mats["steel_slate"], false)
+		# Local -X = South (-0.22 orange Supply), Local +X = North (+0.22 blue Return) -> 0 crossing at West flange!
+		_add_box(p_seg, Vector3(0.14, 0.14, seg_l + 0.08), Vector3(-0.22, 0.54, 0.0), _mats["glycol_return"], false)
+		_add_box(p_seg, Vector3(0.14, 0.14, seg_l + 0.08), Vector3(0.22, 0.54, 0.0), _mats["glycol_supply"], false)
+		_add_box(p_seg, Vector3(0.76, 0.72, 0.14), Vector3(0.0, 0.20, 0.0), _mats["steel_slate"], false)
 
-	# 6. 2 x 25 m^3 Gold-MLI Meltwater Surge Bladders at (-84.0, +13.0) + 18 m Pipe to WTR-ROD-01 (-72, +8)
+	# 5. 2 x 25 m^3 Gold-MLI Meltwater Surge Bladders at (-84.0, +13.0) + South Pipe from Meltwater_50mm_Outlet_South (-2.18, 0.64, -3.15)
 	var bl_root := Node3D.new()
 	bl_root.name = "ISRU_MeltwaterSurgeBladders"
-	var bl_rel_z: float = ISRU_BLADDERS_XZ.y - cz
+	var bl_rel_z: float = ISRU_BLADDERS_XZ.y - cz # -8.50
 	var bl_y: float = _sample_ground(cx, ISRU_BLADDERS_XZ.y) - by
 	bl_root.position = Vector3(0.0, bl_y, bl_rel_z)
 	_isru_ice_root.add_child(bl_root)
@@ -3706,6 +3717,19 @@ func _build_isru_ice_processor() -> void:
 		bl_root.add_child(bmi)
 		_add_box(bl_root, Vector3(2.65, 0.24, 0.22), Vector3(bx_off, 0.22, -1.2), _mats["steel_slate"], false)
 		_add_box(bl_root, Vector3(2.65, 0.24, 0.22), Vector3(bx_off, 0.22, 1.2), _mats["steel_slate"], false)
+
+	# Insulated 50 mm Meltwater Outlet Pipe snapped cleanly to Meltwater_50mm_Outlet_South (-2.18, 0.64, -3.15) -> Surge Bladders!
+	var mw_z0: float = -3.15
+	var mw_z1: float = bl_rel_z + 2.05 # -6.45 (front manifold header at North end of bladders)
+	var mw_len: float = absf(mw_z1 - mw_z0)
+	var mw_mid_z: float = (mw_z0 + mw_z1) * 0.5
+	var mw_y_avg: float = lerpf(0.64, bl_y + 0.64, 0.5)
+	_add_box(_isru_ice_root, Vector3(0.11, 0.11, mw_len + 0.06), Vector3(-2.18, mw_y_avg, mw_mid_z), _mats["white_z93"], false)
+	_add_box(_isru_ice_root, Vector3(0.28, 0.66, 0.12), Vector3(-2.18, mw_y_avg - 0.34, mw_mid_z), _mats["steel_slate"], false)
+	# Cross-header distributing meltwater from West bladder inlet (-2.18) across to East bladder (+2.35)
+	_add_box(_isru_ice_root, Vector3(4.65, 0.11, 0.11), Vector3(0.085, bl_y + 0.64, mw_z1), _mats["white_z93"], false)
+	_add_box(_isru_ice_root, Vector3(0.11, 0.11, 0.45), Vector3(2.35, bl_y + 0.64, mw_z1 - 0.20), _mats["white_z93"], false)
+
 	# Insulated meltwater transfer line from Surge Bladders -> WTR-ROD-01 (-72, +8)
 	var rod_v := Vector2(RODWELL_WORLD_XZ.x - cx, RODWELL_WORLD_XZ.y - ISRU_BLADDERS_XZ.y)
 	var rod_len: float = rod_v.length()
@@ -3718,7 +3742,7 @@ func _build_isru_ice_processor() -> void:
 	for st_z: float in [-rod_len * 0.33, 0.0, rod_len * 0.33]:
 		_add_box(r_pipe, Vector3(0.36, 0.52, 0.12), Vector3(0.0, 0.14, st_z), _mats["steel_slate"], false)
 
-	# 7. Permafrost Cold-Buffer Pad (-98.0, +21.5) — excavated frost-crusted Martian permafrost staged for ISRU-ICE-01!
+	# 6. Permafrost Cold-Buffer Pad (-98.0, +21.5) — excavated frost-crusted Martian permafrost staged for ISRU-ICE-01!
 	var cb_root := Node3D.new()
 	cb_root.name = "PermafrostColdBufferPad"
 	var cb_dx: float = ISRU_COLD_BUFFER_XZ.x - cx
@@ -3734,7 +3758,7 @@ func _build_isru_ice_processor() -> void:
 	cb_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
 	_isru_cold_buffer_mound.add_child(cb_mi)
 
-	# 8. Dry Basalt Tailings Pad (-84.0, +31.5)
+	# 7. Dry Basalt Tailings Pad (-84.0, +31.5) receiving dewatered basalt from DryTailings_RotaryChute_North (-3.15, 0.92, +3.15)
 	var tl_root := Node3D.new()
 	tl_root.name = "DryBasaltTailingsPad"
 	var tl_dz: float = ISRU_TAILINGS_XZ.y - cz
@@ -3750,10 +3774,10 @@ func _build_isru_ice_processor() -> void:
 	tl_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
 	_isru_tailings_mound.add_child(tl_mi)
 
-	# 9. Industrial Plant Placard facing West Arterial
+	# 8. Industrial Plant Placard cleanly South-East of GLB envelope facing West Arterial
 	var pl := Node3D.new()
 	pl.name = "ISRU_PlantPlacard"
-	pl.position = Vector3(6.8, _sample_ground(cx + 6.8, cz - 3.6) - by, -3.6)
+	pl.position = Vector3(5.8, _sample_ground(cx + 5.8, cz - 3.8) - by, -3.8)
 	pl.rotation.y = PI * 0.5
 	_isru_ice_root.add_child(pl)
 	_add_box(pl, Vector3(0.08, 1.45, 0.08), Vector3(-1.35, 0.55, 0.0), _mats["steel_slate"], false)

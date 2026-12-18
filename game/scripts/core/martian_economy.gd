@@ -8,6 +8,7 @@ signal economy_changed
 signal inbox_message_received(msg: Dictionary)
 signal crew_goodwill_changed(npc_id: String, new_goodwill: int)
 signal milestone_triggered(code: String, payload: Dictionary)
+signal weather_changed(state: Dictionary)
 
 # ==============================================================================
 # MERIDIAN SITE SERVICES CANONICAL TARIFFS (Ax = b Baseline Solved Rates)
@@ -37,7 +38,14 @@ const GRADE_C_COMPOST_CREDIT_PER_KG: float = 850.0 # $/kg Keiko mineral-tea salt
 const INITIAL_CASH_BALANCE: float = 45000.0     # Sol 1 TIST Discretionary Operating Balance
 const INSOLVENCY_WARN_BALANCE: float = -100000.0 # Pad 1 SHIP-04 recall warning floor
 const FIRST_SPROUT_GRANT_USD: float = 15000.0   # TIST First-Germination Milestone Bonus
+const SHIP6_FREEZE_SOL: int = 480               # Sol 480 Wave 3 Ship-06 Manifest Freeze audit
 const SHIP6_LAUNCH_SOL: int = 864               # Wave 3 Starship arrival/manifest target
+
+# Airlock buffer-gas & Mars space-weather physics constants
+const AIRLOCK_GAS_LOSS_PER_18M3_USD: float = 8583.70 # Mateo's exact 10% unrecovered N2/O2 loss per 18 m3 depressurization
+const BASE_DUST_TAU: float = 0.35                    # Clear Arcadia Planitia baseline optical depth
+const BASALT_BATCH1_KWH: float = 1500.0 / POWER_ROSA_TOU_RATE # ~14.07 kWh daytime kiln run @ $106.63/kWh = $1,500.00
+const BASALT_BATCH2_KWH: float = 1200.0 / POWER_ROSA_TOU_RATE # ~11.25 kWh daytime kiln run @ $106.63/kWh = $1,200.00
 
 const CROP_BENCHMARKS := {
 	"lettuce": 9583.0,
@@ -142,6 +150,15 @@ const STORE_CATALOG: Array[Dictionary] = [
 		"desc": "1.50×0.76 m vertical 2× 5-4-5 (28-site) rack with 3.6 L/min (18 W) sump pump.",
 	},
 	{
+		"id": "hw_rack_3tier",
+		"category": "hardware",
+		"name": "3-Tier Fixed-LED Stacked NFT Rack (45-Site)",
+		"base_price": 19500.0,
+		"qty": 1,
+		"requires_unlock": "nadya_3tier_unlocked",
+		"desc": "Nadya's CNC 3×15 (45-site) fixed-height stacked rack on a 2-tier footprint (3× lower lease/kg).",
+	},
+	{
 		"id": "hw_germ_tray",
 		"category": "hardware",
 		"name": "15-Cell Mini-DWC Germination Tray",
@@ -244,6 +261,20 @@ var _first_sprout_seen: bool = false
 var _last_elena_tranche_sol: int = 0
 var _sim_ref: WeakRef = null
 
+# Phase 2 Mars Environmental Pressure (Dust Opacity tau, 48-hr SPE Solar Storms & Airlock Billing)
+var weather_seed: int = 20371217
+var dust_tau: float = BASE_DUST_TAU
+var storm_state: String = "CLEAR" # CLEAR | DUST_WATCH | DUST_STORM | SPE_WARNING | SPE_STORM
+var spe_active: bool = false
+var rosa_output_factor: float = 1.0 # [0.25..1.0] Beer-Lambert solar derate during dust storms
+var storm_sols_remaining: int = 0
+var next_dust_storm_sol: int = 42
+var next_spe_storm_sol: int = 68
+var airlock_cycles_billed: int = 0
+var total_airlock_gas_cost: float = 0.0
+var ship6_freeze_evaluated: bool = false
+var ship6_freeze_result: Dictionary = {}
+
 
 func _init(sim_owner: Object = null) -> void:
 	if sim_owner != null:
@@ -313,23 +344,43 @@ func reset_state() -> void:
 
 	unlocks = {
 		"rosa_tou_sheet": false,
+		"cal_tou_unlocked": false,
 		"probe_cable_fixed": false,
 		"doser_v2_firmware": false,
+		"ollie_doser_v2_unlocked": false,
 		"free_baseline_assay_used": false,
 		"perchlorate_clearance_signed": false,
 		"basalt_sourcing_started": false,
+		"kwame_outcrop_sampled": false,
 		"basalt_batch1_funded": false,
+		"mei_kiln_funded": false,
 		"basalt_batch1_assayed": false,
 		"basalt_wool_unlocked": false,
+		"tessa_leachate_certified": false,
 		"transit_bracket_repaired": false,
 		"vertical_brackets_unlocked": false,
+		"nadya_3tier_unlocked": false,
 		"samira_wellness_order": false,
 		"elena_cortisol_grant": false,
 		"mateo_taco_tomatoes": false,
 		"lukas_potato_reserve": false,
 		"keiko_compost_credit": false,
+		"keiko_compost_unlocked": false,
 		"who_eats_first_choice": "",
 	}
+
+	weather_seed = 20371217
+	dust_tau = BASE_DUST_TAU
+	storm_state = "CLEAR"
+	spe_active = false
+	rosa_output_factor = 1.0
+	storm_sols_remaining = 0
+	next_dust_storm_sol = 42
+	next_spe_storm_sol = 68
+	airlock_cycles_billed = 0
+	total_airlock_gas_cost = 0.0
+	ship6_freeze_evaluated = false
+	ship6_freeze_result = {}
 
 	crew_state.clear()
 	for cid: String in CREW_ROSTER_META:
@@ -369,12 +420,47 @@ func is_rosa_tou_hour(lmst_hour: float) -> bool:
 	return h >= ROSA_TOU_START_H and h < ROSA_TOU_END_H
 
 
+func _sync_unlock_aliases() -> void:
+	## Keep Phase 1 and canonical Phase 2 unlock keys strictly synchronized.
+	var pairs := [
+		["rosa_tou_sheet", "cal_tou_unlocked"],
+		["vertical_brackets_unlocked", "nadya_3tier_unlocked"],
+		["doser_v2_firmware", "ollie_doser_v2_unlocked"],
+		["basalt_sourcing_started", "kwame_outcrop_sampled"],
+		["basalt_batch1_funded", "mei_kiln_funded"],
+		["basalt_wool_unlocked", "tessa_leachate_certified"],
+		["keiko_compost_credit", "keiko_compost_unlocked"],
+	]
+	for pair in pairs:
+		var a := String(pair[0])
+		var b := String(pair[1])
+		var active := bool(unlocks.get(a, false)) or bool(unlocks.get(b, false))
+		unlocks[a] = active
+		unlocks[b] = active
+
+
+func is_unlock_active(key: String) -> bool:
+	_sync_unlock_aliases()
+	return bool(unlocks.get(key, false))
+
+
+func set_unlock(key: String, val: Variant) -> void:
+	unlocks[key] = val
+	_sync_unlock_aliases()
+
+
+func get_effective_rosa_rate() -> float:
+	## During clear Arcadia skies (rosa_output_factor = 1.0), daytime ROSA bills at $106.63/kWh.
+	## During high-tau Dust Storms, solar output derates toward 0.25 and fission baseload fills the gap.
+	return lerpf(POWER_FISSION_RATE, POWER_ROSA_TOU_RATE, clampf(rosa_output_factor, 0.25, 1.0))
+
+
 func get_active_power_rate(lmst_hour: float) -> float:
-	return POWER_ROSA_TOU_RATE if is_rosa_tou_hour(lmst_hour) else POWER_FISSION_RATE
+	return get_effective_rosa_rate() if is_rosa_tou_hour(lmst_hour) else POWER_FISSION_RATE
 
 
 func get_active_plug_unit_cost(sim_override: Object = null) -> float:
-	if bool(unlocks.get("basalt_wool_unlocked", false)):
+	if is_unlock_active("tessa_leachate_certified"):
 		return PLUG_COST_BASALT
 	var sim := sim_override if sim_override != null else _get_sim()
 	if sim != null:
@@ -385,7 +471,7 @@ func get_active_plug_unit_cost(sim_override: Object = null) -> float:
 
 
 func get_active_lease_per_sol() -> float:
-	var mult := 0.65 if bool(unlocks.get("vertical_brackets_unlocked", false)) else 1.0
+	var mult := 0.65 if is_unlock_active("nadya_3tier_unlocked") else 1.0
 	return LEASE_RATE_PER_SOL * mult
 
 
@@ -422,7 +508,7 @@ func record_power_step(kwh: float, lmst_hour: float, dt_h: float, sol_num: int) 
 		return
 	current_sol = maxi(1, sol_num)
 	var is_tou := is_rosa_tou_hour(lmst_hour)
-	var rate := POWER_ROSA_TOU_RATE if is_tou else POWER_FISSION_RATE
+	var rate := get_effective_rosa_rate() if is_tou else POWER_FISSION_RATE
 	if is_tou:
 		power_kwh_rosa += kwh
 	else:
@@ -554,6 +640,8 @@ func notify_first_mars_sprout(ev: Dictionary) -> void:
 func _on_new_sol(sol_num: int) -> void:
 	current_sol = sol_num
 	_check_scheduled_inbox_messages(sol_num)
+	# Advance deterministic Mars atmospheric dust-tau & SPE space-weather state machine
+	step_mars_weather(sol_num)
 	# Fulfill automatic daily standing orders from stocked Grade A/B inventory
 	_process_daily_standing_orders()
 	# Elena's biophilia research retainer ($4,000 every 10 sols if active and living crops exist)
@@ -575,8 +663,252 @@ func _on_new_sol(sol_num: int) -> void:
 	if (first_sale_sol > 0 and sol_num >= first_sale_sol + 3) or sol_num >= 32:
 		_deliver_message_by_id("evt_meridian_27_years")
 	# Check Sol 60 subsidy transition notice
-	if sol_num == SUBSIDY_CUTOFF_SOL + 1:
+	if sol_num >= SUBSIDY_CUTOFF_SOL + 1:
 		_deliver_message_by_id("evt_sol60_subsidy_ended")
+	# Check Sol 480 Wave 3 Ship-06 Manifest Freeze audit
+	if sol_num >= SHIP6_FREEZE_SOL and not ship6_freeze_evaluated:
+		evaluate_ship6_manifest_freeze()
+
+
+# ==============================================================================
+# MARS WEATHER (DUST OPACITY TAU, 48-HR SPE STORMS) & AIRLOCK GAS-LOSS BILLING
+# ==============================================================================
+
+func _weather_hash01(sol_num: int, salt: int) -> float:
+	var h: int = (sol_num * 374761393 + salt * 668265263 + weather_seed * 1442695041) & 0x7fffffff
+	h = ((h ^ (h >> 13)) * 1274126177) & 0x7fffffff
+	h = h ^ (h >> 16)
+	return float(h % 100000) / 100000.0
+
+
+func get_weather_state() -> Dictionary:
+	return {
+		"dust_tau": dust_tau,
+		"storm_state": storm_state,
+		"spe_active": spe_active,
+		"spe_shelter_active": is_spe_shelter_active(),
+		"rosa_output_factor": rosa_output_factor,
+		"effective_rosa_rate": get_effective_rosa_rate(),
+		"storm_sols_remaining": storm_sols_remaining,
+		"next_dust_storm_sol": next_dust_storm_sol,
+		"next_spe_storm_sol": next_spe_storm_sol,
+	}
+
+
+func is_spe_shelter_active() -> bool:
+	return spe_active or storm_state == "SPE_STORM"
+
+
+func _deliver_lukas_weather_warning(kind: String, impact_sol: int) -> void:
+	if kind == "SPE":
+		var mid := "evt_lukas_spe_warning_%d" % impact_sol
+		_deliver_custom_message(
+			mid,
+			"Dr. Lukas Weber",
+			"H3 B-01 Geophys & Space Weather",
+			"48-HR SPE SOLAR STORM WARNING — Impact Sol %d" % impact_sol,
+			"ACE / Mars-L1 proton flux monitors just registered an X-class coronal mass ejection aimed straight at Arcadia Planitia.\n\n" +
+			("Impact window: Sol %d (48-hour duration). All EVA sorties are suspended during the storm; crew will shelter inside water-jacketed hab cores.\n\n" % impact_sol) +
+			"Your basement H2 Agronomy Suite is shielded beneath 2.5 m of sintered regolith, so crops stay safe — verify your water reserves and dosing jugs before the shelter lock engages.",
+			[],
+			{"weather_event": "SPE_WARNING", "impact_sol": impact_sol}
+		)
+	else:
+		var mid := "evt_lukas_dust_warning_%d" % impact_sol
+		_deliver_custom_message(
+			mid,
+			"Dr. Lukas Weber",
+			"H3 B-01 Geophys & Space Weather",
+			"48-HR REGIONAL DUST STORM WATCH — Optical Depth Spike Sol %d" % impact_sol,
+			("Orbital imagers show a regional dust front sweeping down from Tharsis toward Arcadia Planitia (arrival ~Sol %d).\n\n" % impact_sol) +
+			"Expect atmospheric opacity tau to climb from 0.35 toward 2.6–3.4, cutting daytime ROSA solar array output down to 25–38% for several sols.\n\n" +
+			"Cal's daytime ROSA power rate will rise temporarily toward nuclear baseload while the dust lingers. Consider trimming LED dimmers on non-critical racks until skies clear.",
+			[],
+			{"weather_event": "DUST_WATCH", "impact_sol": impact_sol}
+		)
+
+
+func trigger_weather_event(event_type: String, duration_sols: int = 2) -> Dictionary:
+	## Deterministic setter for Mars weather / space-weather state (used by schedule & verification tests).
+	var et := event_type.strip_edges().to_upper()
+	var dur := maxi(1, duration_sols)
+	match et:
+		"CLEAR":
+			storm_state = "CLEAR"
+			dust_tau = BASE_DUST_TAU
+			spe_active = false
+			rosa_output_factor = 1.0
+			storm_sols_remaining = 0
+		"DUST_WATCH":
+			storm_state = "DUST_WATCH"
+			dust_tau = 1.15
+			spe_active = false
+			rosa_output_factor = 0.72
+			storm_sols_remaining = dur
+			_deliver_lukas_weather_warning("DUST", current_sol + 2)
+		"DUST_STORM":
+			storm_state = "DUST_STORM"
+			dust_tau = 2.95
+			spe_active = false
+			rosa_output_factor = 0.28
+			storm_sols_remaining = dur
+		"SPE_WARNING":
+			storm_state = "SPE_WARNING"
+			dust_tau = maxf(BASE_DUST_TAU, dust_tau)
+			spe_active = false
+			rosa_output_factor = clampf(exp(-0.42 * maxf(0.0, dust_tau - BASE_DUST_TAU)), 0.25, 1.0)
+			storm_sols_remaining = dur
+			_deliver_lukas_weather_warning("SPE", current_sol + 2)
+		"SPE_STORM":
+			storm_state = "SPE_STORM"
+			spe_active = true
+			storm_sols_remaining = dur
+		_:
+			return {"ok": false, "error": "Unknown weather event '%s'." % event_type}
+	var st := get_weather_state()
+	weather_changed.emit(st)
+	economy_changed.emit()
+	return st
+
+
+func step_mars_weather(sol_num: int) -> Dictionary:
+	## Deterministic daily Mars dust-tau & SPE space-weather progression.
+	var prev_state := storm_state
+	var prev_spe := spe_active
+	var prev_tau := dust_tau
+
+	# Active storm countdown
+	if storm_sols_remaining > 0 and (storm_state == "DUST_STORM" or storm_state == "SPE_STORM"):
+		storm_sols_remaining -= 1
+		if storm_sols_remaining <= 0:
+			storm_state = "CLEAR"
+			spe_active = false
+			dust_tau = BASE_DUST_TAU + lerpf(-0.04, 0.08, _weather_hash01(sol_num, 11))
+			rosa_output_factor = 1.0
+
+	# Check SPE Solar Particle Event triggers (highest crew safety priority)
+	if sol_num == next_spe_storm_sol - 2 and not spe_active:
+		storm_state = "SPE_WARNING"
+		_deliver_lukas_weather_warning("SPE", next_spe_storm_sol)
+	elif sol_num >= next_spe_storm_sol:
+		storm_state = "SPE_STORM"
+		spe_active = true
+		storm_sols_remaining = 2 # 48-hour SPE shelter duration
+		var next_gap := 45 + int(floor(_weather_hash01(sol_num, 23) * 26.0))
+		next_spe_storm_sol = sol_num + next_gap
+	# Check regional Dust Storm triggers (when not inside an active SPE)
+	elif not spe_active:
+		if sol_num == next_dust_storm_sol - 2 and storm_state != "DUST_STORM":
+			storm_state = "DUST_WATCH"
+			dust_tau = 1.15
+			rosa_output_factor = 0.72
+			_deliver_lukas_weather_warning("DUST", next_dust_storm_sol)
+		elif sol_num >= next_dust_storm_sol:
+			storm_state = "DUST_STORM"
+			dust_tau = lerpf(2.55, 3.45, _weather_hash01(sol_num, 37))
+			rosa_output_factor = clampf(exp(-0.46 * (dust_tau - BASE_DUST_TAU)), 0.25, 0.42)
+			storm_sols_remaining = 3 + int(floor(_weather_hash01(sol_num, 41) * 3.0))
+			var next_dgap := 36 + int(floor(_weather_hash01(sol_num, 47) * 22.0))
+			next_dust_storm_sol = sol_num + next_dgap
+		elif storm_state == "CLEAR":
+			dust_tau = BASE_DUST_TAU + lerpf(-0.05, 0.10, _weather_hash01(sol_num, 53))
+			rosa_output_factor = 1.0
+
+	var st := get_weather_state()
+	if storm_state != prev_state or spe_active != prev_spe or absf(dust_tau - prev_tau) > 0.02:
+		weather_changed.emit(st)
+	return st
+
+
+func record_airlock_cycle_gas_loss(hab_id: String, volume_m3: float = 18.0) -> Dictionary:
+	## Bills Mateo's exact unrecovered 10% N2/O2 buffer-gas loss per airlock depressurization
+	## ($8,583.70 at 18.0 m3; shadow-billed during Sols 1..60, live operating burn Sol 61+).
+	if not enabled:
+		return {"ok": false, "cost_usd": 0.0, "shadow_billed": false, "note": "Earth tutorial mode — no Mars airlock billing."}
+	var vol := maxf(volume_m3, 0.5)
+	var loss_usd := snappedf(AIRLOCK_GAS_LOSS_PER_18M3_USD * (vol / 18.0), 0.01)
+	var unrec_m3 := vol * 0.10
+	airlock_cycles_billed += 1
+	total_airlock_gas_cost += loss_usd
+	var is_shadow := is_subsidy_active()
+	if is_shadow:
+		shadow_billed_total += loss_usd
+	else:
+		cash_balance -= loss_usd
+		lifetime_expenses += loss_usd
+		_check_insolvency()
+	_record_ledger(
+		"airlock_gas_loss",
+		-loss_usd,
+		is_shadow,
+		"Airlock %s depressurization (%.1f m³; %.2f m³ unrecovered N₂/O₂)" % [hab_id, vol, unrec_m3]
+	)
+	economy_changed.emit()
+	return {
+		"ok": true,
+		"hab_id": hab_id,
+		"volume_m3": vol,
+		"unrecovered_m3": unrec_m3,
+		"cost_usd": loss_usd,
+		"shadow_billed": is_shadow,
+		"cash_balance": cash_balance,
+		"airlock_cycles_billed": airlock_cycles_billed,
+		"total_airlock_gas_cost": total_airlock_gas_cost,
+	}
+
+
+func evaluate_ship6_manifest_freeze() -> Dictionary:
+	## Sol 480 Wave 3 Ship-06 Manifest Freeze audit: settles final verified cargo-mass
+	## displacement rebate bonus and records outpost solvency verdict.
+	var total_earned_rebate := total_displaced_kg * SHIP6_REBATE_PER_KG
+	var pending_rebate := maxf(0.0, total_earned_rebate - total_rebates_paid)
+	var settled_bonus := 0.0
+	if not ship6_freeze_evaluated:
+		ship6_freeze_evaluated = true
+		if pending_rebate > 1.0:
+			settled_bonus = snappedf(pending_rebate, 0.01)
+			total_rebates_paid += settled_bonus
+			cash_balance += settled_bonus
+			period_revenue += settled_bonus
+			lifetime_revenue += settled_bonus
+			_record_ledger(
+				"ship6_freeze_bonus",
+				settled_bonus,
+				false,
+				"Sol 480 Ship-06 Manifest Freeze final displacement settlement (%.1f kg displaced)" % total_displaced_kg
+			)
+		_check_insolvency()
+		var qualified := total_displaced_kg >= 150.0
+		var solvent := cash_balance >= INSOLVENCY_WARN_BALANCE
+		ship6_freeze_result = {
+			"evaluated_sol": current_sol,
+			"total_displaced_kg": total_displaced_kg,
+			"fairing_volume_freed_m3": total_displaced_kg / 306.0,
+			"final_rebate_bonus_usd": settled_bonus,
+			"total_rebates_paid": total_rebates_paid,
+			"cash_balance": cash_balance,
+			"manifest_qualified": qualified,
+			"solvent": solvent,
+			"status": "MANIFEST_LOCKED" if (qualified and solvent) else ("SOLVENT_UNDER_QUOTA" if solvent else "INSOLVENT_RECALL"),
+		}
+		var verdict_txt := "MANIFEST LOCKED — Ship-06 ration freight officially displaced!" if (qualified and solvent) else (
+			"SOLVENT BUT BELOW 150 kg QUOTA — TIST extension under review." if solvent else "INSOLVENT — Meridian issued Pad 1 SHIP-04 return order."
+		)
+		_deliver_custom_message(
+			"evt_ship6_manifest_freeze",
+			"Meridian Orbital Logistics & TIST Board",
+			"Sol 480 Wave 3 Manifest Freeze Audit",
+			"SHIP-06 MANIFEST FREEZE VERDICT — %.1f kg Displaced" % total_displaced_kg,
+			"Wave 3 Starship (SHIP-06) cargo manifest has locked at Sol %d.\n\n" % current_sol +
+			"Verified Earth Ration Mass Displaced: %.1f kg (%.2f m³ fairing volume freed)\n" % [total_displaced_kg, total_displaced_kg / 306.0] +
+			"Final Manifest Rebate Settlement: $%.0f (Lifetime Rebates: $%.0f)\n" % [settled_bonus, total_rebates_paid] +
+			"Closing Operating Account: $%.0f\n\nVerdict: %s" % [cash_balance, verdict_txt],
+			[],
+			ship6_freeze_result.duplicate(true)
+		)
+		milestone_triggered.emit("SHIP6_MANIFEST_FREEZE", ship6_freeze_result.duplicate(true))
+		economy_changed.emit()
+	return ship6_freeze_result.duplicate(true)
 
 
 # ==============================================================================
@@ -629,10 +961,11 @@ func get_projected_cogs_breakdown(sim_override: Object = null) -> Dictionary:
 				var rk: Dictionary = racks_d[rid]
 				active_tiers += float(rk.get("tiers", 1))
 
-	var eff_power_rate := tou_frac * POWER_ROSA_TOU_RATE + (1.0 - tou_frac) * POWER_FISSION_RATE
+	var eff_rosa_rate := get_effective_rosa_rate()
+	var eff_power_rate := tou_frac * eff_rosa_rate + (1.0 - tou_frac) * POWER_FISSION_RATE
 
 	# 2. Lease $/kg (Day-1 1-tier = $13,045/kg; scales down cleanly with vertical tiers & Nadya's brackets)
-	var eff_tiers := maxf(1.0, active_tiers) * (1.50 if bool(unlocks.get("vertical_brackets_unlocked", false)) else 1.0)
+	var eff_tiers := maxf(1.0, active_tiers) * (1.50 if is_unlock_active("nadya_3tier_unlocked") else 1.0)
 	var lease_per_kg := 13045.0 / clampf(eff_tiers, 1.0, 4.5)
 
 	# 3. Power $/kg (Day-1 42.7 kWh/kg -> improves with vertical density & ROSA TOU!)
@@ -640,13 +973,13 @@ func get_projected_cogs_breakdown(sim_override: Object = null) -> Dictionary:
 	var power_per_kg := kwh_per_kg * eff_power_rate
 
 	# 4. Water $/kg (Base 95%-CHX closed loop = $720/kg + avoidable dump allowance unless Ollie v2.0 active)
-	var zero_dump := bool(unlocks.get("doser_v2_firmware", false))
+	var zero_dump := is_unlock_active("ollie_doser_v2_unlocked")
 	var water_per_kg := 720.0 + (0.0 if zero_dump else 2780.0)
 
 	# 5. Plug + Salt $/kg (6.06 lettuce heads/kg; Earth $227.70 -> Auto $36.66 -> Basalt $6.46 + Hoagland salts)
 	var plug_unit := get_active_plug_unit_cost(sim)
 	var plug_per_kg := 6.06 * plug_unit
-	var salt_per_kg := 1850.0 if bool(unlocks.get("keiko_compost_credit", false)) else 5006.0
+	var salt_per_kg := 1850.0 if is_unlock_active("keiko_compost_unlocked") else 5006.0
 	var plug_salt_per_kg := plug_per_kg + salt_per_kg
 
 	var total_per_kg := lease_per_kg + power_per_kg + water_per_kg + plug_salt_per_kg
@@ -916,6 +1249,7 @@ func compost_grade_c(crop_id: String, kg: float = -1.0) -> Dictionary:
 	period_revenue += credit
 	lifetime_revenue += credit
 	unlocks["keiko_compost_credit"] = true
+	unlocks["keiko_compost_unlocked"] = true
 	adjust_goodwill("keiko", 3)
 	_record_ledger("compost_credit", credit, false, "Keiko bio-recovery: %.2f kg Grade C %s -> reclaimed Hoagland salts" % [take_kg, ck])
 	economy_changed.emit()
@@ -945,19 +1279,66 @@ func _process_daily_standing_orders() -> void:
 # ==============================================================================
 
 func get_store_catalog() -> Array[Dictionary]:
+	_sync_unlock_aliases()
 	var items: Array[Dictionary] = []
 	for raw: Dictionary in STORE_CATALOG:
 		var item := raw.duplicate(true)
+		var req_ul := String(item.get("requires_unlock", ""))
+		var is_locked := req_ul != "" and not is_unlock_active(req_ul)
+		item["locked"] = is_locked
+		item["lock_reason"] = "" if not is_locked else "Requires Nadya's CNC 3-Tier fabrication unlock in H1 Shop."
 		if String(item["id"]) == "rockwool_pack_30":
-			var plug_p := PLUG_COST_BASALT if bool(unlocks.get("basalt_wool_unlocked", false)) else PLUG_COST_EARTH
+			var basalt_ready := is_unlock_active("tessa_leachate_certified")
+			var plug_p := PLUG_COST_BASALT if basalt_ready else PLUG_COST_EARTH
 			item["price"] = snappedf(plug_p * 30.0, 0.01)
 			item["unit_plug_cost"] = plug_p
-			item["source"] = "Martian Basalt Wool (Mei's Kiln)" if bool(unlocks.get("basalt_wool_unlocked", false)) else "Earth Volumetric Freight"
+			item["source"] = "Martian Basalt Wool (Mei's Kiln)" if basalt_ready else "Earth Volumetric Freight"
 		else:
 			item["price"] = float(item["base_price"])
-			item["source"] = "Meridian Outpost Requisition"
+			item["source"] = "Nadya H1 CNC Shop" if String(item["id"]) == "hw_rack_3tier" else "Meridian Outpost Requisition"
 		items.append(item)
 	return items
+
+
+func order_martian_basalt_plugs(pack_count: int = 1, sim_override: Object = null) -> Dictionary:
+	## Order 30-packs of in-situ spun Martian Basalt Wool plugs from Mei's H3 Kiln Hall
+	## at $6.46/plug ($193.80/pack vs $6,831/pack Earth freight). Available as soon as Mei's
+	## kiln is funded; plugs used before Tessa certifies the leachate rinse carry +0.18 pH/sol drift.
+	_sync_unlock_aliases()
+	if not is_unlock_active("mei_kiln_funded"):
+		return {"ok": false, "error": "Fund Mei's basalt-spinning kiln run in H3 B-03 first (after Kwame samples outcrop cores)."}
+	var packs := maxi(1, pack_count)
+	var plugs := packs * 30
+	var total_cost := snappedf(float(plugs) * PLUG_COST_BASALT, 0.01)
+	if cash_balance < total_cost:
+		return {
+			"ok": false,
+			"error": "Insufficient operating cash ($%.0f available, need $%.2f)." % [cash_balance, total_cost],
+			"total_cost": total_cost,
+		}
+	cash_balance -= total_cost
+	period_consumables_cost += total_cost
+	lifetime_expenses += total_cost
+	var certified := is_unlock_active("tessa_leachate_certified")
+	var sim := sim_override if sim_override != null else _get_sim()
+	if sim != null and "basalt_wool_plugs" in sim:
+		sim.set("basalt_wool_plugs", int(sim.get("basalt_wool_plugs")) + plugs)
+		if "use_basalt_plugs" in sim:
+			sim.set("use_basalt_plugs", true)
+	var cert_tag := "Tessa-certified neutral" if certified else "raw unwashed (+0.18 pH/sol alkaline leachate until Tessa certifies)"
+	_record_ledger("purchase", -total_cost, false, "Mei Kiln: %d Martian Basalt Wool plugs ($6.46/plug, %s)" % [plugs, cert_tag])
+	_check_insolvency()
+	economy_changed.emit()
+	return {
+		"ok": true,
+		"packs": packs,
+		"plugs_delivered": plugs,
+		"unit_plug_cost": PLUG_COST_BASALT,
+		"total_cost": total_cost,
+		"certified": certified,
+		"cash_balance": cash_balance,
+		"note": "Delivered %d Martian Basalt Wool plugs ($%.2f total; %s)." % [plugs, total_cost, cert_tag],
+	}
 
 
 func buy_store_item(item_id: String, sim_override: Object = null) -> Dictionary:
@@ -969,6 +1350,8 @@ func buy_store_item(item_id: String, sim_override: Object = null) -> Dictionary:
 			break
 	if found.is_empty():
 		return {"ok": false, "error": "Store item '%s' not found." % item_id}
+	if bool(found.get("locked", false)):
+		return {"ok": false, "error": String(found.get("lock_reason", "Item is locked."))}
 
 	var price := float(found["price"])
 	if cash_balance < price:
@@ -986,8 +1369,16 @@ func buy_store_item(item_id: String, sim_override: Object = null) -> Dictionary:
 	var note := "Purchased %s for $%.2f." % [String(found["name"]), price]
 	match item_id:
 		"rockwool_pack_30":
-			if sim != null and "sterile_rockwool_plugs" in sim:
-				sim.set("sterile_rockwool_plugs", int(sim.get("sterile_rockwool_plugs")) + 30)
+			var basalt_ready := is_unlock_active("tessa_leachate_certified")
+			if sim != null:
+				if basalt_ready and "basalt_wool_plugs" in sim:
+					sim.set("basalt_wool_plugs", int(sim.get("basalt_wool_plugs")) + 30)
+					if "use_basalt_plugs" in sim:
+						sim.set("use_basalt_plugs", true)
+				elif "earth_rockwool_plugs" in sim:
+					sim.set("earth_rockwool_plugs", int(sim.get("earth_rockwool_plugs")) + 30)
+				elif "sterile_rockwool_plugs" in sim:
+					sim.set("sterile_rockwool_plugs", int(sim.get("sterile_rockwool_plugs")) + 30)
 			note = "Delivered 30 sterile plugs ($%.2f/plug) to Prep Bench." % float(found.get("unit_plug_cost", PLUG_COST_EARTH))
 		"jug_part_a", "jug_part_b", "jug_ph_down", "jug_ph_up":
 			var jk := item_id.replace("jug_", "")
@@ -1473,6 +1864,8 @@ func _build_npc_actions(id: String, gw: int) -> Array[Dictionary]:
 				actions.append({"id": "sign_perchlorate_clearance", "label": "Certify Perchlorate Clearance (Unlocks Samira $6,500/kg)", "cost_usd": 0.0, "available": true, "reason": ""})
 			if bool(unlocks["basalt_batch1_funded"]) and not bool(unlocks["basalt_batch1_assayed"]):
 				actions.append({"id": "assay_basalt_batch1", "label": "Assay Mei's Basalt Wool Batch #1 (CaO/FeO Leachate)", "cost_usd": 0.0, "available": true, "reason": ""})
+			if is_unlock_active("mei_kiln_funded") and not is_unlock_active("tessa_leachate_certified"):
+				actions.append({"id": "certify_basalt_leachate", "label": "Certify Basalt Acid-Rinse Protocol (Zero pH Drift)", "cost_usd": 0.0, "available": true, "reason": ""})
 		"kwame":
 			if not bool(unlocks["basalt_sourcing_started"]):
 				actions.append({"id": "start_basalt_sourcing", "label": "Source High-Plagioclase Basalt Cores for Mei's Kiln", "cost_usd": 0.0, "available": true, "reason": ""})
@@ -1491,6 +1884,8 @@ func _build_npc_actions(id: String, gw: int) -> Array[Dictionary]:
 			if not bool(unlocks["rosa_tou_sheet"]):
 				actions.append({"id": "get_rosa_tou_sheet", "label": "Get Daytime ROSA TOU Schedule Sheet ($106.63/kWh)", "cost_usd": 0.0, "available": true, "reason": ""})
 		"keiko":
+			if not is_unlock_active("keiko_compost_unlocked"):
+				actions.append({"id": "unlock_compost_tea", "label": "Activate Keiko's Compost Mineral-Tea Digester", "cost_usd": 0.0, "available": true, "reason": ""})
 			var grade_c_kg := float(inventory["lettuce"]["C"]) + float(inventory["tomato"]["C"]) + float(inventory["potato"]["C"])
 			actions.append({"id": "deliver_compost", "label": "Deliver Grade C Biomass for Salt Recovery ($850/kg)", "cost_usd": 0.0, "available": grade_c_kg > 0.001, "reason": "" if grade_c_kg > 0.001 else "No Grade C biomass in storage."})
 		"samira":
@@ -1531,15 +1926,15 @@ func execute_npc_action(npc_id: String, action_id: String, sim_override: Object 
 			return {"ok": true, "note": "Ollie resoldered the EDL-jolted probe shield and zeroed transit pH drift! (+10 Ollie goodwill)"}
 
 		"flash_doser_v2":
-			if id != "ollie" or bool(unlocks["doser_v2_firmware"]):
+			if id != "ollie" or is_unlock_active("ollie_doser_v2_unlocked"):
 				return {"ok": false, "error": "Doser v2.0 firmware already installed."}
 			if gw < 60:
 				return {"ok": false, "error": "Requires Ollie goodwill at least 60 (current %d)." % gw}
-			unlocks["doser_v2_firmware"] = true
+			set_unlock("ollie_doser_v2_unlocked", true)
 			adjust_goodwill("ollie", 8)
 			_mark_favor_done("ollie", action_id)
 			economy_changed.emit()
-			return {"ok": true, "note": "Phase-Aware Doser v2.0 firmware flashed! Eliminates avoidable salt-lockup sump dumps."}
+			return {"ok": true, "note": "Phase-Aware Doser v2.0 firmware flashed! Auto-enforces gypsum mixing cooldown & adapts EC/A:B by crop stage."}
 
 		"free_baseline_assay":
 			if id != "tessa" or bool(unlocks["free_baseline_assay_used"]):
@@ -1561,9 +1956,9 @@ func execute_npc_action(npc_id: String, action_id: String, sim_override: Object 
 			return {"ok": true, "note": "Tessa signed off your H2 perchlorate-free clearance! Samira's $6,500/kg medbay wellness stipend is now eligible."}
 
 		"start_basalt_sourcing":
-			if id != "kwame" or bool(unlocks["basalt_sourcing_started"]):
+			if id != "kwame" or is_unlock_active("kwame_outcrop_sampled"):
 				return {"ok": false, "error": "Basalt sourcing already started."}
-			unlocks["basalt_sourcing_started"] = true
+			set_unlock("kwame_outcrop_sampled", true)
 			adjust_goodwill("kwame", 10)
 			adjust_goodwill("mei", 5)
 			_mark_favor_done("kwame", action_id)
@@ -1571,47 +1966,64 @@ func execute_npc_action(npc_id: String, action_id: String, sim_override: Object 
 			return {"ok": true, "note": "Kwame delivered high-plagioclase Arcadia basalt cores to Mei's H3 Kiln Hall! Visit Mei to fund Batch #1."}
 
 		"fund_kiln_batch1":
-			if id != "mei" or not bool(unlocks["basalt_sourcing_started"]) or bool(unlocks["basalt_batch1_funded"]):
+			if id != "mei" or not is_unlock_active("kwame_outcrop_sampled") or is_unlock_active("mei_kiln_funded"):
 				return {"ok": false, "error": "Batch #1 requires Kwame's basalt cores and cannot be funded twice."}
-			if cash_balance < 1500.0:
-				return {"ok": false, "error": "Need $1,500 operating cash for daytime kiln electricity."}
-			cash_balance -= 1500.0
-			period_consumables_cost += 1500.0
-			lifetime_expenses += 1500.0
-			unlocks["basalt_batch1_funded"] = true
+			var kiln_cost1 := snappedf(BASALT_BATCH1_KWH * POWER_ROSA_TOU_RATE, 0.01) # Exact $1,500.00 (14.07 kWh @ $106.63/kWh)
+			if cash_balance < kiln_cost1:
+				return {"ok": false, "error": "Need $%.0f operating cash for daytime ROSA kiln electricity (%.1f kWh)." % [kiln_cost1, BASALT_BATCH1_KWH]}
+			cash_balance -= kiln_cost1
+			period_consumables_cost += kiln_cost1
+			lifetime_expenses += kiln_cost1
+			power_kwh_rosa += BASALT_BATCH1_KWH
+			set_unlock("mei_kiln_funded", true)
 			adjust_goodwill("mei", 8)
 			_mark_favor_done("mei", action_id)
-			_record_ledger("rd_funding", -1500.0, false, "Mei Kiln Hall — Basalt Wool Batch #1 Daytime Power")
+			_record_ledger("rd_funding", -kiln_cost1, false, "Mei Kiln Hall — Basalt Batch #1 (%.1f kWh daytime ROSA @ $106.63/kWh)" % BASALT_BATCH1_KWH)
 			economy_changed.emit()
-			return {"ok": true, "note": "Mei spun Basalt Wool Batch #1! Bring a sample to Dr. Tessa Lindholm (H2 B-02) for leachate assay."}
+			return {"ok": true, "kiln_kwh": BASALT_BATCH1_KWH, "cost_usd": kiln_cost1, "note": "Mei spun Basalt Wool Batch #1 (%.1f kWh @ $106.63/kWh = $%.0f)! Bring a sample to Dr. Tessa Lindholm (H2 B-02) to certify leachate rinse." % [BASALT_BATCH1_KWH, kiln_cost1]}
 
 		"assay_basalt_batch1":
-			if id != "tessa" or not bool(unlocks["basalt_batch1_funded"]) or bool(unlocks["basalt_batch1_assayed"]):
+			if id != "tessa" or not is_unlock_active("mei_kiln_funded") or bool(unlocks["basalt_batch1_assayed"]):
 				return {"ok": false, "error": "Requires Mei's Basalt Batch #1 sample first."}
 			unlocks["basalt_batch1_assayed"] = true
 			adjust_goodwill("tessa", 8)
 			adjust_goodwill("mei", 6)
 			_mark_favor_done("tessa", action_id)
 			economy_changed.emit()
-			return {"ok": true, "note": "Tessa diagnosed a CaO/FeO alkaline pH spike in Batch #1 and sent the corrected flux recipe to Mei!"}
+			return {"ok": true, "note": "Tessa diagnosed a +0.18 pH/sol CaO/FeO alkaline leachate drift in raw Batch #1 and drafted the acid-rinse & flux correction protocol!"}
+
+		"certify_basalt_leachate":
+			if id != "tessa" or not is_unlock_active("mei_kiln_funded") or is_unlock_active("tessa_leachate_certified"):
+				return {"ok": false, "error": "Requires Mei's basalt kiln batch first, or leachate rinse is already certified."}
+			unlocks["basalt_batch1_assayed"] = true
+			set_unlock("tessa_leachate_certified", true)
+			adjust_goodwill("tessa", 10)
+			adjust_goodwill("mei", 8)
+			adjust_goodwill("kwame", 6)
+			_mark_favor_done("tessa", action_id)
+			milestone_triggered.emit("BASALT_WOOL_UNLOCKED", {"plug_cost": PLUG_COST_BASALT})
+			economy_changed.emit()
+			return {"ok": true, "note": "Tessa certified the Martian Basalt Wool acid-rinse leachate protocol! Zero alkaline drift — $6.46/plug certified."}
 
 		"fund_kiln_batch2":
-			if id != "mei" or not bool(unlocks["basalt_batch1_assayed"]) or bool(unlocks["basalt_wool_unlocked"]):
+			if id != "mei" or not bool(unlocks["basalt_batch1_assayed"]) or is_unlock_active("tessa_leachate_certified"):
 				return {"ok": false, "error": "Requires Tessa's Batch #1 leachate diagnosis first."}
-			if cash_balance < 1200.0:
-				return {"ok": false, "error": "Need $1,200 operating cash for Batch #2 kiln electricity."}
-			cash_balance -= 1200.0
-			period_consumables_cost += 1200.0
-			lifetime_expenses += 1200.0
-			unlocks["basalt_wool_unlocked"] = true
+			var kiln_cost2 := snappedf(BASALT_BATCH2_KWH * POWER_ROSA_TOU_RATE, 0.01) # Exact $1,200.00 (11.25 kWh @ $106.63/kWh)
+			if cash_balance < kiln_cost2:
+				return {"ok": false, "error": "Need $%.0f operating cash for Batch #2 kiln electricity (%.1f kWh)." % [kiln_cost2, BASALT_BATCH2_KWH]}
+			cash_balance -= kiln_cost2
+			period_consumables_cost += kiln_cost2
+			lifetime_expenses += kiln_cost2
+			power_kwh_rosa += BASALT_BATCH2_KWH
+			set_unlock("tessa_leachate_certified", true)
 			adjust_goodwill("mei", 12)
 			adjust_goodwill("kwame", 10)
 			adjust_goodwill("tessa", 8)
 			_mark_favor_done("mei", action_id)
-			_record_ledger("rd_funding", -1200.0, false, "Mei Kiln Hall — Certified Martian Basalt Wool Batch #2")
+			_record_ledger("rd_funding", -kiln_cost2, false, "Mei Kiln Hall — Certified Martian Basalt Wool Batch #2 (%.1f kWh ROSA)" % BASALT_BATCH2_KWH)
 			milestone_triggered.emit("BASALT_WOOL_UNLOCKED", {"plug_cost": PLUG_COST_BASALT})
 			economy_changed.emit()
-			return {"ok": true, "note": "BREAKTHROUGH! Martian Basalt Wool certified at $6.46/plug (-97.2% vs. $227.70 Earth freight)!"}
+			return {"ok": true, "kiln_kwh": BASALT_BATCH2_KWH, "cost_usd": kiln_cost2, "note": "BREAKTHROUGH! Martian Basalt Wool certified at $6.46/plug (-97.2% vs. $227.70 Earth freight)!"}
 
 		"repair_transit_bracket":
 			if id != "nadya" or bool(unlocks["transit_bracket_repaired"]):
@@ -1623,25 +2035,34 @@ func execute_npc_action(npc_id: String, action_id: String, sim_override: Object 
 			return {"ok": true, "note": "Nadya machined a replacement bracket for your Ship-05 rack frame. (+8 Nadya goodwill)"}
 
 		"unlock_vertical_brackets":
-			if id != "nadya" or bool(unlocks["vertical_brackets_unlocked"]):
+			if id != "nadya" or is_unlock_active("nadya_3tier_unlocked"):
 				return {"ok": false, "error": "Vertical LED brackets already unlocked."}
 			if gw < 65:
 				return {"ok": false, "error": "Requires Nadya goodwill at least 65 (current %d)." % gw}
-			unlocks["vertical_brackets_unlocked"] = true
+			set_unlock("nadya_3tier_unlocked", true)
 			adjust_goodwill("nadya", 10)
 			_mark_favor_done("nadya", action_id)
 			milestone_triggered.emit("VERTICAL_BRACKETS_UNLOCKED", {"lease_discount": 0.35})
 			economy_changed.emit()
-			return {"ok": true, "note": "Nadya waived CNC labor and delivered fixed-height 3-tier vertical brackets (-35% suite lease overhead)!"}
+			return {"ok": true, "note": "Nadya waived CNC labor and unlocked the 3-Tier Fixed-LED Stacked NFT Rack (45 sites, -35% suite lease overhead)!"}
 
 		"get_rosa_tou_sheet":
-			if id != "cal" or bool(unlocks["rosa_tou_sheet"]):
+			if id != "cal" or is_unlock_active("cal_tou_unlocked"):
 				return {"ok": false, "error": "ROSA TOU schedule sheet already unlocked."}
-			unlocks["rosa_tou_sheet"] = true
+			set_unlock("cal_tou_unlocked", true)
 			adjust_goodwill("cal", 8)
 			_mark_favor_done("cal", action_id)
 			economy_changed.emit()
 			return {"ok": true, "note": "Cal uploaded the Daytime ROSA TOU schedule (08:00–17:00 LMST, $106.63/kWh) to your Lab PC!"}
+
+		"unlock_compost_tea":
+			if id != "keiko" or is_unlock_active("keiko_compost_unlocked"):
+				return {"ok": false, "error": "Keiko's Compost Mineral-Tea digester is already active."}
+			set_unlock("keiko_compost_unlocked", true)
+			adjust_goodwill("keiko", 10)
+			_mark_favor_done("keiko", action_id)
+			economy_changed.emit()
+			return {"ok": true, "note": "Keiko connected your H2 waste bin to her B-01 digester! Compost harvest waste, brew Mineral Tea, and dose N/P/K/Ca/Mg back into sumps."}
 
 		"deliver_compost":
 			if id != "keiko":
@@ -1739,12 +2160,18 @@ func get_financial_summary(sim_override: Object = null) -> Dictionary:
 		"insolvency_warning_active": insolvency_warning_active,
 		"unread_inbox": get_unread_count(),
 		"galley_pricing_unlocked": galley_pricing_unlocked,
+		"weather": get_weather_state(),
+		"airlock_cycles_billed": airlock_cycles_billed,
+		"total_airlock_gas_cost": total_airlock_gas_cost,
+		"ship6_freeze_evaluated": ship6_freeze_evaluated,
+		"ship6_freeze_result": ship6_freeze_result.duplicate(true),
 		"cogs": get_projected_cogs_breakdown(sim_override),
 		"manifest": get_manifest_tracker(),
 	}
 
 
 func serialize_state() -> Dictionary:
+	_sync_unlock_aliases()
 	return {
 		"enabled": enabled,
 		"current_sol": current_sol,
@@ -1787,6 +2214,18 @@ func serialize_state() -> Dictionary:
 		"first_sow_seen": _first_sow_seen,
 		"first_sprout_seen": _first_sprout_seen,
 		"last_elena_tranche_sol": _last_elena_tranche_sol,
+		"weather_seed": weather_seed,
+		"dust_tau": dust_tau,
+		"storm_state": storm_state,
+		"spe_active": spe_active,
+		"rosa_output_factor": rosa_output_factor,
+		"storm_sols_remaining": storm_sols_remaining,
+		"next_dust_storm_sol": next_dust_storm_sol,
+		"next_spe_storm_sol": next_spe_storm_sol,
+		"airlock_cycles_billed": airlock_cycles_billed,
+		"total_airlock_gas_cost": total_airlock_gas_cost,
+		"ship6_freeze_evaluated": ship6_freeze_evaluated,
+		"ship6_freeze_result": ship6_freeze_result.duplicate(true),
 	}
 
 
@@ -1887,6 +2326,7 @@ func deserialize_state(data: Dictionary) -> bool:
 		for k in unlocks:
 			if (raw_ul as Dictionary).has(k):
 				unlocks[k] = (raw_ul as Dictionary)[k]
+	_sync_unlock_aliases()
 
 	var raw_crew: Variant = data.get("crew_state", null)
 	if raw_crew is Dictionary:
@@ -1917,5 +2357,19 @@ func deserialize_state(data: Dictionary) -> bool:
 	_first_sow_seen = bool(data.get("first_sow_seen", false))
 	_first_sprout_seen = bool(data.get("first_sprout_seen", false))
 	_last_elena_tranche_sol = int(data.get("last_elena_tranche_sol", 0))
+
+	weather_seed = int(data.get("weather_seed", 20371217))
+	dust_tau = clampf(float(data.get("dust_tau", BASE_DUST_TAU)), 0.10, 6.0)
+	storm_state = String(data.get("storm_state", "CLEAR"))
+	spe_active = bool(data.get("spe_active", false))
+	rosa_output_factor = clampf(float(data.get("rosa_output_factor", 1.0)), 0.25, 1.0)
+	storm_sols_remaining = maxi(0, int(data.get("storm_sols_remaining", 0)))
+	next_dust_storm_sol = maxi(1, int(data.get("next_dust_storm_sol", 42)))
+	next_spe_storm_sol = maxi(1, int(data.get("next_spe_storm_sol", 68)))
+	airlock_cycles_billed = maxi(0, int(data.get("airlock_cycles_billed", 0)))
+	total_airlock_gas_cost = maxf(0.0, float(data.get("total_airlock_gas_cost", 0.0)))
+	ship6_freeze_evaluated = bool(data.get("ship6_freeze_evaluated", false))
+	var raw_s6: Variant = data.get("ship6_freeze_result", {})
+	ship6_freeze_result = (raw_s6 as Dictionary).duplicate(true) if raw_s6 is Dictionary else {}
 	economy_changed.emit()
 	return true

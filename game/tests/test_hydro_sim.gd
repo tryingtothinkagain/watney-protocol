@@ -44,6 +44,7 @@ func _init() -> void:
 	_test_earth_showcase_mix_countdown_and_mars_cost(failures)
 	_test_1tier_545_layout_and_eco_pump(failures)
 	_test_hero_sprout_variance_first_mars_milestone_and_b03_b04_suite(failures)
+	_test_phase2_crew_unlocks_basalt_compost_and_mars_weather(failures)
 
 	if failures.is_empty():
 		print("PASS: all HydroSim verification checks succeeded.")
@@ -2787,6 +2788,175 @@ func _test_hero_sprout_variance_first_mars_milestone_and_b03_b04_suite(failures:
 	_assert(max_tris > 40 and max_tris <= 160, "Hero-pass botanical sprouts stay within <= 160 tri/sprout 144 Hz budget (max=%d tris)" % max_tris, failures)
 	test_root.queue_free()
 	mgr.queue_free()
+
+
+func _test_phase2_crew_unlocks_basalt_compost_and_mars_weather(failures: Array[String]) -> void:
+	print("[Test 36] Phase 2 Core Gameplay Loop: Cal TOU, Nadya 3-Tier (45-site), Ollie v2.0 Doser, Kwame+Mei+Tessa Basalt Wool, Keiko Compost Tea, Mars Dust/SPE Storms, Airlock Billing & Save/Load...")
+	var sim = HydroSimScript.new()
+	var eco = sim.economy
+
+	# 1. Cal (H1 NOC) Daytime ROSA TOU Photoperiod Scheduling (-26.7% power rate, strictly gated!)
+	var rk1: String = sim.add_rack("rack_1tier", Vector3(2.5, -2.68, -3.0), 0.0)
+	var led1: String = sim.add_light(rk1, 0, 220.0, 2)
+	var tou_blocked: Dictionary = sim.set_unit_tou_daytime(rk1, true)
+	_assert(not bool(tou_blocked["ok"]), "set_unit_tou_daytime cleanly gated until Cal unlocks ROSA TOU", failures)
+	_assert(bool(eco.execute_npc_action("cal", "get_rosa_tou_sheet")["ok"]) and eco.is_unlock_active("cal_tou_unlocked"), "Cal action unlocked cal_tou_unlocked", failures)
+	var tou_ok: Dictionary = sim.set_unit_tou_daytime(rk1, true)
+	_assert(bool(tou_ok["ok"]) and bool(sim.racks[rk1]["tou_daytime_only"]) and bool(sim.lights[led1]["tou_daytime_only"]), "Cal TOU enabled on rack & grow light (08:00-17:00 LMST)", failures)
+	# Verify 100% of TOU LED power over 24h lands in Daytime ROSA bucket (zero night fission LED burn!)
+	sim.world_sol = 1
+	sim.world_minutes_in_sol = 0.0
+	sim.mars_clock_linked = true
+	var rosa_pre: float = eco.power_kwh_rosa
+	var fiss_pre: float = eco.power_kwh_fission
+	for _h in range(24):
+		sim.step_hour(1.0)
+	var rosa_delta: float = eco.power_kwh_rosa - rosa_pre
+	var fiss_delta: float = eco.power_kwh_fission - fiss_pre
+	_assert(rosa_delta > 1.0 and fiss_delta < 0.01, "TOU rack LED draws 100%% daytime ROSA kWh (rosa=%.2f, fission=%.2f)" % [rosa_delta, fiss_delta], failures)
+
+	# 2. Nadya (H1 Shop) Craftable 3-Tier Fixed-Height Stacked LED NFT Rack (nft_3tier: 45 sites = 3x15, 1.35x LED W)
+	var blocked_3t: Dictionary = sim.build_complete_nft_3tier_rack(Vector3(5.0, -2.68, -3.0), 0.0)
+	_assert(not bool(blocked_3t["ok"]), "nft_3tier rack assembly cleanly gated until Nadya unlocks 3-tier brackets", failures)
+	_assert(not bool(eco.buy_store_item("hw_rack_3tier")["ok"]), "Store hw_rack_3tier cleanly gated until Nadya unlock", failures)
+	eco.adjust_goodwill("nadya", 30)
+	_assert(bool(eco.execute_npc_action("nadya", "unlock_vertical_brackets")["ok"]) and eco.is_unlock_active("nadya_3tier_unlocked"), "Nadya unlocked nadya_3tier_unlocked", failures)
+	var buy_3t: Dictionary = eco.buy_store_item("hw_rack_3tier")
+	_assert(bool(buy_3t["ok"]), "Store hw_rack_3tier purchasable once Nadya unlocked ($%.0f)" % float(buy_3t["price"]), failures)
+	var built_3t: Dictionary = sim.build_complete_nft_3tier_rack(Vector3(5.0, -2.68, -3.0), 0.0)
+	_assert(bool(built_3t["ok"]) and int(built_3t["site_count"]) == 45, "nft_3tier assembled with exact 45 planting sites (3 tiers x 15 = %d)" % int(built_3t["site_count"]), failures)
+	var rk3_id: String = String(built_3t["rack_id"])
+	var res3_id: String = String(built_3t["reservoir_id"])
+	var leds3: Array = built_3t["light_ids"]
+	var total_3t_led_w := 0.0
+	for lid3 in leds3:
+		total_3t_led_w += float(sim.lights[lid3]["rated_watts"])
+		sim.set_light_params(lid3, true, 0.55, 70.0, 16.0) # height stays fixed at 0.30 m!
+	_assert(absf(total_3t_led_w - 594.0) < 1.0 and absf(float(sim.lights[leds3[0]]["height_above_tray_m"]) - 0.30) < 0.001, "nft_3tier fixed LEDs draw exact 1.35x 2-tier power (%.0f W vs 440 W) with locked 0.30 m height" % total_3t_led_w, failures)
+	sim.fill_reservoir_utility(res3_id, 42.0)
+	sim.set_pump_on(res3_id, true)
+	sim.step_hour(0.25)
+	var ch3_0: Dictionary = sim.channels[String((built_3t["channel_ids"] as Array)[0])]
+	_assert(float(ch3_0["flow_lpm"]) >= 0.55, "nft_3tier 45L sump delivers healthy laminar flow across all 9 channels (%.2f L/min/ch)" % float(ch3_0["flow_lpm"]), failures)
+	# Verify sculpted nft_3tier 3D rack mesh + fixed LED clips build cleanly!
+	var fac = HydroMeshFactoryScript.new()
+	var vis_root := Node3D.new()
+	root.add_child(vis_root)
+	var rk3_vis: Node3D = fac.build_rack_visual(vis_root, sim.racks[rk3_id], Callable(), Callable())
+	var led3_vis: Dictionary = fac.build_led_bar_visual(vis_root, sim.lights[leds3[0]], 1.50, 2.14, Callable(), Callable())
+	_assert(rk3_vis.get_node_or_null("NadyaCnc3TierBrackets") != null and (led3_vis["cables"] as Array).is_empty(), "HydroMeshFactory renders sculpted nft_3tier CNC brackets & rigid fixed LED mounts", failures)
+
+	# 3. Ollie (H3 B-02) v2.0 Phase-Aware 4-Head Peristaltic Doser Firmware (zero gypsum + stage-adaptive EC/A:B!)
+	var dwc_t: String = sim.add_dwc_bucket("dwc_20l", Vector3(8.0, -2.68, -3.0), 0.0)
+	var res_t: String = String(sim.dwc_units[dwc_t]["reservoir_id"])
+	var ch_t: String = String(sim.dwc_units[dwc_t]["channel_id"])
+	sim.fill_reservoir_utility(res_t, 16.0)
+	sim.set_pump_on(res_t, true)
+	sim.install_peristaltic(res_t, true)
+	_assert(not bool(sim.set_reservoir_doser_v2(res_t, true)["ok"]), "Doser v2.0 cleanly gated until Ollie unlocks firmware", failures)
+	eco.adjust_goodwill("ollie", 15)
+	_assert(bool(eco.execute_npc_action("ollie", "flash_doser_v2")["ok"]) and eco.is_unlock_active("ollie_doser_v2_unlocked"), "Ollie unlocked ollie_doser_v2_unlocked", failures)
+	# Seed a Day-36 fruiting tomato & intentionally set un-staggered delay_min=0 A+B rules!
+	var pid_tom: String = sim.seed_site(ch_t, 0, "tomato")
+	sim.plants[pid_tom]["age_h"] = 36.0 * 24.0
+	sim.plants[pid_tom]["stage"] = "fruiting"
+	sim.clear_dosing_rules(res_t)
+	sim.add_dosing_rule(res_t, "ec", "<", 1.15, "part_a", 25.0, 15.0, 0.0, true)
+	sim.add_dosing_rule(res_t, "ec", "<", 1.15, "part_b", 25.0, 15.0, 0.0, true)
+	var v2_res: Dictionary = sim.set_reservoir_doser_v2(res_t, true)
+	_assert(bool(v2_res["ok"]) and absf(float(sim.reservoirs[res_t]["peristaltic_target_ec"]) - 2.15) < 0.01, "Ollie v2.0 adapted fruiting tomato target EC to 2.15 dS/m", failures)
+	sim.set_peristaltic_enabled(res_t, true)
+	for _s in range(4):
+		sim.step_hour(1.0)
+	var r_tom: Dictionary = sim.reservoirs[res_t]
+	_assert(float(r_tom["precipitate_g"]) < 0.001 and float(r_tom["peristaltic_dosed_a_ml"]) > float(r_tom["peristaltic_dosed_b_ml"]) * 1.15, "Ollie v2.0 prevented gypsum precipitate (%.4f g) & boosted Ca Part A vs Part B for fruiting tomato (%.1f vs %.1f mL)" % [float(r_tom["precipitate_g"]), float(r_tom["peristaltic_dosed_a_ml"]), float(r_tom["peristaltic_dosed_b_ml"])], failures)
+
+	# 4. Kwame + Mei + Tessa In-Situ Martian Basalt Wool R&D, $6.46/plug Ordering, Uncertified +0.18 pH/sol Drift vs Certified Zero Drift & PBR Material
+	_assert(not bool(eco.order_martian_basalt_plugs(1)["ok"]), "Basalt plug orders cleanly blocked before Mei's kiln run", failures)
+	_assert(bool(eco.execute_npc_action("kwame", "start_basalt_sourcing")["ok"]) and eco.is_unlock_active("kwame_outcrop_sampled"), "Stage 1: Kwame sampled high-plagioclase basalt outcrop", failures)
+	var rosa_pre_kiln: float = eco.power_kwh_rosa
+	_assert(bool(eco.execute_npc_action("mei", "fund_kiln_batch1")["ok"]) and eco.is_unlock_active("mei_kiln_funded") and eco.power_kwh_rosa > rosa_pre_kiln + 10.0, "Stage 2: Mei kiln funded with real daytime ROSA kWh ($106.63/kWh)", failures)
+	var ord_raw: Dictionary = eco.order_martian_basalt_plugs(1)
+	_assert(bool(ord_raw["ok"]) and absf(float(ord_raw["total_cost"]) - 193.80) < 0.05 and not bool(ord_raw["certified"]) and sim.basalt_wool_plugs == 30, "Ordered 30-pack raw Martian Basalt Wool for $193.80 ($6.46/plug, uncertified)", failures)
+	# Sow & grow on raw uncertified basalt plug -> observable +0.18 pH/sol alkaline drift!
+	var dwc_b: String = sim.add_dwc_bucket("dwc_20l", Vector3(9.2, -2.68, -3.0), 0.0)
+	var res_b: String = String(sim.dwc_units[dwc_b]["reservoir_id"])
+	sim.fill_reservoir_utility(res_b, 16.0)
+	sim.set_pump_on(res_b, true)
+	sim.dose_reservoir_from_jug(res_b, "ph_down", 5.0)
+	var seed_b: Dictionary = sim.seed_dwc_site(dwc_b, 0, "lettuce")
+	_assert(bool(seed_b["ok"]) and String(seed_b["plug_material"]) == "basalt", "DWC direct-sow used Martian basalt wool plug when selected", failures)
+	var ph_b0: float = float(sim.reservoirs[res_b]["ph"])
+	for _h_u in range(48):
+		sim.step_hour(1.0)
+	var ph_b_uncert: float = float(sim.reservoirs[res_b]["ph"])
+	_assert(ph_b_uncert - ph_b0 >= 0.30, "Uncertified raw basalt wool applied realistic +0.18 pH/sol alkaline drift (pH %.2f -> %.2f over 48h)" % [ph_b0, ph_b_uncert], failures)
+	# Stage 3: Tessa certifies acid-rinse leachate protocol -> drift stops cleanly!
+	_assert(bool(eco.execute_npc_action("tessa", "certify_basalt_leachate")["ok"]) and eco.is_unlock_active("tessa_leachate_certified"), "Stage 3: Tessa certified Martian Basalt Wool leachate rinse", failures)
+	var ph_b_cert0: float = float(sim.reservoirs[res_b]["ph"])
+	for _h_c in range(48):
+		sim.step_hour(1.0)
+	var ph_b_cert1: float = float(sim.reservoirs[res_b]["ph"])
+	_assert(ph_b_cert1 - ph_b_cert0 < 0.08, "After Tessa certification, basalt alkaline drift ceases cleanly (delta=%.3f pH over 48h)" % (ph_b_cert1 - ph_b_cert0), failures)
+	var basalt_mat: StandardMaterial3D = HydroMeshFactoryScript.get_basalt_wool_plug_material()
+	_assert(basalt_mat != null and basalt_mat.albedo_texture != null and basalt_mat.normal_texture != null, "HydroMeshFactory loads dark felted isru_basalt_fiber_wool albedo & normal maps via GlbAssetCache", failures)
+	vis_root.queue_free()
+
+	# 5. Keiko (H2 B-01) Compost Mineral-Tea Nutrient Recovery
+	_assert(not bool(sim.compost_harvest_waste(dwc_b)["ok"]), "Compost Mineral-Tea cleanly gated until Keiko unlock", failures)
+	_assert(bool(eco.execute_npc_action("keiko", "unlock_compost_tea")["ok"]) and eco.is_unlock_active("keiko_compost_unlocked"), "Keiko unlocked keiko_compost_unlocked", failures)
+	# Kill plant on dwc_b so composting sweeps dead biomass cleanly
+	var pid_dead: String = String(sim.channels[String(sim.dwc_units[dwc_b]["channel_id"])]["site_plants"][0])
+	sim.plants[pid_dead]["alive"] = false
+	var cw: Dictionary = sim.compost_harvest_waste(dwc_b)
+	_assert(bool(cw["ok"]) and float(cw["collected_kg"]) >= 0.05 and sim.compost_biomass_kg > 0.04, "compost_harvest_waste collected %.2f kg dead biomass into Keiko digester" % float(cw["collected_kg"]), failures)
+	var br: Dictionary = sim.brew_compost_tea()
+	_assert(bool(br["ok"]) and float(br["brewed_ml"]) >= 25.0 and sim.compost_tea_ml >= 25.0, "brew_compost_tea brewed %.0f mL Keiko Mineral Tea" % float(br["brewed_ml"]), failures)
+	var ec_pre_tea: float = float(sim.reservoirs[res_b]["ec_ds_m"])
+	var n_pre_tea: float = float(sim.reservoirs[res_b]["ions_mol"]["N"])
+	var k_pre_tea: float = float(sim.reservoirs[res_b]["ions_mol"]["K"])
+	var ds: Dictionary = sim.dose_compost_tea(dwc_b, 30.0)
+	_assert(bool(ds["ok"]) and float(sim.reservoirs[res_b]["ec_ds_m"]) > ec_pre_tea + 0.01 and float(sim.reservoirs[res_b]["ions_mol"]["N"]) > n_pre_tea and float(sim.reservoirs[res_b]["ions_mol"]["K"]) > k_pre_tea, "dose_compost_tea restored real N/P/K/Ca/Mg into DWC sump (EC %.2f -> %.2f)" % [ec_pre_tea, float(sim.reservoirs[res_b]["ec_ds_m"])], failures)
+
+	# 6. Mars Environmental Pressure: Dust Opacity tau, 48-hr SPE Solar Storms, Airlock Gas-Loss Billing, Sol-60 & Ship-06 Freeze
+	var w_signals: Array[Dictionary] = []
+	eco.weather_changed.connect(func(st: Dictionary): w_signals.append(st))
+	var dw_st: Dictionary = eco.trigger_weather_event("DUST_WATCH", 2)
+	_assert(String(dw_st["storm_state"]) == "DUST_WATCH" and float(dw_st["dust_tau"]) > 1.0 and eco.delivered_message_ids.has("evt_lukas_dust_warning_%d" % (eco.current_sol + 2)), "DUST_WATCH raised tau (%.2f) & delivered Lukas 48-hr dust warning" % float(dw_st["dust_tau"]), failures)
+	var ds_st: Dictionary = eco.trigger_weather_event("DUST_STORM", 3)
+	_assert(String(ds_st["storm_state"]) == "DUST_STORM" and float(ds_st["rosa_output_factor"]) <= 0.40 and eco.get_effective_rosa_rate() > 130.0, "DUST_STORM derated ROSA output (%.2f) & raised daytime power tariff to $%.2f/kWh" % [float(ds_st["rosa_output_factor"]), eco.get_effective_rosa_rate()], failures)
+	var sw_st: Dictionary = eco.trigger_weather_event("SPE_WARNING", 2)
+	_assert(String(sw_st["storm_state"]) == "SPE_WARNING" and eco.delivered_message_ids.has("evt_lukas_spe_warning_%d" % (eco.current_sol + 2)), "SPE_WARNING delivered Lukas 48-hr SPE storm alert", failures)
+	var ss_st: Dictionary = eco.trigger_weather_event("SPE_STORM", 2)
+	_assert(bool(ss_st["spe_active"]) and eco.is_spe_shelter_active() and w_signals.size() >= 4, "SPE_STORM activated is_spe_shelter_active() & emitted weather_changed signals", failures)
+
+	# Airlock gas-loss billing: shadow-billed during Sols 1..60, live cash burn Sol 61+
+	var cash_air_pre: float = eco.cash_balance
+	var sh_pre: float = eco.shadow_billed_total
+	var air1: Dictionary = eco.record_airlock_cycle_gas_loss("H2", 18.0)
+	_assert(bool(air1["ok"]) and absf(float(air1["cost_usd"]) - 8583.70) < 0.05 and bool(air1["shadow_billed"]) and absf(eco.cash_balance - cash_air_pre) < 0.01 and eco.shadow_billed_total > sh_pre + 8500.0, "Sol 1-60 airlock depressurization shadow-billed exact $8,583.70 N2/O2 loss", failures)
+	eco.current_sol = 65
+	eco.last_processed_sol = 65
+	var cash_air65_pre: float = eco.cash_balance
+	var air2: Dictionary = eco.record_airlock_cycle_gas_loss("H2", 18.0)
+	_assert(bool(air2["ok"]) and not bool(air2["shadow_billed"]) and absf(eco.cash_balance - (cash_air65_pre - 8583.70)) < 0.05 and eco.airlock_cycles_billed == 2, "Post-Sol 60 airlock depressurization billed live cash $8,583.70", failures)
+
+	# Sol 480 SHIP-06 Manifest Freeze audit
+	eco.total_displaced_kg = 220.0
+	eco.current_sol = 480
+	var freeze: Dictionary = eco.evaluate_ship6_manifest_freeze()
+	_assert(bool(freeze["manifest_qualified"]) and bool(freeze["solvent"]) and String(freeze["status"]) == "MANIFEST_LOCKED" and eco.delivered_message_ids.has("evt_ship6_manifest_freeze"), "Sol 480 SHIP-06 Manifest Freeze locked cargo displacement & settled final rebate bonus", failures)
+
+	# 7. Full Phase 2 JSON Save/Load Round-Trip Persistence
+	var snap_json := JSON.stringify(sim.serialize_state())
+	var parsed: Dictionary = JSON.parse_string(snap_json)
+	var sim_rt = HydroSimScript.new()
+	_assert(sim_rt.deserialize_state(parsed), "Phase 2 HydroSim + MartianEconomy JSON round-trip succeeded", failures)
+	var eco_rt = sim_rt.economy
+	_assert(bool(sim_rt.racks[rk1]["tou_daytime_only"]) and String(sim_rt.racks[rk3_id]["type"]) == "nft_3tier" and bool(sim_rt.reservoirs[res_t]["doser_firmware_v2"]), "Round-trip preserved Cal TOU, Nadya nft_3tier & Ollie v2.0 doser flags", failures)
+	_assert(sim_rt.basalt_wool_plugs == sim.basalt_wool_plugs and absf(sim_rt.compost_tea_ml - sim.compost_tea_ml) < 0.01 and absf(sim_rt.total_compost_tea_dosed_ml - sim.total_compost_tea_dosed_ml) < 0.01, "Round-trip preserved Basalt Wool plugs & Keiko compost tea stocks", failures)
+	_assert(eco_rt.is_spe_shelter_active() and eco_rt.airlock_cycles_billed == 2 and eco_rt.ship6_freeze_evaluated and eco_rt.is_unlock_active("tessa_leachate_certified"), "Round-trip preserved SPE storm state, airlock cycles, Ship-06 freeze & Phase 2 unlocks", failures)
+
 
 
 

@@ -1,0 +1,325 @@
+{
+  "pass": "basement_hero_halls",
+  "generator": "build_basement_hero_halls.py",
+  "blender_version": "5.3.1",
+  "props": {
+    "lab_h1_nadya_cnc_5axis": {
+      "file": "lab_h1_nadya_cnc_5axis.glb",
+      "path": "C:\\Users\\Samuel\\.gemini\\antigravity\\brain\\5cd257d6-8992-49f6-bd17-57ade1d62bb6\\scratch\\basement_hero_halls\\lab_h1_nadya_cnc_5axis.glb",
+      "size_mb": 12.415,
+      "total_tris": 8438,
+      "tri_budget": 14000,
+      "material_count": 4,
+      "materials": [
+        "Mat_CNC_Enclosure_2K",
+        "Mat_CNC_HMI_Emissive_2K",
+        "Mat_CNC_MachineryMetal_2K",
+        "Mat_CNC_SafetyGlass"
+      ],
+      "named_glass_subnodes": [
+        "CNC_SafetyGlass"
+      ],
+      "named_emissive_subnodes": [
+        "CNC_HMI_Emissive"
+      ],
+      "aabb_min_godot": [
+        -1.1725,
+        0.0,
+        -0.898
+      ],
+      "aabb_max_godot": [
+        1.1708,
+        2.2,
+        0.9
+      ],
+      "size_godot": [
+        2.3433,
+        2.2,
+        1.798
+      ],
+      "target_size_w_h_d": [
+        2.35,
+        2.2,
+        1.8
+      ],
+      "nodes": [
+        {
+          "name": "CNC_Enclosure_And_Machinery",
+          "tris": 8264,
+          "materials": [
+            "Mat_CNC_Enclosure_2K",
+            "Mat_CNC_MachineryMetal_2K"
+          ],
+          "aabb_min": [
+            -1.1725,
+            0.0,
+            -0.898
+          ],
+          "aabb_max": [
+            1.1708,
+            2.2,
+            0.9
+          ]
+        },
+        {
+          "name": "CNC_SafetyGlass",
+          "tris": 4,
+          "materials": [
+            "Mat_CNC_SafetyGlass"
+          ],
+          "aabb_min": [
+            -1.115,
+            0.875,
+            0.72
+          ],
+          "aabb_max": [
+            0.466,
+            1.94,
+            0.752
+          ]
+        },
+        {
+          "name": "CNC_HMI_Emissive",
+          "tris": 170,
+          "materials": [
+            "Mat_CNC_HMI_Emissive_2K"
+          ],
+          "aabb_min": [
+            -0.44,
+            1.252,
+            -0.138
+          ],
+          "aabb_max": [
+            1.1046,
+            2.19,
+            0.8371
+          ]
+        }
+      ]
+    },
+    "lab_h1_shop_grinder_drill": {
+      "file": "lab_h1_shop_grinder_drill.glb",
+      "path": "C:\\Users\\Samuel\\.gemini\\antigravity\\brain\\5cd257d6-8992-49f6-bd17-57ade1d62bb6\\scratch\\basement_hero_halls\\lab_h1_shop_grinder_drill.glb",
+      "size_mb": 17.771,
+      "total_tris": 4644,
+      "tri_budget": 7500,
+      "material_count": 3,
+      "materials": [
+        "Mat_Grinder_SparkGlass",
+        "Mat_Shop_CastIronPaint_2K",
+        "Mat_Shop_SteelAndStone_2K"
+      ],
+      "named_glass_subnodes": [
+        "Grinder_Glass"
+      ],
+      "named_emissive_subnodes": [],
+      "aabb_min_godot": [
+        -0.775,
+        0.0,
+        -0.35
+      ],
+      "aabb_max_godot": [
+        0.775,
+        1.744,
+        0.35
+      ],
+      "size_godot": [
+        1.55,
+        1.744,
+        0.7
+      ],
+      "target_size_w_h_d": [
+        1.55,
+        1.75,
+        0.7
+      ],
+      "nodes": [
+        {
+          "name": "Shop_DrillPress_And_Grinder",
+          "tris": 4620,
+          "materials": [
+            "Mat_Shop_CastIronPaint_2K",
+            "Mat_Shop_SteelAndStone_2K"
+          ],
+          "aabb_min": [
+            -0.775,
+            0.0,
+            -0.35
+          ],
+          "aabb_max": [
+            0.775,
+            1.744,
+            0.35
+          ]
+        },
+        {
+          "name": "Grinder_Glass",
+          "tris": 24,
+          "materials": [
+            "Mat_Grinder_SparkGlass"
+          ],
+          "aabb_min": [
+            -0.4477,
+            1.1423,
+            0.0846
+          ],
+          "aabb_max": [
+            0.668,
+            1.31,
+            0.1948
+          ]
+        }
+      ]
+    },
+    "lab_h3_mei_basalt_kiln": {
+      "file": "lab_h3_mei_basalt_kiln.glb",
+      "path": "C:\\Users\\Samuel\\.gemini\\antigravity\\brain\\5cd257d6-8992-49f6-bd17-57ade1d62bb6\\scratch\\basement_hero_halls\\lab_h3_mei_basalt_kiln.glb",
+      "size_mb": 13.598,
+      "total_tris": 4956,
+      "tri_budget": 14000,
+      "material_count": 4,
+      "materials": [
+        "Mat_Kiln_ChassisAndStencils_2K",
+        "Mat_Kiln_GlowAndPID_Emissive_2K",
+        "Mat_Kiln_QuartzGlass",
+        "Mat_Kiln_RefractoryAndBasalt_2K"
+      ],
+      "named_glass_subnodes": [
+        "Kiln_ViewportGlass"
+      ],
+      "named_emissive_subnodes": [
+        "KilnGlowEmissive"
+      ],
+      "aabb_min_godot": [
+        -1.1,
+        0.0,
+        -0.775
+      ],
+      "aabb_max_godot": [
+        1.1,
+        2.05,
+        0.7772
+      ],
+      "size_godot": [
+        2.2,
+        2.05,
+        1.5522
+      ],
+      "target_size_w_h_d": [
+        2.2,
+        2.05,
+        1.55
+      ],
+      "nodes": [
+        {
+          "name": "Kiln_Body_And_Spinneret",
+          "tris": 4828,
+          "materials": [
+            "Mat_Kiln_ChassisAndStencils_2K",
+            "Mat_Kiln_RefractoryAndBasalt_2K"
+          ],
+          "aabb_min": [
+            -1.1,
+            0.0,
+            -0.775
+          ],
+          "aabb_max": [
+            1.1,
+            2.05,
+            0.7772
+          ]
+        },
+        {
+          "name": "KilnGlowEmissive",
+          "tris": 126,
+          "materials": [
+            "Mat_Kiln_GlowAndPID_Emissive_2K"
+          ],
+          "aabb_min": [
+            -0.695,
+            1.0236,
+            0.355
+          ],
+          "aabb_max": [
+            0.824,
+            1.385,
+            0.742
+          ]
+        },
+        {
+          "name": "Kiln_ViewportGlass",
+          "tris": 2,
+          "materials": [
+            "Mat_Kiln_QuartzGlass"
+          ],
+          "aabb_min": [
+            -0.705,
+            1.076,
+            0.748
+          ],
+          "aabb_max": [
+            -0.195,
+            1.204,
+            0.748
+          ]
+        }
+      ]
+    },
+    "lab_h3_mei_pottery_station": {
+      "file": "lab_h3_mei_pottery_station.glb",
+      "path": "C:\\Users\\Samuel\\.gemini\\antigravity\\brain\\5cd257d6-8992-49f6-bd17-57ade1d62bb6\\scratch\\basement_hero_halls\\lab_h3_mei_pottery_station.glb",
+      "size_mb": 10.278,
+      "total_tris": 7238,
+      "tri_budget": 7500,
+      "material_count": 3,
+      "materials": [
+        "Mat_Pottery_HardwareWood_2K",
+        "Mat_Pottery_PowerLED",
+        "Mat_Pottery_RawBasaltClay_2K"
+      ],
+      "named_glass_subnodes": [],
+      "named_emissive_subnodes": [],
+      "aabb_min_godot": [
+        -0.964,
+        0.0,
+        -0.45
+      ],
+      "aabb_max_godot": [
+        0.979,
+        1.65,
+        0.4364
+      ],
+      "size_godot": [
+        1.943,
+        1.65,
+        0.8864
+      ],
+      "target_size_w_h_d": [
+        1.95,
+        1.65,
+        0.9
+      ],
+      "nodes": [
+        {
+          "name": "Pottery_Station_And_Greenware",
+          "tris": 7238,
+          "materials": [
+            "Mat_Pottery_HardwareWood_2K",
+            "Mat_Pottery_RawBasaltClay_2K",
+            "Mat_Pottery_PowerLED"
+          ],
+          "aabb_min": [
+            -0.964,
+            0.0,
+            -0.45
+          ],
+          "aabb_max": [
+            0.979,
+            1.65,
+            0.4364
+          ]
+        }
+      ]
+    }
+  }
+}

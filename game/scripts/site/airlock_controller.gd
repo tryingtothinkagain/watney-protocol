@@ -3,6 +3,9 @@ extends Node3D
 ## smooth motorized sliding pressure hatches, live kPa pressure cycle, and dynamic status lighting.
 
 signal openness_changed()
+signal depressurize_blocked(reason: String)
+
+const AirlockButtonScript := preload("res://scripts/site/airlock_button.gd")
 
 enum State {
 	HAB_PRESSURE,
@@ -16,6 +19,15 @@ const MARS_KPA := 0.6
 const DOOR_SECONDS := 0.72
 const CYCLE_SECONDS := 1.85
 const AUTO_CLOSE_SECONDS := 6.0
+
+const CHAMBER_HALF_W := 1.72
+const CHAMBER_Z_MIN := 5.75
+const CHAMBER_Z_MAX := 8.45
+const CHAMBER_Y_MIN := -0.10
+const CHAMBER_Y_MAX := 2.50
+const PLSS_DOCK_POS := Vector3(-1.55, 1.25, 7.00)
+const PLSS_DOCK_HIT_SIZE := Vector3(0.42, 1.50, 1.60)
+const INTERLOCK_BLOCK_MSG := "INTERLOCK BLOCKED — Don xEMU Suit at PLSS Dock [G] before depressurizing!"
 
 var state: int = State.HAB_PRESSURE
 var pressure_kpa: float = HAB_KPA
@@ -51,6 +63,10 @@ const LED_GREEN := Color(0.28, 0.95, 0.52)
 const LED_AMBER := Color(1.0, 0.65, 0.16)
 const LED_RED := Color(0.92, 0.24, 0.18)
 
+func _ready() -> void:
+	if not is_in_group("eva_airlock_controllers"):
+		add_to_group("eva_airlock_controllers")
+
 func setup(
 	inner_door: Node3D,
 	inner_travel: Vector3,
@@ -64,6 +80,8 @@ func setup(
 	hab_readout: Label3D,
 	mars_readout: Label3D
 ) -> void:
+	if not is_in_group("eva_airlock_controllers"):
+		add_to_group("eva_airlock_controllers")
 	_inner_door = inner_door
 	_inner_closed_pos = inner_door.position
 	_inner_open_pos = _inner_closed_pos + inner_travel
@@ -77,8 +95,102 @@ func setup(
 	_chamber_readout = chamber_readout
 	_hab_readout = hab_readout
 	_mars_readout = mars_readout
+	_ensure_plss_dock_button()
 	_refresh_visuals()
 	set_physics_process(false)
+
+func _ensure_plss_dock_button() -> void:
+	if get_node_or_null("AirlockBtn_plss_dock") != null:
+		return
+	var btn := AirlockButtonScript.new()
+	btn.name = "AirlockBtn_plss_dock"
+	btn.position = PLSS_DOCK_POS
+	add_child(btn)
+	btn.call("setup", self, "plss_dock")
+	var cs := CollisionShape3D.new()
+	var box := BoxShape3D.new()
+	box.size = PLSS_DOCK_HIT_SIZE
+	cs.shape = box
+	btn.add_child(cs)
+
+func get_hab_id() -> String:
+	var cur: Node = get_parent()
+	while cur != null:
+		var nm := String(cur.name)
+		if nm in ["H1", "H2_PLAYER", "H3", "H4", "H5", "H6"]:
+			return nm
+		cur = cur.get_parent()
+	return "UNKNOWN"
+
+func is_point_inside_chamber(world_pos: Vector3) -> bool:
+	if not is_inside_tree() or not is_visible_in_tree():
+		return false
+	var lp := to_local(world_pos)
+	return (
+		absf(lp.x) <= CHAMBER_HALF_W
+		and lp.z >= CHAMBER_Z_MIN
+		and lp.z <= CHAMBER_Z_MAX
+		and lp.y >= CHAMBER_Y_MIN
+		and lp.y <= CHAMBER_Y_MAX
+	)
+
+func _find_eva_suit_controller() -> Node:
+	if not is_inside_tree():
+		return null
+	var tree := get_tree()
+	if tree == null:
+		return null
+	return tree.get_first_node_in_group("eva_suit_controller")
+
+func _find_walk_player() -> Node3D:
+	var eva := _find_eva_suit_controller()
+	if eva != null and eva.get_parent() is Node3D:
+		return eva.get_parent() as Node3D
+	if not is_inside_tree():
+		return null
+	var tree := get_tree()
+	if tree == null or tree.root == null:
+		return null
+	return tree.root.find_child("WalkPlayer", true, false) as Node3D
+
+func _is_unsuited_player_inside_chamber() -> bool:
+	var eva := _find_eva_suit_controller()
+	if eva == null or not is_instance_valid(eva):
+		return false
+	if "enabled" in eva and not bool(eva.get("enabled")):
+		return false
+	if "suit_donned" in eva and bool(eva.get("suit_donned")):
+		return false
+	var player := _find_walk_player()
+	if player == null or not is_instance_valid(player):
+		return false
+	return is_point_inside_chamber(player.global_position)
+
+func _resolve_martian_economy() -> Object:
+	if not is_inside_tree():
+		return null
+	var tree := get_tree()
+	if tree == null or tree.root == null:
+		return null
+	for grp in tree.get_nodes_in_group("martian_economy"):
+		if grp != null and is_instance_valid(grp) and not grp.is_queued_for_deletion():
+			return grp
+	var econ_node := tree.root.find_child("MartianEconomy", true, false)
+	if econ_node != null and is_instance_valid(econ_node) and not econ_node.is_queued_for_deletion():
+		return econ_node
+	var hydro_mgr := tree.root.find_child("HydroLabManager", true, false)
+	if hydro_mgr != null and "sim" in hydro_mgr:
+		var sim_v: Variant = hydro_mgr.get("sim")
+		if sim_v is Object and "economy" in (sim_v as Object):
+			var econ_v: Variant = (sim_v as Object).get("economy")
+			if econ_v is Object:
+				return econ_v as Object
+	return null
+
+func _notify_economy_airlock_cycle_gas_loss() -> void:
+	var econ := _resolve_martian_economy()
+	if econ != null and econ.has_method("record_airlock_cycle_gas_loss"):
+		econ.call("record_airlock_cycle_gas_loss", get_hab_id())
 
 func get_inner_openness() -> float:
 	return _inner_t
@@ -95,6 +207,11 @@ func reset_inactivity_timer() -> void:
 		set_physics_process(true)
 
 func trigger_action(action: String) -> void:
+	if action == "plss_dock":
+		var eva := _find_eva_suit_controller()
+		if eva != null and eva.has_method("toggle_suit_at_airlock"):
+			eva.call("toggle_suit_at_airlock")
+		return
 	# Ignore new commands while actively venting/filling pressure
 	if state == State.DEPRESSURIZING or state == State.PRESSURIZING:
 		return
@@ -110,9 +227,15 @@ func trigger_action(action: String) -> void:
 				_outer_target = 0.0 if _outer_target > 0.5 else 1.0
 				_inner_target = 0.0
 			else:
+				if _is_unsuited_player_inside_chamber():
+					_handle_interlock_block()
+					return
 				_start_depressurize(true)
 		"to_eva":
 			if state == State.HAB_PRESSURE:
+				if _is_unsuited_player_inside_chamber():
+					_handle_interlock_block()
+					return
 				_start_depressurize(true)
 			elif state == State.MARS_AMBIENT:
 				_outer_target = 0.0 if _outer_target > 0.5 else 1.0
@@ -133,7 +256,20 @@ func trigger_action(action: String) -> void:
 	set_physics_process(true)
 	_refresh_visuals()
 
+func _handle_interlock_block() -> void:
+	depressurize_blocked.emit(INTERLOCK_BLOCK_MSG)
+	var eva := _find_eva_suit_controller()
+	if eva != null and eva.has_method("notify_interlock_blocked"):
+		eva.call("notify_interlock_blocked", get_hab_id())
+
 func get_prompt_for(action: String) -> String:
+	if action == "plss_dock":
+		if state != State.HAB_PRESSURE:
+			return "xEMU PLSS Suit Dock Locked — Pressurize Airlock First"
+		var eva := _find_eva_suit_controller()
+		if eva != null and "suit_donned" in eva and bool(eva.get("suit_donned")):
+			return "[Click / F / G] Doff xEMU EVA Suit & Refill PLSS"
+		return "[Click / F / G] Don xEMU EVA Suit & Refill PLSS"
 	if state == State.DEPRESSURIZING:
 		return "DEPRESSURIZING AIRLOCK (%.1f kPa)..." % pressure_kpa
 	if state == State.PRESSURIZING:
@@ -149,6 +285,8 @@ func get_prompt_for(action: String) -> String:
 			return "[Click / F] Depressurize Airlock & Open Exterior Hatch"
 		"to_eva":
 			if state == State.HAB_PRESSURE:
+				if _is_unsuited_player_inside_chamber():
+					return "[INTERLOCK] Don xEMU Suit at PLSS Dock [G] before depressurizing"
 				return "[Click / F] Cycle to MARS EVA (Depressurize & Open Outer Hatch)"
 			return "[Click / F] %s Exterior Mars Hatch" % ("Close" if _outer_target > 0.5 else "Open")
 		"to_hab":
@@ -164,6 +302,7 @@ func _start_depressurize(open_outer_after: bool) -> void:
 	_auto_close_timer = 0.0
 	_pending_open_after_cycle = open_outer_after
 	_pulse_time = 0.0
+	_notify_economy_airlock_cycle_gas_loss()
 
 func _start_pressurize(open_inner_after: bool) -> void:
 	state = State.PRESSURIZING

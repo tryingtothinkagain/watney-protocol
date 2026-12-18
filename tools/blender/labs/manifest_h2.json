@@ -1,0 +1,271 @@
+{
+  "pass": "H2_neighbor_science_labs_hero_benches",
+  "generator": "build_h2_neighbor_labs.py",
+  "blender_version": "5.3.1",
+  "props": {
+    "lab_h2_keiko_synbio_bench": {
+      "file": "lab_h2_keiko_synbio_bench.glb",
+      "path": "C:\\Users\\Samuel\\.gemini\\antigravity\\brain\\5cd257d6-8992-49f6-bd17-57ade1d62bb6\\scratch\\basement_hero_h2_labs\\lab_h2_keiko_synbio_bench.glb",
+      "size_mb": 6.115,
+      "total_tris": 6914,
+      "material_count": 4,
+      "materials": [
+        "Mat_Keiko_BenchSteelEpoxy_2K",
+        "Mat_Keiko_CultureEmissive",
+        "Mat_Keiko_LabGlass",
+        "Mat_Keiko_LabPropsLabels_2K"
+      ],
+      "named_glass_subnodes": [
+        "Keiko_LabGlass"
+      ],
+      "named_emissive_subnodes": [
+        "CultureEmissive"
+      ],
+      "aabb_min_godot": [
+        -0.925,
+        0.0,
+        -0.41
+      ],
+      "aabb_max_godot": [
+        0.925,
+        1.85,
+        0.41
+      ],
+      "size_godot": [
+        1.85,
+        1.85,
+        0.82
+      ],
+      "nodes": [
+        {
+          "name": "Keiko_Synbio_Bench_Body",
+          "tris": 5182,
+          "materials": [
+            "Mat_Keiko_BenchSteelEpoxy_2K",
+            "Mat_Keiko_LabPropsLabels_2K"
+          ],
+          "aabb_min": [
+            -0.925,
+            0.0,
+            -0.41
+          ],
+          "aabb_max": [
+            0.925,
+            1.85,
+            0.41
+          ]
+        },
+        {
+          "name": "Keiko_LabGlass",
+          "tris": 1400,
+          "materials": [
+            "Mat_Keiko_LabGlass"
+          ],
+          "aabb_min": [
+            -0.814,
+            0.9,
+            -0.192
+          ],
+          "aabb_max": [
+            0.837,
+            1.68,
+            0.3008
+          ]
+        },
+        {
+          "name": "CultureEmissive",
+          "tris": 332,
+          "materials": [
+            "Mat_Keiko_CultureEmissive"
+          ],
+          "aabb_min": [
+            -0.806,
+            0.741,
+            -0.236
+          ],
+          "aabb_max": [
+            0.345,
+            1.66,
+            0.3715
+          ]
+        }
+      ]
+    },
+    "lab_h2_tessa_icp_assay_bench": {
+      "file": "lab_h2_tessa_icp_assay_bench.glb",
+      "path": "C:\\Users\\Samuel\\.gemini\\antigravity\\brain\\5cd257d6-8992-49f6-bd17-57ade1d62bb6\\scratch\\basement_hero_h2_labs\\lab_h2_tessa_icp_assay_bench.glb",
+      "size_mb": 3.797,
+      "total_tris": 5806,
+      "material_count": 4,
+      "materials": [
+        "Mat_Tessa_BenchCleanSteel_2K",
+        "Mat_Tessa_InstrumentsLabels_2K",
+        "Mat_Tessa_LabGlass",
+        "Mat_Tessa_PlasmaEmissive"
+      ],
+      "named_glass_subnodes": [
+        "Tessa_LabGlass"
+      ],
+      "named_emissive_subnodes": [
+        "PlasmaEmissive"
+      ],
+      "aabb_min_godot": [
+        -0.925,
+        0.0,
+        -0.41
+      ],
+      "aabb_max_godot": [
+        0.925,
+        1.72,
+        0.41
+      ],
+      "size_godot": [
+        1.85,
+        1.72,
+        0.82
+      ],
+      "nodes": [
+        {
+          "name": "Tessa_ICP_Bench_Body",
+          "tris": 5054,
+          "materials": [
+            "Mat_Tessa_BenchCleanSteel_2K",
+            "Mat_Tessa_InstrumentsLabels_2K"
+          ],
+          "aabb_min": [
+            -0.925,
+            0.0,
+            -0.41
+          ],
+          "aabb_max": [
+            0.925,
+            1.72,
+            0.41
+          ]
+        },
+        {
+          "name": "Tessa_LabGlass",
+          "tris": 620,
+          "materials": [
+            "Mat_Tessa_LabGlass"
+          ],
+          "aabb_min": [
+            -0.86,
+            0.99,
+            -0.3187
+          ],
+          "aabb_max": [
+            0.126,
+            1.239,
+            0.2435
+          ]
+        },
+        {
+          "name": "PlasmaEmissive",
+          "tris": 132,
+          "materials": [
+            "Mat_Tessa_PlasmaEmissive"
+          ],
+          "aabb_min": [
+            0.014,
+            1.157,
+            -0.167
+          ],
+          "aabb_max": [
+            0.9031,
+            1.3736,
+            0.242
+          ]
+        }
+      ]
+    },
+    "lab_h2_kwame_petrology_bench": {
+      "file": "lab_h2_kwame_petrology_bench.glb",
+      "path": "C:\\Users\\Samuel\\.gemini\\antigravity\\brain\\5cd257d6-8992-49f6-bd17-57ade1d62bb6\\scratch\\basement_hero_h2_labs\\lab_h2_kwame_petrology_bench.glb",
+      "size_mb": 6.824,
+      "total_tris": 5792,
+      "material_count": 4,
+      "materials": [
+        "Mat_Kwame_BenchWorkshopMetal_2K",
+        "Mat_Kwame_CoresPetroLabels_2K",
+        "Mat_Kwame_LabGlass",
+        "Mat_Kwame_ScopeLightEmissive"
+      ],
+      "named_glass_subnodes": [
+        "Kwame_LabGlass"
+      ],
+      "named_emissive_subnodes": [
+        "ScopeLightEmissive"
+      ],
+      "aabb_min_godot": [
+        -0.925,
+        0.0,
+        -0.41
+      ],
+      "aabb_max_godot": [
+        0.925,
+        1.68,
+        0.41
+      ],
+      "size_godot": [
+        1.85,
+        1.68,
+        0.82
+      ],
+      "nodes": [
+        {
+          "name": "Kwame_Petrology_Bench_Body",
+          "tris": 5276,
+          "materials": [
+            "Mat_Kwame_BenchWorkshopMetal_2K",
+            "Mat_Kwame_CoresPetroLabels_2K"
+          ],
+          "aabb_min": [
+            -0.925,
+            0.0,
+            -0.41
+          ],
+          "aabb_max": [
+            0.925,
+            1.68,
+            0.41
+          ]
+        },
+        {
+          "name": "Kwame_LabGlass",
+          "tris": 372,
+          "materials": [
+            "Mat_Kwame_LabGlass"
+          ],
+          "aabb_min": [
+            -0.486,
+            0.905,
+            -0.3351
+          ],
+          "aabb_max": [
+            0.8485,
+            1.486,
+            0.356
+          ]
+        },
+        {
+          "name": "ScopeLightEmissive",
+          "tris": 144,
+          "materials": [
+            "Mat_Kwame_ScopeLightEmissive"
+          ],
+          "aabb_min": [
+            -0.78,
+            0.995,
+            -0.082
+          ],
+          "aabb_max": [
+            0.814,
+            1.645,
+            0.124
+          ]
+        }
+      ]
+    }
+  }
+}

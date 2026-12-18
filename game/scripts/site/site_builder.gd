@@ -134,6 +134,14 @@ const LIVING_GLB_H2_MOSS_CREDENZA := "res://assets/props/living/living_h2_keiko_
 const LIVING_GLB_H3_GAME_TABLE := "res://assets/props/living/living_h3_elena_game_table.glb"
 const LIVING_GLB_H3_CERAMICS := "res://assets/props/living/living_h3_mei_basalt_ceramics.glb"
 
+const LAB_GLB_H1_CNC := "res://assets/props/labs/lab_h1_nadya_cnc_5axis.glb"
+const LAB_GLB_H1_GRINDER_DRILL := "res://assets/props/labs/lab_h1_shop_grinder_drill.glb"
+const LAB_GLB_H3_MEI_KILN := "res://assets/props/labs/lab_h3_mei_basalt_kiln.glb"
+const LAB_GLB_H3_MEI_POTTERY := "res://assets/props/labs/lab_h3_mei_pottery_station.glb"
+const LAB_GLB_H2_KEIKO_BENCH := "res://assets/props/labs/lab_h2_keiko_synbio_bench.glb"
+const LAB_GLB_H2_TESSA_BENCH := "res://assets/props/labs/lab_h2_tessa_icp_assay_bench.glb"
+const LAB_GLB_H2_KWAME_BENCH := "res://assets/props/labs/lab_h2_kwame_petrology_bench.glb"
+
 func _ready() -> void:
 	print("SiteBuilder: building blockout…")
 	add_to_group("h1_gym_controller")
@@ -189,11 +197,13 @@ func _build_hab_instance(
 		if hab_root.name == "H2_PLAYER":
 			_build_player_lab_fitout(basement_root)
 			HabUtilitiesBuilder.build_h2_lab_fitouts(self, basement_root)
+			_upgrade_h2_basement_hero_glbs(basement_root)
 		elif hab_root.name == "H1":
 			_build_h1_basement_fitout(basement_root)
 			HabUtilitiesBuilder.build_h1_specialized_utilities(self, basement_root)
 		elif hab_root.name == "H3":
 			HabUtilitiesBuilder.build_h3_lab_fitouts(self, basement_root)
+			_upgrade_h3_basement_hero_glbs(basement_root)
 		HabUtilitiesBuilder.build_under_stair_mep(self, basement_root, _stair_dims())
 		HabUtilitiesBuilder.build_bulk_storage(self, basement_root, hab_root.name == "H1", hab_root.name)
 		if hab_root.name != "H1":
@@ -4315,7 +4325,8 @@ func _refresh_h1_safety_board(sol: int) -> void:
 
 func _disable_glass_shadows_recursive(node: Node) -> void:
 	if node is GeometryInstance3D:
-		if String(node.name).to_lower().find("glass") >= 0:
+		var nm := String(node.name).to_lower()
+		if nm.find("glass") >= 0 or nm.find("emissive") >= 0:
 			(node as GeometryInstance3D).cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	for ch in node.get_children():
 		_disable_glass_shadows_recursive(ch)
@@ -4328,7 +4339,7 @@ func _try_mount_living_glb(
 	local_rot_y: float = 0.0
 ) -> Node3D:
 	## Smart hero centerpiece loader: uses shared GlbAssetCache when promoted to res://assets/props/living/,
-	## marks subtree no_batch, and disables cast_shadow on any *Glass* subnodes.
+	## marks subtree no_batch, and disables cast_shadow on any *Glass* / *Emissive* subnodes.
 	var exists := ResourceLoader.exists(res_path) or FileAccess.file_exists(res_path) or FileAccess.file_exists(ProjectSettings.globalize_path(res_path))
 	if not exists:
 		return null
@@ -4342,6 +4353,130 @@ func _try_mount_living_glb(
 	_disable_glass_shadows_recursive(inst)
 	parent.add_child(inst)
 	return inst
+
+func _mount_lab_hero_glb(
+	parent: Node3D,
+	node_name: String,
+	res_path: String,
+	local_pos: Vector3,
+	local_rot_y: float,
+	col_size: Vector3
+) -> Node3D:
+	## Mounts a promoted basement lab hero GLB via shared GlbAssetCache, tags subtree no_batch,
+	## disables shadows on *Glass* & *Emissive* subnodes, and attaches a clean Layer-1 StaticBody3D collider.
+	var inst := _try_mount_living_glb(parent, node_name, res_path, local_pos, local_rot_y)
+	if inst == null:
+		return null
+	if col_size != Vector3.ZERO:
+		var body := StaticBody3D.new()
+		body.name = node_name + "_Collider"
+		body.collision_layer = 1
+		body.collision_mask = 0
+		var col := CollisionShape3D.new()
+		var shape := BoxShape3D.new()
+		shape.size = col_size
+		col.shape = shape
+		col.position = Vector3(0.0, col_size.y * 0.5, 0.0)
+		body.add_child(col)
+		inst.add_child(body)
+	return inst
+
+func _clear_children(node: Node) -> void:
+	if node == null:
+		return
+	for ch in node.get_children():
+		node.remove_child(ch)
+		ch.queue_free()
+
+func _prune_children_in_xz_rect(parent: Node3D, x0: float, x1: float, z0: float, z1: float) -> void:
+	if parent == null:
+		return
+	var to_remove: Array[Node] = []
+	for ch in parent.get_children():
+		if ch is Node3D:
+			var p: Vector3 = (ch as Node3D).position
+			if p.x >= x0 and p.x <= x1 and p.z >= z0 and p.z <= z1:
+				# Never delete named sibling stations/sub-containers
+				if String(ch.name).begins_with("H1_") or String(ch.name).begins_with("H2_") or String(ch.name).begins_with("H3_"):
+					continue
+				to_remove.append(ch)
+	for n in to_remove:
+		parent.remove_child(n)
+		n.queue_free()
+
+func _upgrade_h2_basement_hero_glbs(basement_root: Node3D) -> void:
+	## Wave 2C: Mount Keiko, Tessa & Kwame basement hero bench GLBs strictly inside H2_PLAYER (not Block 2!).
+	var ftop := BASEMENT_Y + FLOOR_T * 0.5
+	var b1 := basement_root.find_child("H2_LabB01_Keiko", true, false) as Node3D
+	if b1 != null:
+		_prune_children_in_xz_rect(b1, -10.05, -6.55, -5.10, -4.15)
+		var keiko_glb := _mount_lab_hero_glb(
+			b1, "H2_KeikoSynbioBench_GLB", LAB_GLB_H2_KEIKO_BENCH,
+			Vector3(-8.36, ftop, -4.64), 0.0, Vector3(1.85, 1.85, 0.82)
+		)
+		if keiko_glb != null:
+			var bio_glow := OmniLight3D.new()
+			bio_glow.name = "KeikoBioreactorAccentLight"
+			bio_glow.shadow_enabled = false
+			bio_glow.light_color = Color(0.28, 0.96, 0.56)
+			bio_glow.light_energy = 0.25
+			bio_glow.omni_range = 2.4
+			bio_glow.distance_fade_enabled = true
+			bio_glow.distance_fade_begin = 14.0
+			bio_glow.distance_fade_length = 4.0
+			bio_glow.position = Vector3(-8.55, ftop + 1.28, -4.12)
+			b1.add_child(bio_glow)
+
+	var b2 := basement_root.find_child("H2_LabB02_Tessa", true, false) as Node3D
+	if b2 != null:
+		_prune_children_in_xz_rect(b2, -4.55, -1.05, -5.10, -4.15)
+		_mount_lab_hero_glb(
+			b2, "H2_TessaIcpAssayBench_GLB", LAB_GLB_H2_TESSA_BENCH,
+			Vector3(-2.79, ftop, -4.64), 0.0, Vector3(1.85, 1.72, 0.82)
+		)
+
+	var n1 := basement_root.find_child("H2_LabN01_Kwame", true, false) as Node3D
+	if n1 != null:
+		_prune_children_in_xz_rect(n1, -6.05, -2.95, 4.35, 5.50)
+		_mount_lab_hero_glb(
+			n1, "H2_KwamePetrologyBench_GLB", LAB_GLB_H2_KWAME_BENCH,
+			Vector3(-4.55, ftop, 5.02), PI, Vector3(1.85, 1.68, 0.82)
+		)
+
+func _upgrade_h3_basement_hero_glbs(basement_root: Node3D) -> void:
+	## Wave 2C: Mount Mei's 1,350 C Basalt Kiln & Pottery Station hero GLBs strictly inside H3 (not Block 2!).
+	var ftop := BASEMENT_Y + FLOOR_T * 0.5
+	var m34 := basement_root.find_child("H3_LabB34_Mei", true, false) as Node3D
+	if m34 == null:
+		return
+	var kiln_node := m34.find_child("H3_Mei_KilnGlycolJacket", true, false) as Node3D
+	var spin_node := m34.find_child("H3_Mei_WoolSpinner", true, false) as Node3D
+	if kiln_node != null:
+		_clear_children(kiln_node)
+		if spin_node != null:
+			_clear_children(spin_node)
+		var kiln_glb := _mount_lab_hero_glb(
+			kiln_node, "H3_MeiBasaltKiln_GLB", LAB_GLB_H3_MEI_KILN,
+			Vector3(2.65, ftop, -4.26), 0.0, Vector3(2.20, 2.05, 1.55)
+		)
+		if kiln_glb != null:
+			var kiln_glow := OmniLight3D.new()
+			kiln_glow.name = "MeiKilnViewportAccentLight"
+			kiln_glow.shadow_enabled = false
+			kiln_glow.light_color = Color(1.0, 0.50, 0.16)
+			kiln_glow.light_energy = 0.25
+			kiln_glow.omni_range = 2.4
+			kiln_glow.distance_fade_enabled = true
+			kiln_glow.distance_fade_begin = 14.0
+			kiln_glow.distance_fade_length = 4.0
+			kiln_glow.position = Vector3(2.20, ftop + 1.15, -3.32)
+			kiln_node.add_child(kiln_glow)
+
+	_prune_children_in_xz_rect(m34, 7.30, 10.10, -5.10, -4.05)
+	_mount_lab_hero_glb(
+		m34, "H3_MeiPotteryStation_GLB", LAB_GLB_H3_MEI_POTTERY,
+		Vector3(8.55, ftop, -4.58), 0.0, Vector3(1.94, 1.65, 0.89)
+	)
 
 func _format_usd_int(amount: float) -> String:
 	var n: int = int(round(amount))
@@ -5048,63 +5183,39 @@ func _build_h1_basement_fitout(parent: Node3D) -> void:
 	# 2. MERGED B-03 + B-04 (x in [0.15..10.85], z in [-5.05..-0.95], 44.5 m2):
 	#    NADYA KOROLEVA'S FULL-SCALE HEAVY MACHINE, FABRICATION & NOZZLE SHOP!
 	# =========================================================================
-	# 2A. FULL-SIZE FLOOR-STANDING 5-AXIS CNC MACHINING CENTER (2.45 x 1.75 x 2.26 m at x=1.65, z=-4.08)
+	# 2A. HERO GLB: FULL-SIZE FLOOR-STANDING 5-AXIS CNC MACHINING CENTER (2.34 x 2.20 x 1.80 m at x=1.65, z=-4.15)
 	var cnc_root := Node3D.new()
 	cnc_root.name = "H1_Shop_CNC_5Axis"
 	fit.add_child(cnc_root)
-	var cx := 1.65
-	var cz := -4.08
-	# Heavy cast-iron base plinth + chip/coolant trough + enclosed steel machining cabinet
-	_prop_pbr_box(Vector3(2.45, 0.78, 1.72), frame_m, Vector3(cx, ftop + 0.39, cz), cnc_root, true, true)
-	_prop_pbr_box(Vector3(2.50, 0.08, 1.76), hazard_m, Vector3(cx, ftop + 0.78, cz), cnc_root, false, false)
-	_prop_pbr_box(Vector3(2.40, 1.44, 1.66), cab_lt_m, Vector3(cx, ftop + 1.54, cz), cnc_root, true, true)
-	# Recessed dark viewing window frame + translucent safety glass + interior 5-axis trunnion rotary table & heavy spindle!
-	_prop_pbr_box(Vector3(1.56, 0.96, 0.14), bezel_m, Vector3(cx - 0.12, ftop + 1.48, cz + 0.78), cnc_root, false, false)
-	var cnc_glass_m := StandardMaterial3D.new()
-	cnc_glass_m.albedo_color = Color(0.68, 0.84, 0.90, 0.28)
-	cnc_glass_m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	cnc_glass_m.roughness = 0.08
-	var cnc_win := _prop_pbr_box(Vector3(1.42, 0.84, 0.024), cnc_glass_m, Vector3(cx - 0.12, ftop + 1.48, cz + 0.85), cnc_root, false, false)
-	cnc_win.set_meta("no_batch", true)
-	# Internal 5-axis spindle head + rotary trunnion chuck (visible through viewing bay)
-	_prop_cyl(0.11, 0.085, 0.44, steel_m, Vector3(cx - 0.12, ftop + 1.72, cz + 0.64), cnc_root, Vector3.ZERO, false, 16)
-	_prop_cyl(0.24, 0.24, 0.16, steel_dk_m, Vector3(cx - 0.12, ftop + 1.12, cz + 0.64), cnc_root, Vector3.ZERO, false, 18)
-	# Side chip-conveyor trough + articulated CNC operator control console on right wing
-	_prop_pbr_box(Vector3(0.46, 0.56, 0.68), steel_dk_m, Vector3(cx - 1.38, ftop + 0.30, cz - 0.25), cnc_root, true, true)
-	_prop_pbr_box(Vector3(0.44, 0.56, 0.24), bezel_m, Vector3(cx + 1.06, ftop + 1.42, cz + 0.94), cnc_root, false, true, Vector3(0.0, -0.30, 0.0))
-	_emissive_box(Vector3(0.36, 0.30, 0.012), Color(0.08, 0.24, 0.36), Color(0.18, 0.64, 0.82), 0.92, Vector3(cx + 1.02, ftop + 1.48, cz + 1.06), cnc_root, -0.30)
+	var cnc_glb := _mount_lab_hero_glb(
+		cnc_root,
+		"H1_Shop_CNC_5Axis_GLB",
+		LAB_GLB_H1_CNC,
+		Vector3(1.65, ftop, -4.15),
+		0.0,
+		Vector3(2.34, 2.20, 1.80)
+	)
+	if cnc_glb == null:
+		_prop_pbr_box(Vector3(2.34, 2.20, 1.80), cab_lt_m, Vector3(1.65, ftop + 1.10, -4.15), cnc_root, true, true)
 
-	# 2B. INDUSTRIAL FLOOR-STANDING DRILL PRESS (x=3.62, z=-4.56)
+	# 2B/2C. HERO GLB: UNIFIED INDUSTRIAL DRILL PRESS & TWIN PEDESTAL GRINDER (1.55 x 1.74 x 0.70 m at x=4.55, z=-4.70)
 	var dp_root := Node3D.new()
 	dp_root.name = "H1_Shop_DrillPress"
 	fit.add_child(dp_root)
-	var dpx := 3.62
-	var dpz := -4.56
-	_prop_pbr_box(Vector3(0.56, 0.08, 0.68), frame_m, Vector3(dpx, ftop + 0.04, dpz), dp_root, true, true)
-	_prop_cyl(0.055, 0.058, 1.88, steel_m, Vector3(dpx, ftop + 0.98, dpz - 0.14), dp_root, Vector3.ZERO, true, 16)
-	_prop_pbr_box(Vector3(0.46, 0.055, 0.46), steel_dk_m, Vector3(dpx, ftop + 1.04, dpz + 0.04), dp_root, true, true)
-	_prop_pbr_box(Vector3(0.34, 0.26, 0.68), blue_bin_m, Vector3(dpx, ftop + 1.86, dpz - 0.02), dp_root, false, true)
-	_prop_cyl(0.042, 0.026, 0.22, steel_m, Vector3(dpx, ftop + 1.56, dpz + 0.14), dp_root, Vector3.ZERO, false, 14)
-	# 3-spoke radial quill feed handles
-	for ha: float in [0.0, 2.09, 4.18]:
-		_prop_cyl(0.010, 0.010, 0.26, steel_m, Vector3(dpx + 0.22, ftop + 1.66 + sin(ha) * 0.10, dpz + 0.10 + cos(ha) * 0.10), dp_root, Vector3(ha, 0.0, 0.0), false, 8)
-
-	# 2C. TWIN HEAVY-DUTY FLOOR/PEDESTAL GRINDERS (x=4.72 & x=5.58, z=-4.56)
-	var gr_root := Node3D.new()
-	gr_root.name = "H1_Shop_Grinders"
-	fit.add_child(gr_root)
-	for g_idx in range(2):
-		var gx := 4.72 if g_idx == 0 else 5.58
-		var gz := -4.56
-		_prop_pbr_box(Vector3(0.46, 0.07, 0.46), frame_m, Vector3(gx, ftop + 0.035, gz), gr_root, true, true)
-		_prop_cyl(0.085, 0.11, 0.96, frame_m, Vector3(gx, ftop + 0.52, gz), gr_root, Vector3.ZERO, true, 14)
-		_prop_cyl(0.14, 0.14, 0.36, blue_bin_m if g_idx == 0 else red_tool_m, Vector3(gx, ftop + 1.12, gz), gr_root, Vector3(0.0, 0.0, PI * 0.5), true, 16)
-		for side_x: float in [-0.24, 0.24]:
-			_prop_cyl(0.145, 0.145, 0.048, steel_dk_m, Vector3(gx + side_x, ftop + 1.12, gz), gr_root, Vector3(0.0, 0.0, PI * 0.5), false, 16)
-			_prop_cyl(0.125, 0.125, 0.036, med_wht_m, Vector3(gx + side_x, ftop + 1.12, gz + 0.02), gr_root, Vector3(0.0, 0.0, PI * 0.5), false, 16)
-			# Transparent spark shield + dust chute
-			var sp_s := _prop_pbr_box(Vector3(0.09, 0.12, 0.012), cnc_glass_m, Vector3(gx + side_x, ftop + 1.24, gz + 0.14), gr_root, false, false, Vector3(-0.35, 0.0, 0.0))
-			sp_s.set_meta("no_batch", true)
+	var gr_marker := Node3D.new()
+	gr_marker.name = "H1_Shop_Grinders"
+	gr_marker.position = Vector3(4.55, ftop, -4.70)
+	dp_root.add_child(gr_marker)
+	var gd_glb := _mount_lab_hero_glb(
+		dp_root,
+		"H1_Shop_GrinderDrill_GLB",
+		LAB_GLB_H1_GRINDER_DRILL,
+		Vector3(4.55, ftop, -4.70),
+		0.0,
+		Vector3(1.55, 1.74, 0.70)
+	)
+	if gd_glb == null:
+		_prop_pbr_box(Vector3(1.55, 1.74, 0.70), frame_m, Vector3(4.55, ftop + 0.87, -4.70), dp_root, true, true)
 
 	# 2D. BIG HONKING FLAT STEEL/BUTCHER-BLOCK ASSEMBLY & LAYOUT WORKTABLES!
 	# Main Central Assembly Island (3.00 m x 1.12 m flat worktop at x=5.45, z=-2.55)
@@ -5161,7 +5272,9 @@ func _build_h1_basement_fitout(parent: Node3D) -> void:
 	fit.add_child(dust_root)
 	_prop_cyl(0.28, 0.12, 0.92, hazard_m, Vector3(0.56, ftop + 1.36, -2.05), dust_root, Vector3.ZERO, true, 16)
 	_prop_cyl(0.24, 0.24, 0.72, steel_dk_m, Vector3(0.56, ftop + 0.38, -2.05), dust_root, Vector3.ZERO, true, 16)
-	_prop_cyl(0.075, 0.075, 1.45, steel_m, Vector3(1.18, ftop + 1.96, -2.70), dust_root, Vector3(0.48, 0.0, -0.52), false, 12)
+	var riser_h := (BASEMENT_CEIL_Y + 0.02) - (ftop + 1.78)
+	_prop_cyl(0.085, 0.085, riser_h, steel_m, Vector3(0.56, (ftop + 1.78) + riser_h * 0.5, -2.05), dust_root, Vector3.ZERO, false, 14)
+	_prop_cyl(0.135, 0.135, 0.035, steel_dk_m, Vector3(0.56, BASEMENT_CEIL_Y - 0.015, -2.05), dust_root, Vector3.ZERO, false, 14)
 
 	var air_root := Node3D.new()
 	air_root.name = "H1_Shop_AirCompressor"
