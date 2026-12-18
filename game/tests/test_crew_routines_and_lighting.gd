@@ -637,6 +637,30 @@ func _run() -> void:
 	var avg_ms := float(elapsed_us) / (float(bench_frames) * 1000.0)
 	_assert(avg_ms < 1.0, "Average step_real() CPU time across all 11 articulated crew = %.3f ms (< 1.0 ms budget)" % avg_ms)
 
+	# Sealed-Hab PVS Culling Regression Guard: ALL 11 indoor crew MUST stay visible in tree inside sealed H1
+	# (both sleeping at 02:00 AND awake at 10:30) while exterior MarsGround & Starship_Ship4 are PVS-culled!
+	var wp_pvs := main_inst.get_node_or_null("WalkPlayer") as CharacterBody3D
+	var mg_pvs := main_inst.get_node_or_null("MarsGround") as Node3D
+	var ship4_pvs := main_inst.find_child("Starship_Ship4", true, false) as Node3D
+	if wp_pvs != null:
+		wp_pvs.global_position = Vector3(-30.0, 0.40, 2.20)
+		if wp_pvs.has_method("_sync_camera_transform"):
+			wp_pvs.call("_sync_camera_transform", false)
+		main_inst.call("_update_hab_light_culling", true)
+	_assert(mg_pvs != null and not mg_pvs.visible, "Sealed H1 PVS culling hides exterior MarsGround")
+	_assert(ship4_pvs != null and not ship4_pvs.is_visible_in_tree(), "Sealed H1 PVS culling hides exterior Starship_Ship4")
+
+	for check_spec in [[120.0, "02:00 sleeping"], [630.0, "10:30 awake"]]:
+		clock.call("set_time", 1, float(check_spec[0]))
+		crew._snap_all_to_current_time()
+		await process_frame
+		var vis_cnt := 0
+		for cid in expected_ids:
+			var cn: Node3D = crew.get_crew_node(cid)
+			if cn != null and cn.is_visible_in_tree():
+				vis_cnt += 1
+		_assert(vis_cnt == 11, "All 11 indoor crew remain visible_in_tree inside sealed H1 at %s (%d/11)" % [String(check_spec[1]), vis_cnt])
+
 	print("==============================================")
 	if _failures == 0:
 		print("[ALL PASS] test_crew_routines_and_lighting.gd: 0 failures!")

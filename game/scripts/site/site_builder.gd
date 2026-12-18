@@ -85,6 +85,7 @@ var _hab_light_groups: Array[Dictionary] = []
 var _ext_dir_lights: Node3D = null
 var _mars_ground_root: Node3D = null
 var _surface_infra_root: Node3D = null
+var _ext_surface_infra_children: Array[Node3D] = []
 var _world_env: WorldEnvironment = null
 var _block1_tunnels: Array[Dictionary] = []
 var _static_shell_baked: bool = false
@@ -164,6 +165,21 @@ func _ready() -> void:
 	_build_ground()
 	MarsSurfaceInfraBuilder.build_surface_infrastructure(self, MarsLandscapeBuilder.sample_terrain_height)
 	_surface_infra_root = get_node_or_null("MarsSurfaceInfrastructure") as Node3D
+	_ext_surface_infra_children.clear()
+	if _surface_infra_root != null:
+		# Collect ONLY static exterior surface facilities for sealed-hab PVS culling — NEVER hide
+		# Hab1CrewRoutines (11 indoor crew across H1/H2/H3) or Wave2ConstructionSite / dynamic Wave 2
+		# equipment whose .visible is actively managed by Wave2ConstructionController!
+		for ch in _surface_infra_root.get_children():
+			if (
+				ch is Node3D
+				and ch.name != "Hab1CrewRoutines"
+				and ch.name != "Wave2ConstructionSite"
+				and ch.name != "Autonomous_Regolith_Excavator"
+				and ch.name != "Stowed_Lavacrete_3D_Gantry"
+				and not ch.is_in_group("outpost_crew_routines")
+			):
+				_ext_surface_infra_children.append(ch as Node3D)
 	_build_hab_instance("H1", -HAB_SPACING_X, false, true)
 	_build_hab_instance("H2 PLAYER", 0.0, true, true)
 	_build_hab_instance("H3", HAB_SPACING_X, true, true)
@@ -8501,8 +8517,9 @@ func _update_hab_light_culling(force: bool = false) -> void:
 	var show_ext_geom := show_ext_dir or in_any_airlock or any_outer_airlock_open
 	if _mars_ground_root != null and is_instance_valid(_mars_ground_root) and _mars_ground_root.visible != show_ext_geom:
 		_mars_ground_root.visible = show_ext_geom
-	if _surface_infra_root != null and is_instance_valid(_surface_infra_root) and _surface_infra_root.visible != show_ext_geom:
-		_surface_infra_root.visible = show_ext_geom
+	for ext_ch: Node3D in _ext_surface_infra_children:
+		if ext_ch != null and is_instance_valid(ext_ch) and ext_ch.visible != show_ext_geom:
+			ext_ch.visible = show_ext_geom
 
 	var cull_other_b1 := _static_shell_baked and (not show_ext_geom) and inside_sealed_hab and (active_hab_tag != "")
 	for g: Dictionary in _hab_light_groups:
