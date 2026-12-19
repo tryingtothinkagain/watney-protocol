@@ -24,6 +24,8 @@ const POSE_WORK_KILN := "WORK_KILN"
 const POSE_WORK_LAB := "WORK_LAB"
 const POSE_HYGIENE_VANITY := "HYGIENE_VANITY"
 const POSE_HYGIENE_SHOWER := "HYGIENE_SHOWER"
+const POSE_HYGIENE_TOILET := "HYGIENE_TOILET"
+const POSE_COOK_PREP := "COOK_PREP"
 const POSE_GYM_TREADMILL := "GYM_TREADMILL"
 const POSE_GYM_BIKE := "GYM_BIKE"
 const POSE_PLAY_GUITAR := "PLAY_GUITAR"
@@ -36,6 +38,7 @@ const POSE_CHAT := "CHAT"
 const GlbAssetCacheScript := preload("res://scripts/core/glb_asset_cache.gd")
 const DRINK_CERAMIC_MUG_GLB := "res://assets/props/drinkware/drink_ceramic_mug.glb"
 const DRINK_TRAVEL_THERMOS_GLB := "res://assets/props/drinkware/drink_travel_thermos.glb"
+const DRINK_SPORTS_BOTTLE_GLB := "res://assets/props/drinkware/drink_sports_bottle.glb"
 
 # Distinct earthy stoneware ceramic glaze tints per crewmember (Cal uses brushed-steel thermos!)
 const CREW_MUG_TINTS := {
@@ -154,8 +157,10 @@ var back_socket: Node3D = null
 var status_label: Label3D = null
 
 # Carried prop sub-nodes
-var _prop_nodes_r: Dictionary = {} # "mug", "tablet", "core", "broom" -> Node3D
+var _prop_nodes_r: Dictionary = {} # "mug", "tablet", "core", "broom", "water_bottle", "dish" -> Node3D
 var _prop_mug_root: Node3D = null
+var _prop_bottle_root: Node3D = null
+var _prop_dish_root: Node3D = null
 var _prop_guitar_back: Node3D = null
 var _prop_guitar_play: Node3D = null
 var _prop_box_chest: Node3D = null
@@ -497,6 +502,44 @@ func _build_carried_props() -> void:
 	_add_part(prop_broom, "BroomHead", _box_mesh(), Vector3(0.36, 0.085, 0.09), Vector3(0.0, -0.90, -0.05), brist_m)
 	_prop_nodes_r["broom"] = prop_broom
 
+	# 4b. Hydration Sports Water Bottle (shared GlbAssetCache GLB, 0 extra VRAM!)
+	var prop_bottle := Node3D.new()
+	prop_bottle.name = "CarryWaterBottle"
+	prop_bottle.visible = false
+	prop_socket_r.add_child(prop_bottle)
+	_prop_bottle_root = prop_bottle
+	var bottle_glb: Node3D = GlbAssetCacheScript.instantiate_glb(DRINK_SPORTS_BOTTLE_GLB)
+	if bottle_glb != null:
+		bottle_glb.name = "WaterBottleVisual"
+		bottle_glb.position = Vector3(0.0, -0.095, -0.022)
+		prop_bottle.add_child(bottle_glb)
+		var b_stack: Array[Node] = [bottle_glb]
+		while not b_stack.is_empty():
+			var cur_b: Node = b_stack.pop_back()
+			if cur_b is MeshInstance3D:
+				var bmi := cur_b as MeshInstance3D
+				bmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+				if bmi.name == "LiquidSurface":
+					bmi.visible = true
+			for ch_b in cur_b.get_children():
+				b_stack.append(ch_b)
+	else:
+		var bot_m := _get_mat("bottle_fallback", Color(0.24, 0.54, 0.72), 0.32, 0.05)
+		_add_part(prop_bottle, "BottleFallback", _cyl_mesh(), Vector3(0.072, 0.21, 0.072), Vector3(0.0, -0.01, -0.025), bot_m)
+	_prop_nodes_r["water_bottle"] = prop_bottle
+
+	# 4c. Ceramic Meal Bowl / Galley Tray (zero-VRAM shared primitives for meal prep & dish duty!)
+	var prop_dish := Node3D.new()
+	prop_dish.name = "CarryDish"
+	prop_dish.visible = false
+	prop_socket_r.add_child(prop_dish)
+	_prop_dish_root = prop_dish
+	var dish_cer_m := _get_mat("dish_ceramic", Color(0.88, 0.86, 0.82), 0.30, 0.02)
+	var dish_food_m := _get_mat("dish_meal", Color(0.56, 0.40, 0.24), 0.68, 0.0)
+	_add_part(prop_dish, "DishBowl", _cyl_mesh(), Vector3(0.18, 0.042, 0.18), Vector3(-0.02, 0.015, -0.075), dish_cer_m)
+	_add_part(prop_dish, "DishFood", _cyl_mesh(), Vector3(0.145, 0.016, 0.145), Vector3(-0.02, 0.032, -0.075), dish_food_m)
+	_prop_nodes_r["dish"] = prop_dish
+
 	# 5. Stage 6 Fitout Flat-Pack Crate (mounted on Torso front for two-handed carry)
 	_prop_box_chest = Node3D.new()
 	_prop_box_chest.name = "CarryBox"
@@ -576,6 +619,10 @@ func set_activity_pose(pose_id: String, dt: float, speed: float = 0.0, look_targ
 			rate = 6.8
 		POSE_HYGIENE_VANITY:
 			rate = 7.2
+		POSE_COOK_PREP:
+			rate = 4.8
+		POSE_HYGIENE_TOILET:
+			rate = 1.4
 		POSE_PLAY_GUITAR:
 			rate = 5.4
 		POSE_SWEEP:
@@ -618,7 +665,7 @@ func set_activity_pose(pose_id: String, dt: float, speed: float = 0.0, look_targ
 			kn_r = Vector3(-maxf(0.0, c1) * 0.58 * amp - 0.06, 0.0, 0.0)
 			sh_l = Vector3(-s1 * 0.38 * amp, 0.0, -0.06)
 			elb_l = Vector3(0.24 + maxf(0.0, -s1) * 0.22 * amp, 0.0, 0.0)
-			if current_prop == "mug" or current_prop == "tablet" or current_prop == "core":
+			if current_prop == "mug" or current_prop == "tablet" or current_prop == "core" or current_prop == "water_bottle" or current_prop == "dish":
 				sh_r = Vector3(0.46 + s1 * 0.06, 0.0, 0.06)
 				elb_r = Vector3(0.98 + c1 * 0.05, 0.0, 0.0)
 			else:
@@ -734,6 +781,29 @@ func set_activity_pose(pose_id: String, dt: float, speed: float = 0.0, look_targ
 			elb_r = Vector3(1.52 - c1 * 0.20, 0.0, 0.0)
 			base_head_pitch = 0.18
 
+		POSE_HYGIENE_TOILET:
+			# Compact seated posture on North vacuum toilet cubicle (suppresses player look_target for privacy!)
+			pel_pos = Vector3(0.0, 0.45 * _scale_y, 0.04)
+			tor_rot = Vector3(-0.12, 0.0, 0.0)
+			hp_l = Vector3(1.48, 0.0, -0.06)
+			hp_r = Vector3(1.48, 0.0, 0.06)
+			kn_l = Vector3(-1.52, 0.0, 0.0)
+			kn_r = Vector3(-1.52, 0.0, 0.0)
+			sh_l = Vector3(0.44, 0.0, -0.06)
+			elb_l = Vector3(0.84, 0.0, 0.0)
+			sh_r = Vector3(0.44, 0.0, 0.06)
+			elb_r = Vector3(0.84, 0.0, 0.0)
+			base_head_pitch = -0.14
+
+		POSE_COOK_PREP:
+			# Rhythmic two-hand stir / chop / dish-wash forearm cadence at galley stove or sink
+			tor_rot = Vector3(-0.15, sin(t * 0.55) * 0.05, 0.0)
+			sh_l = Vector3(0.62 + s1 * 0.07, 0.0, -0.10)
+			elb_l = Vector3(1.04 + c1 * 0.14, 0.0, 0.0)
+			sh_r = Vector3(0.72 + s2 * 0.12, 0.0, 0.08)
+			elb_r = Vector3(1.12 + c1 * 0.22, 0.0, 0.0)
+			base_head_pitch = -0.22
+
 		POSE_GYM_TREADMILL:
 			pel_pos.y = _stand_pelvis_y + absf(s1) * 0.055
 			tor_rot = Vector3(-0.15, -s1 * 0.11, 0.0)
@@ -825,9 +895,9 @@ func set_activity_pose(pose_id: String, dt: float, speed: float = 0.0, look_targ
 			base_head_yaw = sin(t * 0.6) * 0.08
 
 		_:
-			# POSE_IDLE (gentle breathing + holding mug/tablet cleanly if equipped)
+			# POSE_IDLE (gentle breathing + holding mug/bottle/dish/tablet cleanly if equipped)
 			tor_rot = Vector3(sin(t * 0.7) * 0.018, 0.0, 0.0)
-			if current_prop == "mug" or current_prop == "tablet" or current_prop == "core":
+			if current_prop == "mug" or current_prop == "tablet" or current_prop == "core" or current_prop == "water_bottle" or current_prop == "dish":
 				sh_r = Vector3(0.54, 0.0, 0.08)
 				elb_r = Vector3(1.08, 0.0, 0.0)
 
@@ -847,15 +917,19 @@ func set_activity_pose(pose_id: String, dt: float, speed: float = 0.0, look_targ
 	foot_l.rotation = foot_l.rotation.lerp(ft_l, blend)
 	foot_r.rotation = foot_r.rotation.lerp(ft_r, blend)
 
-	# Keep carried mug / Cal's travel thermos level with gravity (no spilled coffee across dining/walk/idle!)
+	# Keep carried mug, travel thermos, water bottle & meal dish level with gravity!
+	var arm_pitch_x: float = torso.rotation.x + shoulder_r.rotation.x + elbow_r.rotation.x
 	if _prop_mug_root != null and _prop_mug_root.visible:
-		var arm_pitch_x: float = torso.rotation.x + shoulder_r.rotation.x + elbow_r.rotation.x
 		_prop_mug_root.rotation = Vector3(-arm_pitch_x, 0.0, 0.0)
+	if _prop_bottle_root != null and _prop_bottle_root.visible:
+		_prop_bottle_root.rotation = Vector3(-arm_pitch_x, 0.0, 0.0)
+	if _prop_dish_root != null and _prop_dish_root.visible:
+		_prop_dish_root.rotation = Vector3(-arm_pitch_x, 0.0, 0.0)
 
-	# Smooth Head Look-At (workstation, chat partner, or nearby player!)
+	# Smooth Head Look-At (workstation, chat partner, or nearby player; privacy suppressed in sleep/shower/toilet!)
 	var target_yaw: float = base_head_yaw
 	var target_pitch: float = base_head_pitch
-	if pose_id != POSE_SLEEP_SUPINE and pose_id != "SLEEP" and look_target != Vector3.INF and is_inside_tree():
+	if pose_id != POSE_SLEEP_SUPINE and pose_id != "SLEEP" and pose_id != POSE_HYGIENE_SHOWER and pose_id != POSE_HYGIENE_TOILET and look_target != Vector3.INF and is_inside_tree():
 		var head_world: Vector3 = global_position + Vector3(0.0, pelvis.position.y + 0.56 * _scale_y, 0.0)
 		var delta_w: Vector3 = look_target - head_world
 		var flat_len_sq: float = delta_w.x * delta_w.x + delta_w.z * delta_w.z

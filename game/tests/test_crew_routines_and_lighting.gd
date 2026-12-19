@@ -530,39 +530,196 @@ func _run() -> void:
 	_assert(all_sleep_aligned,
 		"All 11 crew sleep strictly lengthwise in SLEEP_SUPINE on top of mattress with head on pillow (min_dot=%.3f >= 0.96, max_pillow_err=%.3f m <= 0.28, clr=[%.3f..%.3f] m)" % [min_spine_dot, max_pillow_err, min_body_clear, max_body_clear])
 
-	# Realistic Hygiene Dwell (>= 8 sim min continuously inside :hygiene_w or :hygiene_e + SHOWER & VANITY poses!)
+	# Morning Restroom-FIRST (HYGIENE_TOILET -> HYGIENE_VANITY >= 8.0 sim min) + Workday Toilet & Handwash Breaks across ALL 11 crew!
 	var sol1_sched: Dictionary = CrewRoutines.build_sol_schedule(1)
 	var min_hyg_dwell: float = 999.0
-	var all_have_shower_and_vanity := true
+	var all_restroom_first := true
+	var all_workday_pitstops := true
 	for cid in expected_ids:
 		var blks: Array = (sol1_sched["blocks"] as Dictionary)[cid] as Array
-		var shower_min := 0.0
+		var toilet_min := 0.0
 		var vanity_min := 0.0
-		var saw_shower_pose := false
-		var saw_vanity_pose := false
+		var toilet_start_m := 9999.0
+		var vanity_start_m := 9999.0
+		var saw_morning_toilet := false
+		var saw_morning_vanity := false
+		var workday_toilets := 0
+		var workday_handwash := 0
 		for b_v in blks:
 			var b: Dictionary = b_v as Dictionary
 			var lbl_s: String = str(b["label"])
-			if lbl_s == "Morning Hygiene (Shower)":
-				shower_min += float(b["end"]) - float(b["start"])
-				if str(b.get("pose", "")) == "HYGIENE_SHOWER":
-					saw_shower_pose = true
-				# Spot-check live world position inside :hygiene_w / :hygiene_e
+			var pose_s: String = str(b.get("pose", ""))
+			if lbl_s == "Morning Hygiene (Restroom)":
+				toilet_min += float(b["end"]) - float(b["start"])
+				toilet_start_m = minf(toilet_start_m, float(b["start"]))
+				if pose_s == "HYGIENE_TOILET":
+					saw_morning_toilet = true
 				var mid_m: float = (float(b["start"]) + float(b["end"])) * 0.5
 				clock.call("set_time", 1, mid_m)
 				crew._snap_all_to_current_time()
 				var hroom: String = crew.get_crew_room(cid)
 				if not (hroom.ends_with(":hygiene_w") or hroom.ends_with(":hygiene_e")):
-					all_have_shower_and_vanity = false
+					all_restroom_first = false
 			elif lbl_s == "Morning Hygiene (Vanity)":
 				vanity_min += float(b["end"]) - float(b["start"])
-				if str(b.get("pose", "")) == "HYGIENE_VANITY":
-					saw_vanity_pose = true
-		min_hyg_dwell = minf(min_hyg_dwell, shower_min + vanity_min)
-		if not (saw_shower_pose and saw_vanity_pose):
-			all_have_shower_and_vanity = false
-	_assert(min_hyg_dwell >= 8.0 and all_have_shower_and_vanity,
-		"All 11 crew have realistic morning hygiene dwell >= 8 sim min (min=%.1f min) using BOTH Shower & Vanity inside hygiene pods!" % min_hyg_dwell)
+				vanity_start_m = minf(vanity_start_m, float(b["start"]))
+				if pose_s == "HYGIENE_VANITY":
+					saw_morning_vanity = true
+			elif lbl_s == "Restroom Break" and pose_s == "HYGIENE_TOILET":
+				workday_toilets += 1
+			elif lbl_s == "Handwash (Vanity)" and pose_s == "HYGIENE_VANITY":
+				workday_handwash += 1
+		min_hyg_dwell = minf(min_hyg_dwell, toilet_min + vanity_min)
+		if not (saw_morning_toilet and saw_morning_vanity and toilet_start_m < vanity_start_m):
+			all_restroom_first = false
+		if workday_toilets < 1 or workday_handwash < 1:
+			all_workday_pitstops = false
+	_assert(min_hyg_dwell >= 8.0 and all_restroom_first,
+		"All 11 crew run morning Restroom-FIRST (HYGIENE_TOILET -> HYGIENE_VANITY, min=%.1f min >= 8.0) inside hygiene pods!" % min_hyg_dwell)
+	_assert(all_workday_pitstops,
+		"All 11 crew take workday Restroom + mandatory Handwash breaks during shifts")
+
+	# Rotating Galley Roster (dinner_cook != dinner_dish per hab), Post-Gym & Dirty-Shift Showers, Zero Pod/Gym Double-Booking!
+	var roster_ok := true
+	var showers_ok := true
+	var pod_double_bookings := 0
+	var gym_double_bookings := 0
+	for s_chk in range(1, 8):
+		var sc_chk: Dictionary = CrewRoutines.build_sol_schedule(s_chk)
+		var gr: Dictionary = sc_chk["galley_roster"] as Dictionary
+		for hk in ["H1", "H2_PLAYER", "H3"]:
+			var hr: Dictionary = gr[hk] as Dictionary
+			if str(hr["dinner_cook"]) == str(hr["dinner_dish"]):
+				roster_ok = false
+		# Check zero pod double-booking across all 3 habs x 2 pods!
+		var pbs: Dictionary = sc_chk["pod_bookings"] as Dictionary
+		for hk in ["H1", "H2_PLAYER", "H3"]:
+			for pi in range(2):
+				var ivs: Array = (pbs[hk] as Array)[pi] as Array
+				for k in range(ivs.size() - 1):
+					if float((ivs[k] as Array)[1]) > float((ivs[k + 1] as Array)[0]) + 0.001:
+						pod_double_bookings += 1
+		# Check zero gym equipment collisions in Window 1 & Window 2
+		var gw: Dictionary = sc_chk["gym_windows"] as Dictionary
+		var w1_seen: Dictionary = {}
+		for cid_g in (gw["w1"] as Dictionary).keys():
+			var wp_g: String = str(((gw["w1"] as Dictionary)[cid_g] as Dictionary)["wp"])
+			if w1_seen.has(wp_g):
+				gym_double_bookings += 1
+			w1_seen[wp_g] = true
+		var w2_seen: Dictionary = {}
+		for cid_g in (gw["w2"] as Dictionary).keys():
+			var wp_g: String = str(((gw["w2"] as Dictionary)[cid_g] as Dictionary)["wp"])
+			if w2_seen.has(wp_g):
+				gym_double_bookings += 1
+			w2_seen[wp_g] = true
+
+	# Verify mandatory post-gym showers & post-dirty-shift showers (Nadya, Mei, Mateo) on Sol 1
+	var sol1_blks: Dictionary = sol1_sched["blocks"] as Dictionary
+	var sol1_gw: Dictionary = sol1_sched["gym_windows"] as Dictionary
+	var gym_users_s1: Array[String] = []
+	for wk in ["w1", "w2", "w3"]:
+		for cid_g in (sol1_gw[wk] as Dictionary).keys():
+			if not gym_users_s1.has(str(cid_g)):
+				gym_users_s1.append(str(cid_g))
+	for cid_chk in gym_users_s1:
+		var had_pg_shower := false
+		for b_v in (sol1_blks[cid_chk] as Array):
+			var b: Dictionary = b_v as Dictionary
+			if str(b.get("pose", "")) == "HYGIENE_SHOWER" and str(b["label"]).contains("Post-Gym"):
+				had_pg_shower = true
+		if not had_pg_shower:
+			showers_ok = false
+	for dirty_cid in ["nadya", "mei", "mateo"]:
+		var had_sh := false
+		for b_v in (sol1_blks[dirty_cid] as Array):
+			var b: Dictionary = b_v as Dictionary
+			if str(b.get("pose", "")) == "HYGIENE_SHOWER":
+				had_sh = true
+		if not had_sh:
+			showers_ok = false
+	_assert(roster_ok, "Rotating Galley Duty Roster guarantees dinner_cook != dinner_dish per hab across Sols 1..7")
+	_assert(showers_ok, "Mandatory Post-Gym showers & dirty-shift showers (Nadya, Mei, Mateo) scheduled cleanly on Sol 1")
+	_assert(pod_double_bookings == 0 and gym_double_bookings == 0,
+		"ZERO hygiene pod double-bookings (%d) & ZERO gym equipment collisions (%d) across Sols 1..7" % [pod_double_bookings, gym_double_bookings])
+
+	# Sol-7 Rest / Housekeeping / Earth Video-Mail Day Verification (sol = 7)
+	var sol7_sched: Dictionary = CrewRoutines.build_sol_schedule(7)
+	var sol7_ok := bool(sol7_sched.get("is_rest_day", false))
+	var sol7_noisy_ops := 0
+	var sol7_videomail_cnt := 0
+	var sol7_housekeep_cnt := 0
+	var sol7_sleepin_ok := true
+	for cid in expected_ids:
+		var base_w: float = float((sol7_sched["wake_mins"] as Dictionary)[cid])
+		var act_w: float = float((sol7_sched["sleep_in_mins"] as Dictionary)[cid])
+		if (act_w - base_w) < 45.0:
+			sol7_sleepin_ok = false
+		var has_vm := false
+		var has_hk := false
+		for b_v in ((sol7_sched["blocks"] as Dictionary)[cid] as Array):
+			var b: Dictionary = b_v as Dictionary
+			var lbl_7: String = str(b["label"])
+			var wp_7: String = str(b["wp"])
+			if lbl_7 == "Earth Video-Mail" and wp_7.ends_with("_desk") and str(b.get("pose", "")) == "SIT_DESK":
+				has_vm = true
+			if lbl_7.contains("Housekeeping"):
+				has_hk = true
+			if wp_7 == "bsmt_fab_cnc" or wp_7 == "h2_kwame_saw" or wp_7 == "h3_mei_crusher":
+				sol7_noisy_ops += 1
+		if has_vm:
+			sol7_videomail_cnt += 1
+		if has_hk:
+			sol7_housekeep_cnt += 1
+	_assert(sol7_ok and sol7_sleepin_ok and sol7_videomail_cnt == 11 and sol7_housekeep_cnt == 11 and sol7_noisy_ops == 0,
+		"Sol-7 Rest Day: +48-60m sleep-in, %d/11 housekeeping, %d/11 private desk Earth Video-Mail, %d noisy CNC/saw/crusher runs" % [sol7_housekeep_cnt, sol7_videomail_cnt, sol7_noisy_ops])
+
+	# Audio Integration Contract: get_active_audio_triggers() returns exact keys & fires live!
+	var trig_keys_ok := true
+	var req_trig_keys: Array[String] = [
+		"h1_cnc_active", "h1_gym_treadmill", "h1_gym_bike", "h1_med_centrifuge",
+		"h2_keiko_bsc", "h2_tessa_hood", "h2_kwame_saw", "h3_mei_crusher",
+		"h1_mateo_guitar", "h3_hifi_active", "showers", "vanities", "toilets", "galley_active",
+	]
+	# Snap to Nadya's Morning CNC shift (~595 min) & check CNC + BSC + Hood + Crusher triggers
+	clock.call("set_time", 1, 595.0)
+	crew._snap_all_to_current_time()
+	var t_work: Dictionary = crew.get_active_audio_triggers()
+	for rk in req_trig_keys:
+		if not t_work.has(rk):
+			trig_keys_ok = false
+	var saw_cnc_trig := bool(t_work.get("h1_cnc_active", false))
+	var saw_bsc_trig := bool(t_work.get("h2_keiko_bsc", false))
+	var saw_crusher_trig := bool(t_work.get("h3_mei_crusher", false))
+	# Snap to Dinner Cook prep (~1084 min) & check galley_active trigger
+	clock.call("set_time", 1, 1084.0)
+	crew._snap_all_to_current_time()
+	var t_galley: Dictionary = crew.get_active_audio_triggers()
+	var saw_galley_trig := not (t_galley.get("galley_active", []) as Array).is_empty()
+	# Snap to Nadya's morning restroom block & check toilets trigger
+	var saw_toilet_trig := false
+	for b_v in (sol1_blks["nadya"] as Array):
+		var b: Dictionary = b_v as Dictionary
+		if str(b["label"]) == "Morning Hygiene (Restroom)":
+			clock.call("set_time", 1, (float(b["start"]) + float(b["end"])) * 0.5)
+			crew._snap_all_to_current_time()
+			var t_hyg: Dictionary = crew.get_active_audio_triggers()
+			saw_toilet_trig = not (t_hyg.get("toilets", []) as Array).is_empty()
+			break
+	# Snap to Nadya's post-shift/post-gym shower & check showers trigger
+	var saw_shower_trig := false
+	for b_v in (sol1_blks["nadya"] as Array):
+		var b: Dictionary = b_v as Dictionary
+		if str(b.get("pose", "")) == "HYGIENE_SHOWER":
+			clock.call("set_time", 1, (float(b["start"]) + float(b["end"])) * 0.5)
+			crew._snap_all_to_current_time()
+			var t_sh: Dictionary = crew.get_active_audio_triggers()
+			saw_shower_trig = not (t_sh.get("showers", []) as Array).is_empty()
+			break
+	_assert(trig_keys_ok and saw_cnc_trig and saw_bsc_trig and saw_crusher_trig and saw_galley_trig and saw_toilet_trig and saw_shower_trig,
+		"get_active_audio_triggers() contract live & accurate (keys=%s cnc=%s bsc=%s crusher=%s galley=%s toilet=%s shower=%s)" % [
+			str(trig_keys_ok), str(saw_cnc_trig), str(saw_bsc_trig), str(saw_crusher_trig), str(saw_galley_trig), str(saw_toilet_trig), str(saw_shower_trig)
+		])
 
 	# Multi-station specialist workday movement & ZERO player-room intrusion across daytime samples
 	var sample_mins: Array[float] = [540.0, 650.0, 800.0, 910.0, 1020.0]
@@ -635,7 +792,7 @@ func _run() -> void:
 		crew.step_real(1.0 / 60.0)
 	var elapsed_us := Time.get_ticks_usec() - t0_us
 	var avg_ms := float(elapsed_us) / (float(bench_frames) * 1000.0)
-	_assert(avg_ms < 1.0, "Average step_real() CPU time across all 11 articulated crew = %.3f ms (< 1.0 ms budget)" % avg_ms)
+	_assert(avg_ms < 0.5, "Average step_real() CPU time across all 11 articulated crew = %.3f ms (< 0.5 ms budget)" % avg_ms)
 
 	# Sealed-Hab PVS Culling Regression Guard: ALL 11 indoor crew MUST stay visible in tree inside sealed H1
 	# (both sleeping at 02:00 AND awake at 10:30) while exterior MarsGround & Starship_Ship4 are PVS-culled!
