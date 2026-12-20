@@ -2786,6 +2786,61 @@ func _test_hero_sprout_variance_first_mars_milestone_and_b03_b04_suite(failures:
 		var tc := _count_visible_rig_tris(rig)
 		max_tris = maxi(max_tris, tc)
 	_assert(max_tris > 40 and max_tris <= 160, "Hero-pass botanical sprouts stay within <= 160 tri/sprout 144 Hz budget (max=%d tris)" % max_tris, failures)
+
+	# 7. Zero-Hitch Mini-DWC Placement: shared primitive mesh cache, lazy empty slots, & O(1) incremental mount
+	fac.prewarm_caches()
+	var bath_a: Dictionary = fac.build_germination_bath_visual(test_root, {"id": "cache_a", "mount_kind": "floor"}, Callable(), Callable())
+	var bath_b: Dictionary = fac.build_germination_bath_visual(test_root, {"id": "cache_b", "mount_kind": "floor"}, Callable(), Callable())
+	var uniq_a: Dictionary = {}
+	var uniq_both: Dictionary = {}
+	var shdw_a := 0
+	var stk_a: Array[Node] = [bath_a["root"] as Node]
+	while not stk_a.is_empty():
+		var ca: Node = stk_a.pop_back()
+		if ca is MeshInstance3D:
+			var mia := ca as MeshInstance3D
+			if mia.mesh != null:
+				uniq_a[mia.mesh.get_instance_id()] = true
+				uniq_both[mia.mesh.get_instance_id()] = true
+			if mia.cast_shadow != GeometryInstance3D.SHADOW_CASTING_SETTING_OFF:
+				shdw_a += 1
+		for ch_a in ca.get_children():
+			stk_a.append(ch_a)
+	var stk_b: Array[Node] = [bath_b["root"] as Node]
+	while not stk_b.is_empty():
+		var cb: Node = stk_b.pop_back()
+		if cb is MeshInstance3D and (cb as MeshInstance3D).mesh != null:
+			uniq_both[(cb as MeshInstance3D).mesh.get_instance_id()] = true
+		for ch_b in cb.get_children():
+			stk_b.append(ch_b)
+	_assert(uniq_a.size() > 0 and uniq_both.size() == uniq_a.size() and shdw_a <= 24,
+		"Two Mini-DWC trays share 100%% of cached primitive meshes (uniq=%d, shadow_meshes=%d <= 24)" % [uniq_both.size(), shdw_a], failures)
+	var slot0: Dictionary = (bath_a["slots"] as Array)[0]
+	_assert(slot0["plug"] == null and (slot0["sprout_rig"] as Dictionary).is_empty(),
+		"Empty Mini-DWC cells defer plug/sprout_rig allocation until sown", failures)
+	fac.ensure_bath_slot_visuals(slot0, "rooted")
+	_assert(slot0["plug"] != null and not (slot0["sprout_rig"] as Dictionary).is_empty() and slot0["roots"] != null,
+		"ensure_bath_slot_visuals() lazily materializes plug, HeroSprout rig & roots cleanly on demand", failures)
+
+	# Verify O(1) incremental Mini-DWC placement in HydroLabManager preserves existing hardware nodes!
+	var existing_bath_id := ""
+	for bk: String in mgr._bath_visuals:
+		existing_bath_id = bk
+		break
+	var prev_bath_root_id: int = (mgr._bath_visuals[existing_bath_id]["root"] as Node).get_instance_id() if existing_bath_id != "" else 0
+	mgr.start_build_tool(7)
+	mgr._ghost_valid = true
+	mgr._ghost_world_pos = Vector3(3.1, mgr.FLOOR_Y, -2.9)
+	mgr._ghost_bath_yaw = 0.0
+	mgr._ghost_bath_mount_kind = "floor"
+	mgr._ghost_bath_parent_id = ""
+	mgr._ghost_bath_tier_idx = 0
+	var t_place0 := Time.get_ticks_usec()
+	var placed_ok: bool = mgr.try_build_action()
+	var place_ms := float(Time.get_ticks_usec() - t_place0) / 1000.0
+	var after_bath_root_id: int = (mgr._bath_visuals[existing_bath_id]["root"] as Node).get_instance_id() if (existing_bath_id != "" and mgr._bath_visuals.has(existing_bath_id)) else 0
+	_assert(placed_ok and (existing_bath_id == "" or after_bath_root_id == prev_bath_root_id) and place_ms < 25.0,
+		"O(1) incremental Mini-DWC placement preserved existing hardware (no full-lab rebuild) in %.2f ms" % place_ms, failures)
 	test_root.queue_free()
 	mgr.queue_free()
 

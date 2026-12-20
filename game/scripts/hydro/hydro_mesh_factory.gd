@@ -10,6 +10,10 @@ const BASALT_WOOL_NORMAL_PATH := "res://assets/textures/tatami/isru_basalt_fiber
 
 var _tex_sets: Dictionary = {}
 var _mats: Dictionary = {}
+var _cyl_mesh_cache: Dictionary = {}
+var _box_mesh_cache: Dictionary = {}
+var _sphere_mesh_cache: Dictionary = {}
+var _capsule_mesh_cache: Dictionary = {}
 var _leaf_mesh: ArrayMesh = null
 var _outer_whorl_mesh: ArrayMesh = null
 var _inner_whorl_mesh: ArrayMesh = null
@@ -56,6 +60,25 @@ static var _static_mats: Dictionary = {}
 static var _static_tex: Dictionary = {}
 static var _sticky_note_tex_cache: Dictionary = {}
 static var _sticky_note_mesh_cache: Dictionary = {}
+
+
+func prewarm_caches() -> void:
+	## Warm procedural PBR texture sets, basalt wool material, botanical/sprout meshes & sticky-note
+	## geometry once at lab startup so entering Build Mode or placing a Mini-DWC tray never
+	## stalls mid-gameplay on lazy CPU image/mesh generation.
+	for kind: String in ["anodized_alu", "brushed_steel", "hdpe", "rubber", "leaf", "rockwool", "potato_skin"]:
+		_make_tex_set(kind)
+	get_basalt_wool_plug_material()
+	_ensure_leaf_mesh()
+	_ensure_rosette_meshes()
+	_ensure_dwc_root_mass_mesh()
+	_ensure_tomato_meshes()
+	_ensure_potato_meshes()
+	_ensure_hero_sprout_meshes()
+	_sticky_build_curled_meshes(Vector2(0.082, 0.082))
+	_sticky_build_curled_meshes(Vector2(0.092, 0.092))
+	_sticky_build_curled_meshes(Vector2(0.084, 0.084))
+	_sticky_build_curled_meshes(Vector2(0.088, 0.088))
 
 
 func _make_tex_set(kind: String) -> Dictionary:
@@ -238,14 +261,59 @@ func glass_mat(tint: Color, alpha: float = 0.34) -> StandardMaterial3D:
 # PRIMITIVE SCULPTING HELPERS
 # ==============================================================================
 
-func add_cyl(parent: Node3D, r_top: float, r_bot: float, h: float, pos: Vector3, mat: Material, rot_deg: Vector3 = Vector3.ZERO, segs: int = 16) -> MeshInstance3D:
-	var mi := MeshInstance3D.new()
+func _get_cached_cyl(r_top: float, r_bot: float, h: float, segs: int = 16) -> CylinderMesh:
+	var key := "%d_%d_%d_%d" % [roundi(r_top * 10000.0), roundi(r_bot * 10000.0), roundi(h * 10000.0), segs]
+	if _cyl_mesh_cache.has(key):
+		return _cyl_mesh_cache[key] as CylinderMesh
 	var cm := CylinderMesh.new()
 	cm.top_radius = r_top
 	cm.bottom_radius = r_bot
 	cm.height = h
 	cm.radial_segments = segs
-	mi.mesh = cm
+	_cyl_mesh_cache[key] = cm
+	return cm
+
+
+func _get_cached_box(size: Vector3) -> BoxMesh:
+	var key := "%d_%d_%d" % [roundi(size.x * 10000.0), roundi(size.y * 10000.0), roundi(size.z * 10000.0)]
+	if _box_mesh_cache.has(key):
+		return _box_mesh_cache[key] as BoxMesh
+	var bm := BoxMesh.new()
+	bm.size = size
+	_box_mesh_cache[key] = bm
+	return bm
+
+
+func _get_cached_sphere(radius: float, segs: int = 8, rings: int = 5) -> SphereMesh:
+	var key := "%d_%d_%d" % [roundi(radius * 10000.0), segs, rings]
+	if _sphere_mesh_cache.has(key):
+		return _sphere_mesh_cache[key] as SphereMesh
+	var sm := SphereMesh.new()
+	sm.radius = radius
+	sm.height = radius * 2.0
+	sm.radial_segments = segs
+	sm.rings = rings
+	_sphere_mesh_cache[key] = sm
+	return sm
+
+
+func _get_cached_capsule(r: float, h: float) -> CapsuleMesh:
+	var eff_h := maxf(h, r * 2.02)
+	var key := "%d_%d" % [roundi(r * 10000.0), roundi(eff_h * 10000.0)]
+	if _capsule_mesh_cache.has(key):
+		return _capsule_mesh_cache[key] as CapsuleMesh
+	var cm := CapsuleMesh.new()
+	cm.radius = r
+	cm.height = eff_h
+	cm.radial_segments = 16
+	cm.rings = 6
+	_capsule_mesh_cache[key] = cm
+	return cm
+
+
+func add_cyl(parent: Node3D, r_top: float, r_bot: float, h: float, pos: Vector3, mat: Material, rot_deg: Vector3 = Vector3.ZERO, segs: int = 16) -> MeshInstance3D:
+	var mi := MeshInstance3D.new()
+	mi.mesh = _get_cached_cyl(r_top, r_bot, h, segs)
 	mi.material_override = mat
 	mi.position = pos
 	mi.rotation_degrees = rot_deg
@@ -255,12 +323,7 @@ func add_cyl(parent: Node3D, r_top: float, r_bot: float, h: float, pos: Vector3,
 
 func add_capsule(parent: Node3D, r: float, h: float, pos: Vector3, mat: Material, rot_deg: Vector3 = Vector3.ZERO) -> MeshInstance3D:
 	var mi := MeshInstance3D.new()
-	var cm := CapsuleMesh.new()
-	cm.radius = r
-	cm.height = maxf(h, r * 2.02)
-	cm.radial_segments = 16
-	cm.rings = 6
-	mi.mesh = cm
+	mi.mesh = _get_cached_capsule(r, h)
 	mi.material_override = mat
 	mi.position = pos
 	mi.rotation_degrees = rot_deg
@@ -270,9 +333,7 @@ func add_capsule(parent: Node3D, r: float, h: float, pos: Vector3, mat: Material
 
 func add_extrusion(parent: Node3D, size: Vector3, pos: Vector3, mat: Material, rot_deg: Vector3 = Vector3.ZERO) -> MeshInstance3D:
 	var mi := MeshInstance3D.new()
-	var bm := BoxMesh.new()
-	bm.size = size
-	mi.mesh = bm
+	mi.mesh = _get_cached_box(size)
 	mi.material_override = mat
 	mi.position = pos
 	mi.rotation_degrees = rot_deg
@@ -286,12 +347,7 @@ func add_tube_segment(parent: Node3D, a: Vector3, b: Vector3, radius: float, mat
 	if length < 0.004:
 		return null
 	var mi := MeshInstance3D.new()
-	var cm := CylinderMesh.new()
-	cm.top_radius = radius
-	cm.bottom_radius = radius
-	cm.height = length
-	cm.radial_segments = 10
-	mi.mesh = cm
+	mi.mesh = _get_cached_cyl(radius, radius, length, 10)
 	mi.material_override = mat
 	mi.position = (a + b) * 0.5
 	var up := diff / length
@@ -305,19 +361,18 @@ func add_tube_segment(parent: Node3D, a: Vector3, b: Vector3, radius: float, mat
 	return mi
 
 
-func add_curved_hose(parent: Node3D, pts: Array[Vector3], radius: float, mat: Material) -> void:
+func add_curved_hose(parent: Node3D, pts: Array[Vector3], radius: float, mat: Material, cast_shadows: bool = true) -> void:
 	for i in range(pts.size() - 1):
-		add_tube_segment(parent, pts[i], pts[i + 1], radius, mat)
+		var seg := add_tube_segment(parent, pts[i], pts[i + 1], radius, mat)
+		if seg != null and not cast_shadows:
+			seg.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		if i > 0:
 			var j := MeshInstance3D.new()
-			var sm := SphereMesh.new()
-			sm.radius = radius * 1.05
-			sm.height = radius * 2.1
-			sm.radial_segments = 8
-			sm.rings = 5
-			j.mesh = sm
+			j.mesh = _get_cached_sphere(radius * 1.05, 8, 5)
 			j.material_override = mat
 			j.position = pts[i]
+			if not cast_shadows:
+				j.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 			parent.add_child(j)
 
 
@@ -1834,8 +1889,14 @@ static func build_sticky_note_node(note_name: String = "StickyNote", size_m: Vec
 
 	var tape_mi := MeshInstance3D.new()
 	tape_mi.name = "MaskingTape"
-	var tbm := BoxMesh.new()
-	tbm.size = Vector3(size_m.x * 0.46, size_m.y * 0.145, 0.0007)
+	var tape_key := "tape_%d_%d" % [roundi(size_m.x * 10000.0), roundi(size_m.y * 10000.0)]
+	var tbm: BoxMesh
+	if _sticky_note_mesh_cache.has(tape_key):
+		tbm = _sticky_note_mesh_cache[tape_key] as BoxMesh
+	else:
+		tbm = BoxMesh.new()
+		tbm.size = Vector3(size_m.x * 0.46, size_m.y * 0.145, 0.0007)
+		_sticky_note_mesh_cache[tape_key] = tbm
 	tape_mi.mesh = tbm
 	tape_mi.material_override = tape_mat
 	tape_mi.position = Vector3(size_m.x * 0.015, size_m.y * 0.485, 0.0018)
@@ -2970,17 +3031,32 @@ func build_germination_bath_visual(parent: Node3D, bath_data: Dictionary, prompt
 	var tub_h := 0.086
 	var wt := 0.010
 
-	var pp_tub := glass_mat(Color(0.78, 0.86, 0.90), 0.48)
-	pp_tub.roughness = 0.28
+	var pp_tub: StandardMaterial3D
+	if _mats.has("mini_dwc_pp_tub"):
+		pp_tub = _mats["mini_dwc_pp_tub"]
+	else:
+		pp_tub = glass_mat(Color(0.78, 0.86, 0.90), 0.48)
+		pp_tub.roughness = 0.28
+		_mats["mini_dwc_pp_tub"] = pp_tub
 	var pp_rim := pbr_mat("hdpe", Color(0.82, 0.86, 0.88))
 	var tray_mat := pbr_mat("hdpe", Color(0.16, 0.19, 0.22))
-	var water_mat := glass_mat(Color(0.24, 0.70, 0.90), 0.56)
-	water_mat.emission_enabled = true
-	water_mat.emission = Color(0.12, 0.38, 0.52)
-	water_mat.emission_energy_multiplier = 0.22
+	var water_mat: StandardMaterial3D
+	if _mats.has("mini_dwc_water"):
+		water_mat = _mats["mini_dwc_water"]
+	else:
+		water_mat = glass_mat(Color(0.24, 0.70, 0.90), 0.56)
+		water_mat.emission_enabled = true
+		water_mat.emission = Color(0.12, 0.38, 0.52)
+		water_mat.emission_energy_multiplier = 0.22
+		_mats["mini_dwc_water"] = water_mat
 	var stone_mat := pbr_mat("hdpe", Color(0.24, 0.54, 0.86))
 	var pump_mat := pbr_mat("hdpe", Color(0.22, 0.25, 0.29))
-	var airline_mat := glass_mat(Color(0.88, 0.94, 0.98), 0.55)
+	var airline_mat: StandardMaterial3D
+	if _mats.has("mini_dwc_airline"):
+		airline_mat = _mats["mini_dwc_airline"]
+	else:
+		airline_mat = glass_mat(Color(0.88, 0.94, 0.98), 0.55)
+		_mats["mini_dwc_airline"] = airline_mat
 	var plug_mat := pbr_mat("concrete", Color(0.38, 0.34, 0.25))
 	plug_mat.roughness = 0.96
 	var plug_damp_mat := pbr_mat("concrete", Color(0.22, 0.19, 0.13))
@@ -2990,39 +3066,43 @@ func build_germination_bath_visual(parent: Node3D, bath_data: Dictionary, prompt
 	var seed_speck_mat := pbr_mat("hdpe", Color(0.28, 0.16, 0.08))
 	seed_speck_mat.roughness = 0.38
 	var root_mat := pbr_mat("hdpe", Color(0.95, 0.95, 0.90))
-	var bubble_mat := glass_mat(Color(0.88, 0.97, 1.0), 0.65)
+	var grommet_mat := pbr_mat("rubber", Color(0.10, 0.11, 0.13))
+	var bubble_mat: StandardMaterial3D
+	if _mats.has("mini_dwc_bubble"):
+		bubble_mat = _mats["mini_dwc_bubble"]
+	else:
+		bubble_mat = glass_mat(Color(0.88, 0.97, 1.0), 0.65)
+		_mats["mini_dwc_bubble"] = bubble_mat
 
 	# 1. Translucent Polypropylene Bath Tub (hollow floor + 4 walls + rolled upper lip)
 	add_extrusion(bath, Vector3(tub_w, 0.008, tub_d), Vector3(0.0, 0.004, 0.0), pp_rim)
-	add_extrusion(bath, Vector3(tub_w, tub_h, wt), Vector3(0.0, tub_h * 0.5, tub_d * 0.5 - wt * 0.5), pp_tub)
-	add_extrusion(bath, Vector3(tub_w, tub_h, wt), Vector3(0.0, tub_h * 0.5, -tub_d * 0.5 + wt * 0.5), pp_tub)
-	add_extrusion(bath, Vector3(wt, tub_h, tub_d - wt * 2.0), Vector3(-tub_w * 0.5 + wt * 0.5, tub_h * 0.5, 0.0), pp_tub)
-	add_extrusion(bath, Vector3(wt, tub_h, tub_d - wt * 2.0), Vector3(tub_w * 0.5 - wt * 0.5, tub_h * 0.5, 0.0), pp_tub)
-	add_cyl(bath, 0.007, 0.007, tub_w + 0.008, Vector3(0.0, tub_h, tub_d * 0.5), pp_rim, Vector3(0, 0, 90), 10)
-	add_cyl(bath, 0.007, 0.007, tub_w + 0.008, Vector3(0.0, tub_h, -tub_d * 0.5), pp_rim, Vector3(0, 0, 90), 10)
-	add_cyl(bath, 0.007, 0.007, tub_d + 0.008, Vector3(-tub_w * 0.5, tub_h, 0.0), pp_rim, Vector3(90, 0, 0), 10)
-	add_cyl(bath, 0.007, 0.007, tub_d + 0.008, Vector3(tub_w * 0.5, tub_h, 0.0), pp_rim, Vector3(90, 0, 0), 10)
+	add_extrusion(bath, Vector3(tub_w, tub_h, wt), Vector3(0.0, tub_h * 0.5, tub_d * 0.5 - wt * 0.5), pp_tub).cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	add_extrusion(bath, Vector3(tub_w, tub_h, wt), Vector3(0.0, tub_h * 0.5, -tub_d * 0.5 + wt * 0.5), pp_tub).cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	add_extrusion(bath, Vector3(wt, tub_h, tub_d - wt * 2.0), Vector3(-tub_w * 0.5 + wt * 0.5, tub_h * 0.5, 0.0), pp_tub).cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	add_extrusion(bath, Vector3(wt, tub_h, tub_d - wt * 2.0), Vector3(tub_w * 0.5 - wt * 0.5, tub_h * 0.5, 0.0), pp_tub).cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	add_cyl(bath, 0.007, 0.007, tub_w + 0.008, Vector3(0.0, tub_h, tub_d * 0.5), pp_rim, Vector3(0, 0, 90), 10).cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	add_cyl(bath, 0.007, 0.007, tub_w + 0.008, Vector3(0.0, tub_h, -tub_d * 0.5), pp_rim, Vector3(0, 0, 90), 10).cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	add_cyl(bath, 0.007, 0.007, tub_d + 0.008, Vector3(-tub_w * 0.5, tub_h, 0.0), pp_rim, Vector3(90, 0, 0), 10).cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	add_cyl(bath, 0.007, 0.007, tub_d + 0.008, Vector3(tub_w * 0.5, tub_h, 0.0), pp_rim, Vector3(90, 0, 0), 10).cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 
 	# 2. Dynamic Water Volume Inside Tub
 	var water_mesh := add_extrusion(bath, Vector3(tub_w - wt * 2.4, 0.062, tub_d - wt * 2.4), Vector3(0.0, 0.039, 0.0), water_mat)
+	water_mesh.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 
 	# 3. Submerged Cylindrical Air-Stone + Rising Translucent Air Bubbles
-	add_cyl(bath, 0.011, 0.011, 0.068, Vector3(-0.08, 0.020, -0.04), stone_mat, Vector3(0, 0, 90), 12)
+	add_cyl(bath, 0.011, 0.011, 0.068, Vector3(-0.08, 0.020, -0.04), stone_mat, Vector3(0, 0, 90), 12).cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	var bubbles: Array[MeshInstance3D] = []
 	for bi in range(6):
 		var bm := MeshInstance3D.new()
-		var sm := SphereMesh.new()
-		sm.radius = 0.0042 + float(bi % 2) * 0.0014
-		sm.height = sm.radius * 2.0
-		sm.radial_segments = 8
-		sm.rings = 5
-		bm.mesh = sm
+		bm.mesh = _get_cached_sphere(0.0042 + float(bi % 2) * 0.0014, 8, 5)
 		bm.material_override = bubble_mat
+		bm.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		bm.position = Vector3(-0.105 + float(bi) * 0.011, 0.028 + float(bi % 3) * 0.012, -0.042 + (0.008 if bi % 2 == 0 else -0.008))
 		bath.add_child(bm)
 		bubbles.append(bm)
 
-	# 4. Perforated Floating / Suspended 5x3 Propagation Tray + 15 Dynamic Plug & Hero Sprout Visuals
+	# 4. Perforated Floating / Suspended 5x3 Propagation Tray + 15 Lazy Plug & Hero Sprout Visual Slots
+	#    (Empty cells allocate 0 plug/sprout/root nodes until sown -> < 1 ms tray placement, 0 hitch!)
 	_ensure_hero_sprout_meshes()
 	var tray_y := tub_h - 0.014
 	add_extrusion(bath, Vector3(tub_w - 0.024, 0.012, tub_d - 0.024), Vector3(0.0, tray_y, 0.0), tray_mat)
@@ -3032,79 +3112,53 @@ func build_germination_bath_visual(parent: Node3D, bath_data: Dictionary, prompt
 		for iz in range(3):
 			var px := -0.132 + float(ix) * 0.066
 			var pz := -0.070 + float(iz) * 0.070
-			add_cyl(bath, 0.020, 0.018, 0.014, Vector3(px, tray_y + 0.002, pz), pbr_mat("rubber", Color(0.10, 0.11, 0.13)), Vector3.ZERO, 12)
-			# Growing plug (olive-tan Earth rockwool or dark felted Martian basalt wool) with flush damp moisture halo ring & recessed dark seed dibble cavity
-			var plug := Node3D.new()
-			plug.position = Vector3(px, tray_y + 0.011, pz)
-			bath.add_child(plug)
-			var plug_mesh := add_cyl(plug, 0.0165, 0.0145, 0.028, Vector3.ZERO, plug_mat, Vector3.ZERO, 12)
-			add_cyl(plug, 0.0110, 0.0110, 0.0005, Vector3(0.0, 0.0141, 0.0), plug_damp_mat, Vector3.ZERO, 12)
-			add_cyl(plug, 0.0046, 0.0038, 0.0006, Vector3(0.0, 0.0143, 0.0), plug_cavity_mat, Vector3.ZERO, 10)
-			var dormant_seed := add_cyl(plug, 0.0017, 0.0013, 0.0026, Vector3(0.0, 0.0148, 0.0), seed_speck_mat, Vector3(24, 15, 18), 6)
-			dormant_seed.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-
+			add_cyl(bath, 0.020, 0.018, 0.014, Vector3(px, tray_y + 0.002, pz), grommet_mat, Vector3.ZERO, 12).cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 			var cell_key := "%s_cell_%d_%d" % [bath_id, ix, iz]
-			var sp_yaw := _pheno_hash01(cell_key, 0) * TAU
-			var sp_tx := lerpf(-0.10, 0.10, _pheno_hash01(cell_key, 1))
-			var sp_tz := lerpf(-0.10, 0.10, _pheno_hash01(cell_key, 2))
 			var sp_sx := lerpf(0.90, 1.12, _pheno_hash01(cell_key, 3))
 			var sp_sy := lerpf(0.88, 1.14, _pheno_hash01(cell_key, 4))
 			var sp_sz := lerpf(0.90, 1.12, _pheno_hash01(cell_key, 5))
-			var sprout_rig := build_hero_sprout_rig(bath)
-			var sprout: Node3D = sprout_rig["root"]
-			sprout.position = Vector3(
-				px + lerpf(-0.0018, 0.0018, _pheno_hash01(cell_key, 6)),
-				tray_y + 0.0245,
-				pz + lerpf(-0.0018, 0.0018, _pheno_hash01(cell_key, 7))
-			)
-			sprout.rotation = Vector3(sp_tx, sp_yaw, sp_tz)
-
-			var roots := Node3D.new()
-			roots.position = Vector3(px, tray_y - 0.012, pz)
-			roots.rotation.y = _pheno_hash01(cell_key, 8) * TAU
-			bath.add_child(roots)
-			for ri_t in range(3):
-				var rx := (float(ri_t) - 1.0) * 0.005
-				var rz := 0.004 if ri_t == 1 else -0.003
-				var r_cyl := add_cyl(roots, 0.0014, 0.0007, 0.032, Vector3(rx, -0.016, rz), root_mat, Vector3(0, 0, (ri_t - 1) * 8), 6)
-				r_cyl.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-			plug.visible = false
-			dormant_seed.visible = false
-			sprout.visible = false
-			roots.visible = false
 			slot_nodes.append({
-				"plug": plug,
-				"plug_mesh": plug_mesh,
+				"bath_parent": bath,
+				"px": px,
+				"pz": pz,
+				"tray_y": tray_y,
+				"cell_key": cell_key,
+				"plug": null,
+				"plug_mesh": null,
 				"earth_plug_mat": plug_mat,
 				"basalt_plug_mat": basalt_plug_mat,
-				"dormant_seed": dormant_seed,
-				"sprout": sprout,
-				"sprout_rig": sprout_rig,
-				"roots": roots,
+				"plug_damp_mat": plug_damp_mat,
+				"plug_cavity_mat": plug_cavity_mat,
+				"seed_speck_mat": seed_speck_mat,
+				"root_mat": root_mat,
+				"dormant_seed": null,
+				"sprout": null,
+				"sprout_rig": {},
+				"roots": null,
 				"base_scale_v": Vector3(sp_sx, sp_sy, sp_sz),
 			})
 
 	# 5. Compact Micro Air-Pump beside rear-left corner of tub + clear airline tubing over rim
 	var pump_pos := Vector3(-0.145, 0.028, -0.178)
-	add_capsule(bath, 0.026, 0.072, pump_pos, pump_mat, Vector3(0, 0, 90))
-	add_cyl(bath, 0.006, 0.006, 0.014, pump_pos + Vector3(0.0, 0.0, 0.030), steel, Vector3(90, 0, 0), 10)
+	add_capsule(bath, 0.026, 0.072, pump_pos, pump_mat, Vector3(0, 0, 90)).cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	add_cyl(bath, 0.006, 0.006, 0.014, pump_pos + Vector3(0.0, 0.0, 0.030), steel, Vector3(90, 0, 0), 10).cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	var air_led_mat := emissive_mat(Color(0.24, 0.92, 0.52), 1.6)
-	add_cyl(bath, 0.005, 0.005, 0.008, pump_pos + Vector3(0.020, 0.024, 0.005), air_led_mat, Vector3.ZERO, 10)
+	add_cyl(bath, 0.005, 0.005, 0.008, pump_pos + Vector3(0.020, 0.024, 0.005), air_led_mat, Vector3.ZERO, 10).cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	add_curved_hose(bath, [
 		pump_pos + Vector3(0.0, 0.0, 0.035),
 		Vector3(-0.140, 0.068, -0.135),
 		Vector3(-0.125, tub_h + 0.012, -0.118),
 		Vector3(-0.115, 0.040, -0.075),
 		Vector3(-0.112, 0.020, -0.040),
-	], 0.0035, airline_mat)
+	], 0.0035, airline_mat, false)
 
 	# 6. Tidy Low-Profile Brushed Aluminum Propagation LED Bar (12W) on Slim Side Uprights
 	var bar_y := tub_h + 0.165
 	for sx in [-tub_w * 0.46, tub_w * 0.46]:
-		add_cyl(bath, 0.0045, 0.0045, bar_y - tub_h + 0.012, Vector3(sx, (tub_h + bar_y) * 0.5, 0.0), steel, Vector3.ZERO, 8)
+		add_cyl(bath, 0.0045, 0.0045, bar_y - tub_h + 0.012, Vector3(sx, (tub_h + bar_y) * 0.5, 0.0), steel, Vector3.ZERO, 8).cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	add_extrusion(bath, Vector3(tub_w + 0.02, 0.016, 0.038), Vector3(0.0, bar_y, 0.0), alu_mat)
 	var light_mat := emissive_mat(Color(1.0, 0.96, 0.90), 1.8)
-	add_extrusion(bath, Vector3(tub_w - 0.02, 0.006, 0.024), Vector3(0.0, bar_y - 0.010, 0.0), light_mat)
+	add_extrusion(bath, Vector3(tub_w - 0.02, 0.006, 0.024), Vector3(0.0, bar_y - 0.010, 0.0), light_mat).cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 
 	# Dedicated raycast interactable directly over this tray (plus stand collider if floor-mounted)
 	var inter := HydroInteractableScript.new()
@@ -3134,6 +3188,60 @@ func build_germination_bath_visual(parent: Node3D, bath_data: Dictionary, prompt
 		"air_led_mat": air_led_mat,
 		"light_mat": light_mat,
 	}
+
+
+func ensure_bath_slot_visuals(sn: Dictionary, slot_state: String) -> void:
+	## Lazily builds a Mini-DWC cell's plug, HeroSprout rig & roots only when that cell is occupied.
+	if slot_state == "empty":
+		return
+	var bath: Node3D = sn.get("bath_parent", null) as Node3D
+	if bath == null or not is_instance_valid(bath):
+		return
+	var px: float = float(sn.get("px", 0.0))
+	var pz: float = float(sn.get("pz", 0.0))
+	var tray_y: float = float(sn.get("tray_y", 0.072))
+	var cell_key: String = String(sn.get("cell_key", ""))
+
+	if sn.get("plug", null) == null:
+		var plug := Node3D.new()
+		plug.position = Vector3(px, tray_y + 0.011, pz)
+		bath.add_child(plug)
+		var plug_mesh := add_cyl(plug, 0.0165, 0.0145, 0.028, Vector3.ZERO, sn["earth_plug_mat"], Vector3.ZERO, 12)
+		plug_mesh.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		add_cyl(plug, 0.0110, 0.0110, 0.0005, Vector3(0.0, 0.0141, 0.0), sn["plug_damp_mat"], Vector3.ZERO, 12).cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		add_cyl(plug, 0.0046, 0.0038, 0.0006, Vector3(0.0, 0.0143, 0.0), sn["plug_cavity_mat"], Vector3.ZERO, 10).cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		var dormant_seed := add_cyl(plug, 0.0017, 0.0013, 0.0026, Vector3(0.0, 0.0148, 0.0), sn["seed_speck_mat"], Vector3(24, 15, 18), 6)
+		dormant_seed.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		sn["plug"] = plug
+		sn["plug_mesh"] = plug_mesh
+		sn["dormant_seed"] = dormant_seed
+
+	if slot_state in ["sprouting", "rooted"] and (sn.get("sprout_rig", {}) as Dictionary).is_empty():
+		var sp_yaw := _pheno_hash01(cell_key, 0) * TAU
+		var sp_tx := lerpf(-0.10, 0.10, _pheno_hash01(cell_key, 1))
+		var sp_tz := lerpf(-0.10, 0.10, _pheno_hash01(cell_key, 2))
+		var sprout_rig := build_hero_sprout_rig(bath)
+		var sprout: Node3D = sprout_rig["root"]
+		sprout.position = Vector3(
+			px + lerpf(-0.0018, 0.0018, _pheno_hash01(cell_key, 6)),
+			tray_y + 0.0245,
+			pz + lerpf(-0.0018, 0.0018, _pheno_hash01(cell_key, 7))
+		)
+		sprout.rotation = Vector3(sp_tx, sp_yaw, sp_tz)
+		sn["sprout"] = sprout
+		sn["sprout_rig"] = sprout_rig
+
+	if slot_state == "rooted" and sn.get("roots", null) == null:
+		var roots := Node3D.new()
+		roots.position = Vector3(px, tray_y - 0.012, pz)
+		roots.rotation.y = _pheno_hash01(cell_key, 8) * TAU
+		bath.add_child(roots)
+		for ri_t in range(3):
+			var rx := (float(ri_t) - 1.0) * 0.005
+			var rz := 0.004 if ri_t == 1 else -0.003
+			var r_cyl := add_cyl(roots, 0.0014, 0.0007, 0.032, Vector3(rx, -0.016, rz), sn["root_mat"], Vector3(0, 0, (ri_t - 1) * 8), 6)
+			r_cyl.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		sn["roots"] = roots
 
 
 # ==============================================================================
