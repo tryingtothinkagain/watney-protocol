@@ -780,7 +780,94 @@ func _run() -> void:
 	crew.set_spe_shelter_override(-1)
 	crew._snap_all_to_current_time()
 
-	# Low-CPU Frame-Time Benchmark (< 1.0 ms/frame avg across all 11 active articulated crew!)
+	# Feature 1: Formal "First Sprout on Mars" Crew Gathering outside H2 Player Lab doorway
+	clock.call("set_time", 1, 540.0)
+	crew._snap_all_to_current_time()
+	crew.trigger_first_sprout_gathering({"cultivar": "Buttercrunch Lettuce"})
+	_assert(crew.is_first_sprout_gathering_active(), "First Sprout gathering activates cleanly")
+	crew._snap_all_to_current_time()
+	var sprout_cids: Array[String] = crew.get_first_sprout_participants()
+	var sprout_ok := sprout_cids.size() >= 5
+	var sprout_intrusion := false
+	for scid in sprout_cids:
+		var sp_act: String = crew.get_crew_activity(scid)
+		var sp_room: String = crew.get_crew_room(scid)
+		var sp_pos: Vector3 = crew.get_crew_node(scid).position
+		if sp_act != "First Sprout Celebration!":
+			sprout_ok = false
+		if sp_room == "H2_PLAYER:lab_c" or sp_room == "H2_PLAYER:player_lab" or sp_room == "H2_PLAYER:berth4":
+			sprout_intrusion = true
+		if sp_pos.x < 5.2 or sp_pos.x > 9.6 or sp_pos.z < -0.45 or sp_pos.y > -2.0:
+			sprout_ok = false
+	_assert(sprout_ok and not sprout_intrusion,
+		"First Sprout rallies %d crew to H2 basement doorway spine with 'First Sprout Celebration!' & ZERO lab intrusion" % sprout_cids.size())
+	# Verify minimum 28s real-time wall-clock hold even if 26 sim-minutes elapse faster!
+	clock.call("set_time", 1, 566.0)
+	crew.step_real(0.5)
+	_assert(crew.is_first_sprout_gathering_active(), "First Sprout holds cleanly for minimum 28s real wall-clock duration")
+	# Advance past 28s real clock + 25 sim-min -> cleanly expires & restores normal routine!
+	for _sr in range(60):
+		crew.step_real(0.5)
+	_assert(not crew.is_first_sprout_gathering_active(), "First Sprout gathering expires cleanly after 25 sim-min & 28 real-s")
+	_assert(crew.get_crew_activity("keiko") != "First Sprout Celebration!", "Crew cleanly resume normal schedule after First Sprout celebration")
+
+	# Feature 2: Guided H2 Arrival Orientation Escort (Airlock -> Berth 4 -> Player Lab doorway -> Complete & Skip)
+	clock.call("set_time", 1, 540.0)
+	crew._snap_all_to_current_time()
+	var seen_stages: Array[String] = []
+	var comp_flags: Array[bool] = []
+	var on_stage := func(stage_id: String, _spk: String, _line: String, _tw: Vector3) -> void:
+		seen_stages.append(stage_id)
+	var on_comp := func(skipped: bool) -> void:
+		comp_flags.append(skipped)
+	crew.orientation_stage_changed.connect(on_stage)
+	crew.orientation_completed.connect(on_comp)
+
+	var started_o: bool = crew.start_h2_arrival_orientation("tessa")
+	var st_o1: Dictionary = crew.get_h2_orientation_state()
+	_assert(started_o and crew.is_h2_orientation_active() and str(st_o1.get("stage_id", "")) == "airlock_welcome",
+		"H2 arrival orientation starts cleanly at 'airlock_welcome' with Tessa")
+	var orient_intrusion := false
+	# Stage 1 -> Stage 2: Player steps inside H2 living common
+	crew.set_orientation_player_pos_override(Vector3(0.0, 0.19, 3.80))
+	crew.step_real(0.30)
+	var st_o2: Dictionary = crew.get_h2_orientation_state()
+	var tessa_r2: String = crew.get_crew_room("tessa")
+	if tessa_r2 == "H2_PLAYER:berth4" or tessa_r2 == "H2_PLAYER:lab_c" or tessa_r2 == "H2_PLAYER:player_lab":
+		orient_intrusion = true
+	_assert(str(st_o2.get("stage_id", "")) == "berth_tour", "Orientation advances airlock_welcome -> berth_tour when player enters H2 living")
+	# Stage 2 -> Stage 3: Player approaches Berth 4 doorway & Tessa arrives cleanly outside Berth 4
+	crew.set_orientation_player_pos_override(Vector3(2.80, 0.19, -0.60))
+	for _oi in range(45):
+		crew.step_real(0.25)
+		var tr_chk: String = crew.get_crew_room("tessa")
+		if tr_chk == "H2_PLAYER:berth4" or tr_chk == "H2_PLAYER:lab_c" or tr_chk == "H2_PLAYER:player_lab":
+			orient_intrusion = true
+		if str(crew.get_h2_orientation_state().get("stage_id", "")) == "lab_tour":
+			break
+	var st_o3: Dictionary = crew.get_h2_orientation_state()
+	_assert(str(st_o3.get("stage_id", "")) == "lab_tour", "Orientation advances berth_tour -> lab_tour outside H2 Berth 4")
+	# Stage 3 -> Completed: Player steps inside H2 Player Lab
+	crew.set_orientation_player_pos_override(Vector3(5.00, -2.68, -2.50))
+	crew.step_real(0.30)
+	var tr_fin: String = crew.get_crew_room("tessa")
+	if tr_fin == "H2_PLAYER:berth4" or tr_fin == "H2_PLAYER:lab_c" or tr_fin == "H2_PLAYER:player_lab":
+		orient_intrusion = true
+	var econ_o: Object = crew._resolve_economy()
+	var econ_flag_ok := (econ_o == null) or (not ("arrival_orientation_completed" in econ_o)) or bool(econ_o.get("arrival_orientation_completed"))
+	_assert(not crew.is_h2_orientation_active() and comp_flags.size() == 1 and comp_flags[0] == false and econ_flag_ok and not orient_intrusion,
+		"Orientation completes cleanly on entering Player Lab (stages=%s, zero Berth 4 / Lab intrusion, econ_flag=%s)" % [str(seen_stages), str(econ_flag_ok)])
+
+	# Test skip_h2_arrival_orientation() clean exit
+	crew.start_h2_arrival_orientation("tessa")
+	crew.skip_h2_arrival_orientation()
+	_assert(not crew.is_h2_orientation_active() and comp_flags.size() == 2 and comp_flags[1] == true,
+		"skip_h2_arrival_orientation() exits cleanly & emits orientation_completed(true)")
+	crew.set_orientation_player_pos_override(Vector3.INF)
+	crew.orientation_stage_changed.disconnect(on_stage)
+	crew.orientation_completed.disconnect(on_comp)
+
+	# Low-CPU Frame-Time Benchmark (< 0.5 ms/frame avg across all 11 active articulated crew!)
 	clock.call("set_time", 1, 610.0)
 	crew._snap_all_to_current_time()
 	crew.force_crew_walk_test("kwame", "h2_lab_n01", "h3_lab_c")

@@ -207,11 +207,18 @@ func _test_full_roundtrip(failures: Array[String]) -> void:
 	src_sim.used_rockwool_plugs += 5
 	src_sim.step_hour(6.0)
 
-	# 7B. Mutate MartianEconomy state (Basalt Wool unlock, custom pricing, goodwill, inbox read)
+	# 7B. Mutate MartianEconomy & M3 Alpha state (Basalt Wool unlock, custom pricing, EDL ack, SHIP-06 orders, crew requests, arrival flags)
 	src_sim.economy.execute_npc_action("kwame", "start_basalt_sourcing")
 	src_sim.economy.execute_npc_action("mei", "fund_kiln_batch1")
 	src_sim.economy.set_crop_price("lettuce", 6250.0)
 	src_sim.economy.mark_read("sol1_cal_tariff")
+	src_sim.acknowledge_edl_transit_notice()
+	src_sim.economy.arrival_shuttle_completed = true
+	src_sim.economy.arrival_orientation_completed = true
+	src_sim.economy.add_ship06_order("seed_lettuce_case", 2)
+	src_sim.economy.add_ship06_order("rockwool_case_60", 1)
+	src_sim.economy.record_harvest_yield("lettuce", 1200.0, {"alive": true, "crop_key": "lettuce", "stage": "harvestable"})
+	src_sim.economy.fulfill_crew_produce_request("req_elena_biophilia")
 
 	# Refresh assay after step so last_ion_assay reflects current sump
 	src_sim.run_ion_assay(res_id)
@@ -248,6 +255,11 @@ func _test_full_roundtrip(failures: Array[String]) -> void:
 	_assert_near(float(dst_sim.economy.cash_balance), float(src_sim.economy.cash_balance), 0.05, "MartianEconomy.cash_balance exact match across disk save/load", failures)
 	_assert(bool(dst_sim.economy.unlocks["basalt_batch1_funded"]) and absf(float(dst_sim.economy.crop_prices["lettuce"]) - 6250.0) < 0.01, "MartianEconomy unlocks & custom crop prices restored from disk", failures)
 	_assert(dst_sim.economy.get_unread_count() == src_sim.economy.get_unread_count() and int(dst_sim.economy.crew_state["mei"]["goodwill"]) == int(src_sim.economy.crew_state["mei"]["goodwill"]), "MartianEconomy inbox unread count & crew goodwill restored from disk", failures)
+	_assert(dst_sim.edl_crumbled_plugs_lost == 45 and dst_sim.edl_transit_notice_acknowledged and dst_sim.economy.edl_transit_notice_acknowledged, "M3 EDL crumbled plug loss (45) & acknowledged notice persisted across disk save/load", failures)
+	_assert(dst_sim.economy.arrival_shuttle_completed and dst_sim.economy.arrival_orientation_completed, "M3 arrival_shuttle_completed & arrival_orientation_completed persisted across disk save/load", failures)
+	_assert(int(dst_sim.economy.ship06_orders.get("seed_lettuce_case", 0)) == 2 and int(dst_sim.economy.ship06_orders.get("rockwool_case_60", 0)) == 1 and absf(dst_sim.economy.ship06_bonus_mass_kg - src_sim.economy.ship06_bonus_mass_kg) < 0.01 and dst_sim.economy.ship06_bonus_mass_kg >= 8.0, "M3 SHIP-06 manifest orders & bonus mass (%.1f kg) persisted across disk save/load" % dst_sim.economy.ship06_bonus_mass_kg, failures)
+	_assert(dst_sim.first_sprout_recorded == src_sim.first_sprout_recorded and dst_sim.economy.first_sprout_recorded == src_sim.economy.first_sprout_recorded and dst_sim.economy.first_sprout_crop == src_sim.economy.first_sprout_crop and dst_sim.economy.first_sprout_container == src_sim.economy.first_sprout_container, "M3 first_sprout_* milestone state persisted across disk save/load", failures)
+	_assert(bool((dst_sim.economy.crew_produce_requests.get("req_elena_biophilia", {}) as Dictionary).get("fulfilled", false)), "M3 fulfilled crew_produce_requests persisted across disk save/load", failures)
 	_assert_near(float(dst_clock.get("minutes_in_sol")), float(src_clock.get("minutes_in_sol")), EPS, "MarsClock.minutes_in_sol exact match", failures)
 	_assert_near(float(dst_clock.get("time_scale_min_per_sec")), float(src_clock.get("time_scale_min_per_sec")), EPS, "MarsClock.time_scale_min_per_sec exact match", failures)
 	_assert(bool(dst_clock.get("paused")) == bool(src_clock.get("paused")), "MarsClock.paused exact match", failures)

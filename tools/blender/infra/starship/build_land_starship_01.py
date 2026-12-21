@@ -110,7 +110,9 @@ BAFFLE_OUTER_CANT_DEG = -34.0
 BAFFLE_VANES_PER_RING = 44
 BAFFLE_R_IN = 15.500
 BAFFLE_R_OUT = 20.550
-BAFFLE_H = BAFFLE_OUTER_H
+# Baffle Rover Access Corridor (matches MarsBermBuilder.STARSHIP_BREACH_ANG_DEG = +22.0 deg polar from +X in Godot XZ!)
+BAFFLE_BREACH_POLAR_DEG = 22.0
+BAFFLE_CORRIDOR_SKIP_HALF_W = 6.55  # Guarantees >= 11.1 m clear flat rover pass across BOTH staggered rings!
 
 
 def ogive_radius(y: float) -> float:
@@ -2411,16 +2413,33 @@ def _add_vertical_acoustic_vane(
 
 
 def build_olympus_printed_baffles(mat_lava: bpy.types.Material) -> dict:
-    print("[GEO] Building Continuous 360° Low Vertical ICON Project Olympus Acoustic Baffles (ZERO Gaps!)...")
+    print("[GEO] Building Counter-Slanted ICON Project Olympus Acoustic Baffles w/ +22 deg ENE Rover Corridor...")
 
     baffle_root = make_empty("OLYMPUS_BAFFLES_Root", None, (0.0, 0.0, 0.0))
     mat_list = [mat_lava]
 
-    # --- RING 1: INNER CONTINUOUS 360° UNIFORMLY SLANTED (\, +34 deg) ACOUSTIC SPLITTER ARRAY (44 Vanes, h = 0.90 m) ---
+    breach_rad = math.radians(BAFFLE_BREACH_POLAR_DEG)
+    bx, bz = math.cos(breach_rad), math.sin(breach_rad)  # Godot (X, Z) unit ray along +22 deg!
+
+    def _in_rover_corridor(az_deg: float, r_mid: float) -> bool:
+        sx, sz = az_dir(az_deg)
+        cx, cz = r_mid * sx, r_mid * sz
+        along = cx * bx + cz * bz
+        if along <= 0.0:
+            return False
+        perp = abs(cx * (-bz) + cz * bx)
+        return perp < BAFFLE_CORRIDOR_SKIP_HALF_W
+
+    # --- RING 1: INNER UNIFORMLY SLANTED (\, +34 deg) ACOUSTIC SPLITTER ARRAY (w/ ENE Rover Pass!) ---
     bm_in = bmesh.new()
     step_deg = 360.0 / float(BAFFLE_VANES_PER_RING)
+    r_mid_in = 0.5 * (BAFFLE_INNER_R0 + BAFFLE_INNER_R1)
+    inner_kept = 0
     for vi in range(BAFFLE_VANES_PER_RING):
         az = vi * step_deg
+        if _in_rover_corridor(az, r_mid_in):
+            continue
+        inner_kept += 1
         # Uniform +34 deg slant directs radial wall-jet sideways into annular shear channel!
         _add_vertical_acoustic_vane(
             bm_in,
@@ -2436,10 +2455,15 @@ def build_olympus_printed_baffles(mat_lava: bpy.types.Material) -> dict:
     bmesh.ops.recalc_face_normals(bm_in, faces=bm_in.faces)
     obj_in = finalize_mesh_obj("OlympusAcousticBaffles_InnerRing", bm_in, mat_list, baffle_root)
 
-    # --- RING 2: OUTER STAGGERED 360° OPPOSITE-SLANTED (/, -34 deg) ACOUSTIC SPLITTER ARRAY (44 Vanes, h = 1.06 m) ---
+    # --- RING 2: OUTER STAGGERED OPPOSITE-SLANTED (/, -34 deg) ACOUSTIC SPLITTER ARRAY (w/ ENE Rover Pass!) ---
     bm_out = bmesh.new()
+    r_mid_out = 0.5 * (BAFFLE_OUTER_R0 + BAFFLE_OUTER_R1)
+    outer_kept = 0
     for vi in range(BAFFLE_VANES_PER_RING):
         az = (vi + 0.5) * step_deg  # Staggered half-pitch so deflected inner jet streams directly into outer chevron vanes!
+        if _in_rover_corridor(az, r_mid_out):
+            continue
+        outer_kept += 1
         _add_vertical_acoustic_vane(
             bm_out,
             az_deg=az,
@@ -2460,10 +2484,11 @@ def build_olympus_printed_baffles(mat_lava: bpy.types.Material) -> dict:
         obj.data.calc_loop_triangles()
         total_baffle_tris += len(obj.data.loop_triangles)
 
-    # Verify exact bounds & y_min == 0.0000 m across all 72 vertical acoustic baffles
+    # Verify exact bounds, y_min == 0.0000 m, and minimum clear rover corridor width along +22 deg!
     bpy.context.view_layer.update()
     b_min = [1e9, 1e9, 1e9]
     b_max = [-1e9, -1e9, -1e9]
+    min_corridor_half_w = 1e9
     for obj in baffle_objs:
         mw = obj.matrix_world
         for v in obj.data.vertices:
@@ -2475,6 +2500,9 @@ def build_olympus_printed_baffles(mat_lava: bpy.types.Material) -> dict:
             b_max[0] = max(b_max[0], gx)
             b_max[1] = max(b_max[1], gy)
             b_max[2] = max(b_max[2], gz)
+            if (gx * bx + gz * bz) > 0.0:
+                perp = abs(gx * (-bz) + gz * bx)
+                min_corridor_half_w = min(min_corridor_half_w, perp)
 
     # Export ONLY the Olympus Baffles hierarchy to olympus_printed_baffles.glb!
     bpy.ops.object.select_all(action="DESELECT")
@@ -2496,7 +2524,7 @@ def build_olympus_printed_baffles(mat_lava: bpy.types.Material) -> dict:
         export_extras=True,
     )
     print(f"[OLYMPUS BAFFLES] Exported GLB -> {OUT_BAFFLES_GLB} ({os.path.getsize(OUT_BAFFLES_GLB) / (1024 * 1024):.2f} MB)")
-    print(f"[OLYMPUS BAFFLES] TRIS={total_baffle_tris:,} (budget <= 12,000) | VANES={BAFFLE_VANES_PER_RING * 2} (2x{BAFFLE_VANES_PER_RING} counter-slanted {BAFFLE_INNER_CANT_DEG:+.0f}/{BAFFLE_OUTER_CANT_DEG:+.0f} deg 360 deg, ZERO gaps!)")
+    print(f"[OLYMPUS BAFFLES] TRIS={total_baffle_tris:,} (budget <= 12,000) | VANES={inner_kept}+{outer_kept}={inner_kept + outer_kept} | CLEAR CORRIDOR WIDTH={2.0 * min_corridor_half_w:.2f} m @ +{BAFFLE_BREACH_POLAR_DEG:.1f} deg")
     print(f"[OLYMPUS BAFFLES] BOUNDS min={[round(x, 4) for x in b_min]} max={[round(x, 4) for x in b_max]}")
 
     # Cleanly remove baffle objects from scene before exporting land_starship_01.glb so both GLBs are 100% pure!
@@ -2508,23 +2536,25 @@ def build_olympus_printed_baffles(mat_lava: bpy.types.Material) -> dict:
 
     return {
         "glb_file": os.path.basename(OUT_BAFFLES_GLB),
-        "design_type": "Continuous 360 deg Zero-Gap Counter-Slanted Herringbone (\\ +34 deg inner -> / -34 deg outer) Low Vertical 3D-Printed Lavacrete Acoustic Splitter Baffles",
+        "design_type": "Counter-Slanted Herringbone (\\ +34 deg inner -> / -34 deg outer) 3D-Printed Lavacrete Acoustic Splitter Baffles w/ +22 deg ENE Rover Corridor",
         "total_tris": total_baffle_tris,
         "tri_budget": 12000,
         "material_count": 1,
         "materials": [mat_lava.name],
         "draw_calls": 2,
         "ring_nodes": ["OlympusAcousticBaffles_InnerRing", "OlympusAcousticBaffles_OuterRing"],
-        "total_vanes": BAFFLE_VANES_PER_RING * 2,
+        "total_vanes": inner_kept + outer_kept,
+        "inner_ring_vanes": inner_kept,
+        "outer_ring_vanes": outer_kept,
         "inner_ring_slant_deg": BAFFLE_INNER_CANT_DEG,
         "outer_ring_slant_deg": BAFFLE_OUTER_CANT_DEG,
         "inner_ring_r_m": [round(BAFFLE_R_IN, 3), 17.80],
         "inner_ring_height_m": BAFFLE_INNER_H,
         "outer_ring_r_m": [18.15, round(BAFFLE_R_OUT, 3)],
         "outer_ring_height_m": BAFFLE_OUTER_H,
-        "coverage_deg": 360.0,
-        "gaps_count": 0,
-        "recommended_outer_regolith_berm_r_m": [22.0, 25.5, 31.5],
+        "rover_corridor_polar_deg": BAFFLE_BREACH_POLAR_DEG,
+        "rover_corridor_clear_width_m": round(2.0 * min_corridor_half_w, 3),
+        "recommended_outer_regolith_berm_r_m": [21.40, 26.55, 32.35],
         "bounds_godot": {
             "min": [round(x, 4) for x in b_min],
             "max": [round(x, 4) for x in b_max],

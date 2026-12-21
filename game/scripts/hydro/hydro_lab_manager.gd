@@ -47,6 +47,7 @@ var hud: HydroHudScript = null
 var npc_dialogue_panel: NpcDialoguePanelScript = null
 var mars_clock: Node = null
 var _crew_interactables_attached: bool = false
+var _orientation_signals_bound: bool = false
 var _crew_avatar_nodes: Dictionary = {} # npc_id -> Node3D
 
 var _hardware_root: Node3D = null
@@ -145,6 +146,12 @@ func _ready() -> void:
 		hud.visuals_sync_requested.connect(func(): _sync_all_visuals(0.0))
 	if hud.has_signal("autosave_requested"):
 		hud.autosave_requested.connect(func(): request_autosave())
+	if hud.has_signal("produce_request_fulfilled"):
+		hud.produce_request_fulfilled.connect(func(_rid: String, _res: Dictionary):
+			refresh_h2_produce_whiteboard()
+			_pc_screen_dirty = true
+			_sync_pc_screen(true)
+		)
 	hud.station_viewed.connect(func(_k: String, _tid: String, _aux: int, _sop: int): _sync_pc_screen(true))
 
 	npc_dialogue_panel = NpcDialoguePanelScript.new()
@@ -157,7 +164,15 @@ func _ready() -> void:
 		if hud != null:
 			hud.refresh_status()
 	)
+	if npc_dialogue_panel.has_signal("produce_request_fulfilled"):
+		npc_dialogue_panel.produce_request_fulfilled.connect(func(_rid: String, _nid: String, _res: Dictionary):
+			refresh_h2_produce_whiteboard()
+			_pc_screen_dirty = true
+			_sync_pc_screen(true)
+		)
 
+	if sim.has_signal("first_sprout_on_mars_achieved"):
+		sim.first_sprout_on_mars_achieved.connect(_on_first_sprout_on_mars)
 	if sim.economy != null and sim.economy.has_signal("economy_changed"):
 		sim.economy.economy_changed.connect(func():
 			_pc_screen_dirty = true
@@ -172,6 +187,7 @@ func _ready() -> void:
 		call_deferred("_try_auto_bind_mars_clock")
 	if not earth_tutorial_mode:
 		call_deferred("attach_crew_npc_interactables")
+		call_deferred("_try_bind_orientation_signals")
 	call_deferred("_inject_audio_options_into_settings")
 	_sync_pc_screen(true)
 	print("HydroLabManager ready in %s." % ("Earth TIST Training Bay" if earth_tutorial_mode else "H2 Player Lab"))
@@ -199,6 +215,134 @@ func _on_weather_changed(w_state: Dictionary) -> void:
 		hud.call("refresh_weather_banner")
 	if _is_camera_near(PREP_BENCH_POS, PC_SCREEN_ACTIVE_DIST_SQ):
 		_sync_pc_screen(false)
+
+
+func _on_first_sprout_on_mars(info: Dictionary) -> void:
+	if earth_tutorial_mode:
+		return
+	if hud != null and hud.has_method("show_first_sprout_celebration"):
+		hud.call("show_first_sprout_celebration", info)
+	_pc_screen_dirty = true
+	_sync_pc_screen(true)
+	if is_inside_tree():
+		var tree := get_tree()
+		var routines := tree.get_first_node_in_group("hab1_crew_routines") if tree != null else null
+		if routines != null and is_instance_valid(routines) and routines.has_method("trigger_first_sprout_gathering"):
+			routines.call("trigger_first_sprout_gathering", info)
+
+
+func _try_bind_orientation_signals() -> bool:
+	if earth_tutorial_mode or _orientation_signals_bound or not is_inside_tree():
+		return _orientation_signals_bound
+	var tree := get_tree()
+	if tree == null:
+		return false
+	var routines := tree.get_first_node_in_group("hab1_crew_routines")
+	if routines == null or not is_instance_valid(routines):
+		return false
+	return bind_orientation_routines(routines)
+
+
+func bind_orientation_routines(routines: Node) -> bool:
+	if routines == null or not is_instance_valid(routines):
+		return false
+	var bound_any := false
+	if routines.has_signal("orientation_stage_changed"):
+		if not routines.is_connected("orientation_stage_changed", _on_orientation_stage_changed):
+			routines.connect("orientation_stage_changed", _on_orientation_stage_changed)
+		bound_any = true
+	if routines.has_signal("orientation_completed"):
+		if not routines.is_connected("orientation_completed", _on_orientation_completed):
+			routines.connect("orientation_completed", _on_orientation_completed)
+		bound_any = true
+	if bound_any:
+		_orientation_signals_bound = true
+	return bound_any
+
+
+func _on_orientation_stage_changed(_stage_id: String, speaker: String, line: String, _target_world: Variant = Vector3.ZERO) -> void:
+	if hud != null and hud.has_method("show_orientation_subtitle"):
+		hud.call("show_orientation_subtitle", speaker, line)
+
+
+func _on_orientation_completed(_skipped: bool = false) -> void:
+	if hud != null and hud.has_method("hide_orientation_subtitle"):
+		hud.call("hide_orientation_subtitle")
+
+
+func skip_arrival_orientation() -> bool:
+	var skipped := false
+	if is_inside_tree():
+		var tree := get_tree()
+		var routines := tree.get_first_node_in_group("hab1_crew_routines") if tree != null else null
+		if routines != null and is_instance_valid(routines) and routines.has_method("skip_h2_arrival_orientation"):
+			routines.call("skip_h2_arrival_orientation")
+			skipped = true
+	if hud != null and hud.has_method("hide_orientation_subtitle"):
+		hud.call("hide_orientation_subtitle")
+		skipped = true
+	return skipped
+
+
+func _unhandled_input(event: InputEvent) -> void:
+	if earth_tutorial_mode:
+		return
+	if event is InputEventKey:
+		var kev := event as InputEventKey
+		if kev.pressed and not kev.echo and kev.keycode == KEY_K:
+			if hud != null and hud.has_method("is_orientation_active") and bool(hud.call("is_orientation_active")) and not is_modal_open():
+				skip_arrival_orientation()
+				var vp := get_viewport()
+				if vp != null:
+					vp.set_input_as_handled()
+
+
+func refresh_h2_produce_whiteboard() -> bool:
+	if sim == null or sim.economy == null or not is_inside_tree():
+		return false
+	var note := String(sim.economy.h2_whiteboard_note).strip_edges()
+	if note == "":
+		return false
+	var tree := get_tree()
+	if tree == null or tree.root == null:
+		return false
+	var targets: Array[Node] = []
+	for n in tree.get_nodes_in_group("h2_produce_whiteboard"):
+		if is_instance_valid(n) and not (n in targets):
+			targets.append(n)
+	var by_name := tree.root.find_child("h2_produce_whiteboard", true, false)
+	if by_name != null and is_instance_valid(by_name) and not (by_name in targets):
+		targets.append(by_name)
+	var updated := false
+	for t: Node in targets:
+		if t.has_method("set_whiteboard_note"):
+			t.call("set_whiteboard_note", note)
+			updated = true
+		elif t is Label3D:
+			(t as Label3D).text = note
+			updated = true
+		elif t is Label:
+			(t as Label).text = note
+			updated = true
+		elif t is RichTextLabel:
+			(t as RichTextLabel).text = note
+			updated = true
+		else:
+			var sub_l3d := t.find_child("Label3D", true, false)
+			if sub_l3d is Label3D:
+				(sub_l3d as Label3D).text = note
+				updated = true
+			else:
+				for c in t.get_children():
+					if c is Label3D:
+						(c as Label3D).text = note
+						updated = true
+						break
+					elif c is Label:
+						(c as Label).text = note
+						updated = true
+						break
+	return updated
 
 
 func _inject_audio_options_into_settings() -> void:
@@ -491,6 +635,7 @@ func apply_loaded_hydro_state(state: Dictionary) -> bool:
 		_try_auto_bind_mars_clock()
 	_sync_all_visuals(0.0)
 	_sync_pc_screen(true)
+	refresh_h2_produce_whiteboard()
 	if hud != null:
 		hud.refresh_status()
 	return true
@@ -1048,6 +1193,8 @@ func _process(delta: float) -> void:
 
 	if not earth_tutorial_mode and not _crew_interactables_attached:
 		attach_crew_npc_interactables()
+		if not _orientation_signals_bound:
+			_try_bind_orientation_signals()
 
 	if build_mode:
 		_update_build_ghost()

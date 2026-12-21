@@ -45,6 +45,7 @@ func _init() -> void:
 	_test_1tier_545_layout_and_eco_pump(failures)
 	_test_hero_sprout_variance_first_mars_milestone_and_b03_b04_suite(failures)
 	_test_phase2_crew_unlocks_basalt_compost_and_mars_weather(failures)
+	_test_c6_mature_crops_and_stress_cues(failures)
 
 	if failures.is_empty():
 		print("PASS: all HydroSim verification checks succeeded.")
@@ -3011,6 +3012,141 @@ func _test_phase2_crew_unlocks_basalt_compost_and_mars_weather(failures: Array[S
 	_assert(bool(sim_rt.racks[rk1]["tou_daytime_only"]) and String(sim_rt.racks[rk3_id]["type"]) == "nft_3tier" and bool(sim_rt.reservoirs[res_t]["doser_firmware_v2"]), "Round-trip preserved Cal TOU, Nadya nft_3tier & Ollie v2.0 doser flags", failures)
 	_assert(sim_rt.basalt_wool_plugs == sim.basalt_wool_plugs and absf(sim_rt.compost_tea_ml - sim.compost_tea_ml) < 0.01 and absf(sim_rt.total_compost_tea_dosed_ml - sim.total_compost_tea_dosed_ml) < 0.01, "Round-trip preserved Basalt Wool plugs & Keiko compost tea stocks", failures)
 	_assert(eco_rt.is_spe_shelter_active() and eco_rt.airlock_cycles_billed == 2 and eco_rt.ship6_freeze_evaluated and eco_rt.is_unlock_active("tessa_leachate_certified"), "Round-trip preserved SPE storm state, airlock cycles, Ship-06 freeze & Phase 2 unlocks", failures)
+
+
+func _test_c6_mature_crops_and_stress_cues(failures: Array[String]) -> void:
+	print("[Test C6] Mid & mature botanical meshes, DWC air-gap tubers, stress cues & O(1) cache stability...")
+	var fac = HydroMeshFactoryScript.new()
+	fac.prewarm_caches()
+	var req_keys := [
+		"lettuce_outer_whorl",
+		"lettuce_inner_whorl",
+		"lettuce_inner_tips",
+		"lettuce_heart",
+		"tomato_fruits",
+		"tomato_fruits_late",
+		"tomato_ber",
+		"potato_tubers",
+		"potato_airgap_tubers",
+		"potato_stolons",
+		"dwc_hw_20l",
+		"dwc_hw_40l",
+		"dwc_basket_ring",
+	]
+	for k in req_keys:
+		_assert(fac._mesh_cache.has(k), "prewarm_caches populated _mesh_cache['%s']" % k, failures)
+
+	var stage_root := Node3D.new()
+	root.add_child(stage_root)
+	var p_root := Node3D.new()
+	stage_root.add_child(p_root)
+	var pvis: Dictionary = fac._populate_lettuce_rosette(p_root)
+
+	# Verify tiny < 4 cm sub-parts keep cast_shadow = OFF for 144 Hz lab perf
+	var no_shadow_keys := ["heart_mi", "tip_mi", "ber_mi", "lenticel_mi", "airgap_lenticel_mi", "dwc_root_mi"]
+	for nk in no_shadow_keys:
+		var mi := pvis.get(nk, null) as MeshInstance3D
+		_assert(mi != null and mi.cast_shadow == GeometryInstance3D.SHADOW_CASTING_SETTING_OFF, "%s keeps cast_shadow = OFF" % nk, failures)
+
+	# Record mesh cache size & mesh references before repeated updates (0 per-update mesh leaks!)
+	var cache_count_before: int = fac._mesh_cache.size()
+	var outer_mesh_ref: Mesh = (pvis["outer_mi"] as MeshInstance3D).mesh
+	var heart_mesh_ref: Mesh = (pvis["heart_mi"] as MeshInstance3D).mesh
+	var fruit_mesh_ref: Mesh = (pvis["fruit_mi"] as MeshInstance3D).mesh
+	var ag_tuber_mesh_ref: Mesh = (pvis["airgap_tuber_mi"] as MeshInstance3D).mesh
+
+	# 1. Mature Healthy Butterhead Lettuce (compact luminous lime-yellow butterhead heart + green ruffled rosette)
+	var lettuce_ok := {
+		"id": "p_c6_let", "crop_key": "lettuce", "alive": true, "stage": "harvestable",
+		"dry_kg": 0.011, "tissue_water_kg": 0.165, "age_h": 650.0,
+		"tipburn": 0.0, "old_leaf_chlorosis": 0.0, "new_leaf_chlorosis": 0.0, "wilt": 0.0,
+	}
+	fac.update_plant_visual(p_root, pvis, lettuce_ok)
+	var heart_mi := pvis["heart_mi"] as MeshInstance3D
+	var heart_col: Color = (pvis["heart_mat"] as StandardMaterial3D).albedo_color
+	var outer_let_col: Color = (pvis["outer_mat"] as StandardMaterial3D).albedo_color
+	_assert(heart_mi.visible and heart_mi.scale.x >= 0.95, "Mature Butterhead Lettuce shows full swollen butterhead heart (scale=%.2f)" % heart_mi.scale.x, failures)
+	_assert(heart_col.g > outer_let_col.g + 0.12 and heart_col.r > outer_let_col.r + 0.15, "Butterhead heart displays luminous lime-yellow tone vs outer emerald foliage", failures)
+
+	# 2. Lettuce Tipburn + Chlorosis Stress Cues
+	var lettuce_tb := lettuce_ok.duplicate()
+	lettuce_tb["tipburn"] = 0.85
+	fac.update_plant_visual(p_root, pvis, lettuce_tb)
+	var tip_col: Color = (pvis["tip_mat"] as StandardMaterial3D).albedo_color
+	var tip_mat := pvis["tip_mat"] as StandardMaterial3D
+	_assert(tip_col.r < 0.24 and tip_col.g < 0.16 and tip_mat.roughness > 0.80 and not tip_mat.backlight_enabled, "Lettuce tipburn scorches inner tips dark necrotic brown (r=%.2f, g=%.2f)" % [tip_col.r, tip_col.g], failures)
+
+	var lettuce_ch := lettuce_ok.duplicate()
+	lettuce_ch["old_leaf_chlorosis"] = 0.90
+	lettuce_ch["new_leaf_chlorosis"] = 0.90
+	fac.update_plant_visual(p_root, pvis, lettuce_ch)
+	var chlor_col: Color = (pvis["outer_mat"] as StandardMaterial3D).albedo_color
+	_assert(chlor_col.r > 0.65 and chlor_col.g > 0.68 and chlor_col.b < 0.30, "Chlorosis shifts foliage smoothly from emerald green to pale yellow-lime (rgb=%.2f,%.2f,%.2f)" % [chlor_col.r, chlor_col.g, chlor_col.b], failures)
+
+	# 3. Red Robin Dwarf Tomato: Pale Green -> Amber-Orange -> Crimson Ripening + BER Bottom Caps
+	var tom_green := {
+		"id": "p_c6_tom", "crop_key": "tomato", "alive": true, "stage": "fruiting",
+		"dry_kg": 0.032, "tissue_water_kg": 0.240, "age_h": 980.0,
+		"fruit_fresh_g": 12.0, "blossom_end_rot": 0.0, "wilt": 0.0,
+	}
+	fac.update_plant_visual(p_root, pvis, tom_green)
+	var col_green: Color = (pvis["fruit_mat"] as StandardMaterial3D).albedo_color
+	_assert((pvis["fruit_grp"] as Node3D).visible and col_green.g > col_green.r + 0.15, "Early tomato fruit cluster starts glossy pale lime-green (rgb=%.2f,%.2f,%.2f)" % [col_green.r, col_green.g, col_green.b], failures)
+
+	var tom_amber := tom_green.duplicate()
+	tom_amber["fruit_fresh_g"] = 60.0
+	fac.update_plant_visual(p_root, pvis, tom_amber)
+	var col_amber: Color = (pvis["fruit_mat"] as StandardMaterial3D).albedo_color
+	_assert(col_amber.r > 0.80 and col_amber.g > 0.38 and col_amber.g < 0.66, "Mid-ripening tomato hits warm amber-orange breaker (rgb=%.2f,%.2f,%.2f)" % [col_amber.r, col_amber.g, col_amber.b], failures)
+
+	var tom_ripe := tom_green.duplicate()
+	tom_ripe["stage"] = "harvestable"
+	tom_ripe["fruit_fresh_g"] = 148.0
+	fac.update_plant_visual(p_root, pvis, tom_ripe)
+	var col_red: Color = (pvis["fruit_mat"] as StandardMaterial3D).albedo_color
+	var col_late: Color = (pvis["fruit_late_mat"] as StandardMaterial3D).albedo_color
+	_assert(col_red.r > 0.72 and col_red.g < 0.22 and col_late.g > col_red.g + 0.04, "Ripe tomato shows glossy crimson primary trusses + warmer breaker distal trusses", failures)
+	_assert(not (pvis["ber_mi"] as MeshInstance3D).visible, "Healthy tomato hides BER necrotic caps", failures)
+
+	var tom_ber := tom_ripe.duplicate()
+	tom_ber["blossom_end_rot"] = 0.78
+	fac.update_plant_visual(p_root, pvis, tom_ber)
+	var ber_col: Color = (pvis["ber_mat"] as StandardMaterial3D).albedo_color
+	_assert((pvis["ber_mi"] as MeshInstance3D).visible and ber_col.r < 0.18 and ber_col.g < 0.10, "Tomato BER reveals dark sunken leathery brown-black bottom caps", failures)
+
+	# 4. Norland Red Potato: Visible Air-Gap Tubers + Hypoxia Lenticels / Soft Rot / Wilted Haulm Droop
+	var pot_ok := {
+		"id": "p_c6_pot", "crop_key": "potato", "alive": true, "stage": "harvestable",
+		"dry_kg": 0.060, "tissue_water_kg": 0.340, "age_h": 1450.0,
+		"tuber_fresh_g": 240.0, "tuber_submersion": 0.0, "tuber_rot": 0.0, "wilt": 0.0,
+	}
+	fac.update_plant_visual(p_root, pvis, pot_ok)
+	var ag_grp := pvis["airgap_tuber_grp"] as Node3D
+	var tub_col_ok: Color = (pvis["tuber_mat"] as StandardMaterial3D).albedo_color
+	var healthy_canopy_rot_x: float = (pvis["crop_rigs"]["potato"]["canopy"] as Node3D).rotation.x
+	var healthy_root_sy: float = p_root.scale.y
+	_assert(ag_grp.visible and (pvis["tuber_grp"] as Node3D).visible and tub_col_ok.r > tub_col_ok.g + 0.25, "Mature Norland Potato renders visible mottled rose-red tubers inside air-gap zone", failures)
+	_assert(not (pvis["airgap_lenticel_mi"] as MeshInstance3D).visible, "Healthy air-gap tubers show zero hypoxic lenticel swelling", failures)
+
+	var pot_hyp := pot_ok.duplicate()
+	pot_hyp["tuber_submersion"] = 0.85
+	pot_hyp["tuber_rot"] = 0.72
+	fac.update_plant_visual(p_root, pvis, pot_hyp)
+	var tub_col_rot: Color = (pvis["tuber_mat"] as StandardMaterial3D).albedo_color
+	var hyp_canopy_rot_x: float = (pvis["crop_rigs"]["potato"]["canopy"] as Node3D).rotation.x
+	_assert((pvis["airgap_lenticel_mi"] as MeshInstance3D).visible and (pvis["lenticel_mi"] as MeshInstance3D).visible, "Flooded potato displays hypoxic swollen lenticels on air-gap & basket tubers", failures)
+	_assert(tub_col_rot.r < 0.34 and (tub_col_rot.r - tub_col_rot.g) < 0.10, "Hypoxic/soft-rot potato tubers darken to dull soggy brown-grey (rgb=%.2f,%.2f,%.2f)" % [tub_col_rot.r, tub_col_rot.g, tub_col_rot.b], failures)
+	_assert(p_root.scale.y < healthy_root_sy * 0.78 and hyp_canopy_rot_x > healthy_canopy_rot_x + 0.14, "Hypoxic potato haulm visibly wilts & droops (sy %.2f->%.2f, slump %.2f->%.2f rad)" % [healthy_root_sy, p_root.scale.y, healthy_canopy_rot_x, hyp_canopy_rot_x], failures)
+
+	# 5. Repeated updates cause 0 mesh cache growth / 0 mesh leaks
+	for _i in range(20):
+		fac.update_plant_visual(p_root, pvis, lettuce_ok)
+		fac.update_plant_visual(p_root, pvis, tom_ripe)
+		fac.update_plant_visual(p_root, pvis, pot_hyp)
+	_assert(fac._mesh_cache.size() == cache_count_before, "20x visual updates allocated 0 new cached meshes (%d == %d)" % [fac._mesh_cache.size(), cache_count_before], failures)
+	_assert((pvis["outer_mi"] as MeshInstance3D).mesh == outer_mesh_ref and (pvis["heart_mi"] as MeshInstance3D).mesh == heart_mesh_ref and (pvis["fruit_mi"] as MeshInstance3D).mesh == fruit_mesh_ref and (pvis["airgap_tuber_mi"] as MeshInstance3D).mesh == ag_tuber_mesh_ref, "All botanical MeshInstance3Ds preserve exact cached ArrayMesh references across updates", failures)
+
+	stage_root.queue_free()
 
 
 

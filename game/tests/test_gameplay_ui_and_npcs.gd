@@ -10,6 +10,20 @@ extends SceneTree
 ##    (including Ollie fix_probe_cable clearing Sol 1 transit drift & Kwame -> Mei basalt chain).
 ## 4. Options menu (O) Block 2 Construction Inspector scrubber drives Wave2ConstructionController
 ##    debug_sol_override across stages and resets cleanly to -1.0 (Live Sol).
+## 5. Sol 1 EDL Transit-Crumbled Rockwool Notice (HUD pill + Lab PC dismissible card).
+## 6. Formal First Sprout on Mars celebration banner + celebratory NPC dialogue.
+## 7. Lab PC SHIP-06 Manifest & 26-Month Synodic Calendar tab (add/remove/Sol 480 lock + desk monitor).
+## 8. Crew Produce Requests delivery in Lab PC & NpcDialoguePanel + H2 whiteboard refresh.
+## 9. Non-blocking Arrival Orientation subtitle strip (stage updates, skip, completion).
+
+class MockOrientationRoutines:
+	extends Node
+	signal orientation_stage_changed(stage_id: String, speaker: String, line: String, target_world: Vector3)
+	signal orientation_completed(skipped: bool)
+	var skip_called: bool = false
+	func skip_h2_arrival_orientation() -> void:
+		skip_called = true
+		orientation_completed.emit(true)
 
 const MAIN_SCENE_PATH := "res://scenes/main.tscn"
 const EXPECTED_CREW_IDS: Array[String] = [
@@ -280,6 +294,196 @@ func _run_suite() -> void:
 		_assert(float(w2_ctrl.get("debug_sol_override")) < 0.0, "Scrubber cleanly resets Wave2ConstructionController back to Live Sol (-1.0)", failures)
 	walk_cam.call("set_settings_open", false)
 	await process_frame
+
+	# ------------------------------------------------------------------
+	# 5. SOL 1 EDL TRANSIT-CRUMBLED ROCKWOOL NOTICE (HUD PILL + LAB PC CARD)
+	# ------------------------------------------------------------------
+	print("[Test 5] Sol 1 EDL Transit-Crumbled Rockwool Notice...")
+	var edl_before: Dictionary = sim.call("get_edl_transit_damage_report")
+	_assert(bool(edl_before.get("affected", false)) and not bool(edl_before.get("acknowledged", false)),
+		"Mars Sol 1 starts with unacknowledged EDL rockwool transit fault", failures)
+	hud.call("refresh_edl_hud_notice")
+	await process_frame
+	var edl_pill := hud.find_child("EdlHudAlertPill", true, false) as Control
+	_assert(edl_pill != null and edl_pill.visible, "Top-center EDL alert pill is visible before acknowledging", failures)
+
+	hud.call("open_station", "lab_pc", "lab_pc")
+	await process_frame
+	var edl_banner := hud.find_child("EdlTransitBanner", true, false) as Control
+	var ack_edl_btn := hud.find_child("AckEdlNoticeBtn", true, false) as Button
+	_assert(edl_banner != null and edl_banner.visible and ack_edl_btn != null,
+		"Lab PC renders dismissible EDL Transit-Crumbled Rockwool banner & Acknowledge button", failures)
+	if ack_edl_btn != null:
+		ack_edl_btn.emit_signal("pressed")
+		await process_frame
+	var edl_after: Dictionary = sim.call("get_edl_transit_damage_report")
+	_assert(bool(edl_after.get("acknowledged", false)) and (edl_banner == null or not edl_banner.visible),
+		"Clicking Acknowledge dismisses EDL banner and records acknowledgement on sim", failures)
+	hud.call("close_modal")
+	await process_frame
+	_assert(edl_pill != null and not edl_pill.visible, "EDL HUD alert pill stays hidden after acknowledgement", failures)
+
+	# ------------------------------------------------------------------
+	# 6. FORMAL FIRST SPROUT ON MARS BANNER + CELEBRATORY NPC DIALOGUE
+	# ------------------------------------------------------------------
+	print("[Test 6] Formal First Sprout celebration banner & crew celebratory dialogue...")
+	var fs_info := {
+		"code": "first_sprout_on_mars",
+		"sol": 2,
+		"crop_key": "lettuce",
+		"cultivar": "Waldmann's Green Lettuce",
+		"container": "Mini-DWC Tray #1",
+		"grant_usd": 25000.0,
+		"ship06_bonus_mass_kg": 25.0,
+		"goodwill_bonus": 8,
+		"crew_rally": true,
+	}
+	econ.call("notify_first_mars_sprout", fs_info)
+	sim.emit_signal("first_sprout_on_mars_achieved", fs_info)
+	await process_frame
+	var fs_banner := hud.find_child("FirstSproutBanner", true, false) as Control
+	var fs_title := hud.find_child("FirstSproutTitleLabel", true, false) as Label
+	var fs_body := hud.find_child("FirstSproutBodyLabel", true, false) as Label
+	var fs_dismiss := hud.find_child("DismissFirstSproutBtn", true, false) as Button
+	_assert(fs_banner != null and fs_banner.visible and fs_title != null and fs_title.text.find("FIRST TERRESTRIAL PLANT ON MARS") >= 0,
+		"First Sprout signal displays TIST Mission Milestone celebration banner", failures)
+	_assert(fs_body != null and fs_body.text.find("$25,000") >= 0 and fs_body.text.find("25 kg") >= 0,
+		"First Sprout banner shows +$25,000 TIST Press Grant & +25 kg SHIP-06 quota", failures)
+	if fs_dismiss != null:
+		fs_dismiss.emit_signal("pressed")
+		await process_frame
+	_assert(fs_banner != null and not fs_banner.visible, "Dismiss button hides First Sprout celebration banner", failures)
+
+	hydro_mgr.call("open_npc_dialogue", "tessa")
+	await process_frame
+	var npc_fs_banner := npc_panel.find_child("NpcFirstSproutBanner", true, false) as Control
+	var npc_fs_lbl := npc_panel.find_child("NpcFirstSproutLabel", true, false) as Label
+	_assert(npc_fs_banner != null and npc_fs_banner.visible and npc_fs_lbl != null and npc_fs_lbl.text.find("FIRST SPROUT ON MARS") >= 0,
+		"NpcDialoguePanel renders celebratory First Sprout dialogue banner once recorded", failures)
+	npc_panel.call("close")
+	await process_frame
+
+	# ------------------------------------------------------------------
+	# 7. LAB PC SHIP-06 MANIFEST & 26-MONTH SYNODIC CALENDAR TAB
+	# ------------------------------------------------------------------
+	print("[Test 7] Lab PC SHIP-06 Manifest & 26-Month Synodic Calendar tab...")
+	hud.call("open_station", "lab_pc", "lab_pc")
+	hud.call("set_pc_tab", "ship06")
+	await process_frame
+	var cal_card := hud.find_child("SynodicTimelineCard", true, false) as Control
+	var sprout_badge := hud.find_child("MilestoneBadge_first_sprout_on_mars", true, false) as Control
+	var add_let_btn := hud.find_child("Ship06Add_seed_lettuce_case", true, false) as Button
+	var rem_let_btn := hud.find_child("Ship06Rem_seed_lettuce_case", true, false) as Button
+	var qty_let_lbl := hud.find_child("Ship06Qty_seed_lettuce_case", true, false) as Label
+	_assert(cal_card != null and sprout_badge != null and add_let_btn != null and rem_let_btn != null,
+		"SHIP-06 / Calendar tab renders synodic timeline, badges, and requisition cart buttons", failures)
+
+	var desk_ship06: Dictionary = hud.call("get_pc_screen_state")
+	_assert(String(desk_ship06.get("title", "")).find("SHIP-06") >= 0,
+		"24-inch desk monitor mirrors SHIP-06 / Calendar tab", failures)
+
+	var cash_before_cart := float(econ.get("cash_balance"))
+	if add_let_btn != null:
+		add_let_btn.emit_signal("pressed")
+		await process_frame
+	var man_after_add: Dictionary = econ.call("get_ship06_manifest_summary")
+	_assert(absf(float(man_after_add.get("used_kg", 0.0)) - 0.4) < 0.01 and absf((cash_before_cart - float(econ.get("cash_balance"))) - 4200.0) < 0.5,
+		"Clicking SHIP-06 [+] adds 0.4 kg lettuce seed case & deducts $4,200", failures)
+	_assert(qty_let_lbl != null and qty_let_lbl.text == "Qty 1", "SHIP-06 cart updates item quantity label to Qty 1", failures)
+
+	if rem_let_btn != null:
+		rem_let_btn.emit_signal("pressed")
+		await process_frame
+	var man_after_rem: Dictionary = econ.call("get_ship06_manifest_summary")
+	_assert(float(man_after_rem.get("used_kg", 0.0)) < 0.01 and absf(float(econ.get("cash_balance")) - cash_before_cart) < 0.5,
+		"Clicking SHIP-06 [-] removes item, frees mass, and refunds cash", failures)
+
+	# Verify zero ASCII >= or <= across SHIP-06 / Calendar tab
+	var ship06_texts: PackedStringArray = []
+	_collect_visible_text(hud, ship06_texts)
+	var joined_ship06 := "\n".join(ship06_texts)
+	_assert(joined_ship06.find(">=") < 0 and joined_ship06.find("<=") < 0,
+		"Zero ASCII '>=' or '<=' in Lab PC SHIP-06 / Calendar UI", failures)
+
+	# Verify Sol 480 Manifest Lock state disables cart buttons & shows locked banner
+	var saved_sol := int(econ.get("current_sol"))
+	econ.set("current_sol", 480)
+	hud.call("_refresh_modal_in_place")
+	await process_frame
+	var locked_banner := hud.find_child("Ship06LockedBanner", true, false) as Control
+	_assert(locked_banner != null and locked_banner.visible and add_let_btn != null and add_let_btn.disabled,
+		"Sol 480 lock displays MANIFEST LOCKED banner and disables SHIP-06 cart controls", failures)
+	econ.set("current_sol", saved_sol)
+	hud.call("_refresh_modal_in_place")
+	await process_frame
+
+	# ------------------------------------------------------------------
+	# 8. CREW PRODUCE REQUESTS (LAB PC + NPC DIALOGUE + H2 WHITEBOARD)
+	# ------------------------------------------------------------------
+	print("[Test 8] Crew Produce Requests delivery in Lab PC & NpcDialoguePanel + H2 Whiteboard...")
+	econ.call("record_harvest_yield", "lettuce", 2000.0, {"alive": true, "crop_key": "lettuce", "stage": "harvestable"})
+	econ.call("record_harvest_yield", "tomato", 2000.0, {"alive": true, "crop_key": "tomato", "stage": "harvestable"})
+	econ.call("record_harvest_yield", "potato", 2000.0, {"alive": true, "crop_key": "potato", "stage": "harvestable"})
+	hud.call("_refresh_modal_in_place")
+	await process_frame
+
+	var mock_wb := Label3D.new()
+	mock_wb.name = "h2_produce_whiteboard"
+	mock_wb.add_to_group("h2_produce_whiteboard")
+	mock_wb.text = "INITIAL"
+	main_root.add_child(mock_wb)
+
+	var mateo_req_btn := hud.find_child("DeliverReqBtn_req_mateo_dinner", true, false) as Button
+	_assert(mateo_req_btn != null and not mateo_req_btn.disabled,
+		"Lab PC enables Deliver Fresh Harvest button for Mateo's H1 Pioneer Dinner when stocked", failures)
+	var cash_pre_mateo := float(econ.get("cash_balance"))
+	var bonus_pre_mateo := float((econ.call("get_ship06_manifest_summary") as Dictionary).get("bonus_kg", 0.0))
+	if mateo_req_btn != null:
+		mateo_req_btn.emit_signal("pressed")
+		await process_frame
+	var bonus_post_mateo := float((econ.call("get_ship06_manifest_summary") as Dictionary).get("bonus_kg", 0.0))
+	_assert(absf((float(econ.get("cash_balance")) - cash_pre_mateo) - 12000.0) < 0.5 and absf((bonus_post_mateo - bonus_pre_mateo) - 10.0) < 0.01,
+		"Delivering Mateo's request in Lab PC awards +$12,000 & +10 kg SHIP-06 mass", failures)
+	hud.call("close_modal")
+	await process_frame
+
+	# Deliver Tessa's sourdough request directly inside NpcDialoguePanel -> updates H2 whiteboard!
+	hydro_mgr.call("open_npc_dialogue", "tessa")
+	await process_frame
+	var tessa_req_btn := npc_panel.find_child("NpcDeliverReq_req_tessa_sourdough", true, false) as Button
+	_assert(tessa_req_btn != null and not tessa_req_btn.disabled,
+		"NpcDialoguePanel exposes direct Deliver Fresh Harvest button for Tessa's sourdough request", failures)
+	if tessa_req_btn != null:
+		tessa_req_btn.emit_signal("pressed")
+		await process_frame
+	_assert(String(econ.get("h2_whiteboard_note")).find("Tessa") >= 0 and mock_wb.text.find("Tessa") >= 0,
+		"Fulfilling Tessa's request via NPC dialogue updates economy.h2_whiteboard_note & refreshes h2_produce_whiteboard", failures)
+	npc_panel.call("close")
+	await process_frame
+
+	# ------------------------------------------------------------------
+	# 9. NON-BLOCKING ARRIVAL ORIENTATION SUBTITLE STRIP
+	# ------------------------------------------------------------------
+	print("[Test 9] Non-blocking Arrival Orientation subtitle strip...")
+	var mock_ori := MockOrientationRoutines.new()
+	main_root.add_child(mock_ori)
+	var ori_bound := bool(hydro_mgr.call("bind_orientation_routines", mock_ori))
+	_assert(ori_bound, "HydroLabManager duck-type binds orientation_stage_changed & orientation_completed signals", failures)
+	mock_ori.emit_signal("orientation_stage_changed", "h2_intro", "Dr. Tessa Lindholm", "Welcome to the H2 Agronomy Suite!", Vector3.ZERO)
+	await process_frame
+	var ori_bar := hud.find_child("OrientationSubtitleBar", true, false) as Control
+	var ori_lbl := hud.find_child("OrientationSubtitleLabel", true, false) as Label
+	_assert(ori_bar != null and ori_bar.visible and ori_lbl != null and ori_lbl.text.find("Dr. Tessa Lindholm") >= 0 and ori_lbl.text.find("[K] Skip Tour") >= 0,
+		"orientation_stage_changed displays bottom-center orientation subtitle with [K] Skip Tour hint", failures)
+	mock_ori.emit_signal("orientation_completed", false)
+	await process_frame
+	_assert(ori_bar != null and not ori_bar.visible, "orientation_completed cleanly hides orientation subtitle strip", failures)
+
+	mock_ori.emit_signal("orientation_stage_changed", "h2_pc", "Dr. Tessa Lindholm", "Check the Lab PC for your TIST SOPs.", Vector3.ZERO)
+	await process_frame
+	hydro_mgr.call("skip_arrival_orientation")
+	await process_frame
+	_assert(ori_bar != null and not ori_bar.visible, "skip_arrival_orientation cleanly dismisses orientation subtitle", failures)
 
 	main_root.queue_free()
 	await process_frame

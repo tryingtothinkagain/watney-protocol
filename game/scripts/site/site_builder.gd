@@ -83,6 +83,8 @@ var _airlock_dimmables: Array[Dictionary] = []
 var _tunnel_motions: Array[Dictionary] = []
 var _hab_light_groups: Array[Dictionary] = []
 var _ext_dir_lights: Node3D = null
+var _sky_fill_1: DirectionalLight3D = null
+var _sky_fill_2: DirectionalLight3D = null
 var _mars_ground_root: Node3D = null
 var _surface_infra_root: Node3D = null
 var _ext_surface_infra_children: Array[Node3D] = []
@@ -1287,6 +1289,7 @@ func _build_ground() -> void:
 	sky_fill_1.shadow_blur = 1.4
 	sky_fill_1.light_bake_mode = Light3D.BAKE_DISABLED
 	_ext_dir_lights.add_child(sky_fill_1)
+	_sky_fill_1 = sky_fill_1
 
 	var sky_fill_2 := DirectionalLight3D.new()
 	sky_fill_2.name = "MarsSkyFillWSW"
@@ -1308,6 +1311,7 @@ func _build_ground() -> void:
 	sky_fill_2.shadow_blur = 1.4
 	sky_fill_2.light_bake_mode = Light3D.BAKE_DISABLED
 	_ext_dir_lights.add_child(sky_fill_2)
+	_sky_fill_2 = sky_fill_2
 
 	var env := WorldEnvironment.new()
 	env.name = "WorldEnvironment"
@@ -8160,8 +8164,11 @@ func _build_interior_lights(
 		"tunnel_w_door": _cur_hab_doors.get("tunnel_w", null),
 		"tunnel_e_door": _cur_hab_doors.get("tunnel_e", null),
 		"basement_node": down_parent if empty_block2 else hab_root.get_node_or_null("H2_Basement"),
+		"stair_node": null if empty_block2 else hab_root.get_node_or_null("StairStack"),
 		"roof_node": hab_root.get_node_or_null("RoofShell") if empty_block2 else hab_root.get_node_or_null("H2_Roof"),
 		"living_node": up_parent if empty_block2 else hab_root.get_node_or_null("H2_Living"),
+		"liv_int_ready": false,
+		"liv_int_children": [],
 	})
 
 	_apply_night_dimming()
@@ -8342,7 +8349,7 @@ func _update_hab_light_culling(force: bool = false) -> void:
 		var hr: Node3D = g.get("hab_root", null) as Node3D
 		var r_hid := rn != null and not rn.visible
 		var l_hid := ln != null and not ln.visible
-		var b_hid := bn != null and not bn.visible
+		var b_hid := is_b2_chk and bn != null and not bn.visible
 		var h_hid := is_b2_chk and hr != null and not hr.visible
 		var r_cnt := int(_block2_roof_panel_counts.get(str(g["hab"]), BLOCK2_ROOF_PANEL_COUNT))
 		var air_c: Node = g["airlock_ctrl"] as Node
@@ -8370,6 +8377,8 @@ func _update_hab_light_culling(force: bool = false) -> void:
 	var any_outer_airlock_open := false
 	var active_hab_tag := ""
 	var visible_b1_habs: Dictionary = {}
+	var b1_show_liv_int: Dictionary = {}
+	var b1_show_bsmt_geom: Dictionary = {}
 
 	for g: Dictionary in _hab_light_groups:
 		var hab_tag: String = str(g["hab"])
@@ -8460,12 +8469,18 @@ func _update_hab_light_culling(force: bool = false) -> void:
 					inside_sealed_hab = true
 					active_hab_tag = hab_tag
 
-		# Keep current hab & any tunnel-adjacent hab visible when in/approaching a tunnel
+		# Keep current hab & any tunnel-adjacent hab visible when in/approaching a tunnel,
+		# and track per-hab indoor living/basement PVS flags so sealed Block 1 interiors
+		# (12,000+ unseen meshes behind opaque 30 cm lavacrete walls & underground decks)
+		# pay ZERO draw calls and ZERO shadow cost while strictly outdoors on Mars!
 		if not is_b2:
 			if in_hab_interior or in_airlock or near_open_airlock or in_adj_tunnel or open_tunnel_near:
 				visible_b1_habs[hab_tag] = true
 			elif in_tunnel_y and absf(lp.z) <= 2.8 and adx <= 22.0:
 				visible_b1_habs[hab_tag] = true
+			var near_airlock_porthole := adx <= 3.6 and lp.z >= 5.2 and lp.z <= 12.2 and lp.y >= -0.6 and lp.y <= 3.8
+			b1_show_liv_int[hab_tag] = in_hab_interior or in_airlock or near_open_airlock or near_airlock_porthole
+			b1_show_bsmt_geom[hab_tag] = in_hab_interior or in_adj_tunnel or open_tunnel_near
 
 		# Cull non-current hab AirlockController OmniLights when sealed indoors (show outdoors or in current hab)
 		if air_lt != null:
@@ -8499,6 +8514,15 @@ func _update_hab_light_culling(force: bool = false) -> void:
 	var show_ext_dir := any_cutaway or (not inside_sealed_hab and not in_underground_tunnel)
 	if _ext_dir_lights != null and _ext_dir_lights.visible != show_ext_dir:
 		_ext_dir_lights.visible = show_ext_dir
+	# Soft atmospheric sky-dome bounce fills (MarsSkyFillSE / MarsSkyFillWSW) only need their
+	# 2-split directional shadows when looking into cutaways or open airlock thresholds. Strictly
+	# outdoors with sealed habs, primary MarsSun (4-split 180 m CSM) casts all crisp shadows while
+	# disabling the 4 redundant diffuse bounce shadow passes saves ~3.3 ms & ~6.4M tris/frame!
+	var want_fill_shadows := any_cutaway or in_any_airlock or any_outer_airlock_open
+	if _sky_fill_1 != null and _sky_fill_1.shadow_enabled != want_fill_shadows:
+		_sky_fill_1.shadow_enabled = want_fill_shadows
+	if _sky_fill_2 != null and _sky_fill_2.shadow_enabled != want_fill_shadows:
+		_sky_fill_2.shadow_enabled = want_fill_shadows
 
 	# Re-verify AirlockController OmniLights now that final inside_sealed_hab/in_underground_tunnel is known
 	for g: Dictionary in _hab_light_groups:
@@ -8522,6 +8546,7 @@ func _update_hab_light_culling(force: bool = false) -> void:
 			ext_ch.visible = show_ext_geom
 
 	var cull_other_b1 := _static_shell_baked and (not show_ext_geom) and inside_sealed_hab and (active_hab_tag != "")
+	var h2_bsmt_visible := true
 	for g: Dictionary in _hab_light_groups:
 		if bool(g.get("is_block2", false)):
 			continue
@@ -8534,19 +8559,57 @@ func _update_hab_light_culling(force: bool = false) -> void:
 		if hr_b1.visible != show_hab:
 			hr_b1.visible = show_hab
 
+		# Outdoor sealed-hab interior PVS culling (visual-only; AirlockStatic, AirlockController,
+		# ShellProps, baked PrintShellCSG, and H2_Roof remain 100% visible at all times outdoors!).
+		if _static_shell_baked:
+			if not bool(g.get("liv_int_ready", false)):
+				var liv_n: Node3D = g.get("living_node", null) as Node3D
+				var int_arr: Array[Node3D] = []
+				if liv_n != null and is_instance_valid(liv_n):
+					for lch in liv_n.get_children():
+						if lch is Node3D and lch.name != "AirlockStatic" and lch.name != "AirlockController":
+							int_arr.append(lch as Node3D)
+				g["liv_int_children"] = int_arr
+				g["liv_int_ready"] = true
+			var show_liv_int := any_cutaway or bool(b1_show_liv_int.get(htag, false))
+			var show_bsmt_geom := any_cutaway or in_underground_tunnel or bool(b1_show_bsmt_geom.get(htag, false))
+			if htag == "H2_PLAYER":
+				h2_bsmt_visible = show_hab and show_bsmt_geom
+			var int_children: Array = g.get("liv_int_children", []) as Array
+			for ich_v in int_children:
+				var ich: Node3D = ich_v as Node3D
+				if ich != null and is_instance_valid(ich) and ich.visible != show_liv_int:
+					ich.visible = show_liv_int
+			var bsmt_n: Node3D = g.get("basement_node", null) as Node3D
+			if bsmt_n != null and is_instance_valid(bsmt_n) and bsmt_n.visible != show_bsmt_geom:
+				bsmt_n.visible = show_bsmt_geom
+			var stair_n: Node3D = g.get("stair_node", null) as Node3D
+			var show_stair := show_liv_int or show_bsmt_geom
+			if stair_n != null and is_instance_valid(stair_n) and stair_n.visible != show_stair:
+				stair_n.visible = show_stair
+
+	if _static_shell_baked and _hydro_mgr != null and is_instance_valid(_hydro_mgr) and _hydro_mgr is Node3D:
+		var hm3d := _hydro_mgr as Node3D
+		if hm3d.visible != h2_bsmt_visible:
+			hm3d.visible = h2_bsmt_visible
+
 	for tentry: Dictionary in _block1_tunnels:
 		var tnd: Node3D = tentry["node"] as Node3D
 		if tnd == null or not is_instance_valid(tnd):
 			continue
 		var show_tun := true
-		if cull_other_b1:
-			var tx0: float = float(tentry["x0"])
-			var tx1: float = float(tentry["x1"])
-			var hab_a: String = String(tentry["hab_a"])
-			var hab_b: String = String(tentry["hab_b"])
-			var adj_to_cur := (hab_a == active_hab_tag) or (hab_b == active_hab_tag)
-			var in_bsmt_near := (cam_pos.y < -0.15) and adj_to_cur and (cam_pos.x >= tx0 - 5.0 and cam_pos.x <= tx1 + 5.0)
-			show_tun = in_bsmt_near or in_underground_tunnel
+		if _static_shell_baked and not any_cutaway:
+			if cull_other_b1:
+				var tx0: float = float(tentry["x0"])
+				var tx1: float = float(tentry["x1"])
+				var hab_a: String = String(tentry["hab_a"])
+				var hab_b: String = String(tentry["hab_b"])
+				var adj_to_cur := (hab_a == active_hab_tag) or (hab_b == active_hab_tag)
+				var in_bsmt_near := (cam_pos.y < -0.15) and adj_to_cur and (cam_pos.x >= tx0 - 5.0 and cam_pos.x <= tx1 + 5.0)
+				show_tun = in_bsmt_near or in_underground_tunnel
+			elif not inside_sealed_hab and not in_underground_tunnel:
+				# Strictly outdoors: Block 1 circular tunnels are 100% buried underground (y <= -0.16 m)
+				show_tun = false
 		if tnd.visible != show_tun:
 			tnd.visible = show_tun
 

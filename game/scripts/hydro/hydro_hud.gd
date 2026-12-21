@@ -13,6 +13,8 @@ signal rebuild_visuals_requested()
 signal visuals_sync_requested()
 signal autosave_requested()
 signal station_viewed(kind: String, target_id: String, aux_idx: int, sop_idx: int)
+signal orientation_skip_requested()
+signal produce_request_fulfilled(req_id: String, result: Dictionary)
 
 var sim: HydroSimScript = null
 var _bunk_skip_cb: Callable = Callable()
@@ -28,6 +30,19 @@ var _weather_lbl: Label = null
 var _last_weather_sig: String = ""
 var _build_bar: PanelContainer = null
 var _build_lbl: Label = null
+var _edl_hud_pill: PanelContainer = null
+var _edl_hud_lbl: Label = null
+var _first_sprout_banner: PanelContainer = null
+var _first_sprout_title: Label = null
+var _first_sprout_body: Label = null
+var _first_sprout_dismiss_btn: Button = null
+var _orientation_bar: PanelContainer = null
+var _orientation_lbl: Label = null
+var _orientation_active: bool = false
+var _pc_ship06_note: String = ""
+var _pc_ship06_note_ok: bool = true
+var _pc_req_note: String = ""
+var _pc_req_note_ok: bool = true
 
 # Modal inspector panel (opens on station click or Tab)
 var _modal_bg: PanelContainer = null
@@ -46,7 +61,7 @@ var _bath_crop_key: String = "lettuce"
 var _bath_note: String = ""
 var _dwc_note: String = ""
 var _selected_sop_idx: int = 0
-var _pc_tab: String = "sops" # inbox | market | sops | log | inventory | utilities | reference | ops
+var _pc_tab: String = "sops" # inbox | market | ship06 | sops | log | inventory | utilities | reference | ops
 var _pc_log_filter: String = "all" # all | probe_sample | ion_assay | titration | calibration | harvest
 var _pc_ref_crop: String = "lettuce" # lettuce | tomato | potato
 var _pc_inbox_selected_id: String = ""
@@ -166,7 +181,7 @@ func is_build_catalog_open() -> bool:
 
 
 func set_pc_tab(tab_key: String) -> void:
-	if not (tab_key in ["inbox", "market", "sops", "log", "inventory", "utilities", "reference", "ops"]):
+	if not (tab_key in ["inbox", "market", "ship06", "sops", "log", "inventory", "utilities", "reference", "ops"]):
 		return
 	_pc_tab = tab_key
 	station_viewed.emit("lab_pc", _pc_tab, -1, _selected_sop_idx)
@@ -297,6 +312,7 @@ func _open_modal_state(kind: String, target_id: String, aux_idx: int, emit_open:
 		station_viewed.emit(kind, target_id, aux_idx, _selected_sop_idx)
 	_update_back_button()
 	_rebuild_modal_contents()
+	refresh_edl_hud_notice()
 	if emit_open and _modal_open:
 		modal_changed.emit(true)
 
@@ -360,6 +376,7 @@ func close_modal() -> void:
 	_modal_open = false
 	_modal_bg.visible = false
 	_modal_refresh_fn = Callable()
+	refresh_edl_hud_notice()
 	modal_changed.emit(false)
 
 
@@ -479,6 +496,121 @@ func set_build_bar(active: bool, text: String) -> void:
 	if _build_bar != null:
 		_build_bar.visible = active
 		_build_lbl.text = text
+	_reposition_orientation_bar()
+
+
+func _is_main_menu_or_arrival_blocking() -> bool:
+	if not is_inside_tree():
+		return false
+	var tree := get_tree()
+	if tree == null or tree.root == null:
+		return false
+	var menu_ctrl := tree.root.find_child("MainMenuController", true, false)
+	if menu_ctrl != null and is_instance_valid(menu_ctrl) and menu_ctrl.has_method("is_menu_or_pause_open"):
+		return bool(menu_ctrl.call("is_menu_or_pause_open"))
+	return false
+
+
+func refresh_edl_hud_notice() -> void:
+	if _edl_hud_pill == null or _edl_hud_lbl == null:
+		return
+	if sim == null or not _is_mars_economy_active() or not sim.has_method("get_edl_transit_damage_report"):
+		_edl_hud_pill.visible = false
+		return
+	var edl: Dictionary = sim.get_edl_transit_damage_report()
+	var should_show := bool(edl.get("affected", false)) and not bool(edl.get("acknowledged", false))
+	if _modal_open or _is_main_menu_or_arrival_blocking() or is_first_sprout_banner_visible():
+		should_show = false
+	_edl_hud_pill.visible = should_show
+	if should_show:
+		var lost_n := int(edl.get("crumbled_plugs_lost", 45))
+		var total_n := int(edl.get("manifested_plugs", 90))
+		var intact_n := int(edl.get("intact_starting_plugs", 45))
+		_edl_hud_lbl.text = "EDL CARGO FAULT: %d/%d Earth rockwool plugs crumbled (%d intact) · Open Lab PC to acknowledge" % [
+			lost_n, total_n, intact_n
+		]
+		_reposition_orientation_bar()
+
+
+func show_first_sprout_celebration(info: Dictionary) -> void:
+	if _first_sprout_banner == null:
+		return
+	var sol_n := maxi(1, int(info.get("sol", 1)))
+	var cultivar := String(info.get("cultivar", String(info.get("crop_key", "Crop")).capitalize()))
+	var container := String(info.get("container", "H2 Lab"))
+	var grant_usd := float(info.get("grant_usd", 25000.0))
+	var bonus_kg := float(info.get("ship06_bonus_mass_kg", 25.0))
+	var gw_bonus := int(info.get("goodwill_bonus", 8))
+	if _first_sprout_title != null:
+		_first_sprout_title.text = "TIST MISSION MILESTONE // FIRST TERRESTRIAL PLANT ON MARS"
+	if _first_sprout_body != null:
+		_first_sprout_body.text = "Sol %d · %s sprouted in %s!\n+%s TIST Press Grant  ·  +%.0f kg SHIP-06 Manifest Quota  ·  +%d Crew Goodwill\nOutpost crew are gathering outside the H2 Lab doorway to celebrate!" % [
+			sol_n, cultivar, container, _fmt_usd(grant_usd), bonus_kg, gw_bonus
+		]
+	_first_sprout_banner.visible = true
+	refresh_edl_hud_notice()
+	_play_sfx("sfx_ui_beep_ok")
+
+
+func dismiss_first_sprout_celebration() -> void:
+	if _first_sprout_banner != null:
+		_first_sprout_banner.visible = false
+	refresh_edl_hud_notice()
+
+
+func is_first_sprout_banner_visible() -> bool:
+	return _first_sprout_banner != null and _first_sprout_banner.visible
+
+
+func _reposition_orientation_bar() -> void:
+	var build_vis := _build_bar != null and _build_bar.visible
+	var ori_vis := _orientation_bar != null and _orientation_bar.visible
+	if _orientation_bar != null:
+		_orientation_bar.offset_top = -126 if build_vis else -58
+		_orientation_bar.offset_bottom = -84 if build_vis else -18
+	if _edl_hud_pill != null:
+		if build_vis and ori_vis:
+			_edl_hud_pill.offset_top = -168
+			_edl_hud_pill.offset_bottom = -136
+		elif build_vis:
+			_edl_hud_pill.offset_top = -114
+			_edl_hud_pill.offset_bottom = -82
+		elif ori_vis:
+			_edl_hud_pill.offset_top = -98
+			_edl_hud_pill.offset_bottom = -66
+		else:
+			_edl_hud_pill.offset_top = -54
+			_edl_hud_pill.offset_bottom = -22
+
+
+func show_orientation_subtitle(speaker: String, line: String) -> void:
+	_orientation_active = true
+	if _orientation_bar == null or _orientation_lbl == null:
+		return
+	var clean_sp := speaker.strip_edges()
+	var clean_ln := line.strip_edges()
+	if clean_sp != "":
+		_orientation_lbl.text = "%s: %s   ·   [K] Skip Tour" % [clean_sp, clean_ln]
+	else:
+		_orientation_lbl.text = "%s   ·   [K] Skip Tour" % clean_ln
+	_reposition_orientation_bar()
+	_orientation_bar.visible = not _is_main_menu_or_arrival_blocking()
+	_reposition_orientation_bar()
+
+
+func hide_orientation_subtitle() -> void:
+	_orientation_active = false
+	if _orientation_bar != null:
+		_orientation_bar.visible = false
+	_reposition_orientation_bar()
+
+
+func is_orientation_subtitle_visible() -> bool:
+	return _orientation_bar != null and _orientation_bar.visible
+
+
+func is_orientation_active() -> bool:
+	return _orientation_active
 
 
 func _process(delta: float) -> void:
@@ -653,6 +785,104 @@ func _build_ui() -> void:
 	_weather_lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_weather_pill.add_child(_weather_lbl)
 
+	# --- SUBTLE BOTTOM-CENTER EDL CARGO FAULT ALERT PILL (Mars Sol 1 until acknowledged; zero top-of-screen clutter) ---
+	_edl_hud_pill = PanelContainer.new()
+	_edl_hud_pill.name = "EdlHudAlertPill"
+	_edl_hud_pill.anchor_left = 0.5
+	_edl_hud_pill.anchor_right = 0.5
+	_edl_hud_pill.anchor_top = 1.0
+	_edl_hud_pill.anchor_bottom = 1.0
+	_edl_hud_pill.grow_horizontal = Control.GROW_DIRECTION_BOTH
+	_edl_hud_pill.grow_vertical = Control.GROW_DIRECTION_BEGIN
+	_edl_hud_pill.offset_left = -330
+	_edl_hud_pill.offset_right = 330
+	_edl_hud_pill.offset_top = -54
+	_edl_hud_pill.offset_bottom = -22
+	_edl_hud_pill.add_theme_stylebox_override("panel", _make_panel_style(Color(0.24, 0.13, 0.05, 0.90), Color(0.96, 0.68, 0.28, 0.90)))
+	_edl_hud_pill.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_edl_hud_pill.visible = false
+	add_child(_edl_hud_pill)
+
+	_edl_hud_lbl = Label.new()
+	_edl_hud_lbl.name = "EdlHudAlertLabel"
+	_edl_hud_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_edl_hud_lbl.add_theme_font_size_override("font_size", 12)
+	_edl_hud_lbl.add_theme_color_override("font_color", Color(1.0, 0.92, 0.72))
+	_edl_hud_lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_edl_hud_pill.add_child(_edl_hud_lbl)
+
+	# --- CELEBRATORY FIRST SPROUT ON MARS TIST MILESTONE BANNER (center-anchored, hidden until triggered) ---
+	_first_sprout_banner = PanelContainer.new()
+	_first_sprout_banner.name = "FirstSproutBanner"
+	_first_sprout_banner.anchor_left = 0.5
+	_first_sprout_banner.anchor_right = 0.5
+	_first_sprout_banner.anchor_top = 0.5
+	_first_sprout_banner.anchor_bottom = 0.5
+	_first_sprout_banner.offset_left = -390
+	_first_sprout_banner.offset_right = 390
+	_first_sprout_banner.offset_top = -220
+	_first_sprout_banner.offset_bottom = -86
+	_first_sprout_banner.add_theme_stylebox_override("panel", _make_panel_style(Color(0.055, 0.16, 0.11, 0.96), Color(0.46, 0.96, 0.66, 0.98)))
+	_first_sprout_banner.visible = false
+	add_child(_first_sprout_banner)
+
+	var fs_box := VBoxContainer.new()
+	fs_box.add_theme_constant_override("separation", 6)
+	_first_sprout_banner.add_child(fs_box)
+
+	var fs_hdr := HBoxContainer.new()
+	fs_hdr.add_theme_constant_override("separation", 8)
+	fs_box.add_child(fs_hdr)
+
+	_first_sprout_title = Label.new()
+	_first_sprout_title.name = "FirstSproutTitleLabel"
+	_first_sprout_title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_first_sprout_title.add_theme_font_size_override("font_size", 15)
+	_first_sprout_title.add_theme_color_override("font_color", Color(0.58, 1.0, 0.74))
+	fs_hdr.add_child(_first_sprout_title)
+
+	_first_sprout_dismiss_btn = Button.new()
+	_first_sprout_dismiss_btn.name = "DismissFirstSproutBtn"
+	_first_sprout_dismiss_btn.text = "Dismiss"
+	_first_sprout_dismiss_btn.focus_mode = Control.FOCUS_NONE
+	_first_sprout_dismiss_btn.custom_minimum_size = Vector2(88, 28)
+	_first_sprout_dismiss_btn.add_theme_stylebox_override("normal", _make_panel_style(Color(0.10, 0.28, 0.20, 0.95), Color(0.48, 0.94, 0.68, 0.92)))
+	_first_sprout_dismiss_btn.pressed.connect(dismiss_first_sprout_celebration)
+	fs_hdr.add_child(_first_sprout_dismiss_btn)
+
+	_first_sprout_body = Label.new()
+	_first_sprout_body.name = "FirstSproutBodyLabel"
+	_first_sprout_body.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_first_sprout_body.add_theme_font_size_override("font_size", 13)
+	_first_sprout_body.add_theme_color_override("font_color", Color(0.94, 0.98, 0.94))
+	fs_box.add_child(_first_sprout_body)
+
+	# --- NON-BLOCKING ARRIVAL ORIENTATION SUBTITLE BAR (bottom-center, zero overlap with Build Bar) ---
+	_orientation_bar = PanelContainer.new()
+	_orientation_bar.name = "OrientationSubtitleBar"
+	_orientation_bar.anchor_left = 0.5
+	_orientation_bar.anchor_right = 0.5
+	_orientation_bar.anchor_top = 1.0
+	_orientation_bar.anchor_bottom = 1.0
+	_orientation_bar.grow_horizontal = Control.GROW_DIRECTION_BOTH
+	_orientation_bar.offset_left = -430
+	_orientation_bar.offset_right = 430
+	_orientation_bar.offset_top = -58
+	_orientation_bar.offset_bottom = -18
+	_orientation_bar.add_theme_stylebox_override("panel", _make_panel_style(Color(0.055, 0.088, 0.125, 0.90), Color(0.42, 0.82, 0.92, 0.86)))
+	_orientation_bar.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_orientation_bar.visible = false
+	add_child(_orientation_bar)
+
+	_orientation_lbl = Label.new()
+	_orientation_lbl.name = "OrientationSubtitleLabel"
+	_orientation_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_orientation_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_orientation_lbl.add_theme_font_size_override("font_size", 13)
+	_orientation_lbl.add_theme_color_override("font_color", Color(0.92, 0.97, 1.0))
+	_orientation_lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_orientation_bar.add_child(_orientation_lbl)
+
 	# --- BOTTOM-CENTER BUILD MODE BAR ---
 	_build_bar = PanelContainer.new()
 	_build_bar.anchor_left = 0.5
@@ -764,6 +994,9 @@ func refresh_status(emit_visual_sync: bool = true) -> void:
 			_last_carboy_tenth = cb_tenth
 			_carboy_bar.value = sim.carboy_water_l
 	refresh_weather_banner()
+	refresh_edl_hud_notice()
+	if _orientation_bar != null and _orientation_active:
+		_orientation_bar.visible = not _is_main_menu_or_arrival_blocking()
 	if emit_visual_sync:
 		visuals_sync_requested.emit()
 
@@ -795,6 +1028,7 @@ func _format_pc_tabs_strip() -> String:
 		var inbox_lbl := ("Inbox (%d)" % unread) if unread > 0 else "Inbox"
 		tabs.append(["inbox", inbox_lbl])
 		tabs.append(["market", "Market & Econ"])
+		tabs.append(["ship06", "SHIP-06 / Calendar"])
 	tabs.append(["sops", "TIST Procedures"])
 	tabs.append(["log", "Sample Log"])
 	tabs.append(["inventory", "Inventory"])
@@ -935,6 +1169,46 @@ func get_pc_screen_state() -> Dictionary:
 			"title": "Market, COGS & Requisition Terminal",
 			"subtitle": "%s  ·  Shadow Billed: %s" % [String(fin_m.get("subsidy_banner", "")), _fmt_usd(float(fin_m.get("shadow_billed_total", 0.0)))],
 			"body": body_m,
+			"footer": footer,
+		}
+
+	if _pc_tab == "ship06":
+		if not econ_active:
+			return {
+				"header": header,
+				"badge": "EARTH TRAINING BAY",
+				"tabs": tabs_strip,
+				"title": "SHIP-06 Manifest & 26-Month Calendar",
+				"subtitle": "Mars Economy Active Upon Arrival (Sol 1)",
+				"body": "SHIP-06 supply manifest requisitions and the 668-sol synodic mission timeline activate upon arrival at Arcadia Planitia (Sol 1).",
+				"footer": footer,
+			}
+		var cal_s: Dictionary = sim.economy.get_synodic_calendar_state()
+		var man_s: Dictionary = sim.economy.get_ship06_manifest_summary()
+		var cur_sol_s := int(cal_s.get("current_sol", 1))
+		var locked_s := bool(man_s.get("locked", false))
+		var ordered_arr: Array = man_s.get("ordered_items", [])
+		var body_s := "Synodic Timeline: Sol %d / %d  (Wave 2 Arrival in %d sols)\nManifest Mass: %.1f / %.1f kg (Base %.0f + Bonus %.0f kg)  ·  Committed: %s\nStatus: %s  ·  Line Items Ordered: %d\nFirst Sprout: %s  ·  Basalt Wool: %s" % [
+			cur_sol_s,
+			int(cal_s.get("total_synodic_sols", 668)),
+			int(cal_s.get("sols_to_wave2", 667)),
+			float(man_s.get("used_kg", 0.0)),
+			float(man_s.get("max_kg", 120.0)),
+			float(man_s.get("base_kg", 120.0)),
+			float(man_s.get("bonus_kg", 0.0)),
+			_fmt_usd(float(man_s.get("committed_usd", 0.0))),
+			"MANIFEST LOCKED (SOL 480)" if locked_s else ("OPEN (%d sols to lock)" % int(man_s.get("sols_until_lock", 479))),
+			ordered_arr.size(),
+			"ACHIEVED" if bool(sim.economy.first_sprout_recorded) else "PENDING",
+			"CERTIFIED" if sim.economy.is_unlock_active("tessa_leachate_certified") else "PENDING",
+		]
+		return {
+			"header": header,
+			"badge": "SHIP-06 · %.1f/%.0f KG" % [float(man_s.get("used_kg", 0.0)), float(man_s.get("max_kg", 120.0))],
+			"tabs": tabs_strip,
+			"title": "SHIP-06 Manifest & 26-Month Synodic Calendar",
+			"subtitle": "Sol %d / 668  ·  %s" % [cur_sol_s, "MANIFEST LOCKED" if locked_s else ("%d sols until Sol 480 Lock" % int(man_s.get("sols_until_lock", 479)))],
+			"body": body_s,
 			"footer": footer,
 		}
 
@@ -1628,6 +1902,62 @@ func _build_lab_pc_modal() -> void:
 
 		_pc_econ_strip_refresh_fn = update_strip
 		update_strip.call()
+
+		# Sol 1 EDL Transit-Crumbled Rockwool Notice (dismissible card inside Lab PC)
+		if sim != null and sim.has_method("get_edl_transit_damage_report"):
+			var edl: Dictionary = sim.get_edl_transit_damage_report()
+			if bool(edl.get("affected", false)) and not bool(edl.get("acknowledged", false)):
+				var edl_panel := PanelContainer.new()
+				edl_panel.name = "EdlTransitBanner"
+				edl_panel.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+				edl_panel.add_theme_stylebox_override("panel", _make_panel_style(Color(0.24, 0.13, 0.05, 0.96), Color(0.98, 0.70, 0.28, 0.94)))
+				_modal_body.add_child(edl_panel)
+
+				var edl_row := HBoxContainer.new()
+				edl_row.add_theme_constant_override("separation", 12)
+				edl_panel.add_child(edl_row)
+
+				var edl_txt_col := VBoxContainer.new()
+				edl_txt_col.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+				edl_txt_col.add_theme_constant_override("separation", 3)
+				edl_row.add_child(edl_txt_col)
+
+				var lost_n := int(edl.get("crumbled_plugs_lost", 45))
+				var total_n := int(edl.get("manifested_plugs", 90))
+				var intact_n := int(edl.get("intact_starting_plugs", 45))
+				var edl_title := Label.new()
+				edl_title.text = "CARGO BAY 2 EDL VIBRATION FAULT — ROCKWOOL TRANSIT DAMAGE"
+				edl_title.add_theme_font_size_override("font_size", 13)
+				edl_title.add_theme_color_override("font_color", Color(1.0, 0.86, 0.52))
+				edl_txt_col.add_child(edl_title)
+
+				var edl_body := Label.new()
+				edl_body.name = "EdlTransitBodyLabel"
+				edl_body.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+				edl_body.text = "%d/%d Earth rockwool plugs crumbled in transit (%d intact plugs left). Partner with Kwame → Mei → Tessa for Martian Basalt Wool or requisition replacements on SHIP-06." % [
+					lost_n, total_n, intact_n
+				]
+				edl_body.add_theme_font_size_override("font_size", 12)
+				edl_body.add_theme_color_override("font_color", Color(0.98, 0.94, 0.84))
+				edl_txt_col.add_child(edl_body)
+
+				var ack_btn := Button.new()
+				ack_btn.name = "AckEdlNoticeBtn"
+				ack_btn.text = "Acknowledge"
+				ack_btn.focus_mode = Control.FOCUS_NONE
+				ack_btn.custom_minimum_size = Vector2(118, 34)
+				ack_btn.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+				ack_btn.add_theme_stylebox_override("normal", _make_panel_style(Color(0.36, 0.22, 0.08, 0.98), Color(1.0, 0.80, 0.36, 0.96)))
+				ack_btn.add_theme_color_override("font_color", Color(1.0, 0.96, 0.86))
+				var on_ack_edl := func():
+					if sim != null and sim.has_method("acknowledge_edl_transit_notice"):
+						sim.acknowledge_edl_transit_notice()
+					_play_sfx("sfx_ui_beep_ok")
+					edl_panel.visible = false
+					refresh_edl_hud_notice()
+					station_viewed.emit("lab_pc", _pc_tab, -1, _selected_sop_idx)
+				ack_btn.pressed.connect(on_ack_edl)
+				edl_row.add_child(ack_btn)
 	else:
 		_add_info("Earth TIST Training Bay — Mars Outpost Economy & DTN Inbox Activate Upon Arrival (Sol 1).", Color(0.68, 0.86, 0.94))
 
@@ -1637,6 +1967,7 @@ func _build_lab_pc_modal() -> void:
 		var unread_init := int(sim.economy.get_unread_count())
 		os_tabs.append(["inbox", ("Inbox (%d)" % unread_init) if unread_init > 0 else "Inbox"])
 		os_tabs.append(["market", "Market & Econ"])
+		os_tabs.append(["ship06", "SHIP-06 / Calendar"])
 	os_tabs.append(["sops", "TIST Procedures"])
 	os_tabs.append(["log", "Sample Log"])
 	os_tabs.append(["inventory", "Inventory"])
@@ -1674,6 +2005,8 @@ func _build_lab_pc_modal() -> void:
 			_build_pc_tab_inbox()
 		"market":
 			_build_pc_tab_market()
+		"ship06":
+			_build_pc_tab_ship06()
 		"log":
 			_build_pc_tab_log()
 		"inventory":
@@ -2063,6 +2396,9 @@ func _build_pc_tab_market() -> void:
 	var ledger_lbl := _add_info("", Color(0.84, 0.90, 0.94), ledger_card)
 	ledger_lbl.add_theme_font_size_override("font_size", 12)
 
+	# ROW 4: Named Crew Produce Requests Board (fresh harvest stock + direct delivery)
+	var update_reqs_fn := _build_crew_produce_requests_card(_modal_body, do_refresh)
+
 	var update_fn := func():
 		if not _is_mars_economy_active():
 			return
@@ -2243,6 +2579,403 @@ func _build_pc_tab_market() -> void:
 					sign_s, _fmt_usd(amt), sh_s, String(le.get("label", ""))
 				])
 			ledger_lbl.text = "\n".join(l_lines)
+
+		if update_reqs_fn.is_valid():
+			update_reqs_fn.call()
+
+	refresh_holder[0] = update_fn
+	_modal_refresh_fn = update_fn
+	update_fn.call()
+
+
+func _build_crew_produce_requests_card(parent: Control, do_refresh: Callable) -> Callable:
+	var req_card := _make_pc_card(parent, Color(0.06, 0.10, 0.135, 0.95), Color(0.36, 0.80, 0.64, 0.80))
+	req_card.name = "CrewProduceRequestsCard"
+	_add_section("Named Crew Fresh Produce Requests (Cash + SHIP-06 Manifest Bonus Mass)", req_card)
+	var stock_lbl := _add_info("", Color(0.76, 0.94, 0.86), req_card)
+	stock_lbl.name = "HarvestStockLabel"
+	var req_note_lbl := _add_info("", Color(0.98, 0.86, 0.48), req_card)
+	req_note_lbl.name = "CrewProduceRequestNote"
+
+	var req_grid := GridContainer.new()
+	req_grid.columns = 2
+	req_grid.add_theme_constant_override("h_separation", 10)
+	req_grid.add_theme_constant_override("v_separation", 8)
+	req_grid.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	req_card.add_child(req_grid)
+
+	var req_ui: Dictionary = {}
+	var initial_reqs: Array = sim.economy.get_crew_produce_requests() if sim.economy.has_method("get_crew_produce_requests") else []
+	for req_v in initial_reqs:
+		if not (req_v is Dictionary):
+			continue
+		var req := req_v as Dictionary
+		var rid := String(req.get("id", ""))
+		var box := _make_pc_card(req_grid, Color(0.07, 0.11, 0.15, 0.94), Color(0.28, 0.54, 0.66, 0.72))
+		var hdr_l := _add_info("", Color(0.96, 0.94, 0.82), box)
+		hdr_l.add_theme_font_size_override("font_size", 13)
+		var desc_l := _add_info(String(req.get("description", "")), Color(0.82, 0.88, 0.92), box)
+		desc_l.add_theme_font_size_override("font_size", 12)
+		var prog_l := _add_info("", Color(0.72, 0.92, 0.96), box)
+		prog_l.add_theme_font_size_override("font_size", 12)
+
+		var dbtn := Button.new()
+		dbtn.name = "DeliverReqBtn_%s" % rid
+		dbtn.text = "Deliver Fresh Harvest"
+		dbtn.focus_mode = Control.FOCUS_NONE
+		dbtn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		dbtn.custom_minimum_size = Vector2(0, 32)
+		dbtn.add_theme_font_size_override("font_size", 12)
+		var cap_rid := rid
+		var deliver_cb := func():
+			if sim == null or sim.economy == null or not sim.economy.has_method("fulfill_crew_produce_request"):
+				return
+			var res: Dictionary = sim.economy.fulfill_crew_produce_request(cap_rid)
+			_pc_req_note_ok = bool(res.get("ok", false))
+			_pc_req_note = String(res.get("morale_note", res.get("note", res.get("error", ""))))
+			if _pc_req_note_ok and _pc_req_note == "":
+				_pc_req_note = "Delivered fresh harvest for %s!" % String(res.get("title", cap_rid))
+			_play_sfx("sfx_ui_beep_ok" if _pc_req_note_ok else "sfx_ui_alert_warn")
+			if _pc_req_note_ok:
+				produce_request_fulfilled.emit(cap_rid, res)
+			if do_refresh.is_valid():
+				do_refresh.call()
+		dbtn.pressed.connect(deliver_cb)
+		box.add_child(dbtn)
+		req_ui[rid] = {"hdr": hdr_l, "prog": prog_l, "btn": dbtn}
+
+	var update_reqs := func():
+		if not _is_mars_economy_active():
+			return
+		var inv_kg: Dictionary = sim.economy.get_harvest_inventory_kg() if sim.economy.has_method("get_harvest_inventory_kg") else {}
+		stock_lbl.text = "Available Edible Fresh Stock (Grade A + B):  Lettuce %.2f kg  ·  Tomato %.2f kg  ·  Potato %.2f kg" % [
+			float(inv_kg.get("lettuce", 0.0)),
+			float(inv_kg.get("tomato", 0.0)),
+			float(inv_kg.get("potato", 0.0)),
+		]
+		req_note_lbl.visible = _pc_req_note != ""
+		req_note_lbl.text = _pc_req_note
+		req_note_lbl.add_theme_color_override("font_color", Color(0.56, 0.96, 0.72) if _pc_req_note_ok else Color(0.98, 0.52, 0.44))
+
+		var cur_reqs: Array = sim.economy.get_crew_produce_requests() if sim.economy.has_method("get_crew_produce_requests") else []
+		for req_v in cur_reqs:
+			if not (req_v is Dictionary):
+				continue
+			var req := req_v as Dictionary
+			var rid := String(req.get("id", ""))
+			if not req_ui.has(rid):
+				continue
+			var ui_d: Dictionary = req_ui[rid]
+			var fulfilled := bool(req.get("fulfilled", false))
+			var can_f := bool(req.get("can_fulfill", false))
+			var r_usd := float(req.get("reward_usd", 0.0))
+			var r_kg := float(req.get("reward_mass_kg", 0.0))
+			var gw_d := int(req.get("goodwill_delta", 0))
+			var hdr_l := ui_d["hdr"] as Label
+			hdr_l.text = "%s (%s · %s) — %s%s" % [
+				String(req.get("npc_name", "")),
+				String(req.get("hab", "")),
+				String(req.get("title", "")),
+				"DELIVERED" if fulfilled else "OPEN",
+				(" [Sol %d]" % maxi(1, int(req.get("fulfilled_sol", 1)))) if fulfilled else "",
+			]
+			hdr_l.add_theme_color_override("font_color", Color(0.52, 0.98, 0.70) if fulfilled else Color(0.98, 0.88, 0.54))
+
+			var req_kg: Dictionary = req.get("required_kg", {})
+			var avail_kg: Dictionary = req.get("available_kg", {})
+			var parts: PackedStringArray = []
+			for ck_v in req_kg.keys():
+				var ck := String(ck_v)
+				var need := float(req_kg.get(ck, 0.0))
+				var have := float(avail_kg.get(ck, 0.0))
+				var mark := "✓" if (fulfilled or have + 0.0005 >= need) else "·"
+				parts.append("%s %.2f/%.2f kg %s" % [ck.capitalize(), have, need, mark])
+			(ui_d["prog"] as Label).text = "Requires: %s\nReward: +%s · +%.0f kg SHIP-06 Mass · +%d Goodwill" % [
+				"  |  ".join(parts), _fmt_usd(r_usd), r_kg, gw_d
+			]
+
+			var dbtn := ui_d["btn"] as Button
+			if fulfilled:
+				dbtn.text = "✓ Delivered (Sol %d)" % maxi(1, int(req.get("fulfilled_sol", 1)))
+				dbtn.disabled = true
+			elif can_f:
+				dbtn.text = "Deliver Fresh Harvest (+%s · +%.0f kg SHIP-06)" % [_fmt_usd(r_usd), r_kg]
+				dbtn.disabled = false
+			else:
+				dbtn.text = "Deliver Fresh Harvest (Need More Fresh Stock)"
+				dbtn.disabled = true
+
+	update_reqs.call()
+	return update_reqs
+
+
+func _build_pc_tab_ship06() -> void:
+	if not _is_mars_economy_active():
+		_add_info("SHIP-06 Resupply Manifest & 26-Month Synodic Mission Calendar activate upon Ship-05 arrival at Arcadia Planitia (Sol 1).", Color(0.80, 0.90, 0.96))
+		return
+
+	var refresh_holder: Array[Callable] = [Callable()]
+	var do_refresh := func():
+		refresh_status()
+		station_viewed.emit("lab_pc", "ship06", -1, _selected_sop_idx)
+		if _pc_econ_strip_refresh_fn.is_valid():
+			_pc_econ_strip_refresh_fn.call()
+		if refresh_holder[0].is_valid():
+			refresh_holder[0].call()
+
+	# 1. 26-MONTH SYNODIC MISSION TIMELINE CARD
+	var cal_card := _make_pc_card(_modal_body, Color(0.055, 0.095, 0.140, 0.96), Color(0.38, 0.76, 0.94, 0.84))
+	cal_card.name = "SynodicTimelineCard"
+	_add_section("26-Month Synodic Mission Timeline (Sol 1 Arrival → Sol 668 Wave 2 Arrival)", cal_card)
+	var cal_head_lbl := _add_info("", Color(0.92, 0.96, 1.0), cal_card)
+	cal_head_lbl.name = "SynodicHeaderLabel"
+
+	var cal_bar := ProgressBar.new()
+	cal_bar.name = "SynodicProgressBar"
+	cal_bar.min_value = 0.0
+	cal_bar.max_value = 100.0
+	cal_bar.show_percentage = false
+	cal_bar.custom_minimum_size = Vector2(0, 14)
+	var cal_bg := StyleBoxFlat.new()
+	cal_bg.bg_color = Color(0.10, 0.14, 0.20, 0.95)
+	cal_bg.set_corner_radius_all(5)
+	cal_bar.add_theme_stylebox_override("background", cal_bg)
+	var cal_fill := StyleBoxFlat.new()
+	cal_fill.bg_color = Color(0.36, 0.82, 0.96, 1.0)
+	cal_fill.set_corner_radius_all(5)
+	cal_bar.add_theme_stylebox_override("fill", cal_fill)
+	cal_card.add_child(cal_bar)
+
+	var ms_row := HBoxContainer.new()
+	ms_row.name = "SynodicMilestonesRow"
+	ms_row.add_theme_constant_override("separation", 8)
+	cal_card.add_child(ms_row)
+	var ms_labels: Array[Label] = []
+	for _i in range(4):
+		var m_card := _make_pc_card(ms_row, Color(0.07, 0.11, 0.15, 0.92), Color(0.24, 0.46, 0.58, 0.72))
+		var ml := _add_info("", Color(0.84, 0.90, 0.94), m_card)
+		ml.add_theme_font_size_override("font_size", 12)
+		ms_labels.append(ml)
+
+	var badge_row := HBoxContainer.new()
+	badge_row.name = "SynodicBadgesRow"
+	badge_row.add_theme_constant_override("separation", 8)
+	cal_card.add_child(badge_row)
+	var badge_defs := [
+		["first_sprout_on_mars", "First Sprout"],
+		["martian_basalt_wool_certified", "Basalt Wool"],
+		["sol_60_funding_cutoff", "Sol 60"],
+		["sol_480_manifest_lock", "SHIP-06 Locked"],
+	]
+	var badge_panels: Dictionary = {}
+	for bd in badge_defs:
+		var bkey := String(bd[0])
+		var btxt := String(bd[1])
+		var bp := PanelContainer.new()
+		bp.name = "MilestoneBadge_%s" % bkey
+		bp.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		var bl := Label.new()
+		bl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		bl.add_theme_font_size_override("font_size", 12)
+		bp.add_child(bl)
+		badge_row.add_child(bp)
+		badge_panels[bkey] = {"panel": bp, "lbl": bl, "label": btxt}
+
+	# 2. INTERACTIVE SHIP-06 REQUISITION CART
+	var cart_card := _make_pc_card(_modal_body, Color(0.06, 0.095, 0.135, 0.96), Color(0.78, 0.62, 0.30, 0.80))
+	cart_card.name = "Ship06CartCard"
+	_add_section("SHIP-06 Earth-to-Mars Supply Manifest Requisition Cart (Locks Sol 480)", cart_card)
+
+	var locked_banner := PanelContainer.new()
+	locked_banner.name = "Ship06LockedBanner"
+	locked_banner.visible = false
+	locked_banner.add_theme_stylebox_override("panel", _make_panel_style(Color(0.30, 0.12, 0.08, 0.96), Color(0.98, 0.56, 0.32, 0.94)))
+	var locked_lbl := Label.new()
+	locked_lbl.text = "MANIFEST LOCKED (SOL 480) — SHIP-06 cargo manifest is frozen for Earth launch preparation."
+	locked_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	locked_lbl.add_theme_font_size_override("font_size", 13)
+	locked_lbl.add_theme_color_override("font_color", Color(1.0, 0.88, 0.72))
+	locked_banner.add_child(locked_lbl)
+	cart_card.add_child(locked_banner)
+
+	var mass_lbl := _add_info("", Color(0.88, 0.94, 0.98), cart_card)
+	mass_lbl.name = "Ship06MassSummaryLabel"
+
+	var mass_bar := ProgressBar.new()
+	mass_bar.name = "Ship06MassBar"
+	mass_bar.min_value = 0.0
+	mass_bar.max_value = 100.0
+	mass_bar.show_percentage = false
+	mass_bar.custom_minimum_size = Vector2(0, 12)
+	var mb_bg := StyleBoxFlat.new()
+	mb_bg.bg_color = Color(0.10, 0.14, 0.20, 0.95)
+	mb_bg.set_corner_radius_all(4)
+	mass_bar.add_theme_stylebox_override("background", mb_bg)
+	var mb_fill := StyleBoxFlat.new()
+	mb_fill.bg_color = Color(0.42, 0.88, 0.64, 1.0)
+	mb_fill.set_corner_radius_all(4)
+	mass_bar.add_theme_stylebox_override("fill", mb_fill)
+	cart_card.add_child(mass_bar)
+
+	var cart_note_lbl := _add_info("", Color(0.68, 0.96, 0.78), cart_card)
+	cart_note_lbl.name = "Ship06CartNoteLabel"
+
+	var cart_grid := GridContainer.new()
+	cart_grid.columns = 2
+	cart_grid.add_theme_constant_override("h_separation", 10)
+	cart_grid.add_theme_constant_override("v_separation", 6)
+	cart_grid.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	cart_card.add_child(cart_grid)
+
+	var cart_rows: Dictionary = {}
+	var catalog: Array = sim.economy.get_ship06_catalog()
+	for item_v in catalog:
+		if not (item_v is Dictionary):
+			continue
+		var item := item_v as Dictionary
+		var iid := String(item.get("id", ""))
+		var row_card := _make_pc_card(cart_grid, Color(0.07, 0.105, 0.145, 0.94), Color(0.24, 0.44, 0.56, 0.70))
+		var top_h := HBoxContainer.new()
+		top_h.add_theme_constant_override("separation", 8)
+		row_card.add_child(top_h)
+
+		var ilbl := Label.new()
+		ilbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		ilbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		ilbl.add_theme_font_size_override("font_size", 12)
+		top_h.add_child(ilbl)
+
+		var rem_btn := Button.new()
+		rem_btn.name = "Ship06Rem_%s" % iid
+		rem_btn.text = "−"
+		rem_btn.focus_mode = Control.FOCUS_NONE
+		rem_btn.custom_minimum_size = Vector2(34, 30)
+		var qty_lbl := Label.new()
+		qty_lbl.name = "Ship06Qty_%s" % iid
+		qty_lbl.custom_minimum_size = Vector2(46, 0)
+		qty_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		qty_lbl.add_theme_font_size_override("font_size", 13)
+		var add_btn := Button.new()
+		add_btn.name = "Ship06Add_%s" % iid
+		add_btn.text = "+"
+		add_btn.focus_mode = Control.FOCUS_NONE
+		add_btn.custom_minimum_size = Vector2(34, 30)
+
+		var cap_iid := iid
+		var on_add := func():
+			var ares: Dictionary = sim.economy.add_ship06_order(cap_iid, 1)
+			_pc_ship06_note_ok = bool(ares.get("ok", false))
+			if _pc_ship06_note_ok:
+				_pc_ship06_note = "Added 1× %s (+%.1f kg · -%s)." % [String(item.get("name", cap_iid)), float(ares.get("added_kg", 0.0)), _fmt_usd(float(ares.get("cost_usd", 0.0)))]
+			else:
+				_pc_ship06_note = String(ares.get("error", "Unable to add order."))
+			_play_sfx("sfx_ui_beep_ok" if _pc_ship06_note_ok else "sfx_ui_alert_warn")
+			do_refresh.call()
+		var on_rem := func():
+			var rres: Dictionary = sim.economy.remove_ship06_order(cap_iid, 1)
+			_pc_ship06_note_ok = bool(rres.get("ok", false))
+			if _pc_ship06_note_ok:
+				_pc_ship06_note = "Removed 1× %s (freed %.1f kg · refunded +%s)." % [String(item.get("name", cap_iid)), float(rres.get("freed_kg", 0.0)), _fmt_usd(float(rres.get("refunded_usd", 0.0)))]
+			else:
+				_pc_ship06_note = String(rres.get("error", "Nothing to remove."))
+			_play_sfx("sfx_ui_beep_ok" if _pc_ship06_note_ok else "sfx_ui_alert_warn")
+			do_refresh.call()
+		add_btn.pressed.connect(on_add)
+		rem_btn.pressed.connect(on_rem)
+
+		top_h.add_child(rem_btn)
+		top_h.add_child(qty_lbl)
+		top_h.add_child(add_btn)
+		cart_rows[iid] = {"lbl": ilbl, "qty": qty_lbl, "add": add_btn, "rem": rem_btn}
+
+	# 3. NAMED CREW PRODUCE REQUESTS BOARD (earns bonus SHIP-06 mass & cash!)
+	var update_reqs_fn := _build_crew_produce_requests_card(_modal_body, do_refresh)
+
+	var badge_done_sb := _make_panel_style(Color(0.08, 0.24, 0.16, 0.96), Color(0.42, 0.94, 0.64, 0.94))
+	var badge_wait_sb := _make_panel_style(Color(0.08, 0.11, 0.15, 0.90), Color(0.28, 0.36, 0.44, 0.72))
+
+	var update_fn := func():
+		if not _is_mars_economy_active():
+			return
+		var cal: Dictionary = sim.economy.get_synodic_calendar_state()
+		var cur_sol := int(cal.get("current_sol", 1))
+		var tot_sols := int(cal.get("total_synodic_sols", 668))
+		var next_ms: Dictionary = cal.get("next_milestone", {})
+		var next_str := ("Next Milestone: %s (Sol %d)" % [String(next_ms.get("label", "")), int(next_ms.get("sol", 668))]) if not next_ms.is_empty() else "Synodic Cycle Complete!"
+		cal_head_lbl.text = "Current Marker: Sol %d of %d (%.1f%%)  ·  %s  ·  Wave 2 Arrival in %d sols" % [
+			cur_sol, tot_sols, float(cal.get("progress_frac", 0.0)) * 100.0, next_str, int(cal.get("sols_to_wave2", 0))
+		]
+		cal_bar.value = clampf(float(cal.get("progress_frac", 0.0)) * 100.0, 1.0, 100.0)
+
+		var milestones: Array = cal.get("milestones", [])
+		var next_id := String(next_ms.get("id", ""))
+		for mi in range(mini(milestones.size(), ms_labels.size())):
+			var md: Dictionary = milestones[mi]
+			var is_done := bool(md.get("completed", false))
+			var is_next := String(md.get("id", "")) == next_id
+			var tag := "[DONE]" if is_done else ("[NEXT]" if is_next else "[UPCOMING]")
+			var ml := ms_labels[mi]
+			ml.text = "%s Sol %d\n%s\n%s" % [tag, int(md.get("sol", 1)), String(md.get("label", "")), String(md.get("detail", ""))]
+			ml.add_theme_color_override("font_color", Color(0.52, 0.98, 0.70) if is_done else (Color(0.98, 0.86, 0.48) if is_next else Color(0.76, 0.84, 0.90)))
+
+		var badges_done: Array = cal.get("completed_badges", [])
+		for bkey: String in badge_panels:
+			var bd_ui: Dictionary = badge_panels[bkey]
+			var earned := bkey in badges_done
+			var bp := bd_ui["panel"] as PanelContainer
+			var bl := bd_ui["lbl"] as Label
+			bp.add_theme_stylebox_override("panel", badge_done_sb if earned else badge_wait_sb)
+			bl.text = ("✓ " + String(bd_ui["label"])) if earned else ("○ " + String(bd_ui["label"]))
+			bl.add_theme_color_override("font_color", Color(0.62, 1.0, 0.76) if earned else Color(0.66, 0.74, 0.80))
+
+		var man: Dictionary = sim.economy.get_ship06_manifest_summary()
+		var locked := bool(man.get("locked", false))
+		var used_kg := float(man.get("used_kg", 0.0))
+		var base_kg := float(man.get("base_kg", 120.0))
+		var bonus_kg := float(man.get("bonus_kg", 0.0))
+		var max_kg := maxf(1.0, float(man.get("max_kg", 120.0)))
+		var rem_kg := float(man.get("remaining_kg", 0.0))
+		var committed := float(man.get("committed_usd", 0.0))
+		var cur_cash := float(sim.economy.cash_balance)
+		locked_banner.visible = locked
+		mass_lbl.text = "Manifest Mass: %.1f / %.1f kg  (Base %.0f kg + Earned Bonus %.0f kg · %.1f kg free)  ·  Committed: %s  ·  Cash: %s  ·  %s" % [
+			used_kg, max_kg, base_kg, bonus_kg, rem_kg, _fmt_usd(committed), _fmt_usd(cur_cash),
+			"MANIFEST LOCKED (SOL 480)" if locked else ("Locks in %d sols (Sol %d)" % [int(man.get("sols_until_lock", 0)), int(man.get("lock_sol", 480))])
+		]
+		var pct := clampf((used_kg / max_kg) * 100.0, 0.0, 100.0)
+		mass_bar.value = pct
+		mb_fill.bg_color = Color(0.96, 0.56, 0.28, 1.0) if locked else (Color(0.96, 0.76, 0.30, 1.0) if pct > 85.0 else Color(0.40, 0.88, 0.64, 1.0))
+
+		cart_note_lbl.visible = _pc_ship06_note != ""
+		cart_note_lbl.text = _pc_ship06_note
+		cart_note_lbl.add_theme_color_override("font_color", Color(0.56, 0.96, 0.72) if _pc_ship06_note_ok else Color(0.98, 0.52, 0.44))
+
+		for item_v in sim.economy.get_ship06_catalog():
+			if not (item_v is Dictionary):
+				continue
+			var item := item_v as Dictionary
+			var iid := String(item.get("id", ""))
+			if not cart_rows.has(iid):
+				continue
+			var ui_r: Dictionary = cart_rows[iid]
+			var qty := int(item.get("ordered_qty", 0))
+			var mass_i := float(item.get("mass_kg", 0.0))
+			var price_i := float(item.get("price_usd", 0.0))
+			var ilbl := ui_r["lbl"] as Label
+			ilbl.text = "%s  [%.1f kg · %s]\n%s" % [
+				String(item.get("name", iid)), mass_i, _fmt_usd(price_i), String(item.get("desc", ""))
+			]
+			ilbl.add_theme_color_override("font_color", Color(0.60, 0.98, 0.76) if qty > 0 else Color(0.86, 0.92, 0.96))
+			var ql := ui_r["qty"] as Label
+			ql.text = "Qty %d" % qty
+			ql.add_theme_color_override("font_color", Color(0.60, 0.98, 0.76) if qty > 0 else Color(0.72, 0.78, 0.84))
+			var add_b := ui_r["add"] as Button
+			var rem_b := ui_r["rem"] as Button
+			add_b.disabled = locked or (used_kg + mass_i > max_kg + 0.0001) or (cur_cash < price_i)
+			rem_b.disabled = locked or qty <= 0
+
+		if update_reqs_fn.is_valid():
+			update_reqs_fn.call()
 
 	refresh_holder[0] = update_fn
 	_modal_refresh_fn = update_fn

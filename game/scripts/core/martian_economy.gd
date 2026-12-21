@@ -9,6 +9,9 @@ signal inbox_message_received(msg: Dictionary)
 signal crew_goodwill_changed(npc_id: String, new_goodwill: int)
 signal milestone_triggered(code: String, payload: Dictionary)
 signal weather_changed(state: Dictionary)
+signal first_sprout_on_mars_achieved(info: Dictionary)
+signal crew_produce_request_fulfilled(req_id: String, payload: Dictionary)
+signal ship06_manifest_changed(summary: Dictionary)
 
 # ==============================================================================
 # MERIDIAN SITE SERVICES CANONICAL TARIFFS (Ax = b Baseline Solved Rates)
@@ -37,9 +40,169 @@ const GRADE_C_COMPOST_CREDIT_PER_KG: float = 850.0 # $/kg Keiko mineral-tea salt
 
 const INITIAL_CASH_BALANCE: float = 45000.0     # Sol 1 TIST Discretionary Operating Balance
 const INSOLVENCY_WARN_BALANCE: float = -100000.0 # Pad 1 SHIP-04 recall warning floor
-const FIRST_SPROUT_GRANT_USD: float = 15000.0   # TIST First-Germination Milestone Bonus
-const SHIP6_FREEZE_SOL: int = 480               # Sol 480 Wave 3 Ship-06 Manifest Freeze audit
+const FIRST_SPROUT_GRANT_USD: float = 25000.0   # Formal TIST First-Sprout Publicity & Press Grant
+const FIRST_SPROUT_BONUS_MASS_KG: float = 25.0  # Bonus SHIP-06 cargo mass allowance for First Sprout on Mars
+const SHIP06_BASE_MASS_KG: float = 120.0        # Base player cargo mass allocation on Wave 2 SHIP-06
+const SHIP6_FREEZE_SOL: int = 480               # Sol 480 SHIP-06 Manifest Freeze audit
+const SHIP06_LOCK_SOL: int = 480                # Hard manifest order lock at Sol 480
+const WAVE2_ARRIVAL_SOL: int = 668              # 26-month synodic Wave 2 / SHIP-06 touchdown
 const SHIP6_LAUNCH_SOL: int = 864               # Wave 3 Starship arrival/manifest target
+
+const SHIP06_CATALOG: Array[Dictionary] = [
+	{
+		"id": "seed_lettuce_case",
+		"category": "seeds",
+		"name": "Waldmann's Green Lettuce Seed Case",
+		"mass_kg": 0.4,
+		"price_usd": 4200.0,
+		"qty_desc": "120 dry seeds",
+		"desc": "Vacuum-sealed TIST seed case holding 120 certified dry butterhead lettuce seeds.",
+	},
+	{
+		"id": "seed_tomato_case",
+		"category": "seeds",
+		"name": "Red Robin Dwarf Tomato Seed Case",
+		"mass_kg": 0.5,
+		"price_usd": 5800.0,
+		"qty_desc": "90 dry seeds",
+		"desc": "90 certified dry multi-flush dwarf cherry tomato seeds for DWC fruiting runs.",
+	},
+	{
+		"id": "seed_potato_case",
+		"category": "seeds",
+		"name": "Norland Potato Mini-Tuber Case",
+		"mass_kg": 1.2,
+		"price_usd": 7400.0,
+		"qty_desc": "60 dry mini-tuber seed units",
+		"desc": "60 certified pathogen-free Norland mini-tuber seed units for Air-Gap DWC.",
+	},
+	{
+		"id": "rockwool_case_60",
+		"category": "substrates",
+		"name": "Grodan Rockwool Case (60 Plugs)",
+		"mass_kg": 2.4,
+		"price_usd": 9600.0,
+		"qty_desc": "60 intact Grodan plugs",
+		"desc": "Reinforced shock-foam shipping case delivering 60 sterile Earth rockwool plugs.",
+	},
+	{
+		"id": "nutrient_ab_drum",
+		"category": "chemistry",
+		"name": "Hoagland A+B Concentrate Drum (10 L)",
+		"mass_kg": 12.0,
+		"price_usd": 14500.0,
+		"qty_desc": "10 L concentrated Hoagland A+B",
+		"desc": "Twin 5 L high-purity 100× Hoagland Part A and Part B drums (10 L total).",
+	},
+	{
+		"id": "ph_down_carboy",
+		"category": "chemistry",
+		"name": "Phosphoric pH-Down Carboy (5 L)",
+		"mass_kg": 6.0,
+		"price_usd": 6800.0,
+		"qty_desc": "5 L phosphoric pH-Down",
+		"desc": "5 L lab-grade pH-Down buffer carboy to arrest nitrate alkalinization.",
+	},
+	{
+		"id": "spare_dc_pumps_2x",
+		"category": "hardware",
+		"name": "Spare Brushless DC Sump Pumps (2×)",
+		"mass_kg": 3.5,
+		"price_usd": 11200.0,
+		"qty_desc": "2× brushless DC sump pumps",
+		"desc": "Pair of magnetically coupled brushless DC NFT circulation pumps.",
+	},
+	{
+		"id": "probe_cartridge_kit",
+		"category": "sensors",
+		"name": "EC/pH Reference Electrode Kit (4×)",
+		"mass_kg": 1.8,
+		"price_usd": 8400.0,
+		"qty_desc": "4× replacement EC/pH reference electrodes",
+		"desc": "Four double-junction laboratory EC/pH replacement sensor cartridges.",
+	},
+	{
+		"id": "led_bar_upgrade_kit",
+		"category": "hardware",
+		"name": "Samsung LM301H High-PPFD LED Bar Kit",
+		"mass_kg": 8.5,
+		"price_usd": 19500.0,
+		"qty_desc": "high-PPFD Samsung LM301H bar set",
+		"desc": "High-efficacy linear horticultural LED bar upgrade kit.",
+	},
+	{
+		"id": "dwc_aerator_pack",
+		"category": "hardware",
+		"name": "Silent Ceramic Air-Stone Manifold Pack (4×)",
+		"mass_kg": 4.2,
+		"price_usd": 10500.0,
+		"qty_desc": "4× silent ceramic air-stone manifolds",
+		"desc": "Four micro-pore sintered ceramic DWC oxygenation manifolds.",
+	},
+]
+
+const CREW_PRODUCE_REQUEST_DEFS: Array[Dictionary] = [
+	{
+		"id": "req_mateo_dinner",
+		"npc_id": "mateo",
+		"npc_name": "Mateo Delgado",
+		"hab": "H1",
+		"title": "H1 Communal Pioneer Dinner",
+		"description": "Mateo is organizing a fresh-food Friday dinner for Hab 1's four veterans — crisp lettuce and roasted Norland potatoes.",
+		"required_kg": {"lettuce": 0.60, "potato": 0.80},
+		"reward_usd": 12000.0,
+		"reward_mass_kg": 10.0,
+		"goodwill_targets": ["mateo", "nadya", "cal", "samira"],
+		"goodwill_delta": 12,
+		"morale_note": "Hab 1's communal dinner broke 689 sols of pouch food — H1 pioneer morale surged!",
+		"whiteboard_note": "",
+	},
+	{
+		"id": "req_tessa_sourdough",
+		"npc_id": "tessa",
+		"npc_name": "Dr. Tessa Lindholm",
+		"hab": "H2",
+		"title": "H2 Sourdough & Vine Tomatoes",
+		"description": "Tessa brought a freeze-dried sourdough starter from Uppsala and wants ripe Red Robin tomatoes and butterhead greens for the H2 science wing.",
+		"required_kg": {"tomato": 0.75, "lettuce": 0.40},
+		"reward_usd": 15000.0,
+		"reward_mass_kg": 12.0,
+		"goodwill_targets": ["tessa", "keiko", "kwame"],
+		"goodwill_delta": 12,
+		"morale_note": "Tessa's sourdough bruschetta lit up Hab 2 and updated the live H2 Whiteboard!",
+		"whiteboard_note": "H2 LAB NOTE (Tessa): Sourdough + fresh Red Robin tomatoes were unreal — zero perchlorate, peak lycopene!",
+	},
+	{
+		"id": "req_samira_vitamins",
+		"npc_id": "samira",
+		"npc_name": "Dr. Samira Al-Mansoor",
+		"hab": "H1",
+		"title": "Flight Surgeon Crew Nutrition Quota",
+		"description": "Dr. Al-Mansoor needs a balanced three-crop micronutrient delivery across all three habs to clear her quarterly clinical audit.",
+		"required_kg": {"lettuce": 0.80, "tomato": 0.80, "potato": 1.00},
+		"reward_usd": 18000.0,
+		"reward_mass_kg": 15.0,
+		"goodwill_targets": ["samira", "nadya", "cal", "mateo", "keiko", "tessa", "kwame", "elena", "lukas", "mei", "ollie"],
+		"goodwill_delta": 8,
+		"morale_note": "Outpost clinical nutrition quota passed with flying colors across H1, H2, and H3!",
+		"whiteboard_note": "",
+	},
+	{
+		"id": "req_elena_biophilia",
+		"npc_id": "elena",
+		"npc_name": "Dr. Elena Reyes",
+		"hab": "H3",
+		"title": "H3 Biophilia & Morale Study",
+		"description": "Dr. Reyes needs fresh Martian butterhead greens for Aegis Space Risk's controlled human-factors salivary cortisol trial.",
+		"required_kg": {"lettuce": 0.50},
+		"reward_usd": 10000.0,
+		"reward_mass_kg": 8.0,
+		"goodwill_targets": ["elena", "lukas", "mei", "ollie"],
+		"goodwill_delta": 12,
+		"morale_note": "Aegis Space Risk recorded a measurable cortisol drop across Hab 3 — underwriting approved +8 kg SHIP-06 mass!",
+		"whiteboard_note": "",
+	},
+]
 
 # Airlock buffer-gas & Mars space-weather physics constants
 const AIRLOCK_GAS_LOSS_PER_18M3_USD: float = 8583.70 # Mateo's exact 10% unrecovered N2/O2 loss per 18 m3 depressurization
@@ -235,6 +398,9 @@ var crop_prices: Dictionary = {
 }
 var galley_pricing_unlocked: bool = false
 var inventory: Dictionary = {}
+var harvest_inventory_kg: Dictionary:
+	get:
+		return get_harvest_inventory_kg()
 var total_harvested_kg: Dictionary = {}
 var total_sold_kg: Dictionary = {}
 var total_composted_kg: float = 0.0
@@ -274,6 +440,22 @@ var airlock_cycles_billed: int = 0
 var total_airlock_gas_cost: float = 0.0
 var ship6_freeze_evaluated: bool = false
 var ship6_freeze_result: Dictionary = {}
+
+# M3 Alpha Progression: EDL Scarcity, Formal First Sprout, SHIP-06 Cart, Crew Requests & Arrival Flags
+var edl_crumbled_plugs_lost: int = 45
+var edl_transit_notice_acknowledged: bool = false
+var first_sprout_recorded: bool = false
+var first_sprout_sol: float = 0.0
+var first_sprout_crop: String = ""
+var first_sprout_container: String = ""
+var tist_media_dispatches: Array[Dictionary] = []
+var ship06_bonus_mass_kg: float = 0.0
+var ship06_orders: Dictionary = {} # item_id -> qty: int
+var ship06_committed_usd: float = 0.0
+var crew_produce_requests: Dictionary = {} # req_id -> {fulfilled: bool, fulfilled_sol: int}
+var h2_whiteboard_note: String = ""
+var arrival_shuttle_completed: bool = false
+var arrival_orientation_completed: bool = false
 
 
 func _init(sim_owner: Object = null) -> void:
@@ -381,6 +563,23 @@ func reset_state() -> void:
 	total_airlock_gas_cost = 0.0
 	ship6_freeze_evaluated = false
 	ship6_freeze_result = {}
+
+	edl_crumbled_plugs_lost = 45
+	edl_transit_notice_acknowledged = false
+	first_sprout_recorded = false
+	first_sprout_sol = 0.0
+	first_sprout_crop = ""
+	first_sprout_container = ""
+	tist_media_dispatches.clear()
+	ship06_bonus_mass_kg = 0.0
+	ship06_orders.clear()
+	ship06_committed_usd = 0.0
+	crew_produce_requests.clear()
+	for rdef: Dictionary in CREW_PRODUCE_REQUEST_DEFS:
+		crew_produce_requests[String(rdef["id"])] = {"fulfilled": false, "fulfilled_sol": 0}
+	h2_whiteboard_note = ""
+	arrival_shuttle_completed = false
+	arrival_orientation_completed = false
 
 	crew_state.clear()
 	for cid: String in CREW_ROSTER_META:
@@ -601,40 +800,460 @@ func notify_seed_sown() -> void:
 
 
 func notify_first_mars_sprout(ev: Dictionary) -> void:
-	if not enabled or _first_sprout_seen:
+	if not enabled or _first_sprout_seen or first_sprout_recorded:
 		return
 	_first_sprout_seen = true
+	first_sprout_recorded = true
 	var sol_n := int(ev.get("sol", current_sol))
+	var sol_exact := float(ev.get("sol_exact", float(sol_n)))
+	var crop_key := String(ev.get("crop_key", "lettuce"))
 	var crop_name := String(ev.get("cultivar", "Waldmann's Green Lettuce"))
+	var container := String(ev.get("container", ev.get("unit_label", ev.get("unit_id", "H2 Agronomy Lab"))))
 	var cell_num := int(ev.get("slot_idx", 0)) + 1
 
-	# Credit +$15,000 TIST First-Germination Milestone Bonus + +8 crew goodwill outpost-wide!
+	first_sprout_sol = sol_exact
+	first_sprout_crop = crop_key
+	first_sprout_container = container
+
+	# Formal TIST Publicity & Press Grant (+$25,000 credits + +25.0 kg bonus SHIP-06 cargo mass + +8 crew goodwill!)
 	cash_balance += FIRST_SPROUT_GRANT_USD
 	period_revenue += FIRST_SPROUT_GRANT_USD
 	lifetime_revenue += FIRST_SPROUT_GRANT_USD
-	_record_ledger("grant", FIRST_SPROUT_GRANT_USD, false, "TIST First-Germination Milestone Bonus (Sol %d)" % sol_n)
+	ship06_bonus_mass_kg += FIRST_SPROUT_BONUS_MASS_KG
+	_record_ledger("grant", FIRST_SPROUT_GRANT_USD, false, "TIST Formal First-Sprout Press Grant (Sol %d, +%.0f kg SHIP-06 mass)" % [sol_n, FIRST_SPROUT_BONUS_MASS_KG])
 
 	for cid: String in crew_state:
 		adjust_goodwill(cid, 8)
 
+	var headline := "TIST PRESS DISPATCH · FIRST TERRESTRIAL PLANT GERMINATED ON MARS (SOL %d)" % sol_n
+	var dispatch := {
+		"id": "tist_dispatch_first_sprout",
+		"sol": sol_n,
+		"sol_exact": sol_exact,
+		"crop_key": crop_key,
+		"cultivar": crop_name,
+		"container": container,
+		"slot_idx": cell_num - 1,
+		"grant_usd": FIRST_SPROUT_GRANT_USD,
+		"bonus_mass_kg": FIRST_SPROUT_BONUS_MASS_KG,
+		"headline": headline,
+		"summary": "%s broke emergence inside %s (Cell #%d) on Sol %.2f. TIST wired a $25,000 Publicity & Press Grant and Meridian cleared +25.0 kg bonus SHIP-06 cargo mass." % [crop_name, container, cell_num, sol_exact],
+	}
+	tist_media_dispatches.append(dispatch)
+
 	_deliver_custom_message(
 		"evt_first_mars_sprout",
 		"Dr. Harlan Reeves · Keiko · Mei",
-		"TIST & H2/H3 Science Wing",
+		"TIST Formal Press Office & H2/H3 Science Wing",
 		"FIRST SPROUT ON MARS — Sol %d (%s, Cell #%d)" % [sol_n, crop_name, cell_num],
-		"PERMANENT OUTPOST MILESTONE LOGGED — Sol %d · %s (Cell #%d).\n\n" % [sol_n, crop_name, cell_num] +
+		"FORMAL TIST MILESTONE LOGGED — Sol %.2f · %s in %s (Cell #%d).\n\n" % [sol_exact, crop_name, container, cell_num] +
+		"Crew across H1, H2, and H3 are gathering outside your H2 Agronomy Suite viewport.\n\n" +
 		"Dr. Keiko Takahashi (H2 B-01): \"I walked past your viewport and stopped breathing. Real chlorophyll on Mars. Send me a high-res photo before I cry on my bioreactor.\"\n\n" +
 		"Lin Mei-Hua (H3 Kiln Hall): \"I already routed a macro frame up the lasercomm to Earth. Half of Starbase and all of Lubbock are staring at two millimeter-wide leaves right now.\"\n\n" +
-		"Dr. Harlan Reeves (14m 18s light delay): \"Frame that timestamp, kid. TIST wired your $15,000 First-Germination Milestone Bonus straight into your operating account. Now don't drown it.\"",
+		"Dr. Harlan Reeves (14m 18s light delay): \"Think about the publicity, kid — TIST's board just approved a formal $25,000 First-Sprout Press Grant AND Meridian unlocked +25.0 kg bonus cargo mass on SHIP-06. Now don't drown it.\"",
 		[],
-		{"sol": sol_n, "grant_usd": FIRST_SPROUT_GRANT_USD, "goodwill_bonus": 8}
+		{
+			"sol": sol_n,
+			"sol_exact": sol_exact,
+			"crop_key": crop_key,
+			"container": container,
+			"grant_usd": FIRST_SPROUT_GRANT_USD,
+			"ship06_bonus_mass_kg": FIRST_SPROUT_BONUS_MASS_KG,
+			"goodwill_bonus": 8,
+			"crew_rally": true,
+		}
 	)
-	milestone_triggered.emit("FIRST_MARS_SPROUT_ECONOMY", {
+	var milestone_info := {
+		"code": "FIRST_MARS_SPROUT",
 		"sol": sol_n,
+		"sol_exact": sol_exact,
+		"crop_key": crop_key,
+		"cultivar": crop_name,
+		"container": container,
+		"slot_idx": cell_num - 1,
 		"grant_usd": FIRST_SPROUT_GRANT_USD,
+		"ship06_bonus_mass_kg": FIRST_SPROUT_BONUS_MASS_KG,
 		"goodwill_bonus": 8,
-	})
+		"crew_rally": true,
+		"headline": headline,
+		"dispatch": dispatch.duplicate(true),
+	}
+	milestone_triggered.emit("FIRST_MARS_SPROUT_ECONOMY", milestone_info)
+	first_sprout_on_mars_achieved.emit(milestone_info)
+	ship06_manifest_changed.emit(get_ship06_manifest_summary())
 	economy_changed.emit()
+
+
+# ==============================================================================
+# M3 ALPHA: EDL TRANSIT DAMAGE, SHIP-06 REQUISITION CART, SYNODIC CALENDAR & CREW REQUESTS
+# ==============================================================================
+
+func get_edl_transit_damage_report() -> Dictionary:
+	var sim := _get_sim()
+	if sim != null and sim.has_method("get_edl_transit_damage_report"):
+		var rep: Dictionary = sim.call("get_edl_transit_damage_report")
+		edl_crumbled_plugs_lost = int(rep.get("crumbled_plugs_lost", edl_crumbled_plugs_lost))
+		rep["acknowledged"] = edl_transit_notice_acknowledged or bool(rep.get("acknowledged", false))
+		return rep
+	return {
+		"affected": enabled and edl_crumbled_plugs_lost > 0,
+		"manifested_plugs": 90,
+		"crumbled_plugs_lost": edl_crumbled_plugs_lost if enabled else 0,
+		"crumbled_trays_lost": int(edl_crumbled_plugs_lost / 15) if enabled else 0,
+		"intact_starting_plugs": maxi(0, 90 - edl_crumbled_plugs_lost),
+		"acknowledged": edl_transit_notice_acknowledged,
+		"cause": "Cargo Bay 2 EDL vibration fault pulverized 3 propagation trays (45 Grodan plugs) during Ship-05 entry and touchdown.",
+		"summary": "45 of 90 manifested Earth rockwool plugs survived EDL intact (45 crumbled in Cargo Bay 2). Comfortable runway for your first 60 sols, but autoclave reuse, Basalt Wool R&D, or SHIP-06 ordering will be essential before Wave 2.",
+	}
+
+
+func acknowledge_edl_transit_notice() -> Dictionary:
+	edl_transit_notice_acknowledged = true
+	var sim := _get_sim()
+	if sim != null and sim.has_method("acknowledge_edl_transit_notice"):
+		sim.call("acknowledge_edl_transit_notice")
+	economy_changed.emit()
+	return get_edl_transit_damage_report()
+
+
+func is_ship06_manifest_locked(sol_override: float = -1.0) -> bool:
+	var s := float(current_sol) if sol_override < 0.0 else sol_override
+	return s >= float(SHIP06_LOCK_SOL)
+
+
+func get_ship06_max_mass_kg() -> float:
+	return SHIP06_BASE_MASS_KG + ship06_bonus_mass_kg
+
+
+func _find_ship06_catalog_item(item_id: String) -> Dictionary:
+	for it: Dictionary in SHIP06_CATALOG:
+		if String(it["id"]) == item_id:
+			return it
+	return {}
+
+
+func get_ship06_used_mass_kg() -> float:
+	var total := 0.0
+	for item_id: String in ship06_orders:
+		var qty := int(ship06_orders[item_id])
+		if qty <= 0:
+			continue
+		var item := _find_ship06_catalog_item(item_id)
+		if not item.is_empty():
+			total += float(item["mass_kg"]) * float(qty)
+	return snappedf(total, 0.01)
+
+
+func get_ship06_catalog() -> Array[Dictionary]:
+	var out: Array[Dictionary] = []
+	for raw: Dictionary in SHIP06_CATALOG:
+		var item := raw.duplicate(true)
+		var iid := String(item["id"])
+		item["ordered_qty"] = int(ship06_orders.get(iid, 0))
+		out.append(item)
+	return out
+
+
+func add_ship06_order(item_id: String, qty: int = 1) -> Dictionary:
+	if is_ship06_manifest_locked():
+		return {"ok": false, "error": "SHIP-06 cargo manifest locked at Sol %d — orders can no longer be modified." % SHIP06_LOCK_SOL}
+	var item := _find_ship06_catalog_item(item_id)
+	if item.is_empty():
+		return {"ok": false, "error": "Unknown SHIP-06 catalog item '%s'." % item_id}
+	var n := maxi(1, qty)
+	var add_kg := float(item["mass_kg"]) * float(n)
+	var max_kg := get_ship06_max_mass_kg()
+	var used_kg := get_ship06_used_mass_kg()
+	if used_kg + add_kg > max_kg + 1e-4:
+		return {
+			"ok": false,
+			"error": "Exceeds SHIP-06 mass cap (need %.1f kg, only %.1f kg of %.1f kg remaining)." % [add_kg, maxf(0.0, max_kg - used_kg), max_kg],
+			"used_kg": used_kg,
+			"max_kg": max_kg,
+		}
+	var cost_usd := float(item["price_usd"]) * float(n)
+	if cash_balance < cost_usd - 1e-4:
+		return {
+			"ok": false,
+			"error": "Insufficient credits for SHIP-06 requisition ($%.0f available, need $%.0f)." % [cash_balance, cost_usd],
+			"cost_usd": cost_usd,
+		}
+	cash_balance -= cost_usd
+	ship06_committed_usd += cost_usd
+	lifetime_expenses += cost_usd
+	ship06_orders[item_id] = int(ship06_orders.get(item_id, 0)) + n
+	_record_ledger("ship06_order", -cost_usd, false, "SHIP-06 Manifest: +%d× %s (%.1f kg)" % [n, String(item["name"]), add_kg])
+	var summary := get_ship06_manifest_summary()
+	ship06_manifest_changed.emit(summary)
+	economy_changed.emit()
+	return {
+		"ok": true,
+		"item_id": item_id,
+		"qty": n,
+		"added_kg": add_kg,
+		"cost_usd": cost_usd,
+		"cash_balance": cash_balance,
+		"summary": summary,
+	}
+
+
+func remove_ship06_order(item_id: String, qty: int = 1) -> Dictionary:
+	if is_ship06_manifest_locked():
+		return {"ok": false, "error": "SHIP-06 cargo manifest locked at Sol %d — committed orders cannot be removed." % SHIP06_LOCK_SOL}
+	var item := _find_ship06_catalog_item(item_id)
+	if item.is_empty():
+		return {"ok": false, "error": "Unknown SHIP-06 catalog item '%s'." % item_id}
+	var cur_qty := int(ship06_orders.get(item_id, 0))
+	if cur_qty <= 0:
+		return {"ok": false, "error": "No '%s' currently on your SHIP-06 manifest." % String(item["name"])}
+	var rem_qty := mini(maxi(1, qty), cur_qty)
+	var rem_kg := float(item["mass_kg"]) * float(rem_qty)
+	var refund_usd := float(item["price_usd"]) * float(rem_qty)
+	var left_qty := cur_qty - rem_qty
+	if left_qty <= 0:
+		ship06_orders.erase(item_id)
+	else:
+		ship06_orders[item_id] = left_qty
+	cash_balance += refund_usd
+	ship06_committed_usd = maxf(0.0, ship06_committed_usd - refund_usd)
+	lifetime_expenses = maxf(0.0, lifetime_expenses - refund_usd)
+	_record_ledger("ship06_refund", refund_usd, false, "SHIP-06 Refund: -%d× %s (%.1f kg freed)" % [rem_qty, String(item["name"]), rem_kg])
+	var summary := get_ship06_manifest_summary()
+	ship06_manifest_changed.emit(summary)
+	economy_changed.emit()
+	return {
+		"ok": true,
+		"item_id": item_id,
+		"removed_qty": rem_qty,
+		"freed_kg": rem_kg,
+		"refunded_usd": refund_usd,
+		"cash_balance": cash_balance,
+		"summary": summary,
+	}
+
+
+func get_ship06_manifest_summary() -> Dictionary:
+	var ordered_items: Array[Dictionary] = []
+	var used_kg := 0.0
+	var committed := 0.0
+	for raw: Dictionary in SHIP06_CATALOG:
+		var iid := String(raw["id"])
+		var qty := int(ship06_orders.get(iid, 0))
+		if qty <= 0:
+			continue
+		var item_kg := float(raw["mass_kg"]) * float(qty)
+		var item_usd := float(raw["price_usd"]) * float(qty)
+		used_kg += item_kg
+		committed += item_usd
+		ordered_items.append({
+			"id": iid,
+			"name": String(raw["name"]),
+			"category": String(raw["category"]),
+			"qty": qty,
+			"unit_mass_kg": float(raw["mass_kg"]),
+			"total_mass_kg": snappedf(item_kg, 0.01),
+			"unit_price_usd": float(raw["price_usd"]),
+			"total_price_usd": snappedf(item_usd, 0.01),
+			"qty_desc": String(raw["qty_desc"]),
+		})
+	var max_kg := get_ship06_max_mass_kg()
+	return {
+		"ordered_items": ordered_items,
+		"orders_map": ship06_orders.duplicate(true),
+		"used_kg": snappedf(used_kg, 0.01),
+		"base_kg": SHIP06_BASE_MASS_KG,
+		"bonus_kg": snappedf(ship06_bonus_mass_kg, 0.01),
+		"max_kg": snappedf(max_kg, 0.01),
+		"remaining_kg": snappedf(maxf(0.0, max_kg - used_kg), 0.01),
+		"committed_usd": snappedf(committed, 0.01),
+		"lock_sol": SHIP06_LOCK_SOL,
+		"sols_until_lock": maxi(0, SHIP06_LOCK_SOL - current_sol),
+		"locked": is_ship06_manifest_locked(),
+	}
+
+
+func get_synodic_calendar_state(current_sol_override: float = -1.0) -> Dictionary:
+	## 26-Month Mars Synodic Window Calendar (Sol 1 Arrival -> Sol 60 Subsidy Cutoff -> Sol 480 SHIP-06 Lock -> Sol 668 Wave 2 Arrival).
+	var sol_f := float(current_sol) if current_sol_override < 0.0 else maxf(1.0, current_sol_override)
+	var milestones: Array[Dictionary] = [
+		{
+			"id": "sol_1_arrival",
+			"sol": 1,
+			"label": "Sol 1 · Ship-05 Arrival",
+			"detail": "Touchdown at Arcadia Planitia Pad 2 & H2 Agronomy Suite commissioning.",
+			"completed": sol_f >= 1.0,
+		},
+		{
+			"id": "sol_60_funding_cutoff",
+			"sol": SUBSIDY_CUTOFF_SOL,
+			"label": "Sol 60 · TIST Funding Cutoff",
+			"detail": "TIST commissioning grant concludes; Meridian live lease & utility billing begins.",
+			"completed": sol_f >= float(SUBSIDY_CUTOFF_SOL),
+		},
+		{
+			"id": "sol_480_manifest_freeze",
+			"sol": SHIP06_LOCK_SOL,
+			"label": "Sol 480 · SHIP-06 Manifest Freeze",
+			"detail": "Earth cargo manifest locks hard for Trans-Mars Injection window.",
+			"completed": sol_f >= float(SHIP06_LOCK_SOL),
+		},
+		{
+			"id": "sol_668_wave2_arrival",
+			"sol": WAVE2_ARRIVAL_SOL,
+			"label": "Sol 668 · Wave 2 Arrival",
+			"detail": "SHIP-06 lands at Arcadia Planitia carrying your ordered cargo & Wave 2 crew.",
+			"completed": sol_f >= float(WAVE2_ARRIVAL_SOL),
+		},
+	]
+	var completed_badges: Array[String] = []
+	var next_ms: Dictionary = {}
+	for m: Dictionary in milestones:
+		if bool(m["completed"]):
+			completed_badges.append(String(m["id"]))
+		elif next_ms.is_empty():
+			next_ms = m.duplicate(true)
+	if first_sprout_recorded:
+		completed_badges.append("first_sprout_on_mars")
+	if is_unlock_active("tessa_leachate_certified"):
+		completed_badges.append("martian_basalt_wool_certified")
+	return {
+		"current_sol": sol_f,
+		"total_synodic_sols": WAVE2_ARRIVAL_SOL,
+		"progress_frac": clampf((sol_f - 1.0) / float(WAVE2_ARRIVAL_SOL - 1), 0.0, 1.0),
+		"sols_to_funding_cutoff": maxf(0.0, float(SUBSIDY_CUTOFF_SOL) - sol_f),
+		"sols_to_manifest_lock": maxf(0.0, float(SHIP06_LOCK_SOL) - sol_f),
+		"sols_to_wave2": maxf(0.0, float(WAVE2_ARRIVAL_SOL) - sol_f),
+		"subsidy_active": sol_f <= float(SUBSIDY_CUTOFF_SOL),
+		"manifest_locked": sol_f >= float(SHIP06_LOCK_SOL),
+		"milestones": milestones,
+		"next_milestone": next_ms,
+		"completed_badges": completed_badges,
+	}
+
+
+func get_harvest_inventory_kg() -> Dictionary:
+	var out := {}
+	for ck in ["lettuce", "tomato", "potato"]:
+		var g: Dictionary = inventory.get(ck, {"A": 0.0, "B": 0.0, "C": 0.0})
+		out[ck] = snappedf(float(g.get("A", 0.0)) + float(g.get("B", 0.0)), 0.001)
+	return out
+
+
+func _consume_edible_crop_kg(crop_id: String, kg: float) -> bool:
+	var ck := crop_id.strip_edges().to_lower()
+	if not inventory.has(ck):
+		return false
+	var avail_a := float(inventory[ck].get("A", 0.0))
+	var avail_b := float(inventory[ck].get("B", 0.0))
+	if avail_a + avail_b + 1e-5 < kg:
+		return false
+	var rem := kg
+	var take_a := minf(rem, avail_a)
+	inventory[ck]["A"] = maxf(0.0, avail_a - take_a)
+	rem -= take_a
+	if rem > 0.0:
+		var take_b := minf(rem, avail_b)
+		inventory[ck]["B"] = maxf(0.0, avail_b - take_b)
+	total_sold_kg[ck] = float(total_sold_kg.get(ck, 0.0)) + kg
+	return true
+
+
+func get_crew_produce_requests() -> Array[Dictionary]:
+	var stock := get_harvest_inventory_kg()
+	var out: Array[Dictionary] = []
+	for raw: Dictionary in CREW_PRODUCE_REQUEST_DEFS:
+		var rid := String(raw["id"])
+		var st: Dictionary = crew_produce_requests.get(rid, {"fulfilled": false, "fulfilled_sol": 0})
+		var is_done := bool(st.get("fulfilled", false))
+		var req_map: Dictionary = raw["required_kg"]
+		var avail_map := {}
+		var can_fill := not is_done
+		for ck: String in req_map:
+			var have := float(stock.get(ck, 0.0))
+			avail_map[ck] = have
+			if have + 1e-5 < float(req_map[ck]):
+				can_fill = false
+		var entry := raw.duplicate(true)
+		entry["available_kg"] = avail_map
+		entry["can_fulfill"] = can_fill
+		entry["fulfilled"] = is_done
+		entry["fulfilled_sol"] = int(st.get("fulfilled_sol", 0))
+		out.append(entry)
+	return out
+
+
+func fulfill_crew_produce_request(req_id: String) -> Dictionary:
+	var found: Dictionary = {}
+	for raw: Dictionary in CREW_PRODUCE_REQUEST_DEFS:
+		if String(raw["id"]) == req_id:
+			found = raw
+			break
+	if found.is_empty():
+		return {"ok": false, "error": "Unknown crew produce request '%s'." % req_id}
+	var st: Dictionary = crew_produce_requests.get(req_id, {"fulfilled": false, "fulfilled_sol": 0})
+	if bool(st.get("fulfilled", false)):
+		return {"ok": false, "error": "Crew request '%s' has already been fulfilled." % String(found["title"])}
+
+	var req_map: Dictionary = found["required_kg"]
+	var stock := get_harvest_inventory_kg()
+	var missing := {}
+	for ck: String in req_map:
+		var need := float(req_map[ck])
+		var have := float(stock.get(ck, 0.0))
+		if have + 1e-5 < need:
+			missing[ck] = snappedf(need - have, 0.01)
+	if not missing.is_empty():
+		return {
+			"ok": false,
+			"error": "Insufficient fresh Grade A/B harvest in storage to fulfill %s." % String(found["title"]),
+			"missing_kg": missing,
+		}
+
+	# Consume required fresh produce cleanly from harvested inventory
+	for ck: String in req_map:
+		_consume_edible_crop_kg(ck, float(req_map[ck]))
+
+	var reward_usd := float(found["reward_usd"])
+	var reward_mass := float(found["reward_mass_kg"])
+	cash_balance += reward_usd
+	period_revenue += reward_usd
+	lifetime_revenue += reward_usd
+	ship06_bonus_mass_kg += reward_mass
+	if first_sale_sol < 0:
+		first_sale_sol = current_sol
+
+	var gw_delta := int(found.get("goodwill_delta", 10))
+	for cid in found.get("goodwill_targets", []):
+		adjust_goodwill(String(cid), gw_delta)
+
+	crew_produce_requests[req_id] = {"fulfilled": true, "fulfilled_sol": current_sol}
+	var wb_note := String(found.get("whiteboard_note", ""))
+	if wb_note != "":
+		h2_whiteboard_note = wb_note
+
+	_record_ledger(
+		"crew_request",
+		reward_usd,
+		false,
+		"Crew Request Fulfilled: %s (+$%.0f, +%.0f kg SHIP-06)" % [String(found["title"]), reward_usd, reward_mass]
+	)
+	var payload := {
+		"ok": true,
+		"req_id": req_id,
+		"npc_id": String(found["npc_id"]),
+		"title": String(found["title"]),
+		"reward_usd": reward_usd,
+		"reward_mass_kg": reward_mass,
+		"cash_balance": cash_balance,
+		"ship06_max_kg": get_ship06_max_mass_kg(),
+		"whiteboard_note": wb_note,
+		"morale_note": String(found["morale_note"]),
+		"note": "Delivered %s — earned +$%.0f and +%.0f kg SHIP-06 cargo mass!" % [String(found["title"]), reward_usd, reward_mass],
+	}
+	crew_produce_request_fulfilled.emit(req_id, payload)
+	ship06_manifest_changed.emit(get_ship06_manifest_summary())
+	economy_changed.emit()
+	return payload
 
 
 func _on_new_sol(sol_num: int) -> void:
@@ -2165,6 +2784,17 @@ func get_financial_summary(sim_override: Object = null) -> Dictionary:
 		"total_airlock_gas_cost": total_airlock_gas_cost,
 		"ship6_freeze_evaluated": ship6_freeze_evaluated,
 		"ship6_freeze_result": ship6_freeze_result.duplicate(true),
+		"edl_transit_damage": get_edl_transit_damage_report(),
+		"first_sprout_recorded": first_sprout_recorded,
+		"first_sprout_sol": first_sprout_sol,
+		"first_sprout_crop": first_sprout_crop,
+		"first_sprout_container": first_sprout_container,
+		"ship06_manifest": get_ship06_manifest_summary(),
+		"synodic_calendar": get_synodic_calendar_state(),
+		"crew_produce_requests": get_crew_produce_requests(),
+		"h2_whiteboard_note": h2_whiteboard_note,
+		"arrival_shuttle_completed": arrival_shuttle_completed,
+		"arrival_orientation_completed": arrival_orientation_completed,
 		"cogs": get_projected_cogs_breakdown(sim_override),
 		"manifest": get_manifest_tracker(),
 	}
@@ -2226,6 +2856,20 @@ func serialize_state() -> Dictionary:
 		"total_airlock_gas_cost": total_airlock_gas_cost,
 		"ship6_freeze_evaluated": ship6_freeze_evaluated,
 		"ship6_freeze_result": ship6_freeze_result.duplicate(true),
+		"edl_crumbled_plugs_lost": edl_crumbled_plugs_lost,
+		"edl_transit_notice_acknowledged": edl_transit_notice_acknowledged,
+		"first_sprout_recorded": first_sprout_recorded,
+		"first_sprout_sol": first_sprout_sol,
+		"first_sprout_crop": first_sprout_crop,
+		"first_sprout_container": first_sprout_container,
+		"tist_media_dispatches": tist_media_dispatches.duplicate(true),
+		"ship06_bonus_mass_kg": ship06_bonus_mass_kg,
+		"ship06_orders": ship06_orders.duplicate(true),
+		"ship06_committed_usd": ship06_committed_usd,
+		"crew_produce_requests": crew_produce_requests.duplicate(true),
+		"h2_whiteboard_note": h2_whiteboard_note,
+		"arrival_shuttle_completed": arrival_shuttle_completed,
+		"arrival_orientation_completed": arrival_orientation_completed,
 	}
 
 
@@ -2371,5 +3015,39 @@ func deserialize_state(data: Dictionary) -> bool:
 	ship6_freeze_evaluated = bool(data.get("ship6_freeze_evaluated", false))
 	var raw_s6: Variant = data.get("ship6_freeze_result", {})
 	ship6_freeze_result = (raw_s6 as Dictionary).duplicate(true) if raw_s6 is Dictionary else {}
+
+	edl_crumbled_plugs_lost = maxi(0, int(data.get("edl_crumbled_plugs_lost", 45)))
+	edl_transit_notice_acknowledged = bool(data.get("edl_transit_notice_acknowledged", false))
+	first_sprout_recorded = bool(data.get("first_sprout_recorded", _first_sprout_seen))
+	first_sprout_sol = float(data.get("first_sprout_sol", 0.0))
+	first_sprout_crop = String(data.get("first_sprout_crop", ""))
+	first_sprout_container = String(data.get("first_sprout_container", ""))
+	tist_media_dispatches.clear()
+	var raw_tmd: Variant = data.get("tist_media_dispatches", [])
+	if raw_tmd is Array:
+		for item in (raw_tmd as Array):
+			if item is Dictionary:
+				tist_media_dispatches.append((item as Dictionary).duplicate(true))
+	ship06_bonus_mass_kg = maxf(0.0, float(data.get("ship06_bonus_mass_kg", 0.0)))
+	ship06_orders.clear()
+	var raw_s06o: Variant = data.get("ship06_orders", null)
+	if raw_s06o is Dictionary:
+		for k in (raw_s06o as Dictionary):
+			var q := maxi(0, int((raw_s06o as Dictionary)[k]))
+			if q > 0:
+				ship06_orders[String(k)] = q
+	ship06_committed_usd = maxf(0.0, float(data.get("ship06_committed_usd", 0.0)))
+	var raw_cpr: Variant = data.get("crew_produce_requests", null)
+	if raw_cpr is Dictionary:
+		for rid in crew_produce_requests:
+			if (raw_cpr as Dictionary).has(rid) and (raw_cpr as Dictionary)[rid] is Dictionary:
+				var rs: Dictionary = (raw_cpr as Dictionary)[rid]
+				crew_produce_requests[rid] = {
+					"fulfilled": bool(rs.get("fulfilled", false)),
+					"fulfilled_sol": maxi(0, int(rs.get("fulfilled_sol", 0))),
+				}
+	h2_whiteboard_note = String(data.get("h2_whiteboard_note", ""))
+	arrival_shuttle_completed = bool(data.get("arrival_shuttle_completed", false))
+	arrival_orientation_completed = bool(data.get("arrival_orientation_completed", false))
 	economy_changed.emit()
 	return true

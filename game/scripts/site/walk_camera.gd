@@ -77,6 +77,8 @@ var _hydro_mgr: Node = null
 var _mars_clock: Node = null
 var _menu_ctrl: Node = null
 var _earth_ctrl: Node = null
+var _shuttle_ctrl: Node = null
+var _shuttle_ride_active: bool = false
 var eva_suit: EvaSuitControllerScript = null
 
 var _sens_scale: float = DEFAULT_SENS_SCALE
@@ -161,6 +163,7 @@ func _bind_hydro_manager() -> void:
 		if np is Object and (np as Object).has_signal("modal_changed") and not (np as Object).is_connected("modal_changed", _on_hydro_modal_changed):
 			(np as Object).connect("modal_changed", _on_hydro_modal_changed)
 	_ensure_mars_clock()
+	_ensure_shuttle_controller()
 	_apply_ssao_ssil_setting()
 	_refresh_time_speed_ui()
 	_refresh_construction_scrubber_ui()
@@ -230,6 +233,43 @@ func get_eva_suit_controller() -> EvaSuitControllerScript:
 	return eva_suit
 
 
+func _ensure_shuttle_controller() -> Node:
+	if _shuttle_ctrl != null and is_instance_valid(_shuttle_ctrl):
+		return _shuttle_ctrl
+	var p := get_parent()
+	if p != null:
+		_shuttle_ctrl = p.get_node_or_null("ArrivalShuttleController")
+	if _shuttle_ctrl == null and is_inside_tree():
+		var tree := get_tree()
+		if tree != null:
+			_shuttle_ctrl = tree.get_first_node_in_group("arrival_shuttle_controller")
+	return _shuttle_ctrl
+
+
+func is_shuttle_ride_active() -> bool:
+	return _shuttle_ride_active
+
+
+func set_shuttle_ride_active(active: bool) -> void:
+	if _shuttle_ride_active == active:
+		return
+	_shuttle_ride_active = active
+	velocity = Vector3.ZERO
+	if active:
+		_hovered_target = null
+		_clear_hover_glow()
+		if _prompt_box != null:
+			_prompt_box.visible = false
+		if _reticle != null:
+			_reticle.visible = false
+	else:
+		if _reticle != null:
+			_reticle.visible = true
+		if _camera != null:
+			_camera.current = true
+		_sync_camera_transform(false)
+
+
 func serialize_player_state() -> Dictionary:
 	var out := {
 		"pos": [global_position.x, global_position.y, global_position.z],
@@ -267,6 +307,10 @@ func deserialize_player_state(state: Dictionary) -> void:
 			eva_suit.load_state_dict(eva_v as Dictionary)
 		else:
 			eva_suit.sync_initial_suit_for_position(global_position)
+	if not bool(state.get("skip_shuttle_sync", false)):
+		var sc := _ensure_shuttle_controller()
+		if sc != null and sc.has_method("evaluate_arrival_staging"):
+			sc.call("evaluate_arrival_staging")
 
 
 func _ensure_mars_clock() -> Node:
@@ -939,7 +983,8 @@ func _notification(what: int) -> void:
 
 
 func _process(delta: float) -> void:
-	_sync_camera_transform(true)
+	if not _shuttle_ride_active:
+		_sync_camera_transform(true)
 	if _perimeter_toast_cooldown > 0.0:
 		_perimeter_toast_cooldown = maxf(0.0, _perimeter_toast_cooldown - delta)
 	if _toast_timer > 0.0 and _toast_box != null:
@@ -949,7 +994,7 @@ func _process(delta: float) -> void:
 		elif _toast_timer < 0.55:
 			_toast_box.modulate.a = clampf(_toast_timer / 0.55, 0.0, 1.0)
 	if eva_suit != null:
-		eva_suit.update_visuals(delta, _is_modal_open(), _is_menu_blocking())
+		eva_suit.update_visuals(delta, _is_modal_open() or _shuttle_ride_active, _is_menu_blocking())
 
 
 func _build_interact_hud() -> void:
@@ -1079,6 +1124,18 @@ func _unhandled_input(event: InputEvent) -> void:
 				return
 			return
 
+		if _shuttle_ride_active:
+			if event.keycode == KEY_SPACE:
+				var sc_skip := _ensure_shuttle_controller()
+				if sc_skip != null and sc_skip.has_method("skip_shuttle_ride"):
+					sc_skip.call("skip_shuttle_ride")
+				return
+			if event.keycode == KEY_ESCAPE:
+				if _menu_ctrl != null and is_instance_valid(_menu_ctrl) and _menu_ctrl.has_method("open_pause_menu"):
+					_menu_ctrl.call("open_pause_menu")
+				return
+			return
+
 		if event.keycode == KEY_BRACKETLEFT:
 			_step_sensitivity(-1)
 			return
@@ -1145,6 +1202,8 @@ func _unhandled_input(event: InputEvent) -> void:
 					if not (focus_g is LineEdit or focus_g is TextEdit):
 						eva_suit.toggle_suit_at_airlock()
 	elif event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_RIGHT:
+		if _shuttle_ride_active:
+			return
 		if _is_modal_open():
 			var h_r: Object = _hydro_mgr.get("hud") if _hydro_mgr != null else null
 			if h_r != null and h_r.has_method("is_build_catalog_open") and bool(h_r.call("is_build_catalog_open")):
@@ -1163,11 +1222,18 @@ func _unhandled_input(event: InputEvent) -> void:
 			_captured = true
 			Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
 			return
+		if _shuttle_ride_active:
+			return
 		if _hydro_mgr != null and bool(_hydro_mgr.get("build_mode")):
 			_hydro_mgr.call("try_build_action")
 			return
 		_try_interact()
 	elif event is InputEventMouseMotion and _captured and not _is_modal_open():
+		if _shuttle_ride_active:
+			var sc_look := _ensure_shuttle_controller()
+			if sc_look != null and sc_look.has_method("apply_look_delta"):
+				sc_look.call("apply_look_delta", event.relative * look_sens)
+			return
 		_yaw -= event.relative.x * look_sens
 		_pitch = clampf(_pitch - event.relative.y * look_sens, -1.35, 1.35)
 		_pivot.rotation = Vector3(_pitch, _yaw, 0.0)
@@ -1322,7 +1388,7 @@ func _set_reticle_color(col: Color) -> void:
 
 
 func _update_interact_hover() -> void:
-	if _is_modal_open() or (_hydro_mgr != null and bool(_hydro_mgr.get("build_mode"))):
+	if _shuttle_ride_active or _is_modal_open() or (_hydro_mgr != null and bool(_hydro_mgr.get("build_mode"))):
 		_hovered_target = null
 		_clear_hover_glow()
 		if _prompt_box != null and _prompt_box.visible:
@@ -1357,7 +1423,11 @@ func _update_interact_hover() -> void:
 			if _prompt_box.visible:
 				_prompt_box.visible = false
 			return
-		var raw_name := String(_hovered_target.call("get_prompt")) if _hovered_target.has_method("get_prompt") else ""
+		var raw_name := ""
+		if _hovered_target.has_method("get_prompt_text"):
+			raw_name = String(_hovered_target.call("get_prompt_text"))
+		elif _hovered_target.has_method("get_prompt"):
+			raw_name = String(_hovered_target.call("get_prompt"))
 		var clean_name := _clean_hover_name(raw_name)
 		if clean_name == "":
 			if _prompt_box.visible:
@@ -1548,6 +1618,9 @@ func step_movement(wish: Vector3, sprinting: bool, jumping: bool, delta: float) 
 
 
 func _physics_process(delta: float) -> void:
+	if _shuttle_ride_active:
+		velocity = Vector3.ZERO
+		return
 	if _is_modal_open():
 		step_locked_movement(delta)
 		_update_interact_hover()

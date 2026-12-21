@@ -1,5 +1,8 @@
 class_name Hab1CrewRoutines
 extends Node3D
+
+signal orientation_stage_changed(stage_id: String, speaker: String, line: String, target_world: Vector3)
+signal orientation_completed(skipped: bool)
 ## Deep Human-Realism Low-CPU Living Crew Routines (H1 + H2 + H3 + Brick Tunnels) with
 ## Articulated Intention-Readable Humanoid Puppets (ArticulatedCrewPuppet),
 ## full human hygiene (restroom-first wakeup, workday toilet + mandatory handwash,
@@ -264,6 +267,40 @@ const HAB_SHORT := {
 	"H3": "H3",
 }
 
+const SPROUT_PRIORITY_CREW: Array[String] = [
+	"keiko", "tessa", "kwame", "samira", "nadya", "elena",
+	"mateo", "cal", "lukas", "mei", "ollie",
+]
+const SPROUT_SPOTS: Array[String] = [
+	"h2_player_doorway",
+	"h2_sprout_spot_1",
+	"h2_sprout_spot_2",
+	"h2_sprout_spot_3",
+	"h2_sprout_spot_4",
+	"h2_sprout_spot_5",
+]
+const SPROUT_DURATION_SIM_MIN: float = 25.0
+const SPROUT_MIN_REAL_SEC: float = 28.0
+const SPROUT_GLANCE_DIST_SQ: float = 8.5 * 8.5
+
+const ORIENTATION_STAGES := {
+	"airlock_welcome": {
+		"wp": "h2_airlock_console",
+		"yaw": PI,
+		"line": "Welcome to Hab 2! Tap [G] at the West suit dock to doff your xEMU, then follow me — I'll show you your berth and your lab downstairs.",
+	},
+	"berth_tour": {
+		"wp": "h2_corridor_e_n",
+		"yaw": -PI * 0.5,
+		"line": "Here's Berth 4 — your private bunk, desk, and Dr. Harlan's TIST mug. Click your bunk anytime to sleep or advance a sol. Follow me down the stairs to your lab.",
+	},
+	"lab_tour": {
+		"wp": "h2_player_doorway",
+		"yaw": 0.0,
+		"line": "Your Executive Agronomy Suite — Lab PC [Tab], build floor [B], sink, and autoclave. Heads-up: Cargo Bay 2 took a rough bounce during EDL and crumbled 3 trays of Earth rockwool plugs, so watch your runway and talk to Kwame & Mei once your first sprouts are up!",
+	},
+}
+
 var _hab_x: float = -30.0 # H1 origin; H2 = _hab_x + 30.0 (0.0); H3 = _hab_x + 60.0 (+30.0)
 var _mars_clock: Node = null
 var _wave2_ctrl: Node = null
@@ -310,6 +347,23 @@ var _sim_real_clock: float = 0.0
 var _pair_chat_cooldowns: Dictionary = {} # "a|b" -> float (next allowed real clock)
 var _cached_player_cam_pos: Vector3 = Vector3.INF
 var _cached_spe_active: bool = false
+var _sprout_signal_connected: bool = false
+
+# Feature 1: Formal "First Sprout on Mars" Crew Gathering outside H2 Player Lab doorway
+var _sprout_gathering_active: bool = false
+var _sprout_participants: Dictionary = {} # cid -> slot_idx (0..5)
+var _sprout_start_total_min: float = 0.0
+var _sprout_end_total_min: float = 0.0
+var _sprout_min_end_real_clock: float = 0.0
+var _sprout_info: Dictionary = {}
+
+# Feature 2: Guided H2 Arrival Orientation Escort (Airlock -> Berth 4 -> Player Lab doorway)
+var _orientation_active: bool = false
+var _orientation_stage_id: String = ""
+var _orientation_guide_id: String = "tessa"
+var _orientation_speaker: String = "Dr. Tessa Lindholm"
+var _orientation_linger_sec: float = 0.0
+var _orientation_player_pos_override: Vector3 = Vector3.INF
 
 # Optional overrides for deterministic headless testing without mutating MarsClock / MartianEconomy
 var debug_time_override_active: bool = false
@@ -349,6 +403,230 @@ func get_active_audio_triggers() -> Dictionary:
 	return _active_audio_triggers
 
 
+# ---------------------------------------------------------------------------
+# FEATURE 1: FORMAL "FIRST SPROUT ON MARS" CREW GATHERING
+# ---------------------------------------------------------------------------
+
+func trigger_first_sprout_gathering(info: Dictionary = {}) -> void:
+	if _crew_state.is_empty():
+		return
+	var tm: Dictionary = _get_current_time()
+	var sol_idx: int = int(tm["sol"])
+	var min_in_sol: float = float(tm["minutes"])
+	var sol_len: float = float(tm["sol_length"])
+	var total_min: float = float(sol_idx - 1) * sol_len + min_in_sol
+
+	var selected: Array[String] = []
+	# Pass 1: prioritize awake crew not currently escorting orientation
+	for cid in SPROUT_PRIORITY_CREW:
+		if selected.size() >= SPROUT_SPOTS.size():
+			break
+		if not _crew_state.has(cid):
+			continue
+		if _orientation_active and cid == _orientation_guide_id:
+			continue
+		var cs: Dictionary = _crew_state[cid] as Dictionary
+		if bool(cs.get("is_awake", true)):
+			selected.append(cid)
+	# Pass 2: if triggered late at night with < 5 awake crew, rally additional priority crew up to 5
+	for cid in SPROUT_PRIORITY_CREW:
+		if selected.size() >= 5:
+			break
+		if not _crew_state.has(cid) or selected.has(cid):
+			continue
+		if _orientation_active and cid == _orientation_guide_id:
+			continue
+		selected.append(cid)
+
+	_sprout_participants.clear()
+	for i in range(mini(selected.size(), SPROUT_SPOTS.size())):
+		_sprout_participants[selected[i]] = i
+
+	_sprout_gathering_active = not _sprout_participants.is_empty()
+	_sprout_start_total_min = total_min
+	_sprout_end_total_min = total_min + SPROUT_DURATION_SIM_MIN
+	_sprout_min_end_real_clock = _sim_real_clock + SPROUT_MIN_REAL_SEC
+	_sprout_info = info.duplicate()
+	_decision_accum = DECISION_TICK_SEC
+
+
+func is_first_sprout_gathering_active() -> bool:
+	return _sprout_gathering_active
+
+
+func get_first_sprout_participants() -> Array[String]:
+	var out: Array[String] = []
+	for cid in _sprout_participants.keys():
+		out.append(str(cid))
+	return out
+
+
+func _end_first_sprout_gathering() -> void:
+	if not _sprout_gathering_active:
+		return
+	_sprout_gathering_active = false
+	_sprout_participants.clear()
+	_decision_accum = DECISION_TICK_SEC
+
+
+# ---------------------------------------------------------------------------
+# FEATURE 2: GUIDED H2 ARRIVAL ORIENTATION ESCORT
+# ---------------------------------------------------------------------------
+
+func start_h2_arrival_orientation(guide_id: String = "tessa") -> bool:
+	var gid: String = guide_id.strip_edges().to_lower()
+	if not _crew_state.has(gid):
+		gid = "tessa"
+	if not _crew_state.has(gid):
+		return false
+
+	_orientation_guide_id = gid
+	_orientation_speaker = gid.capitalize()
+	for def in CREW_DEFS:
+		if str(def["id"]) == gid:
+			_orientation_speaker = str(def.get("full_name", def.get("name", gid.capitalize())))
+			break
+
+	_orientation_active = true
+	_orientation_linger_sec = 0.0
+
+	# Ensure guide is immediately waiting at H2 airlock inner console (zero travel delay on arrival!)
+	var cs: Dictionary = _crew_state[gid] as Dictionary
+	var gnode: Node3D = cs["node"] as Node3D
+	var start_wp: String = "h2_airlock_console"
+	if _waypoints.has(start_wp):
+		gnode.position = _waypoints[start_wp] as Vector3
+		gnode.rotation.y = PI
+	cs["current_wp"] = start_wp
+	cs["target_wp"] = start_wp
+	cs["path"] = [] as Array[String]
+	cs["force_walk"] = false
+	cs["chat_timer"] = 0.0
+	cs["chat_partner"] = ""
+	cs["is_awake"] = true
+
+	_set_orientation_stage("airlock_welcome")
+	_decision_accum = DECISION_TICK_SEC
+	return true
+
+
+func skip_h2_arrival_orientation() -> void:
+	if not _orientation_active:
+		return
+	_finish_h2_arrival_orientation(true)
+
+
+func is_h2_orientation_active() -> bool:
+	return _orientation_active
+
+
+func get_h2_orientation_state() -> Dictionary:
+	var st_def: Dictionary = ORIENTATION_STAGES.get(_orientation_stage_id, {}) as Dictionary
+	var wp_name: String = str(st_def.get("wp", ""))
+	var target_w: Vector3 = (_waypoints[wp_name] as Vector3) if _waypoints.has(wp_name) else Vector3.ZERO
+	return {
+		"active": _orientation_active,
+		"stage_id": _orientation_stage_id,
+		"guide_id": _orientation_guide_id,
+		"speaker": _orientation_speaker,
+		"line": str(st_def.get("line", "")),
+		"target_world": target_w,
+	}
+
+
+func set_orientation_player_pos_override(pos: Vector3) -> void:
+	_orientation_player_pos_override = pos
+
+
+func _set_orientation_stage(stage_id: String) -> void:
+	_orientation_stage_id = stage_id
+	_orientation_linger_sec = 0.0
+	var st_def: Dictionary = ORIENTATION_STAGES.get(stage_id, {}) as Dictionary
+	var wp_name: String = str(st_def.get("wp", "h2_airlock_console"))
+	var target_w: Vector3 = (_waypoints[wp_name] as Vector3) if _waypoints.has(wp_name) else Vector3.ZERO
+	var line_txt: String = str(st_def.get("line", ""))
+	if _crew_state.has(_orientation_guide_id):
+		var cs: Dictionary = _crew_state[_orientation_guide_id] as Dictionary
+		var gnode: Node3D = cs["node"] as Node3D
+		if str(cs["target_wp"]) != wp_name:
+			var cur_wp: String = _nearest_waypoint(gnode.position)
+			cs["target_wp"] = wp_name
+			cs["path"] = _find_path(cur_wp, wp_name)
+			cs["chat_timer"] = 0.0
+			cs["chat_partner"] = ""
+	orientation_stage_changed.emit(stage_id, _orientation_speaker, line_txt, target_w)
+
+
+func _finish_h2_arrival_orientation(skipped: bool) -> void:
+	_orientation_active = false
+	_orientation_stage_id = ""
+	_orientation_linger_sec = 0.0
+	var econ: Object = _resolve_economy()
+	if econ != null and ("arrival_orientation_completed" in econ):
+		econ.set("arrival_orientation_completed", true)
+	_decision_accum = DECISION_TICK_SEC
+	orientation_completed.emit(skipped)
+
+
+func _tick_h2_arrival_orientation(dt: float) -> void:
+	if not _orientation_active:
+		return
+	if _cached_spe_active:
+		_finish_h2_arrival_orientation(true)
+		return
+	if not _crew_state.has(_orientation_guide_id):
+		_finish_h2_arrival_orientation(true)
+		return
+
+	var ppos: Vector3 = _orientation_player_pos_override if _orientation_player_pos_override != Vector3.INF else _cached_player_cam_pos
+	if ppos == Vector3.INF:
+		return
+
+	var h2_x: float = _hab_x + 30.0
+	var p_room: String = _classify_world_pos_to_room(ppos)
+	var in_player_lab: bool = (p_room == "H2_PLAYER:lab_c" or p_room == "H2_PLAYER:player_lab")
+	var in_h2_living: bool = (absf(ppos.x - h2_x) <= 11.2 and ppos.y >= -0.35)
+	var in_h2_bsmt: bool = (absf(ppos.x - h2_x) <= 11.2 and ppos.y < -0.35)
+	var gnode: Node3D = (_crew_state[_orientation_guide_id] as Dictionary)["node"] as Node3D
+
+	match _orientation_stage_id:
+		"airlock_welcome":
+			if in_player_lab:
+				# Zero soft-lock: player walked straight into H2 Player Lab on their own!
+				_set_orientation_stage("lab_tour")
+				return
+			if in_h2_bsmt:
+				_set_orientation_stage("lab_tour")
+				return
+			if in_h2_living and (ppos.distance_to(gnode.position) <= 4.5 or ppos.z < 5.0):
+				_set_orientation_stage("berth_tour")
+		"berth_tour":
+			if in_player_lab:
+				_set_orientation_stage("lab_tour")
+				return
+			if in_h2_bsmt:
+				_set_orientation_stage("lab_tour")
+				return
+			var berth_stop: Vector3 = _waypoints["h2_corridor_e_n"] as Vector3
+			var p_near_berth: bool = (in_h2_living and ppos.distance_to(berth_stop) <= 4.0)
+			if p_near_berth:
+				_orientation_linger_sec += dt
+				var guide_near: bool = gnode.position.distance_to(berth_stop) <= 1.25
+				if (guide_near and _orientation_linger_sec >= 0.9) or _orientation_linger_sec >= 2.0:
+					_set_orientation_stage("lab_tour")
+		"lab_tour":
+			if in_player_lab:
+				_finish_h2_arrival_orientation(false)
+				return
+			var lab_stop: Vector3 = _waypoints["h2_player_doorway"] as Vector3
+			if in_h2_bsmt and ppos.distance_to(lab_stop) <= 3.5:
+				_orientation_linger_sec += dt
+				if _orientation_linger_sec >= 4.0:
+					_finish_h2_arrival_orientation(false)
+			else:
+				_orientation_linger_sec = 0.0
+
+
 func step_real(delta_real: float) -> void:
 	if _crew_state.is_empty():
 		return
@@ -380,6 +658,20 @@ func step_real(delta_real: float) -> void:
 		_decision_accum = 0.0
 		_cached_spe_active = _query_spe_shelter_active()
 		_cached_player_cam_pos = _sample_player_camera_pos()
+		# Check First Sprout on Mars gathering expiry & SPE override
+		if _sprout_gathering_active:
+			if _cached_spe_active:
+				_end_first_sprout_gathering()
+			elif is_discrete_skip:
+				if total_min >= _sprout_end_total_min or total_min < _sprout_start_total_min - 1.0:
+					_end_first_sprout_gathering()
+			elif total_min >= _sprout_end_total_min and _sim_real_clock >= _sprout_min_end_real_clock:
+				_end_first_sprout_gathering()
+
+	if _orientation_active:
+		if _cached_player_cam_pos == Vector3.INF and _orientation_player_pos_override == Vector3.INF:
+			_cached_player_cam_pos = _sample_player_camera_pos()
+		_tick_h2_arrival_orientation(dt)
 
 	# D-033 Stage 5/6 Block 2 Interior Crew Coordination (evaluated on decision tick)
 	var b2_mode_lbl: String = ""
@@ -429,10 +721,24 @@ func step_real(delta_real: float) -> void:
 				act_label = "SPE Storm Shelter"
 				station_pose = PuppetScript.POSE_SIT_SOFA if (slot_i % 2 == 0) else PuppetScript.POSE_CHAT
 				entry_prop = "tablet"
+			elif _orientation_active and cid == _orientation_guide_id and not bool(cs.get("force_walk", false)):
+				var ost: Dictionary = ORIENTATION_STAGES.get(_orientation_stage_id, {}) as Dictionary
+				target_wp = str(ost.get("wp", "h2_airlock_console"))
+				act_label = "Arrival Orientation"
+				station_pose = PuppetScript.POSE_CHAT
+				entry_prop = "tablet"
+			elif _sprout_gathering_active and _sprout_participants.has(cid) and not bool(cs.get("force_walk", false)):
+				var sp_slot: int = int(_sprout_participants[cid]) % SPROUT_SPOTS.size()
+				target_wp = SPROUT_SPOTS[sp_slot]
+				act_label = "First Sprout Celebration!"
+				station_pose = PuppetScript.POSE_CHAT if (sp_slot % 2 == 0) else PuppetScript.POSE_IDLE
+				entry_prop = "mug" if (sp_slot % 2 == 0) else "tablet"
 
 			var deployed_to_block2: bool = (
 				not b2_mode_lbl.is_empty()
 				and not _cached_spe_active
+				and not (_sprout_gathering_active and _sprout_participants.has(cid))
+				and not (_orientation_active and cid == _orientation_guide_id)
 				and str(def["hab"]) == "H1"
 				and min_in_sol >= 450.0 and min_in_sol < 1080.0
 				and act_label != "Sleeping" and act_label != "Breakfast" and act_label != "Lunch"
@@ -511,9 +817,13 @@ func step_real(delta_real: float) -> void:
 			if path_arr.is_empty():
 				cs["force_walk"] = false
 				any_arrived_this_frame = true
-		elif not is_discrete_skip and _wp_facing.has(target_wp_cur):
-			var goal_yaw: float = float(_wp_facing[target_wp_cur])
-			node.rotation.y = lerp_angle(node.rotation.y, goal_yaw, clampf(dt * 8.0, 0.0, 1.0))
+		elif not is_discrete_skip:
+			if _orientation_active and cid == _orientation_guide_id and ORIENTATION_STAGES.has(_orientation_stage_id):
+				var o_yaw: float = float((ORIENTATION_STAGES[_orientation_stage_id] as Dictionary).get("yaw", 0.0))
+				node.rotation.y = lerp_angle(node.rotation.y, o_yaw, clampf(dt * 8.0, 0.0, 1.0))
+			elif _wp_facing.has(target_wp_cur):
+				var goal_yaw: float = float(_wp_facing[target_wp_cur])
+				node.rotation.y = lerp_angle(node.rotation.y, goal_yaw, clampf(dt * 8.0, 0.0, 1.0))
 
 		# Resolve active articulated pose & look-at target (suppresses player glance in sleep/shower/toilet!)
 		var is_walking: bool = not path_arr.is_empty() and chat_timer <= 0.0
@@ -536,7 +846,12 @@ func step_real(delta_real: float) -> void:
 			and active_pose != PuppetScript.POSE_HYGIENE_TOILET
 			and _cached_player_cam_pos != Vector3.INF
 		):
-			if node.position.distance_squared_to(_cached_player_cam_pos) <= PLAYER_GLANCE_DIST_SQ:
+			var glance_d2: float = (
+				SPROUT_GLANCE_DIST_SQ
+				if ((_sprout_gathering_active and _sprout_participants.has(cid)) or (_orientation_active and cid == _orientation_guide_id))
+				else PLAYER_GLANCE_DIST_SQ
+			)
+			if node.position.distance_squared_to(_cached_player_cam_pos) <= glance_d2:
 				look_target = _cached_player_cam_pos
 
 		if puppet != null and node.visible:
@@ -717,6 +1032,10 @@ func _tick_micro_social_encounters() -> void:
 		if not bool(cs.get("is_awake", false)):
 			continue
 		if bool(cs.get("deployed_to_block2", false)) or bool(cs.get("force_walk", false)):
+			continue
+		if _orientation_active and cid == _orientation_guide_id:
+			continue
+		if _sprout_gathering_active and _sprout_participants.has(cid):
 			continue
 		if float(cs.get("chat_timer", 0.0)) > 0.0:
 			continue
@@ -1855,6 +2174,12 @@ func _build_waypoint_graph() -> void:
 	_add_wp_at(h2_x, "h2_bsmt_chx", 7.50, BASEMENT_FLOOR_Y, 4.20, PI)
 	_add_wp_at(h2_x, "h2_bsmt_mep", -1.05, BASEMENT_FLOOR_Y, 2.05, 0.0)
 	_add_wp_at(h2_x, "h2_player_doorway", 8.36, BASEMENT_FLOOR_Y, -0.35, 0.0) # strictly inside basement_spine!
+	# Staggered "First Sprout on Mars" celebration spots strictly OUTSIDE Player Lab (z >= -0.35, never < -0.80!)
+	_add_wp_at(h2_x, "h2_sprout_spot_1", 7.15, BASEMENT_FLOOR_Y, -0.25, 0.0)
+	_add_wp_at(h2_x, "h2_sprout_spot_2", 9.35, BASEMENT_FLOOR_Y, -0.20, 0.0)
+	_add_wp_at(h2_x, "h2_sprout_spot_3", 6.10, BASEMENT_FLOOR_Y, 0.35, 0.0)
+	_add_wp_at(h2_x, "h2_sprout_spot_4", 7.85, BASEMENT_FLOOR_Y, 0.60, 0.0)
+	_add_wp_at(h2_x, "h2_sprout_spot_5", 9.05, BASEMENT_FLOOR_Y, 0.95, 0.0)
 	_add_wp_at(h2_x, "h2_keiko_bsc", -9.55, BASEMENT_FLOOR_Y, -2.95, PI * 0.5)
 	_add_wp_at(h2_x, "h2_keiko_cryo", -7.05, BASEMENT_FLOOR_Y, -3.35, -PI * 0.5)
 	_add_wp_at(h2_x, "h2_tessa_scrubber", -4.08, BASEMENT_FLOOR_Y, -2.95, PI * 0.5)
@@ -1863,6 +2188,16 @@ func _build_waypoint_graph() -> void:
 	_add_wp_at(h2_x, "h2_kwame_rack", -5.35, BASEMENT_FLOOR_Y, 3.05, PI * 0.5)
 	_connect("h2_bsmt_spine_d", "h2_bsmt_chx")
 	_connect("h2_bsmt_spine_d", "h2_player_doorway")
+	_connect("h2_bsmt_spine_d", "h2_sprout_spot_1")
+	_connect("h2_bsmt_spine_d", "h2_sprout_spot_2")
+	_connect("h2_bsmt_spine_c2", "h2_sprout_spot_3")
+	_connect("h2_bsmt_spine_d", "h2_sprout_spot_3")
+	_connect("h2_bsmt_spine_d", "h2_sprout_spot_4")
+	_connect("h2_bsmt_spine_d", "h2_sprout_spot_5")
+	_connect("h2_player_doorway", "h2_sprout_spot_1")
+	_connect("h2_player_doorway", "h2_sprout_spot_2")
+	_connect("h2_sprout_spot_1", "h2_sprout_spot_4")
+	_connect("h2_sprout_spot_2", "h2_sprout_spot_5")
 	_connect("h2_bsmt_spine_c", "h2_bsmt_mep")
 	_connect("h2_stair_foot", "h2_bsmt_mep")
 	_connect("h2_lab_a", "h2_keiko_bsc")
@@ -2270,8 +2605,19 @@ func _query_spe_shelter_active() -> bool:
 	return false
 
 
+func _bind_economy_signals(econ: Object) -> void:
+	if _sprout_signal_connected or econ == null or not is_instance_valid(econ):
+		return
+	if econ.has_signal("first_sprout_on_mars_achieved"):
+		var cb := Callable(self, "trigger_first_sprout_gathering")
+		if not econ.is_connected("first_sprout_on_mars_achieved", cb):
+			econ.connect("first_sprout_on_mars_achieved", cb)
+		_sprout_signal_connected = true
+
+
 func _resolve_economy() -> Object:
 	if _economy_obj != null and is_instance_valid(_economy_obj):
+		_bind_economy_signals(_economy_obj)
 		return _economy_obj
 	if not is_inside_tree():
 		return null
@@ -2281,12 +2627,14 @@ func _resolve_economy() -> Object:
 		for nd in nodes:
 			if nd.has_method("is_spe_shelter_active"):
 				_economy_obj = nd
+				_bind_economy_signals(_economy_obj)
 				return _economy_obj
 			var sim_v: Variant = nd.get("sim")
 			if sim_v is Object and ("economy" in sim_v):
 				var ec: Variant = (sim_v as Object).get("economy")
 				if ec is Object and is_instance_valid(ec):
 					_economy_obj = ec as Object
+					_bind_economy_signals(_economy_obj)
 					return _economy_obj
 	var root_n := tree.current_scene
 	if root_n != null:
@@ -2297,6 +2645,7 @@ func _resolve_economy() -> Object:
 				var ec: Variant = (sim_v as Object).get("economy")
 				if ec is Object and is_instance_valid(ec):
 					_economy_obj = ec as Object
+					_bind_economy_signals(_economy_obj)
 					return _economy_obj
 	return null
 

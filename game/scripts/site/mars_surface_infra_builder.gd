@@ -151,8 +151,10 @@ static func build_surface_infrastructure(parent: Node3D, height_fn: Callable) ->
 		0, 0.28, false, true, "PAD 1 // SHIP-04 [FUELING]"
 	)
 	var pad1_gy: float = float(olympus1_info["pad_y"])
+	var pad1_exit := get_pad_exit_waypoints(pad1_pos, height_fn)
 	facilities["Olympus_Landing_Pad"] = Vector3(pad1_pos.x, pad1_gy, pad1_pos.y)
 	facilities["Starship_Ship4"] = Vector3(pad1_pos.x, pad1_gy + 0.14, pad1_pos.y)
+	facilities["Pad1_SEV1_Pickup"] = pad1_exit["sev1_pickup"]
 
 	var olympus2_info := _build_olympus_pad_and_starship(
 		root, height_fn, mats, pad2_pos,
@@ -160,8 +162,14 @@ static func build_surface_infrastructure(parent: Node3D, height_fn: Callable) ->
 		313, 0.0, true, false, "PAD 2 // SHIP-05 [SOL 1]"
 	)
 	var pad2_gy: float = float(olympus2_info["pad_y"])
+	var pad2_exit := get_pad_exit_waypoints(pad2_pos, height_fn)
 	facilities["Olympus_Landing_Pad_2"] = Vector3(pad2_pos.x, pad2_gy, pad2_pos.y)
 	facilities["Starship_Ship5"] = Vector3(pad2_pos.x, pad2_gy + 0.14, pad2_pos.y)
+	facilities["Pad2_Exit_Inner"] = pad2_exit["exit_inner"]
+	facilities["Pad2_Exit_Gate"] = pad2_exit["exit_gate"]
+	facilities["Pad2_Exit_Chicane_Turn"] = pad2_exit["chicane_turn"]
+	facilities["Pad2_Exit_Chicane_Mouth"] = pad2_exit["chicane_mouth"]
+	facilities["Pad2_SEV1_Pickup"] = pad2_exit["sev1_pickup"]
 
 	var precursor_specs: Array[Dictionary] = [
 		{"name": "Starship_Ship1", "pos": Vector2(-210.0, 290.0), "yaw": 2.48, "dust": 0.50},
@@ -3021,13 +3029,37 @@ static func _add_pad_placard_sign(parent: Node3D, mats: Dictionary, pos: Vector3
 	holder.add_child(lbl)
 
 
+## Returns exact collision-free world waypoints along an Olympus pad's ENE (+22 deg) baffled
+## rover exit chicane & overlapping outer shadow baffle (used by Wave 2 MOB-SEV-01 Arrival Shuttle & QA).
+static func get_pad_exit_waypoints(pad_xz: Vector2, height_fn: Callable = Callable()) -> Dictionary:
+	var breach_ang := deg_to_rad(MarsBermBuilder.STARSHIP_BREACH_ANG_DEG)
+	var baffle_start := breach_ang - MarsBermBuilder.STARSHIP_BAFFLE_HALF
+	var chicane_r := MarsBermBuilder.STARSHIP_CHICANE_LANE_R
+	var to_w := func(r: float, ang: float, y_add: float = 0.0) -> Vector3:
+		var wx := pad_xz.x + cos(ang) * r
+		var wz := pad_xz.y + sin(ang) * r
+		var wy := (float(height_fn.call(wx, wz)) if height_fn.is_valid() else 0.40) + y_add
+		return Vector3(wx, wy, wz)
+	var mouth_ang := baffle_start - deg_to_rad(0.4) # -10.5 deg -> dead center of South chicane mouth!
+	var pickup_ang := deg_to_rad(-24.0)             # flat open staging apron outside South chicane mouth facing outpost!
+	return {
+		"breach_ang_deg": MarsBermBuilder.STARSHIP_BREACH_ANG_DEG,
+		"chicane_lane_r": chicane_r,
+		"exit_inner": to_w.call(14.0, breach_ang, 0.14),
+		"exit_gate": to_w.call(26.5, breach_ang, 0.0),
+		"chicane_turn": to_w.call(chicane_r, breach_ang, 0.0),
+		"chicane_mouth": to_w.call(chicane_r, mouth_ang, 0.0),
+		"sev1_pickup": to_w.call(42.0, pickup_ang, 0.0),
+	}
+
+
 static func _build_olympus_pad(
 	parent: Node3D,
 	height_fn: Callable,
 	pad_xz: Vector2,
 	pad_y: float,
 	approach_ang: float,
-	_breach_ang: float,
+	breach_ang: float,
 	ship_yaw: float,
 	mats: Dictionary,
 	pad_name: String = "OlympusPad",
@@ -3037,10 +3069,12 @@ static func _build_olympus_pad(
 	active_cryo_fueling: bool = true,
 	pad_placard_text: String = ""
 ) -> Node3D:
-	## ICON Project Olympus sintered-basalt touchdown zone + Stage 3 360-deg counter-slanted
-	## printed herringbone acoustic splitter baffles (olympus_printed_baffles.glb via GlbAssetCache)
-	## + continuous 360-deg zero-gap walkable outer compacted-regolith blast berm (r = 21.4..32.35 m)
-	## + pad-edge cryogenic propellant umbilical manifold skid mating cleanly to Starship Aft_Cryo_QD_Panel!
+	## ICON Project Olympus sintered-basalt touchdown zone + Stage 3 counter-slanted printed herringbone
+	## acoustic splitter baffles (olympus_printed_baffles.glb via GlbAssetCache, w/ 12.8 m ENE +22 deg pass!)
+	## + baffled outer compacted-regolith containment berm (r = 21.4..32.35 m) & overlapping curved outer
+	## shadow baffle chicane ([-10.1..+54.1 deg], r = 41.8..51.6 m, 9.45 m flat rover drive-around aisle,
+	## ZERO direct/oblique Raptor plume LOS leaks across 360 deg!)
+	## + painted safety-amber rover lane stripes, gateway/chicane bollards & cryo umbilical manifold skid!
 	var root := Node3D.new()
 	root.name = pad_name
 	root.position = Vector3(pad_xz.x, pad_y, pad_xz.y)
@@ -3128,25 +3162,101 @@ static func _build_olympus_pad(
 				bcs.transform = _get_relative_transform(baffles_glb, ring_mi)
 				baffle_body.add_child(bcs)
 
-	# --- D. CONTINUOUS 360-DEG ZERO-GAP WALKABLE COMPACTED-REGOLITH BLAST BERM (r = 21.4..32.35 m) ---
+	# --- D. BAFFLED ENE (+22 DEG) BLAST CONTAINMENT BERM + OVERLAPPING OUTER SHADOW BAFFLE CHICANE ---
+	var breach_half_outer := MarsBermBuilder.STARSHIP_BREACH_HALF_OUTER
+	var wall_start := breach_ang + breach_half_outer
+	var wall_span := TAU - 2.0 * breach_half_outer
+	var baffle_half := MarsBermBuilder.STARSHIP_BAFFLE_HALF
+	var baffle_start := breach_ang - baffle_half
+	var baffle_span := 2.0 * baffle_half
+	var chicane_r := MarsBermBuilder.STARSHIP_CHICANE_LANE_R
+	var breach_dir := Vector2(cos(breach_ang), sin(breach_ang))
+	var breach_perp := Vector2(-breach_dir.y, breach_dir.x)
+
 	MarsBermBuilder.build_starship_blast_berms(
 		root, Vector3(pad_xz.x, pad_y, pad_xz.y), height_fn,
 		[], berm_root_name, trimesh_col_name, berm_seed_offset
 	)
 
-	# --- E. 12 EVENLY SPACED 360-DEG PERIMETER CREST MARKER STROBES (r = 26.55 m) ---
+	# --- D2. TWIN PAINTED SAFETY-AMBER ROVER EXIT LANE STRIPES (PAD -> BAFFLE PASS -> BREACH -> CHICANE!) ---
+	st_mark.set_smooth_group(-1)
+	# Inner pad-deck twin stripes (r = 10.7 -> 15.5 m, flush on sintered pad top at y = mark_y)
+	for side: float in [-1.0, 1.0]:
+		var p_pad := breach_dir * 13.10 + breach_perp * (side * 3.10)
+		var xf_pad := Transform3D(Basis(Vector3.UP, -breach_ang), Vector3(p_pad.x, mark_y, p_pad.y))
+		_st_add_box(st_mark, Vector3(4.80, 0.014, 0.36), xf_pad)
+		# Apron & breach twin guide stripes (South side stops at inner chicane turn r=33.8 m; North side runs to outer turn r=38.8 m -> clean highway turn!)
+		var r_end := 38.8 if side > 0.0 else 33.8
+		for seg_i in range(6):
+			var r0 := lerpf(17.4, r_end, float(seg_i) / 6.0)
+			var r1 := lerpf(17.4, r_end, float(seg_i + 1) / 6.0)
+			var r_mid := 0.5 * (r0 + r1)
+			var p2 := breach_dir * r_mid + breach_perp * (side * 3.10)
+			var ly := float(height_fn.call(pad_xz.x + p2.x, pad_xz.y + p2.y)) - pad_y
+			var xf_s := Transform3D(Basis(Vector3.UP, -breach_ang), Vector3(p2.x, ly + 0.024, p2.y))
+			_st_add_box(st_mark, Vector3((r1 - r0) - 0.35, 0.020, 0.34), xf_s)
+	# Curved chicane dashed twin guide stripes arcing South around the outer shadow baffle (+18 deg -> -12 deg)
+	var chicane_dashes := 9
+	var c_ang0 := breach_ang - deg_to_rad(4.0)
+	var c_ang1 := baffle_start - deg_to_rad(2.0)
+	for di in range(chicane_dashes):
+		var ca_mid := lerpf(c_ang0, c_ang1, (float(di) + 0.5) / float(chicane_dashes))
+		var tang_yaw := -ca_mid + PI * 0.5
+		for r_off: float in [-2.85, 2.85]:
+			var rr := chicane_r + r_off
+			var px := cos(ca_mid) * rr
+			var pz := sin(ca_mid) * rr
+			var ly := float(height_fn.call(pad_xz.x + px, pad_xz.y + pz)) - pad_y
+			var xf_c := Transform3D(Basis(Vector3.UP, tang_yaw), Vector3(px, ly + 0.024, pz))
+			_st_add_box(st_mark, Vector3(1.55, 0.020, 0.32), xf_c)
+
+	# --- E. GATEWAY BEACON PYLONS, CHICANE-MOUTH BOLLARDS & BERM CREST MARKER STROBES ---
 	st_steel.set_smooth_group(-1)
 	st_amber.set_smooth_group(-1)
 	st_red.set_smooth_group(-1)
+	# Twin heavy-duty gateway beacon pylons flanking main berm cargo breach (r = 26.8 m, offset +/-6.20 m -> 12.4 m clear!)
+	for side: float in [-1.0, 1.0]:
+		var gate_p := breach_dir * 26.8 + breach_perp * (side * 6.20)
+		var g_ly := float(height_fn.call(pad_xz.x + gate_p.x, pad_xz.y + gate_p.y)) - pad_y
+		var g_pos := Vector3(gate_p.x, g_ly, gate_p.y)
+		var g_xf := Transform3D(Basis(Vector3.UP, -breach_ang), g_pos)
+		_st_add_box(st_steel, Vector3(0.90, 0.44, 0.90), g_xf * Transform3D(Basis.IDENTITY, Vector3(0.0, 0.12, 0.0)))
+		_st_add_cyl(st_steel, 0.14, 0.18, 2.35, 10, g_xf * Transform3D(Basis.IDENTITY, Vector3(0.0, 1.48, 0.0)))
+		_st_add_cyl(st_mark, 0.19, 0.19, 0.42, 10, g_xf * Transform3D(Basis.IDENTITY, Vector3(0.0, 1.05, 0.0)))
+		_st_add_cyl(st_amber, 0.16, 0.16, 0.24, 10, g_xf * Transform3D(Basis.IDENTITY, Vector3(0.0, 2.52, 0.0)))
+		_st_add_cyl(st_red, 0.14, 0.14, 0.20, 10, g_xf * Transform3D(Basis.IDENTITY, Vector3(0.0, 2.78, 0.0)))
+		_add_col_box(root, Vector3(0.92, 2.8, 0.92), g_pos + Vector3(0.0, 1.4, 0.0))
+
+	# Twin chicane-mouth entry guide bollards at the South/outpost-facing end of the outer baffle (9.2 m clear width!)
+	var cc := cos(baffle_start); var cs := sin(baffle_start)
+	for cr: float in [32.5, 41.7]:
+		var c_ly := float(height_fn.call(pad_xz.x + cc * cr, pad_xz.y + cs * cr)) - pad_y
+		var c_pos := Vector3(cc * cr, c_ly, cs * cr)
+		_st_add_box(st_steel, Vector3(0.65, 0.35, 0.65), Transform3D(Basis.IDENTITY, c_pos + Vector3(0.0, 0.08, 0.0)))
+		_st_add_cyl(st_steel, 0.10, 0.12, 1.75, 8, Transform3D(Basis.IDENTITY, c_pos + Vector3(0.0, 1.02, 0.0)))
+		_st_add_cyl(st_mark, 0.13, 0.13, 0.32, 8, Transform3D(Basis.IDENTITY, c_pos + Vector3(0.0, 0.80, 0.0)))
+		_st_add_cyl(st_amber, 0.13, 0.13, 0.22, 8, Transform3D(Basis.IDENTITY, c_pos + Vector3(0.0, 1.98, 0.0)))
+		_add_col_box(root, Vector3(0.68, 2.1, 0.68), c_pos + Vector3(0.0, 1.05, 0.0))
+
+	# 10 Perimeter amber crest marker strobes along sealed main blast berm + 3 along outer shadow baffle crest
 	var crest_r := MarsBermBuilder.STARSHIP_BERM_CREST_R
 	var crest_h := MarsBermBuilder.STARSHIP_BERM_HEIGHT_M
-	for li in range(12):
-		var ang := approach_ang + float(li) * TAU / 12.0
+	for li in range(10):
+		var ang := wall_start + (float(li) + 0.5) / 10.0 * wall_span
 		var ca := cos(ang); var sa := sin(ang)
 		var ly := float(height_fn.call(pad_xz.x + ca * crest_r, pad_xz.y + sa * crest_r)) - pad_y
-		var lp := Vector3(ca * crest_r, ly + crest_h, sa * crest_r)
+		var lp := Vector3(ca * crest_r, maxf(ly, 0.0) + crest_h, sa * crest_r)
 		_st_add_cyl(st_steel, 0.10, 0.14, 0.36, 8, Transform3D(Basis.IDENTITY, lp + Vector3(0.0, 0.16, 0.0)))
 		_st_add_cyl(st_amber, 0.12, 0.12, 0.16, 8, Transform3D(Basis.IDENTITY, lp + Vector3(0.0, 0.40, 0.0)))
+	var b_crest_r := MarsBermBuilder.STARSHIP_BAFFLE_CREST_R
+	var b_crest_h := MarsBermBuilder.STARSHIP_BAFFLE_HEIGHT_M
+	for bi in range(3):
+		var ang := baffle_start + (float(bi) + 0.5) / 3.0 * baffle_span
+		var ca := cos(ang); var sa := sin(ang)
+		var b_ly := float(height_fn.call(pad_xz.x + ca * b_crest_r, pad_xz.y + sa * b_crest_r)) - pad_y
+		var bp := Vector3(ca * b_crest_r, maxf(b_ly, 0.0) + b_crest_h, sa * b_crest_r)
+		_st_add_cyl(st_steel, 0.10, 0.14, 0.36, 8, Transform3D(Basis.IDENTITY, bp + Vector3(0.0, 0.16, 0.0)))
+		_st_add_cyl(st_amber, 0.12, 0.12, 0.16, 8, Transform3D(Basis.IDENTITY, bp + Vector3(0.0, 0.40, 0.0)))
 
 	# --- F. PAD-EDGE CRYOGENIC PROPELLANT UMBILICAL MANIFOLD SKID (r = 13.8 m) ---
 	var skid_ang := approach_ang + 0.48

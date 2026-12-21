@@ -6,6 +6,7 @@ extends RefCounted
 
 signal state_changed
 signal first_mars_sprout(event: Dictionary)
+signal first_sprout_on_mars_achieved(info: Dictionary)
 
 const MartianEconomyScript := preload("res://scripts/core/martian_economy.gd")
 
@@ -321,6 +322,10 @@ var earth_mode: bool = false:
 			transit_probe_drift = false
 			handheld_probe["ph_drift"] = 0.0
 			handheld_probe["last_calibrated_clock"] = "Earth Bay Cal (Sol 1)"
+		if earth_mode:
+			edl_crumbled_plugs_lost = 0
+			if economy != null:
+				economy.edl_crumbled_plugs_lost = 0
 var cabin_temp_c: float = 23.0
 var cabin_rh: float = 0.65
 var cabin_co2_ppm: float = 1000.0
@@ -381,7 +386,9 @@ var acid_cliff_recovered_verified: bool = false
 
 # Rockwool plug consumable & Benchtop Steam Autoclave constants
 const ROCKWOOL_PACK_SIZE := 30
-const INITIAL_STERILE_PLUGS := 60
+const MANIFESTED_EARTH_PLUGS := 90
+const DEFAULT_EDL_CRUMBLED_PLUGS := 45       # 3 trays pulverized by Cargo Bay 2 EDL vibration fault on Ship-05
+const INITIAL_STERILE_PLUGS := 45            # 45 intact Earth rockwool plugs remaining out of 90 manifested
 const INITIAL_RESERVE_PACKS := 6
 const AUTOCLAVE_CAPACITY := 30
 const AUTOCLAVE_CYCLE_MIN := 30.0          # 30 in-game min on MarsClock (7m heat, 16m 121C/15psi hold, 7m vent)
@@ -396,6 +403,13 @@ const AUTOCLAVE_YIELD_RATIO := 0.87        # ~87% basalt rockwool survival (13% 
 var earth_rockwool_plugs: int = INITIAL_STERILE_PLUGS
 var basalt_wool_plugs: int = 0
 var use_basalt_plugs: bool = false
+var edl_crumbled_plugs_lost: int = DEFAULT_EDL_CRUMBLED_PLUGS
+var edl_transit_notice_acknowledged: bool = false
+var rockwool_plugs: int:
+	get:
+		return sterile_rockwool_plugs
+	set(val):
+		sterile_rockwool_plugs = val
 var sterile_rockwool_plugs: int:
 	get:
 		return earth_rockwool_plugs + basalt_wool_plugs
@@ -461,6 +475,10 @@ var first_mars_sprout_hour: float = -1.0
 var first_mars_sprout_unit_id: String = ""
 var first_mars_sprout_slot_idx: int = -1
 var first_mars_sprout_crop: String = ""
+var first_sprout_recorded: bool = false
+var first_sprout_sol: float = 0.0
+var first_sprout_crop: String = ""
+var first_sprout_container: String = ""
 
 # University Sponsor Protocol tracker
 var protocols: Array[Dictionary] = []
@@ -612,6 +630,38 @@ func _gen_id(prefix: String) -> String:
 
 func set_use_basalt_plugs(enabled: bool) -> void:
 	use_basalt_plugs = enabled
+
+
+func get_edl_transit_damage_report() -> Dictionary:
+	## Sol 1 Ship-05 EDL manifest damage notice: 3 propagation trays (45 Earth rockwool plugs)
+	## pulverized by Cargo Bay 2 vibration during entry/descent/landing, leaving 45 intact plugs.
+	var lost := 0 if earth_mode else edl_crumbled_plugs_lost
+	return {
+		"affected": (not earth_mode) and lost > 0,
+		"manifested_plugs": MANIFESTED_EARTH_PLUGS,
+		"crumbled_plugs_lost": lost,
+		"crumbled_trays_lost": int(lost / 15),
+		"intact_starting_plugs": INITIAL_STERILE_PLUGS,
+		"current_earth_plugs": earth_rockwool_plugs,
+		"current_basalt_plugs": basalt_wool_plugs,
+		"current_total_plugs": sterile_rockwool_plugs,
+		"acknowledged": edl_transit_notice_acknowledged,
+		"cause": "Cargo Bay 2 EDL vibration fault pulverized 3 propagation trays (45 Grodan plugs) during Ship-05 entry and touchdown.",
+		"summary": "45 of 90 manifested Earth rockwool plugs survived EDL intact (45 crumbled in Cargo Bay 2). Sufficient runway for your first 60 sols, but autoclave recovery, Basalt Wool R&D, or SHIP-06 restocking will be needed before Wave 2.",
+	}
+
+
+func acknowledge_edl_transit_notice() -> Dictionary:
+	if not edl_transit_notice_acknowledged:
+		edl_transit_notice_acknowledged = true
+		if economy != null:
+			economy.edl_transit_notice_acknowledged = true
+		_append_sample_log(
+			"transit_manifest",
+			"Ship-05 Cargo Bay 2",
+			"EDL Manifest Audit: 45 of 90 Earth rockwool plugs survived intact (45 pulverized in transit)."
+		)
+	return get_edl_transit_damage_report()
 
 
 func _consume_sterile_plug() -> Dictionary:
@@ -2974,23 +3024,33 @@ func _apply_slot_bio_variance(s: Dictionary, batch_key: String, slot_idx: int, g
 func _record_first_mars_sprout(unit_id: String, slot_idx: int, crop_key: String) -> void:
 	## Triggered once on the exact tick the very first dry seed visibly breaks emergence on Mars.
 	## Strictly skipped in Earth TIST Training Bay (earth_mode == true).
-	if earth_mode or first_mars_sprout_logged:
+	if earth_mode or first_mars_sprout_logged or first_sprout_recorded:
 		return
 	var ck := _normalize_crop_key(crop_key)
 	var spec: Dictionary = CROP_SPECS.get(ck, CROP_SPECS["lettuce"])
 	var crop_name := String(spec.get("cultivar", ck.capitalize()))
-	first_mars_sprout_logged = true
-	first_mars_sprout_sol = get_current_sol()
-	first_mars_sprout_hour = sim_hours
-	first_mars_sprout_unit_id = unit_id
-	first_mars_sprout_slot_idx = slot_idx
-	first_mars_sprout_crop = ck
+	var sol_int := get_current_sol()
+	var sol_exact := float(sol_int) + clampf(world_minutes_in_sol / maxf(60.0, world_sol_length_min), 0.0, 0.999) if mars_clock_linked else (1.0 + sim_hours / MARS_SOL_HOURS)
 
 	var unit_label := unit_id
 	if germination_baths.has(unit_id):
 		unit_label = String(germination_baths[unit_id].get("label", unit_id))
 	elif channels.has(unit_id):
 		unit_label = String(channels[unit_id].get("label", unit_id))
+	elif dwc_units.has(unit_id):
+		unit_label = String(dwc_units[unit_id].get("label", unit_id))
+
+	first_mars_sprout_logged = true
+	first_mars_sprout_sol = sol_int
+	first_mars_sprout_hour = sim_hours
+	first_mars_sprout_unit_id = unit_id
+	first_mars_sprout_slot_idx = slot_idx
+	first_mars_sprout_crop = ck
+
+	first_sprout_recorded = true
+	first_sprout_sol = sol_exact
+	first_sprout_crop = ck
+	first_sprout_container = unit_label
 
 	var msg := "Sol %d · %s (%s, Cell #%d): First terrestrial plant ever germinated on Mars!" % [
 		first_mars_sprout_sol, crop_name, unit_label, slot_idx + 1
@@ -3005,27 +3065,37 @@ func _record_first_mars_sprout(unit_id: String, slot_idx: int, crop_key: String)
 		{
 			"code": "FIRST_MARS_SPROUT",
 			"unit_id": unit_id,
+			"container": unit_label,
 			"slot_idx": slot_idx,
 			"crop_key": ck,
 			"sol": first_mars_sprout_sol,
+			"sol_exact": sol_exact,
 			"sim_h": first_mars_sprout_hour,
+			"grant_usd": MartianEconomyScript.FIRST_SPROUT_GRANT_USD,
+			"ship06_bonus_mass_kg": MartianEconomyScript.FIRST_SPROUT_BONUS_MASS_KG,
 		}
 	)
 	_push_alert("FIRST_MARS_SPROUT", msg, true, unit_id)
 	var ev_payload := {
 		"code": "FIRST_MARS_SPROUT",
 		"sol": first_mars_sprout_sol,
+		"sol_exact": sol_exact,
 		"hour": first_mars_sprout_hour,
 		"unit_id": unit_id,
 		"unit_label": unit_label,
+		"container": unit_label,
 		"slot_idx": slot_idx,
 		"crop_key": ck,
 		"cultivar": crop_name,
+		"grant_usd": MartianEconomyScript.FIRST_SPROUT_GRANT_USD,
+		"ship06_bonus_mass_kg": MartianEconomyScript.FIRST_SPROUT_BONUS_MASS_KG,
+		"crew_rally": true,
 		"message": msg,
 	}
 	if economy != null and not earth_mode:
 		economy.notify_first_mars_sprout(ev_payload)
 	first_mars_sprout.emit(ev_payload)
+	first_sprout_on_mars_achieved.emit(ev_payload)
 
 
 func sow_bath_slot(slot_idx: int, bath_id: String = "", crop_key: String = "lettuce") -> bool:
@@ -5875,6 +5945,8 @@ func reset_state() -> void:
 	earth_rockwool_plugs = INITIAL_STERILE_PLUGS
 	basalt_wool_plugs = 0
 	use_basalt_plugs = false
+	edl_crumbled_plugs_lost = 0 if earth_mode else DEFAULT_EDL_CRUMBLED_PLUGS
+	edl_transit_notice_acknowledged = false
 	used_rockwool_plugs = 0
 	rockwool_reserve_packs = INITIAL_RESERVE_PACKS
 	total_plugs_autoclaved = 0
@@ -5901,6 +5973,10 @@ func reset_state() -> void:
 	first_mars_sprout_unit_id = ""
 	first_mars_sprout_slot_idx = -1
 	first_mars_sprout_crop = ""
+	first_sprout_recorded = false
+	first_sprout_sol = 0.0
+	first_sprout_crop = ""
+	first_sprout_container = ""
 	if economy != null:
 		economy.reset_state()
 		economy.enabled = not earth_mode
@@ -5945,6 +6021,12 @@ func serialize_state() -> Dictionary:
 		"first_mars_sprout_unit_id": first_mars_sprout_unit_id,
 		"first_mars_sprout_slot_idx": first_mars_sprout_slot_idx,
 		"first_mars_sprout_crop": first_mars_sprout_crop,
+		"first_sprout_recorded": first_sprout_recorded,
+		"first_sprout_sol": first_sprout_sol,
+		"first_sprout_crop": first_sprout_crop,
+		"first_sprout_container": first_sprout_container,
+		"edl_crumbled_plugs_lost": edl_crumbled_plugs_lost,
+		"edl_transit_notice_acknowledged": edl_transit_notice_acknowledged,
 		"cabin_temp_c": cabin_temp_c,
 		"cabin_rh": cabin_rh,
 		"cabin_co2_ppm": cabin_co2_ppm,
@@ -6027,6 +6109,12 @@ func deserialize_state(data: Dictionary) -> bool:
 	first_mars_sprout_unit_id = String(data.get("first_mars_sprout_unit_id", ""))
 	first_mars_sprout_slot_idx = int(data.get("first_mars_sprout_slot_idx", -1))
 	first_mars_sprout_crop = String(data.get("first_mars_sprout_crop", ""))
+	first_sprout_recorded = bool(data.get("first_sprout_recorded", first_mars_sprout_logged))
+	first_sprout_sol = float(data.get("first_sprout_sol", float(first_mars_sprout_sol)))
+	first_sprout_crop = String(data.get("first_sprout_crop", first_mars_sprout_crop))
+	first_sprout_container = String(data.get("first_sprout_container", first_mars_sprout_unit_id))
+	edl_crumbled_plugs_lost = maxi(0, int(data.get("edl_crumbled_plugs_lost", 0 if earth_mode else DEFAULT_EDL_CRUMBLED_PLUGS)))
+	edl_transit_notice_acknowledged = bool(data.get("edl_transit_notice_acknowledged", false))
 	transit_probe_drift = bool(data.get("transit_probe_drift", false))
 
 	cabin_temp_c = clampf(float(data.get("cabin_temp_c", 23.0)), 12.0, 36.0)
@@ -6368,6 +6456,9 @@ func get_save_summary() -> Dictionary:
 		"unread_inbox": economy.get_unread_count() if economy != null else 0,
 		"storm_state": economy.storm_state if economy != null else "CLEAR",
 		"dust_tau": economy.dust_tau if economy != null else 0.35,
+		"first_sprout_recorded": first_sprout_recorded,
+		"ship06_used_kg": economy.get_ship06_used_mass_kg() if economy != null else 0.0,
+		"ship06_max_kg": economy.get_ship06_max_mass_kg() if economy != null else 120.0,
 	}
 
 

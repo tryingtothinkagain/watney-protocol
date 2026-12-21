@@ -204,8 +204,8 @@
   },
   "olympus_printed_baffles": {
     "glb_file": "olympus_printed_baffles.glb",
-    "design_type": "Continuous 360 deg Zero-Gap Counter-Slanted Herringbone (\\ +34 deg inner -> / -34 deg outer) Low Vertical 3D-Printed Lavacrete Acoustic Splitter Baffles",
-    "total_tris": 10208,
+    "design_type": "Counter-Slanted Herringbone (\\ +34 deg inner -> / -34 deg outer) 3D-Printed Lavacrete Acoustic Splitter Baffles w/ +22 deg ENE Rover Corridor",
+    "total_tris": 8932,
     "tri_budget": 12000,
     "material_count": 1,
     "materials": [
@@ -216,7 +216,9 @@
       "OlympusAcousticBaffles_InnerRing",
       "OlympusAcousticBaffles_OuterRing"
     ],
-    "total_vanes": 88,
+    "total_vanes": 77,
+    "inner_ring_vanes": 38,
+    "outer_ring_vanes": 39,
     "inner_ring_slant_deg": 34.0,
     "outer_ring_slant_deg": -34.0,
     "inner_ring_r_m": [
@@ -229,12 +231,12 @@
       20.55
     ],
     "outer_ring_height_m": 1.06,
-    "coverage_deg": 360.0,
-    "gaps_count": 0,
+    "rover_corridor_polar_deg": 22.0,
+    "rover_corridor_clear_width_m": 12.812,
     "recommended_outer_regolith_berm_r_m": [
-      22.0,
-      25.5,
-      31.5
+      21.4,
+      26.55,
+      32.35
     ],
     "bounds_godot": {
       "min": [
@@ -254,6 +256,6 @@
       ]
     }
   },
-  "combined_tris_starship_plus_baffles": 42641,
+  "combined_tris_starship_plus_baffles": 41365,
   "combined_materials_starship_plus_baffles": 8
 }

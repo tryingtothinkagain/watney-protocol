@@ -11,6 +11,8 @@ extends SceneTree
 ##  6. SaveManager.get_starship_arrival_spawn() spawns at Pad 2 (+360, +300) beside SHIP-05!
 
 const SaveManagerScript := preload("res://scripts/core/save_manager.gd")
+const InfraBuilderScript := preload("res://scripts/site/mars_surface_infra_builder.gd")
+const BermBuilderScript := preload("res://scripts/site/mars_berm_builder.gd")
 
 var _failures: int = 0
 
@@ -71,25 +73,88 @@ func _verify_olympus_pad(pad: Node3D, pad_label: String, berm_name: String, col_
 	_assert(berm_mi != null and berm_mi.mesh != null, "%s berm mesh present (%s)" % [pad_label, berm_name])
 	if berm_mi != null and berm_mi.mesh != null:
 		var verts: PackedVector3Array = berm_mi.mesh.surface_get_arrays(0)[Mesh.ARRAY_VERTEX]
+		# 72 sectors (5-deg resolution) across 0..360 deg: every azimuth MUST be shielded >= 3.00 m
+		# by EITHER the primary containment berm OR the overlapping outer shadow baffle berm (0 LOS leaks!)
 		var sector_max_h: PackedFloat32Array = PackedFloat32Array()
-		sector_max_h.resize(36)
+		sector_max_h.resize(72)
 		sector_max_h.fill(-99.0)
 		var min_r: float = 999.0
 		var max_r: float = 0.0
+		var has_outer_baffle := false
 		for v in verts:
 			var r: float = Vector2(v.x, v.z).length()
 			min_r = minf(min_r, r)
 			max_r = maxf(max_r, r)
+			if r >= 41.0 and v.y >= 3.0:
+				has_outer_baffle = true
 			var ang: float = fposmod(atan2(v.z, v.x), TAU)
-			var sec: int = clampi(int(floor(ang / TAU * 36.0)), 0, 35)
+			var sec: int = clampi(int(floor(ang / TAU * 72.0)), 0, 71)
 			sector_max_h[sec] = maxf(sector_max_h[sec], v.y)
 		var min_sector_crest: float = 999.0
 		for h in sector_max_h:
 			min_sector_crest = minf(min_sector_crest, h)
-		_assert(min_sector_crest >= 2.95, "%s continuous 360-deg ZERO-GAP berm verified across 36 sectors (min crest=%.2f m)" % [pad_label, min_sector_crest])
-		_assert(min_r >= 21.0 and max_r <= 33.5, "%s outer berm clears r=20.55 m printed baffles (r=[%.2f..%.2f m])" % [pad_label, min_r, max_r])
+		_assert(min_sector_crest >= 3.00 and has_outer_baffle,
+			"%s 360-deg zero-LOS-leak containment verified across 72 sectors (min shielded crest=%.2f m, outer shadow baffle=%s)" % [pad_label, min_sector_crest, str(has_outer_baffle)])
+		_assert(min_r >= 21.0 and max_r >= 49.0 and max_r <= 53.5,
+			"%s berm clears r=20.6 m baffles & spans outer shadow baffle (r=[%.2f..%.2f m])" % [pad_label, min_r, max_r])
 		var trimesh_col: Node = berm_root.find_child(col_name, true, false)
 		_assert(trimesh_col != null, "%s walkable Layer-1 collider '%s' present" % [pad_label, col_name])
+
+	# Real 3D Layer-1 Physics Raycast Verification:
+	#  1. Unobstructed >= 9.0 m wide walk/rover corridor from pad edge -> baffle pass -> berm breach -> chicane aisle!
+	#  2. Unobstructed curved chicane exit from chicane_turn -> chicane_mouth -> sev1_pickup!
+	#  3. Direct outward LOS along +22 deg IS blocked by the overlapping outer shadow baffle (0 plume leaks!)
+	var space_state := pad.get_world_3d().direct_space_state
+	if space_state != null:
+		var pad_xz := Vector2(pad.global_position.x, pad.global_position.z)
+		var pad_y := pad.global_position.y
+		var breach_ang := deg_to_rad(BermBuilderScript.STARSHIP_BREACH_ANG_DEG)
+		var b_dir := Vector2(cos(breach_ang), sin(breach_ang))
+		var b_perp := Vector2(-b_dir.y, b_dir.x)
+		var ray_y := pad_y + 1.15
+
+		# Sweep center + +/-4.50 m parallel rays (9.0 m clear width!) from r=10.5 -> r=37.1 m
+		var corridor_clear := true
+		for lat: float in [-4.50, 0.0, 4.50]:
+			var p0_2 := pad_xz + b_dir * 10.5 + b_perp * lat
+			var p1_2 := pad_xz + b_dir * 37.1 + b_perp * lat
+			var q := PhysicsRayQueryParameters3D.create(Vector3(p0_2.x, ray_y, p0_2.y), Vector3(p1_2.x, ray_y, p1_2.y), 1)
+			var hit := space_state.intersect_ray(q)
+			if not hit.is_empty():
+				corridor_clear = false
+				print("    RAY BLOCKED at lat=%.2f hit=%s pos=%s" % [lat, str(hit.get("collider")), str(hit.get("position"))])
+		_assert(corridor_clear, "%s unobstructed >= 9.0 m rover exit corridor through printed baffles & berm breach (3/3 rays clear)" % pad_label)
+
+		# Curved chicane sweep along r=37.1 m from +22 deg -> South mouth (-10.5 deg) -> SEV-1 staging pickup!
+		var wp := InfraBuilderScript.get_pad_exit_waypoints(pad_xz)
+		var chicane_r := BermBuilderScript.STARSHIP_CHICANE_LANE_R
+		var chicane_angs: Array[float] = [deg_to_rad(22.0), deg_to_rad(10.0), deg_to_rad(0.0), deg_to_rad(-10.5)]
+		var chicane_clear := true
+		for r_off: float in [-2.5, 0.0, 2.5]:
+			for ai in range(chicane_angs.size() - 1):
+				var a0 := chicane_angs[ai]
+				var a1 := chicane_angs[ai + 1]
+				var rr := chicane_r + r_off
+				var q0 := Vector3(pad_xz.x + cos(a0) * rr, ray_y, pad_xz.y + sin(a0) * rr)
+				var q1 := Vector3(pad_xz.x + cos(a1) * rr, ray_y, pad_xz.y + sin(a1) * rr)
+				var hit := space_state.intersect_ray(PhysicsRayQueryParameters3D.create(q0, q1, 1))
+				if not hit.is_empty():
+					chicane_clear = false
+					print("    CHICANE BLOCKED r_off=%.1f seg=%d hit=%s pos=%s" % [r_off, ai, str(hit.get("collider")), str(hit.get("position"))])
+		var mouth_v: Vector3 = wp["chicane_mouth"] as Vector3
+		var pickup_v: Vector3 = wp["sev1_pickup"] as Vector3
+		var q_out := PhysicsRayQueryParameters3D.create(Vector3(mouth_v.x, ray_y, mouth_v.z), Vector3(pickup_v.x, ray_y, pickup_v.z), 1)
+		if not space_state.intersect_ray(q_out).is_empty():
+			chicane_clear = false
+		_assert(chicane_clear, "%s unobstructed curved chicane aisle -> South mouth -> SEV-1 pickup (0 collider hits)" % pad_label)
+
+		# Direct radial LOS along +22 deg MUST be intercepted by the overlapping outer shadow baffle!
+		var los_start := Vector3(pad_xz.x + b_dir.x * 10.5, pad_y + 1.50, pad_xz.y + b_dir.y * 10.5)
+		var los_end := Vector3(pad_xz.x + b_dir.x * 55.0, pad_y + 1.50, pad_xz.y + b_dir.y * 55.0)
+		var los_hit := space_state.intersect_ray(PhysicsRayQueryParameters3D.create(los_start, los_end, 1))
+		var los_r := Vector2((los_hit["position"] as Vector3).x - pad_xz.x, (los_hit["position"] as Vector3).z - pad_xz.y).length() if not los_hit.is_empty() else 0.0
+		_assert(not los_hit.is_empty() and los_r >= 41.0 and los_r <= 49.0,
+			"%s outer shadow baffle intercepts direct +22 deg Raptor plume LOS at r=%.2f m (0 leaks!)" % [pad_label, los_r])
 
 
 func _run() -> void:
@@ -100,6 +165,8 @@ func _run() -> void:
 	root.add_child(main_inst)
 	await process_frame
 	await process_frame
+	await physics_frame
+	await physics_frame
 
 	var infra: Node3D = main_inst.find_child("MarsSurfaceInfrastructure", true, false) as Node3D
 	_assert(infra != null, "Found MarsSurfaceInfrastructure root")

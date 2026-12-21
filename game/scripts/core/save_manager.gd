@@ -634,6 +634,9 @@ static func collect_scene_state(scene_root: Node, slot_id: String, label: String
 		"unread_inbox": int(hydro_sum.get("unread_inbox", 0)),
 		"storm_state": String(hydro_sum.get("storm_state", "CLEAR")),
 		"dust_tau": float(hydro_sum.get("dust_tau", 0.35)),
+		"first_sprout_recorded": bool(hydro_sum.get("first_sprout_recorded", false)),
+		"ship06_used_kg": float(hydro_sum.get("ship06_used_kg", 0.0)),
+		"ship06_max_kg": float(hydro_sum.get("ship06_max_kg", 120.0)),
 	}
 
 	return {

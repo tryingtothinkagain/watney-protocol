@@ -19,6 +19,7 @@ func _init() -> void:
 	_test_who_eats_first_both_branches_and_meridian_27y(failures)
 	_test_ship6_manifest_displacement_and_rebates(failures)
 	_test_transit_probe_drift_and_earth_mode_suppression(failures)
+	_test_m3_edl_scarcity_ship06_cart_synodic_and_crew_requests(failures)
 	_test_economy_save_load_and_legacy_compat(failures)
 
 	if failures.is_empty():
@@ -168,10 +169,15 @@ func _test_produce_grading_pricing_bands_and_compost(failures: Array[String]) ->
 
 
 func _test_first_mars_sprout_inbox_grant_and_goodwill(failures: Array[String]) -> void:
-	print("[Eco Test 4] Sol 1-3 scheduled inbox dispatches & live FIRST_MARS_SPROUT +$15k bonus + goodwill...")
+	print("[Eco Test 4] Sol 1-3 scheduled inbox dispatches & formal FIRST_MARS_SPROUT +$25k press grant + +25 kg SHIP-06 mass + signal...")
 	var sim = HydroSimScript.new()
 	var eco = sim.economy
 	_assert(eco.get_unread_count() >= 2 and eco.delivered_message_ids.has("sol1_cal_tariff") and eco.delivered_message_ids.has("sol1_meridian_dare"), "Sol 1 delivers Cal's TOU notice & Meridian's $29,167/kg dare", failures)
+
+	var sim_sig_events: Array[Dictionary] = []
+	var eco_sig_events: Array[Dictionary] = []
+	sim.first_sprout_on_mars_achieved.connect(func(info: Dictionary): sim_sig_events.append(info))
+	eco.first_sprout_on_mars_achieved.connect(func(info: Dictionary): eco_sig_events.append(info))
 
 	var bid: String = sim.add_germination_bath(Vector3(4.0, -2.68, -3.0), 0.0, "floor", "", -1, 2.8)
 	sim.set_bath_aerator(true, bid)
@@ -181,10 +187,14 @@ func _test_first_mars_sprout_inbox_grant_and_goodwill(failures: Array[String]) -
 
 	var cash_pre: float = eco.cash_balance
 	var keiko_pre: int = int(eco.crew_state["keiko"]["goodwill"])
+	var max_kg_pre: float = eco.get_ship06_max_mass_kg()
 	var skip: Dictionary = sim.bunk_skip(48.0)
-	_assert(bool(skip["interrupted"]) and sim.first_mars_sprout_logged, "bunk_skip stopped on FIRST_MARS_SPROUT milestone", failures)
-	_assert(eco.delivered_message_ids.has("evt_first_mars_sprout"), "FIRST_MARS_SPROUT auto-delivered Keiko/Mei/Harlan milestone dispatch", failures)
-	_assert(absf(eco.cash_balance - (cash_pre + 15000.0)) < 0.01, "FIRST_MARS_SPROUT credited exact +$15,000 TIST bonus", failures)
+	_assert(bool(skip["interrupted"]) and sim.first_mars_sprout_logged and sim.first_sprout_recorded and eco.first_sprout_recorded, "bunk_skip stopped on formal FIRST_MARS_SPROUT milestone", failures)
+	_assert(eco.delivered_message_ids.has("evt_first_mars_sprout") and eco.tist_media_dispatches.size() == 1, "FIRST_MARS_SPROUT auto-delivered formal TIST Media Dispatch", failures)
+	_assert(absf(eco.cash_balance - (cash_pre + 25000.0)) < 0.01, "FIRST_MARS_SPROUT credited exact +$25,000 TIST Press Grant", failures)
+	_assert(absf(eco.get_ship06_max_mass_kg() - (max_kg_pre + 25.0)) < 0.01 and absf(eco.ship06_bonus_mass_kg - 25.0) < 0.01, "FIRST_MARS_SPROUT awarded +25.0 kg bonus SHIP-06 cargo mass (120 -> 145 kg)", failures)
+	_assert(sim_sig_events.size() == 1 and eco_sig_events.size() == 1 and bool(eco_sig_events[0].get("crew_rally", false)), "first_sprout_on_mars_achieved signal emitted on both HydroSim & MartianEconomy with crew_rally=true", failures)
+	_assert(eco.first_sprout_crop == "lettuce" and eco.first_sprout_sol > 1.0 and eco.first_sprout_container != "", "Recorded exact first_sprout_sol (%.2f), crop (%s) & container (%s)" % [eco.first_sprout_sol, eco.first_sprout_crop, eco.first_sprout_container], failures)
 	_assert(int(eco.crew_state["keiko"]["goodwill"]) == keiko_pre + 8, "FIRST_MARS_SPROUT granted +8 goodwill across crew (Keiko %d -> %d)" % [keiko_pre, int(eco.crew_state["keiko"]["goodwill"])], failures)
 
 	# Verify Sol 2 Samira & Sol 3 Harlan dispatches fire as Sols roll over
@@ -299,6 +309,80 @@ func _test_transit_probe_drift_and_earth_mode_suppression(failures: Array[String
 	var sim_earth = HydroSimScript.new()
 	sim_earth.earth_mode = true
 	_assert(not sim_earth.transit_probe_drift and not sim_earth.economy.enabled and absf(sim_earth.get_handheld_measured_ph(7.00) - 7.00) < 0.005, "Earth tutorial mode cleanly suppresses both transit probe drift and Mars economy billing", failures)
+
+
+func _test_m3_edl_scarcity_ship06_cart_synodic_and_crew_requests(failures: Array[String]) -> void:
+	print("[Eco Test 8B] M3 Alpha: EDL Crumbled Plugs (45/90), SHIP-06 Manifest Cart & Lock, 26-Month Synodic Calendar, and 4 Named Crew Produce Requests...")
+	var sim = HydroSimScript.new()
+	var eco = sim.economy
+
+	# 1. Early-Game Scarcity Dial — EDL Transit-Crumbled Rockwool Plugs (45 intact out of 90 manifested)
+	_assert(sim.edl_crumbled_plugs_lost == 45 and sim.sterile_rockwool_plugs == 45 and sim.rockwool_plugs == 45, "Sol 1 Mars start has 45 intact Earth plugs remaining (45 crumbled in EDL)", failures)
+	var edl_rep: Dictionary = sim.get_edl_transit_damage_report()
+	_assert(bool(edl_rep["affected"]) and int(edl_rep["manifested_plugs"]) == 90 and int(edl_rep["crumbled_plugs_lost"]) == 45 and not bool(edl_rep["acknowledged"]), "EDL transit damage report reflects 45/90 plugs lost and unacknowledged state", failures)
+	eco.acknowledge_edl_transit_notice()
+	_assert(sim.edl_transit_notice_acknowledged and eco.edl_transit_notice_acknowledged and sim.sample_log.size() >= 1, "Acknowledging EDL notice persists flag and logs transit_manifest audit entry", failures)
+	var sim_earth = HydroSimScript.new()
+	sim_earth.earth_mode = true
+	_assert(sim_earth.edl_crumbled_plugs_lost == 0 and not bool(sim_earth.get_edl_transit_damage_report()["affected"]), "Earth tutorial mode cleanly suppresses EDL transit plug damage", failures)
+
+	# 2. SHIP-06 Manifest Requisition Cart (10 items, 120 kg base mass cap, add/remove refund, hard Sol 480 lock!)
+	var s6_cat: Array[Dictionary] = eco.get_ship06_catalog()
+	_assert(s6_cat.size() == 10, "SHIP-06 catalog exposes all 10 Earth cargo requisition items (got %d)" % s6_cat.size(), failures)
+	var sum0: Dictionary = eco.get_ship06_manifest_summary()
+	_assert(absf(float(sum0["max_kg"]) - 120.0) < 0.01 and absf(float(sum0["used_kg"])) < 0.01 and not bool(sum0["locked"]), "SHIP-06 starts with 120.0 kg base allocation, 0 kg used, unlocked", failures)
+
+	var cash_s6_0: float = eco.cash_balance
+	var add1: Dictionary = eco.add_ship06_order("rockwool_case_60", 2) # 4.8 kg, $19,200
+	_assert(bool(add1["ok"]) and absf(eco.cash_balance - (cash_s6_0 - 19200.0)) < 0.01 and absf(eco.get_ship06_used_mass_kg() - 4.8) < 0.01, "add_ship06_order deducted $19,200 & reserved 4.8 kg for 2x rockwool_case_60", failures)
+	var rem1: Dictionary = eco.remove_ship06_order("rockwool_case_60", 1) # refund $9,600, free 2.4 kg
+	_assert(bool(rem1["ok"]) and absf(eco.cash_balance - (cash_s6_0 - 9600.0)) < 0.01 and absf(eco.get_ship06_used_mass_kg() - 2.4) < 0.01, "remove_ship06_order refunded $9,600 & freed 2.4 kg cleanly before Sol 480", failures)
+	# Mass cap enforcement (even with generous cash!)
+	eco.cash_balance = 500000.0
+	var over_mass: Dictionary = eco.add_ship06_order("nutrient_ab_drum", 10) # 120 kg + 2.4 kg > 120 kg!
+	_assert(not bool(over_mass["ok"]) and String(over_mass["error"]).find("mass cap") >= 0, "SHIP-06 rejects orders exceeding cargo mass cap cleanly", failures)
+	# Hard lock at Sol >= 480 blocks BOTH add and remove!
+	eco.current_sol = 480
+	var lock_add: Dictionary = eco.add_ship06_order("seed_lettuce_case", 1)
+	var lock_rem: Dictionary = eco.remove_ship06_order("rockwool_case_60", 1)
+	_assert(not bool(lock_add["ok"]) and not bool(lock_rem["ok"]) and bool(eco.get_ship06_manifest_summary()["locked"]), "SHIP-06 manifest hard-locks both add and remove at Sol 480", failures)
+	eco.current_sol = 18
+
+	# 3. 26-Month Synodic Calendar State
+	var cal1: Dictionary = eco.get_synodic_calendar_state(1.0)
+	var cal60: Dictionary = eco.get_synodic_calendar_state(60.0)
+	var cal480: Dictionary = eco.get_synodic_calendar_state(480.0)
+	var cal668: Dictionary = eco.get_synodic_calendar_state(668.0)
+	_assert(absf(float(cal1["progress_frac"])) < 0.001 and bool(cal1["subsidy_active"]) and not bool(cal1["manifest_locked"]), "Synodic calendar Sol 1: progress=0.0, subsidy active, manifest open", failures)
+	_assert(bool(cal60["completed_badges"].has("sol_60_funding_cutoff")) and not bool(cal60["manifest_locked"]), "Synodic calendar Sol 60 marks Funding Cutoff milestone", failures)
+	_assert(bool(cal480["manifest_locked"]) and bool(cal480["completed_badges"].has("sol_480_manifest_freeze")), "Synodic calendar Sol 480 locks SHIP-06 manifest", failures)
+	_assert(absf(float(cal668["progress_frac"]) - 1.0) < 0.001 and bool(cal668["completed_badges"].has("sol_668_wave2_arrival")), "Synodic calendar Sol 668 reaches Wave 2 Arrival (progress=1.0)", failures)
+
+	# 4. Named Crew Produce Requests (Mateo, Tessa, Samira, Elena)
+	var reqs0: Array[Dictionary] = eco.get_crew_produce_requests()
+	_assert(reqs0.size() == 4, "Crew produce request board exposes all 4 named requests", failures)
+	var fail_req: Dictionary = eco.fulfill_crew_produce_request("req_mateo_dinner")
+	_assert(not bool(fail_req["ok"]) and (fail_req.get("missing_kg", {}) as Dictionary).has("lettuce"), "Request fulfillment cleanly blocks when fresh harvest inventory is short", failures)
+
+	# Stock fresh Grade A harvests via record_harvest_yield (2.5 kg lettuce, 1.8 kg tomato, 2.0 kg potato)
+	eco.record_harvest_yield("lettuce", 2500.0, {"alive": true, "crop_key": "lettuce", "stage": "harvestable"})
+	eco.record_harvest_yield("tomato", 1800.0, {"alive": true, "crop_key": "tomato", "stage": "harvestable"})
+	eco.record_harvest_yield("potato", 2000.0, {"alive": true, "crop_key": "potato", "stage": "harvestable"})
+	_assert(absf(float(eco.harvest_inventory_kg["lettuce"]) - 2.5) < 0.01, "harvest_inventory_kg tracks edible fresh stock cleanly", failures)
+
+	var fulfilled_sigs: Array[String] = []
+	eco.crew_produce_request_fulfilled.connect(func(rid: String, _p: Dictionary): fulfilled_sigs.append(rid))
+	var cash_req_pre: float = eco.cash_balance
+	var mass_req_pre: float = eco.get_ship06_max_mass_kg()
+	var rm: Dictionary = eco.fulfill_crew_produce_request("req_mateo_dinner")
+	var rt: Dictionary = eco.fulfill_crew_produce_request("req_tessa_sourdough")
+	var rs: Dictionary = eco.fulfill_crew_produce_request("req_samira_vitamins")
+	var re: Dictionary = eco.fulfill_crew_produce_request("req_elena_biophilia")
+	_assert(bool(rm["ok"]) and bool(rt["ok"]) and bool(rs["ok"]) and bool(re["ok"]), "All 4 named crew produce requests fulfilled cleanly from fresh harvest stock", failures)
+	_assert(absf(eco.cash_balance - (cash_req_pre + 55000.0)) < 0.1, "Fulfilling all 4 crew requests awarded exact +$55,000 ($12k+$15k+$18k+$10k)", failures)
+	_assert(absf(eco.get_ship06_max_mass_kg() - (mass_req_pre + 45.0)) < 0.01, "Fulfilling all 4 crew requests unlocked exact +45.0 kg bonus SHIP-06 mass", failures)
+	_assert(absf(float(eco.harvest_inventory_kg["lettuce"]) - 0.20) < 0.01 and absf(float(eco.harvest_inventory_kg["tomato"]) - 0.25) < 0.01 and absf(float(eco.harvest_inventory_kg["potato"]) - 0.20) < 0.01, "Fulfilling requests consumed exact required kg from fresh harvest inventory", failures)
+	_assert(eco.h2_whiteboard_note.find("Sourdough") >= 0 and fulfilled_sigs.size() == 4, "Tessa's sourdough request updated live H2 Whiteboard note & emitted 4 fulfillment signals", failures)
 
 
 func _test_economy_save_load_and_legacy_compat(failures: Array[String]) -> void:

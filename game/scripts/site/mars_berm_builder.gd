@@ -4,14 +4,15 @@ extends RefCounted
 ##
 ## Builds seamless, organic wind-weathered Martian regolith berms that melt into
 ## mars_regolith.gdshader with ZERO hard geometric creases:
-##  1. Starship Ship 4 Continuous 360-Deg Zero-Gap Blast Containment Berm:
-##     - Seamless 360-deg closed compacted-regolith blast berm set cleanly back outside the
-##       r = 15.5..20.55 m ICON Project Olympus counter-slanted printed herringbone baffles
-##       (inner toe r = 21.4 m -> flat crest r = 26.05..27.05 m at h = 3.05 m -> outer toe r = 32.35 m).
-##     - Zero open gaps anywhere around 360 deg (100% ejecta containment!) with gentle <= 35 deg
-##       walkable trimesh slopes so EVA crew can walk right over the berm onto the pad!
+##  1. Starship Blast Containment Berm + Overlapping Outer Shadow Baffle Chicane:
+##     - Preserves 100% 360-deg zero-LOS-leak containment (direct AND oblique Raptor plume rays!),
+##       opening a clean +22 deg ENE rover cargo breach (~13.4 m at crest) shielded by an overlapping
+##       [-10.1 .. +54.1 deg] outer shadow baffle berm with a 9.45 m flat drive-around chicane aisle!
+##     - Inner toe r = 21.40 m clears r = 20.625 m olympus_printed_baffles.glb cleanly;
+##       main outer toe r = 32.35 m clears West Pad-Rim Cryo Valve Skid (r = 33.5 m);
+##       outer baffle sits at r = 41.80..51.60 m (crest h >= 3.15 m).
 ##     - 14-station curved concave parabolic scree foot aprons hugging exact height_fn(x, z) at every vertex,
-##       downslope scree rills, excavator crest undulation, and Raptor heat-sintered inner blast crust (COLOR.g).
+##       walkable Layer-1 trimesh collision on both berms, and Raptor heat-sintered inner blast crust (COLOR.g).
 ##  2. 3 NASA FSP Nuclear Reactor Conical Regolith Shield Berms:
 ##     - Preserves exact pit liner clearance (r >= 1.66 m), crest support for all 4 guy-strut anchor pads
 ##       (r = 3.35 m, h >= 2.62 m), west-facing (-X) robotic access dip, and East-SE PMAD skid clearance.
@@ -30,11 +31,16 @@ const PBR_DIR: String = "res://assets/terrain/pbr/"
 const STARSHIP_BERM_INNER_TOE_R: float = 21.40
 const STARSHIP_BERM_CREST_R: float = 26.55
 const STARSHIP_BERM_OUTER_TOE_R: float = 32.35
-const STARSHIP_BERM_HEIGHT_M: float = 3.05
-# Legacy constants kept for external script compatibility (berm is now 360-deg continuous zero-gap)
+const STARSHIP_BERM_HEIGHT_M: float = 3.10
+# Baffled ENE (+22 deg) rover exit chicane + overlapping outer shadow baffle berm (0 direct/oblique LOS leaks!)
 const STARSHIP_BREACH_ANG_DEG: float = 22.0
-const STARSHIP_BREACH_HALF_OUTER: float = 0.0
-const STARSHIP_BAFFLE_HALF: float = 0.0
+const STARSHIP_BREACH_HALF_OUTER: float = 0.255   # +/-14.61 deg -> ~13.4 m clear breach at crest r = 26.55 m
+const STARSHIP_BAFFLE_HALF: float = 0.56          # +/-32.09 deg -> [-10.1 .. +54.1 deg], >4 deg double-wall full-height overlap!
+const STARSHIP_BAFFLE_INNER_TOE_R: float = 41.80  # 9.45 m flat rover drive-around chicane aisle [32.35 .. 41.80 m]
+const STARSHIP_BAFFLE_CREST_R: float = 46.30
+const STARSHIP_BAFFLE_OUTER_TOE_R: float = 51.60
+const STARSHIP_BAFFLE_HEIGHT_M: float = 3.15
+const STARSHIP_CHICANE_LANE_R: float = 37.10
 
 static var _cached_berm_mat: ShaderMaterial = null
 static var _cached_cobble_mesh: Mesh = null
@@ -47,9 +53,9 @@ static var _tex_cache: Dictionary = {}
 # PUBLIC API
 # ---------------------------------------------------------------------------
 
-## Builds the Starship Ship 4 continuous 360-degree zero-gap compacted-regolith blast containment berm
-## set cleanly outside the r = 15.5..20.55 m printed herringbone baffles, batched into 1 high-res
-## ArrayMesh + 1 toe-cobble MultiMeshInstance3D + walkable Layer-1 trimesh collider.
+## Builds the Starship main blast containment berm (with baffled +22 deg ENE rover exit breach)
+## + overlapping curved outer shadow baffle berm ([-10.1..+54.1 deg], 9.45 m drive-around chicane aisle),
+## batched into 1 high-res ArrayMesh + 1 toe-cobble MultiMeshInstance3D + walkable Layer-1 trimesh collider.
 static func build_starship_blast_berms(
 	parent: Node3D,
 	pad_center: Vector3,
@@ -72,11 +78,15 @@ static func build_starship_blast_berms(
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
 	st.set_smooth_group(0)
 
-	# 14-station closed 360-deg continuous profile:
-	# - Inner toe r = 21.40 m clears r = 20.55 m olympus_printed_baffles by +0.85 m all around!
-	# - Broad crest crown r = 26.05..27.05 m at h = 3.05 m supports 12 perimeter marker strobes
+	var breach_ang := deg_to_rad(STARSHIP_BREACH_ANG_DEG)
+	var wall_start := breach_ang + STARSHIP_BREACH_HALF_OUTER
+	var wall_span := TAU - 2.0 * STARSHIP_BREACH_HALF_OUTER
+
+	# 14-station curved profile for Main Blast Containment Berm:
+	# - Inner toe r = 21.40 m clears r = 20.625 m olympus_printed_baffles by +0.78 m all around!
+	# - Broad crest crown r = 26.05..27.05 m at h = 3.10 m supports perimeter marker strobes
 	# - Gentle walkable ~30-35 deg flanks tapering seamlessly to outer scree toe r = 32.35 m
-	#   (strictly inside r = 36 m flat pad grade & clear of Sabatier Pad-Rim Cryo Valve Skid at r = 33.5 m West!)
+	#   (strictly clear of Sabatier Pad-Rim Cryo Valve Skid at r = 33.5 m West!)
 	var main_prof_r: Array[float] = [
 		21.40, 22.05, 22.85, 23.70, 24.55, 25.35, 26.05,
 		27.05, 27.80, 28.70, 29.65, 30.60, 31.50, 32.35,
@@ -91,10 +101,32 @@ static func build_starship_blast_berms(
 	]
 
 	var cobble_spots: Array[Dictionary] = []
-	_append_closed_ring_berm(
+	_append_arc_berm(
 		st, pad_center, height_fn,
-		128, main_prof_r, main_prof_h, main_prof_blast,
-		STARSHIP_BERM_HEIGHT_M, 701 + seed_offset, true, cobble_spots
+		wall_start, wall_span, 128,
+		main_prof_r, main_prof_h, main_prof_blast,
+		STARSHIP_BERM_HEIGHT_M, 3.5, 701 + seed_offset, true, cobble_spots
+	)
+
+	# 14-station curved profile for Overlapping Outer Shadow Baffle Chicane ([-10.1..+54.1 deg]):
+	# - Inner toe r = 41.80 m leaves a flat 9.45 m rover drive-around chicane aisle outside r = 32.35 m!
+	# - Broad crest crown r = 45.80..46.80 m at h = 3.15 m overlaps primary berm full-height ends by >4.1 deg each side!
+	# - Outer parabolic scree foot apron tapers seamlessly to r = 51.60 m (clear South of Z = +355 Pad 2 cryo branch!)
+	var baffle_start := breach_ang - STARSHIP_BAFFLE_HALF
+	var baffle_span := 2.0 * STARSHIP_BAFFLE_HALF
+	var baffle_prof_r: Array[float] = [
+		41.80, 42.35, 43.00, 43.75, 44.50, 45.20, 45.80,
+		46.80, 47.45, 48.20, 49.00, 49.85, 50.70, 51.60,
+	]
+	var baffle_prof_blast: Array[float] = [
+		0.20, 0.52, 0.78, 0.92, 0.92, 0.82, 0.48,
+		0.15, 0.04, 0.0, 0.0, 0.0, 0.0, 0.0,
+	]
+	_append_arc_berm(
+		st, pad_center, height_fn,
+		baffle_start, baffle_span, 48,
+		baffle_prof_r, main_prof_h, baffle_prof_blast,
+		STARSHIP_BAFFLE_HEIGHT_M, 3.2, 919 + seed_offset, true, cobble_spots
 	)
 
 	st.generate_normals()
@@ -107,8 +139,8 @@ static func build_starship_blast_berms(
 	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
 	root.add_child(mi)
 
-	# Walkable Layer-1 ConcavePolygonShape3D trimesh collider directly from the gentle ~32 deg berm surface
-	# so EVA crew & rovers can walk/drive smoothly up & over the 360-deg continuous berm onto the pad!
+	# Walkable Layer-1 ConcavePolygonShape3D trimesh collider directly from both berms, leaving the entire
+	# +22 deg ENE breach opening & 9.45 m curved chicane drive-around aisle 100% unobstructed!
 	_add_starship_berm_trimesh_collider(root, berm_mesh, trimesh_col_name)
 
 	# Restrained berm-toe angular basalt cobbles (1 lean MultiMeshInstance3D, shadow OFF)
@@ -400,8 +432,10 @@ static func _append_arc_berm(
 		# Organic excavator-pushed crest undulation (strictly >= 1.0 across full-height interior so shielding never drops!)
 		var crest_undul := 1.0 + (0.045 * _fbm2(ang * 5.2 + fseed, 2.7) + 0.032 * sin(ang * 13.0 + fseed)) * end_t
 		crest_undul = maxf(crest_undul, 1.0)
-		var toe_wobble_out := (_fbm2(ang * 8.5 + fseed * 1.9, 6.4) - 0.5) * 1.25 * end_t
-		var toe_wobble_in := (_fbm2(ang * 7.2 - fseed * 1.3, 1.8) - 0.5) * 0.45 * end_t
+		# Keep outer toe wobble gently tucked near West (-X) Pad-Rim Cryo Valve Skid (r = 33.5 m) & inside chicane aisle!
+		var west_tuck := clampf((-ca - 0.80) / 0.20, 0.0, 1.0)
+		var toe_wobble_out := (_fbm2(ang * 8.5 + fseed * 1.9, 6.4) - 0.5) * 0.85 * end_t * (1.0 - 0.75 * west_tuck)
+		var toe_wobble_in := (_fbm2(ang * 7.2 - fseed * 1.3, 1.8) - 0.5) * 0.30 * end_t
 
 		var r_pts: Array[Vector3] = []
 		var r_cols: Array[Color] = []
@@ -416,11 +450,11 @@ static func _append_arc_berm(
 			var is_outer := p >= 7
 			var is_toe := (p == 0 or p == n_prof - 1)
 
-			# Apply organic radial wobble (stronger along flared outer scree apron, zero intrusion at inner chevron boundary)
+			# Apply organic radial wobble (clamped cleanly so inner toe never encroaches on baffles/chicane!)
 			var r_cur := base_r
 			if is_outer:
 				var out_frac := float(p - 7) / float(n_prof - 8)
-				r_cur += toe_wobble_out * (0.25 + 0.75 * out_frac)
+				r_cur += toe_wobble_out * (0.25 + 0.75 * out_frac) - 0.35 * west_tuck * out_frac
 			else:
 				var in_frac := float(6 - p) / 6.0
 				r_cur += maxf(toe_wobble_in, 0.0) * in_frac * 0.5
@@ -441,9 +475,9 @@ static func _append_arc_berm(
 				py = local_gy - 0.16 # buried tangentially just below local regolith -> ZERO floating, ZERO crack!
 			else:
 				py = local_gy + base_height * hf * h_end * crest_undul + rill_carve + micro_lump
-				# Guarantee minimum shield height across the crest crown (p == 6..7) away from ramped ends
+				# Guarantee minimum shield height across crest crown (p == 6..7) relative to BOTH local terrain AND pad grade!
 				if (p == 6 or p == 7) and edge_dist >= end_taper_segs:
-					py = maxf(py, local_gy + base_height)
+					py = maxf(py, maxf(local_gy, 0.0) + base_height)
 
 			var norm_h := clampf(hf * h_end, 0.0, 1.0)
 			if is_toe:
