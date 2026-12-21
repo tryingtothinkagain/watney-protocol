@@ -1,0 +1,202 @@
+{
+  "schema_version": 2,
+  "character_id": "keiko_takahashi",
+  "display_name": "Dr. Keiko Takahashi",
+  "height_m": 1.62,
+  "texture_dir": "res://assets/npc/textures/keiko",
+  "shared_hair_atlas_dir": "res://assets/npc/textures/harlan_v2",
+  "shared_micro_normal": "res://assets/npc/textures/harlan_v2/skin_micro_normal.png",
+  "skin_mask": "res://assets/npc/textures/keiko/skin_mask.png",
+  "sclera_normal": "res://assets/npc/textures/keiko/sclera_normal.png",
+  "skin": {
+    "normal_strength": 0.86,
+    "micro_tile": 32.0,
+    "micro_strength": 0.42,
+    "sss_scale": 0.58,
+    "sss_screen_strength": 0.09,
+    "dual_spec_scale": 0.5,
+    "peach_fuzz_strength": 0.038,
+    "sss_scatter_tint": [
+      0.92,
+      0.34,
+      0.17
+    ],
+    "ao_strength": 0.44
+  },
+  "eyes": {
+    "iris_center_a": [
+      0.7063,
+      0.2957
+    ],
+    "iris_center_b": [
+      0.2933,
+      0.7015
+    ],
+    "iris_radius_uv": 0.121,
+    "parallax_depth": 0.022,
+    "caustic_strength": 0.48,
+    "cornea_roughness": 0.018,
+    "sclera_roughness": 0.085,
+    "iris_brightness": 1.04
+  },
+  "eye_wetness": {
+    "caruncle_color": [
+      0.6,
+      0.27,
+      0.25
+    ],
+    "meniscus_alpha": 0.15
+  },
+  "scalp_cap": {
+    "scalp_dark_color": [
+      0.018,
+      0.015,
+      0.014
+    ],
+    "scalp_silver_tint": [
+      0.048,
+      0.044,
+      0.042
+    ],
+    "max_opacity": 0.92,
+    "micro_grain_strength": 0.1
+  },
+  "hair_core": {
+    "color_dark": [
+      0.018,
+      0.015,
+      0.014
+    ],
+    "color_mid": [
+      0.044,
+      0.034,
+      0.028
+    ],
+    "color_pewter": [
+      0.135,
+      0.125,
+      0.118
+    ],
+    "color_silver": [
+      0.38,
+      0.365,
+      0.35
+    ],
+    "silver_scale": 0.04,
+    "alpha_scissor": 0.24,
+    "alpha_aa_edge": 0.24,
+    "normal_strength": 0.72,
+    "root_occlusion": 0.72,
+    "ao_strength": 0.46,
+    "spec_power_primary": 108.0,
+    "spec_power_secondary": 32.0,
+    "spec_intensity_primary": 0.135,
+    "spec_intensity_secondary": 0.145,
+    "rim_scatter": 0.048,
+    "max_spec_clamp": 0.26,
+    "shadow_transmission": 0.38
+  },
+  "hair_fringe": {
+    "color_dark": [
+      0.018,
+      0.015,
+      0.014
+    ],
+    "color_mid": [
+      0.044,
+      0.034,
+      0.028
+    ],
+    "color_pewter": [
+      0.135,
+      0.125,
+      0.118
+    ],
+    "color_silver": [
+      0.38,
+      0.365,
+      0.35
+    ],
+    "silver_scale": 0.04,
+    "opacity_scale": 0.96,
+    "alpha_gamma": 0.88,
+    "normal_strength": 0.68,
+    "root_occlusion": 0.74,
+    "ao_strength": 0.42,
+    "spec_power_primary": 104.0,
+    "spec_power_secondary": 30.0,
+    "spec_intensity_primary": 0.12,
+    "spec_intensity_secondary": 0.13,
+    "rim_scatter": 0.052,
+    "max_spec_clamp": 0.24,
+    "shadow_transmission": 0.4
+  },
+  "eyebrows": {
+    "color_dark": [
+      0.022,
+      0.018,
+      0.016
+    ],
+    "color_mid": [
+      0.052,
+      0.042,
+      0.035
+    ],
+    "color_pewter": [
+      0.12,
+      0.11,
+      0.102
+    ],
+    "color_silver": [
+      0.32,
+      0.305,
+      0.29
+    ],
+    "silver_scale": 0.02,
+    "opacity_scale": 1.04,
+    "alpha_gamma": 0.84,
+    "spec_intensity_primary": 0.055,
+    "spec_intensity_secondary": 0.075,
+    "rim_scatter": 0.02
+  },
+  "eyelashes": {
+    "color_dark": [
+      0.015,
+      0.013,
+      0.012
+    ],
+    "color_mid": [
+      0.03,
+      0.025,
+      0.022
+    ],
+    "silver_scale": 0.0,
+    "opacity_scale": 1.22,
+    "alpha_gamma": 0.78,
+    "spec_intensity_primary": 0.04,
+    "spec_intensity_secondary": 0.05,
+    "rim_scatter": 0.012
+  },
+  "outfits": {
+    "work": [
+      "Outfit_Work",
+      "Outfit_Shoes_Work"
+    ],
+    "casual": [
+      "Outfit_Casual",
+      "Outfit_Shoes_Casual"
+    ],
+    "gym": [
+      "Outfit_Gym",
+      "Outfit_Shoes_Gym"
+    ],
+    "sleep": [
+      "Outfit_Sleep",
+      "Outfit_Shoes_Sleep"
+    ],
+    "shower": [
+      "Outfit_Shower"
+    ]
+  },
+  "default_outfit": "work"
+}

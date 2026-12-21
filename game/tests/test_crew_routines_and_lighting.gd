@@ -547,32 +547,34 @@ func _run() -> void:
 		var workday_handwash := 0
 		for b_v in blks:
 			var b: Dictionary = b_v as Dictionary
+			var b_s: float = float(b["start"])
+			var b_e: float = float(b["end"])
 			var lbl_s: String = str(b["label"])
 			var pose_s: String = str(b.get("pose", ""))
-			if lbl_s == "Morning Hygiene (Restroom)":
-				toilet_min += float(b["end"]) - float(b["start"])
-				toilet_start_m = minf(toilet_start_m, float(b["start"]))
-				if pose_s == "HYGIENE_TOILET":
-					saw_morning_toilet = true
-				var mid_m: float = (float(b["start"]) + float(b["end"])) * 0.5
+			if b_s < 520.0 and pose_s == "HYGIENE_TOILET":
+				toilet_min += b_e - b_s
+				toilet_start_m = minf(toilet_start_m, b_s)
+				saw_morning_toilet = true
+				var mid_m: float = (b_s + b_e) * 0.5
 				clock.call("set_time", 1, mid_m)
 				crew._snap_all_to_current_time()
 				var hroom: String = crew.get_crew_room(cid)
 				if not (hroom.ends_with(":hygiene_w") or hroom.ends_with(":hygiene_e")):
 					all_restroom_first = false
-			elif lbl_s == "Morning Hygiene (Vanity)":
-				vanity_min += float(b["end"]) - float(b["start"])
-				vanity_start_m = minf(vanity_start_m, float(b["start"]))
-				if pose_s == "HYGIENE_VANITY":
-					saw_morning_vanity = true
-			elif lbl_s == "Restroom Break" and pose_s == "HYGIENE_TOILET":
+			elif b_s < 520.0 and (pose_s == "HYGIENE_VANITY" or pose_s == "GROOM_HAIR"):
+				vanity_min += b_e - b_s
+				vanity_start_m = minf(vanity_start_m, b_s)
+				saw_morning_vanity = true
+			elif b_s >= 520.0 and b_s < 1150.0 and pose_s == "HYGIENE_TOILET":
 				workday_toilets += 1
-			elif lbl_s == "Handwash (Vanity)" and pose_s == "HYGIENE_VANITY":
+			elif b_s >= 520.0 and b_s < 1150.0 and pose_s == "HYGIENE_VANITY":
 				workday_handwash += 1
 		min_hyg_dwell = minf(min_hyg_dwell, toilet_min + vanity_min)
 		if not (saw_morning_toilet and saw_morning_vanity and toilet_start_m < vanity_start_m):
+			push_error("Morning restroom-first FAIL for %s (toilet=%s@%.1f vanity=%s@%.1f)" % [cid, str(saw_morning_toilet), toilet_start_m, str(saw_morning_vanity), vanity_start_m])
 			all_restroom_first = false
 		if workday_toilets < 1 or workday_handwash < 1:
+			push_error("Workday pitstop FAIL for %s (toilets=%d handwash=%d)" % [cid, workday_toilets, workday_handwash])
 			all_workday_pitstops = false
 	_assert(min_hyg_dwell >= 8.0 and all_restroom_first,
 		"All 11 crew run morning Restroom-FIRST (HYGIENE_TOILET -> HYGIENE_VANITY, min=%.1f min >= 8.0) inside hygiene pods!" % min_hyg_dwell)
@@ -661,9 +663,10 @@ func _run() -> void:
 			var b: Dictionary = b_v as Dictionary
 			var lbl_7: String = str(b["label"])
 			var wp_7: String = str(b["wp"])
-			if lbl_7 == "Earth Video-Mail" and wp_7.ends_with("_desk") and str(b.get("pose", "")) == "SIT_DESK":
+			var pose_7: String = str(b.get("pose", ""))
+			if lbl_7.begins_with("Earth Video-Mail") and wp_7.ends_with("_desk") and pose_7 == "SIT_DESK":
 				has_vm = true
-			if lbl_7.contains("Housekeeping"):
+			if lbl_7.contains("Housekeeping") or pose_7 == "SWEEP" or pose_7 == "CLEAN_WIPE" or lbl_7.contains("Deep-Clean"):
 				has_hk = true
 			if wp_7 == "bsmt_fab_cnc" or wp_7 == "h2_kwame_saw" or wp_7 == "h3_mei_crusher":
 				sol7_noisy_ops += 1
@@ -867,7 +870,7 @@ func _run() -> void:
 	crew.orientation_stage_changed.disconnect(on_stage)
 	crew.orientation_completed.disconnect(on_comp)
 
-	# Low-CPU Frame-Time Benchmark (< 0.5 ms/frame avg across all 11 active articulated crew!)
+	# Low-CPU Frame-Time Benchmark (<= 0.45 ms/frame avg across all 11 crew incl. 3 realistic 53-bone H2 GLBs!)
 	clock.call("set_time", 1, 610.0)
 	crew._snap_all_to_current_time()
 	crew.force_crew_walk_test("kwame", "h2_lab_n01", "h3_lab_c")
@@ -879,7 +882,101 @@ func _run() -> void:
 		crew.step_real(1.0 / 60.0)
 	var elapsed_us := Time.get_ticks_usec() - t0_us
 	var avg_ms := float(elapsed_us) / (float(bench_frames) * 1000.0)
-	_assert(avg_ms < 0.5, "Average step_real() CPU time across all 11 articulated crew = %.3f ms (< 0.5 ms budget)" % avg_ms)
+	_assert(avg_ms <= 0.45, "Average step_real() CPU time across all 11 crew (incl. 3 53-bone H2 GLBs) = %.3f ms (<= 0.45 ms budget)" % avg_ms)
+
+	# =========================================================================
+	# TEST 6: WAVE 2 HAB 2 AAA 53-BONE CHARACTERS, 5 OUTFITS & 4-STATE BEDDING
+	# =========================================================================
+	print("\n[6/6] Verifying Wave 2 Hab 2 AAA 53-bone GLBs, NpcUltraMaterials, 5 outfits & 4-state HabBedController sync...")
+	var h2_rigs_ok := true
+	for h2_cid in ["keiko", "tessa", "kwame"]:
+		var hn: Node3D = crew.get_crew_node(h2_cid)
+		var skel_h2 := hn.find_child("Skeleton3D", true, false) as Skeleton3D
+		var body_mi := hn.find_child("Body", true, false) as MeshInstance3D
+		var hc_mi := hn.find_child("HairCore", true, false) as MeshInstance3D
+		var body_mat_ok := (body_mi != null and body_mi.get_surface_override_material(0) is ShaderMaterial)
+		var hair_mat_ok := (hc_mi != null and hc_mi.get_surface_override_material(0) is ShaderMaterial)
+		var outfits_present := true
+		for om_name in ["Outfit_Work", "Outfit_Casual", "Outfit_Gym", "Outfit_Sleep", "Outfit_Shower"]:
+			if hn.find_child(om_name, true, false) == null:
+				outfits_present = false
+		if not (bool(hn.call("has_realistic_rig")) and skel_h2 != null and skel_h2.get_bone_count() == 53 and body_mat_ok and hair_mat_ok and outfits_present):
+			push_error("H2 realistic rig FAIL for %s (skel=%s bones=%d body_sh=%s hair_sh=%s outfits=%s)" % [
+				h2_cid, str(skel_h2 != null), skel_h2.get_bone_count() if skel_h2 != null else 0, str(body_mat_ok), str(hair_mat_ok), str(outfits_present)
+			])
+			h2_rigs_ok = false
+	_assert(h2_rigs_ok, "All 3 Hab 2 crew (Keiko, Tessa, Kwame) load 53-bone Skeleton3D GLBs + NpcUltraMaterials ShaderMaterials + 5 outfit meshes")
+
+	# Verify all 5 outfits switch in O(1) across 24h deep schedules AND render exactly 1 outfit visible at a time!
+	var outfits_seen_h2: Dictionary = {}
+	var outfit_exclusive_ok := true
+	for s_out in [1, 2, 3, 4]:
+		var sc_o: Dictionary = CrewRoutines.build_sol_schedule(s_out)
+		for h2_cid in ["keiko", "tessa", "kwame"]:
+			var blks_o: Array = (sc_o["blocks"] as Dictionary)[h2_cid] as Array
+			for bv in blks_o:
+				var o_id := str((bv as Dictionary).get("outfit", ""))
+				if not o_id.is_empty():
+					outfits_seen_h2[o_id] = true
+	for test_o in ["work", "casual", "gym", "sleep", "shower"]:
+		var keiko_n: Node3D = crew.get_crew_node("keiko")
+		keiko_n.call("set_outfit", test_o)
+		var vis_outfits := 0
+		for pair_o in [["work", "Outfit_Work"], ["casual", "Outfit_Casual"], ["gym", "Outfit_Gym"], ["sleep", "Outfit_Sleep"], ["shower", "Outfit_Shower"]]:
+			var omi := keiko_n.find_child(pair_o[1], true, false) as MeshInstance3D
+			if omi != null and omi.visible:
+				vis_outfits += 1
+				if pair_o[0] != test_o:
+					outfit_exclusive_ok = false
+		if vis_outfits != 1:
+			outfit_exclusive_ok = false
+	_assert(outfits_seen_h2.size() == 5 and outfit_exclusive_ok,
+		"All 5 outfits (%s) scheduled across H2 deep routines & switch cleanly with O(1) exclusive visibility" % str(outfits_seen_h2.keys()))
+
+	# Verify ALL 4 HabBedController states fire on H2_PLAYER:berth1..3 across 24h while H2_PLAYER:berth4 stays strictly untouched!
+	var p4_bed: Node = null
+	for bn in get_nodes_in_group("hab_beds"):
+		if str(bn.get("bed_key")) == "H2_PLAYER:berth4":
+			p4_bed = bn
+			break
+	var p4_initial_state: String = str(p4_bed.call("get_bedding_state")) if p4_bed != null else ""
+	var seen_bed_states: Dictionary = {}
+	for h2_cid in ["keiko", "tessa", "kwame"]:
+		var blks_b: Array = (sol1_sched["blocks"] as Dictionary)[h2_cid] as Array
+		var bkey_h2 := "H2_PLAYER:berth2" if h2_cid == "keiko" else ("H2_PLAYER:berth1" if h2_cid == "tessa" else "H2_PLAYER:berth3")
+		for bv in blks_b:
+			var b: Dictionary = bv as Dictionary
+			var bs: String = str(b.get("bed_state", ""))
+			if not bs.is_empty():
+				clock.call("set_time", 1, (float(b["start"]) + float(b["end"])) * 0.5)
+				crew._snap_all_to_current_time()
+				var live_bs: String = crew.get_bed_state(bkey_h2)
+				seen_bed_states[live_bs] = true
+	var p4_after_state: String = str(p4_bed.call("get_bedding_state")) if p4_bed != null else ""
+	_assert(
+		seen_bed_states.has("tucked_occupied") and seen_bed_states.has("messy")
+		and seen_bed_states.has("made") and seen_bed_states.has("folded_back")
+		and p4_bed != null and p4_after_state == p4_initial_state,
+		"All 4 HabBedController states (%s) fire live on H2 berths 1..3 while Player H2_PLAYER:berth4 stays untouched (%s)" % [str(seen_bed_states.keys()), p4_after_state]
+	)
+
+	# Verify Tessa wears 'work' during Arrival Orientation & First Sprout participants are properly dressed (never sleep/shower)!
+	clock.call("set_time", 1, 120.0) # 02:00 (normally sleep!)
+	crew._snap_all_to_current_time()
+	crew.start_h2_arrival_orientation("tessa")
+	crew.step_real(0.30)
+	var tessa_orient_outfit: String = crew.get_crew_outfit("tessa")
+	crew.skip_h2_arrival_orientation()
+	crew.trigger_first_sprout_gathering({"cultivar": "Buttercrunch Lettuce"})
+	crew._snap_all_to_current_time()
+	var sprout_dressed_ok := true
+	for scid in crew.get_first_sprout_participants():
+		var so := crew.get_crew_outfit(scid)
+		if so == "sleep" or so == "shower":
+			sprout_dressed_ok = false
+	crew._end_first_sprout_gathering()
+	_assert(tessa_orient_outfit == "work" and sprout_dressed_ok,
+		"Event outfit overrides enforced (Tessa orientation='%s', First Sprout all dressed=%s)" % [tessa_orient_outfit, str(sprout_dressed_ok)])
 
 	# Sealed-Hab PVS Culling Regression Guard: ALL 11 indoor crew MUST stay visible in tree inside sealed H1
 	# (both sleeping at 02:00 AND awake at 10:30) while exterior MarsGround & Starship_Ship4 are PVS-culled!

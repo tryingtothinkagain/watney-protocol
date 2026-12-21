@@ -77,13 +77,19 @@ func _run() -> void:
 	shuttle.set_process(false)
 
 	var home_pos := shuttle.home_transform.origin
+	var audio := get_first_node_in_group("watney_audio")
+	_assert(audio != null, "Resolved WatneyAudioManager in group 'watney_audio'")
+
 	_test_h2_lab_startup_untouched(scene, shuttle, rover, home_pos)
 	_test_pad2_staging_and_comms(player, shuttle, rover)
-	_test_board_ride_and_space_skip(player, shuttle, rover, econ, routines, home_pos)
+	_test_board_ride_and_space_skip(player, shuttle, rover, econ, routines, audio, home_pos)
 	_test_full_unskipped_ride_and_spline_clearance(player, shuttle, rover, econ, routines, home_pos)
 	_test_on_foot_arrival_fallback(player, shuttle, rover, econ, routines, home_pos)
 	_test_loaded_save_completed_leaves_sev1_home(player, shuttle, rover, econ, home_pos)
 
+	if audio != null and is_instance_valid(audio):
+		audio.call("set_shuttle_controller", null)
+		audio.call("set_tracked_player", null)
 	scene.queue_free()
 	await process_frame
 
@@ -102,6 +108,10 @@ func _test_h2_lab_startup_untouched(scene: Node, shuttle: ArrivalShuttleScript, 
 	_assert(rover.global_position.distance_to(home_pos) < 0.05, "Pressurized_Rover_SEV1 remains parked at home bay")
 	_assert(shuttle.get_interact_node() == null, "No boarding interactable attached while parked at home")
 	_assert(_count_nodes_named(scene, "MOB_SEV_01_Model") == 1, "Zero GLB duplication (strictly 1 MOB_SEV_01_Model in scene)")
+	var interior_idle := shuttle.get_cockpit_interior_node()
+	_assert(interior_idle == null or not interior_idle.visible, "Cockpit interior hidden / not mounted while idle at home (0 idle draw calls)")
+	var ext_hull := shuttle.get_exterior_cabin_hull_node()
+	_assert(ext_hull != null and ext_hull.visible, "Exterior Pressurized_Cabin_Hull visible while parked at home")
 
 
 func _test_pad2_staging_and_comms(player: CharacterBody3D, shuttle: ArrivalShuttleScript, rover: Node3D) -> void:
@@ -145,14 +155,18 @@ func _test_board_ride_and_space_skip(
 	rover: Node3D,
 	econ: Object,
 	routines: Node,
+	audio: Node,
 	home_pos: Vector3
 ) -> void:
-	print("[Test 3] Boarding SEV-1, smooth terrain-snapped ride with zero PLSS O2 drain & [Space] skip -> H2 orientation...")
+	print("[Test 3] Boarding SEV-1, cockpit interior mounted, zero footsteps, cabin drive audio, zero PLSS O2 drain & [Space] skip...")
 	var eva: Object = player.call("get_eva_suit_controller") as Object
 	_assert(eva != null, "Resolved EvaSuitController on WalkPlayer")
 	if eva != null:
 		eva.set("o2_kg", 0.80)
 		eva.set("battery_wh", 1120.0)
+	if audio != null:
+		audio.call("set_tracked_player", player)
+		audio.call("set_shuttle_controller", shuttle)
 
 	var started_sig := [0]
 	var completed_sig := [0]
@@ -170,17 +184,44 @@ func _test_board_ride_and_space_skip(
 
 	_assert(started_sig[0] == 1 and shuttle.is_riding(), "Boarding via interact() starts MOB-SEV-01 shuttle ride")
 	_assert(bool(player.call("is_shuttle_ride_active")), "WalkPlayer locks walking cleanly during shuttle ride")
-	var shut_cam := shuttle.get_node_or_null("ShuttlePanoramicCamera") as Camera3D
-	_assert(shut_cam != null and shut_cam.current, "Panoramic rover cockpit brow camera activated during ride")
+	var shut_cam := shuttle.get_shuttle_camera()
+	_assert(shut_cam != null and shut_cam.current, "Seated MOB-SEV-01 cockpit camera activated during ride")
 
-	# Advance halfway (~9.0 s) while also stepping WalkPlayer._physics_process to prove zero PLSS O2 drain!
+	# Verify Pure-Blender cockpit interior mounted & visible, exterior opaque cabin hull hidden while wheels stay visible!
+	var cockpit_int := shuttle.get_cockpit_interior_node()
+	var ext_hull := shuttle.get_exterior_cabin_hull_node()
+	_assert(cockpit_int != null and cockpit_int.visible, "Pure-Blender MOB-SEV-01 cockpit interior mounted and visible during ride")
+	_assert(ext_hull != null and not ext_hull.visible, "Opaque exterior Pressurized_Cabin_Hull temporarily hidden during interior ride view")
+	var fl_wheel := rover.find_child("SpringWheel_FL", true, false) as Node3D
+	_assert(fl_wheel != null and fl_wheel.is_visible_in_tree(), "Exterior spinning SpringWheel_FL stays visible outside lower chin windows")
+
+	# Verify seated camera sits strictly inside real pressurized cabin bounds (around starboard seat (-0.46, 2.02, 1.05))
+	var cam_local := rover.global_transform.affine_inverse() * shut_cam.global_position
+	_assert(
+		absf(cam_local.x - (-0.46)) < 0.05 and absf(cam_local.y - 2.02) < 0.05 and absf(cam_local.z - 1.05) < 0.05,
+		"Shuttle camera seated inside cockpit at starboard eye (-0.46, 2.02, 1.05) (got %s)" % str(cam_local)
+	)
+
+	# Verify cockpit cabin audio plays & EVA helmet whisper pauses inside pressurized cabin!
+	if audio != null:
+		audio.call("refresh_point_sources_now", shut_cam.global_position)
+		_assert(bool(audio.call("is_sev_cabin_playing")), "loop_sev_cabin_drive plays inside pressurized SEV-1 cabin")
+		_assert(not bool(audio.call("is_eva_helmet_playing")), "xEMU EVA helmet whisper paused inside 101.3 kPa pressurized cabin")
+
+	# Advance halfway (~9.0 s) while stepping WalkPlayer._physics_process AND WatneyAudioManager footsteps!
 	var start_rover_xz := Vector2(rover.global_position.x, rover.global_position.z)
 	var max_terrain_err := 0.0
 	var monotonic_closer := true
 	var prev_dist_h2 := start_rover_xz.length()
+	var peak_speed_mps := 0.0
+	var ride_footsteps := 0
 	for _step in range(18):
 		shuttle.step_ride(0.5)
 		player.call("_physics_process", 0.5)
+		if audio != null:
+			if bool(audio.call("_tick_player_footsteps", 0.5)):
+				ride_footsteps += 1
+		peak_speed_mps = maxf(peak_speed_mps, shuttle.get_ride_speed_mps())
 		var rx := rover.global_position.x
 		var rz := rover.global_position.z
 		var gy := MarsLandscapeBuilderScript.sample_terrain_height(rx, rz)
@@ -192,7 +233,17 @@ func _test_board_ride_and_space_skip(
 
 	var mid_dist_moved := Vector2(rover.global_position.x, rover.global_position.z).distance_to(start_rover_xz)
 	_assert(mid_dist_moved > 180.0 and monotonic_closer, "SEV-1 smoothly advances toward Hab 2 along spline (moved=%.1f m, rem=%.1f m)" % [mid_dist_moved, prev_dist_h2])
+	_assert(peak_speed_mps > 15.0 and peak_speed_mps < 40.0, "Smooth realistic shuttle cruise speed exposed via get_ride_speed_mps() (peak=%.1f m/s)" % peak_speed_mps)
+	_assert(ride_footsteps == 0, "ZERO footsteps fired during entire MOB-SEV-01 shuttle ride (got %d)" % ride_footsteps)
 	_assert(max_terrain_err < 0.35, "SEV-1 hugs Martian terrain cleanly during ride (max_y_err=%.3f m)" % max_terrain_err)
+
+	# Verify wide cockpit free-look clamps cleanly to +/-85 deg yaw & -30..+34 deg pitch
+	shuttle.apply_look_delta(Vector2(-3.0, -3.0))
+	_assert(absf(float(shuttle.get("_look_yaw_offset")) - ArrivalShuttleScript.COCKPIT_LOOK_YAW_MAX_RAD) < 0.001, "Wide cockpit free-look clamps yaw cleanly at +85 deg")
+	_assert(absf(float(shuttle.get("_look_pitch_offset")) - ArrivalShuttleScript.COCKPIT_LOOK_PITCH_MAX_RAD) < 0.001, "Wide cockpit free-look clamps pitch cleanly at +34 deg")
+	shuttle.apply_look_delta(Vector2(6.0, 6.0))
+	_assert(absf(float(shuttle.get("_look_yaw_offset")) - (-ArrivalShuttleScript.COCKPIT_LOOK_YAW_MAX_RAD)) < 0.001, "Wide cockpit free-look clamps yaw cleanly at -85 deg")
+	_assert(absf(float(shuttle.get("_look_pitch_offset")) - ArrivalShuttleScript.COCKPIT_LOOK_PITCH_MIN_RAD) < 0.001, "Wide cockpit free-look clamps pitch cleanly at -30 deg")
 
 	# Verify ZERO PLSS O2 or battery drain during pressurized cabin ride!
 	if eva != null:
@@ -232,8 +283,15 @@ func _test_board_ride_and_space_skip(
 			"Disembarked player is suited outdoors with full 100%% PLSS (0.85 kg O2)"
 		)
 
-	# Verify SEV-1 returned home, economy flag set, and Dr. Tessa H2 orientation started!
+	# Verify SEV-1 returned home, cockpit interior hidden, exterior hull restored, audio stopped, economy flag set, and Dr. Tessa H2 orientation started!
 	_assert(rover.global_position.distance_to(home_pos) < 0.05, "Pressurized_Rover_SEV1 restored cleanly to original home bay")
+	_assert(cockpit_int != null and not cockpit_int.visible, "Cockpit interior hidden immediately after disembark/skip (0 idle draw calls)")
+	_assert(ext_hull != null and ext_hull.visible, "Exterior Pressurized_Cabin_Hull restored 100%% visible immediately after disembark/skip")
+	_assert(is_equal_approx(shuttle.get_ride_speed_mps(), 0.0), "get_ride_speed_mps() resets to 0.0 after disembark")
+	if audio != null:
+		audio.call("refresh_point_sources_now", player.global_position)
+		_assert(not bool(audio.call("is_sev_cabin_playing")), "loop_sev_cabin_drive stops cleanly on disembark")
+		_assert(bool(audio.call("is_eva_helmet_playing")), "xEMU EVA helmet whisper resumes cleanly on suited disembark outdoors")
 	_assert(bool(econ.get("arrival_shuttle_completed")), "economy.arrival_shuttle_completed set to true")
 	_assert(bool(routines.call("is_h2_orientation_active")), "Hab1CrewRoutines.start_h2_arrival_orientation('tessa') activated automatically")
 	var o_state: Dictionary = routines.call("get_h2_orientation_state")
@@ -254,7 +312,7 @@ func _test_full_unskipped_ride_and_spline_clearance(
 	routines: Node,
 	home_pos: Vector3
 ) -> void:
-	print("[Test 4] Full ~18 s unskipped shuttle ride & obstacle-free spline clearance verification...")
+	print("[Test 4] Full ~20 s unskipped shuttle ride & obstacle-free spline clearance verification...")
 	# Verify every sampled spline point stays clear of Pad 1 berm, Trailhead Signpost, and Utility Cart
 	var pts := shuttle.get_route_points()
 	_assert(pts.size() >= 100, "Route spline densely sampled (%d points)" % pts.size())
@@ -279,19 +337,23 @@ func _test_full_unskipped_ride_and_spline_clearance(
 	_assert(shuttle.is_staged_at_pad2(), "Re-staged SEV-1 cleanly at Pad 2 for full ride test")
 
 	var started := shuttle.start_shuttle_ride()
-	_assert(started and shuttle.is_riding(), "start_shuttle_ride() launched full 18 s ride")
-	# Step 18.5 s in 0.25 s increments
+	_assert(started and shuttle.is_riding(), "start_shuttle_ride() launched full %.0f s ride" % shuttle.ride_duration_s)
+	# Step full ride_duration_s + 0.5 s in 0.25 s increments
+	var total_steps := int(ceil((shuttle.ride_duration_s + 0.5) / 0.25))
 	var saw_all_milestones := [false, false, false]
-	for _i in range(74):
+	for _i in range(total_steps):
 		if not shuttle.is_riding():
 			break
 		shuttle.step_ride(0.25)
 		var midx := int(shuttle.get("_last_milestone_idx"))
 		if midx >= 0 and midx < 3:
 			saw_all_milestones[midx] = true
-	_assert(saw_all_milestones[0] and saw_all_milestones[1] and saw_all_milestones[2], "Displayed all 3 radio-comms milestones across the 18 s ride")
-	_assert(shuttle.is_completed(), "Full 18 s ride completed automatically on reaching Hab 2 Airlock Porch")
+	_assert(saw_all_milestones[0] and saw_all_milestones[1] and saw_all_milestones[2], "Displayed all 3 radio-comms milestones across the %.0f s ride" % shuttle.ride_duration_s)
+	_assert(shuttle.is_completed(), "Full %.0f s ride completed automatically on reaching Hab 2 Airlock Porch" % shuttle.ride_duration_s)
 	_assert(rover.global_position.distance_to(home_pos) < 0.05, "SEV-1 restored home after full unskipped ride")
+	var ci_post := shuttle.get_cockpit_interior_node()
+	var eh_post := shuttle.get_exterior_cabin_hull_node()
+	_assert(ci_post != null and not ci_post.visible and eh_post != null and eh_post.visible, "Cockpit interior hidden & exterior cabin restored after full unskipped ride")
 	_assert(bool(econ.get("arrival_shuttle_completed")), "arrival_shuttle_completed marked true after full ride")
 
 

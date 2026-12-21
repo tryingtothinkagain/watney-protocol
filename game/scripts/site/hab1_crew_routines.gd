@@ -18,6 +18,30 @@ signal orientation_completed(skipped: bool)
 ##   H3 (x = +30): Dr. Elena Reyes, Dr. Lukas Weber, Owen "Ollie" Halvorsen, Lin Mei-Hua "Mei"
 
 const PuppetScript := preload("res://scripts/npc/articulated_crew_puppet.gd")
+const KeikoDeepRoutine := preload("res://scripts/site/crew_profiles/keiko_deep_routine.gd")
+const TessaDeepRoutine := preload("res://scripts/site/crew_profiles/tessa_deep_routine.gd")
+const KwameDeepRoutine := preload("res://scripts/site/crew_profiles/kwame_deep_routine.gd")
+
+const DEEP_ROUTINE_CREW := {
+	"keiko": true,
+	"tessa": true,
+	"kwame": true,
+}
+
+# Exact bed_key mapping matching SiteBuilder / HabBedController (H2_PLAYER:berth4 STRICTLY RESERVED FOR PLAYER!)
+const CREW_BED_KEYS := {
+	"nadya":  "H1:berth1",
+	"cal":    "H1:berth2",
+	"mateo":  "H1:berth3",
+	"samira": "H1:berth4",
+	"tessa":  "H2_PLAYER:berth1",
+	"keiko":  "H2_PLAYER:berth2",
+	"kwame":  "H2_PLAYER:berth3",
+	"elena":  "H3:berth1",
+	"lukas":  "H3:berth2",
+	"mei":    "H3:berth3",
+	"ollie":  "H3:berth4",
+}
 
 const WALK_SPEED_REAL_MPS: float = 1.25
 const SNAP_JUMP_THRESHOLD_MIN: float = 45.0
@@ -322,6 +346,11 @@ var _last_mateo_carrying_guitar: bool = false
 var _mateo_guitar_initialized: bool = false
 var _last_occ_sig: String = ""
 var _awake_room_occupancy: Dictionary = {}
+var _bed_controllers: Dictionary = {} # bed_key -> HabBedController (never H2_PLAYER:berth4!)
+var _bed_states: Dictionary = {}      # bed_key -> last applied state string
+var _beds_cached: bool = false
+var _hab_doors_cache: Dictionary = {} # hab_name -> Dictionary(door_key -> SlideDoor)
+var _doors_cached: bool = false
 
 # Live real-time audio trigger telemetry updated cheaply in the 4 Hz pass
 var _active_audio_triggers: Dictionary = {
@@ -711,6 +740,9 @@ func step_real(delta_real: float) -> void:
 			var act_label: String = str(entry["label"])
 			var station_pose: String = str(entry.get("pose", PuppetScript.POSE_IDLE))
 			var entry_prop: String = str(entry.get("prop", ""))
+			var entry_outfit: String = str(entry.get("outfit", ""))
+			var entry_bed_state: String = str(entry.get("bed_state", ""))
+			var entry_priv_door: String = str(entry.get("privacy_door", ""))
 
 			# SPE Solar-Storm Shelter Override: awake crew immediately shelter downstairs in their hab's Storm Haven!
 			var is_sched_sleep: bool = (act_label == "Sleeping")
@@ -721,18 +753,26 @@ func step_real(delta_real: float) -> void:
 				act_label = "SPE Storm Shelter"
 				station_pose = PuppetScript.POSE_SIT_SOFA if (slot_i % 2 == 0) else PuppetScript.POSE_CHAT
 				entry_prop = "tablet"
+				entry_priv_door = ""
+				if entry_outfit == "shower":
+					entry_outfit = "casual"
 			elif _orientation_active and cid == _orientation_guide_id and not bool(cs.get("force_walk", false)):
 				var ost: Dictionary = ORIENTATION_STAGES.get(_orientation_stage_id, {}) as Dictionary
 				target_wp = str(ost.get("wp", "h2_airlock_console"))
 				act_label = "Arrival Orientation"
 				station_pose = PuppetScript.POSE_CHAT
 				entry_prop = "tablet"
+				entry_outfit = "work"
+				entry_priv_door = ""
 			elif _sprout_gathering_active and _sprout_participants.has(cid) and not bool(cs.get("force_walk", false)):
 				var sp_slot: int = int(_sprout_participants[cid]) % SPROUT_SPOTS.size()
 				target_wp = SPROUT_SPOTS[sp_slot]
 				act_label = "First Sprout Celebration!"
 				station_pose = PuppetScript.POSE_CHAT if (sp_slot % 2 == 0) else PuppetScript.POSE_IDLE
 				entry_prop = "mug" if (sp_slot % 2 == 0) else "tablet"
+				entry_priv_door = ""
+				if entry_outfit.is_empty() or entry_outfit == "sleep" or entry_outfit == "shower":
+					entry_outfit = "work" if (min_in_sol >= 480.0 and min_in_sol < 1080.0) else "casual"
 
 			var deployed_to_block2: bool = (
 				not b2_mode_lbl.is_empty()
@@ -751,12 +791,31 @@ func step_real(delta_real: float) -> void:
 				act_label = "%s (%s)" % [b2_mode_lbl, b2_hab_name]
 				station_pose = PuppetScript.POSE_SWEEP if b2_mode_lbl == "Block 2 Cleanout" else PuppetScript.POSE_CARRY_BOX
 				entry_prop = "broom" if b2_mode_lbl == "Block 2 Cleanout" else "box"
+				entry_outfit = "work"
 			cs["deployed_to_block2"] = deployed_to_block2
 			node.visible = not deployed_to_block2
+
+			if entry_outfit.is_empty():
+				if is_sched_sleep:
+					entry_outfit = "sleep"
+				elif station_pose == PuppetScript.POSE_HYGIENE_SHOWER or station_pose == PuppetScript.POSE_TOWEL_DRY:
+					entry_outfit = "shower"
+				elif station_pose == PuppetScript.POSE_GYM_TREADMILL or station_pose == PuppetScript.POSE_GYM_BIKE:
+					entry_outfit = "gym"
+				else:
+					entry_outfit = "work"
 
 			cs["activity"] = act_label
 			cs["station_pose"] = station_pose
 			cs["entry_prop"] = entry_prop
+			cs["target_outfit"] = entry_outfit
+			cs["entry_bed_state"] = entry_bed_state
+			cs["privacy_door"] = entry_priv_door
+
+			if str(cs.get("outfit", "")) != entry_outfit:
+				cs["outfit"] = entry_outfit
+				if puppet != null:
+					puppet.set_outfit(entry_outfit)
 
 			if is_discrete_skip:
 				var target_pos: Vector3 = _waypoints[target_wp] as Vector3
@@ -844,6 +903,7 @@ func step_real(delta_real: float) -> void:
 			not is_sleeping
 			and active_pose != PuppetScript.POSE_HYGIENE_SHOWER
 			and active_pose != PuppetScript.POSE_HYGIENE_TOILET
+			and active_pose != PuppetScript.POSE_CHANGE_CLOTHES
 			and _cached_player_cam_pos != Vector3.INF
 		):
 			var glance_d2: float = (
@@ -887,11 +947,19 @@ func step_real(delta_real: float) -> void:
 			var is_sleeping: bool = (act_lbl == "Sleeping" and path_arr.is_empty())
 			var pose_cur: String = str(cs.get("pose", PuppetScript.POSE_IDLE))
 
-			var prop_kind: String = _select_carried_prop(cid, act_lbl, target_wp_cur, is_sleeping, str(cs.get("entry_prop", "")))
+			var prop_kind: String = _select_carried_prop(cid, act_lbl, target_wp_cur, is_sleeping, str(cs.get("entry_prop", "")), pose_cur)
 			if str(cs.get("carried_prop", "")) != prop_kind:
 				cs["carried_prop"] = prop_kind
 				if puppet != null:
 					puppet.set_carried_prop(prop_kind)
+
+			# Sync 4-state HabBedController sheets (NEVER touches H2_PLAYER:berth4!)
+			_sync_bed_state_for_crew(cid, cs, is_sleeping, path_arr.is_empty(), is_discrete_skip, min_in_sol)
+
+			# Gently close privacy door when arrived at private block (NEVER closes if player is inside room!)
+			var priv_door_tag: String = str(cs.get("privacy_door", ""))
+			if not priv_door_tag.is_empty() and path_arr.is_empty() and not deployed_b2:
+				_apply_privacy_door_for_crew(cid, str(def["hab"]), priv_door_tag)
 
 			var display_act: String = act_lbl
 			if chat_timer > 0.0 and not str(cs.get("chat_partner_name", "")).is_empty():
@@ -1138,9 +1206,148 @@ func get_crew_pose(crew_id: String) -> String:
 	return PuppetScript.POSE_IDLE
 
 
-static func _select_carried_prop(cid: String, act_label: String, target_wp: String, is_sleeping: bool, explicit_prop: String = "") -> String:
+func get_crew_outfit(crew_id: String) -> String:
+	if _crew_state.has(crew_id):
+		return str((_crew_state[crew_id] as Dictionary).get("outfit", "work"))
+	return "work"
+
+
+func get_bed_state(bed_key: String) -> String:
+	_resolve_bed_controllers()
+	if _bed_controllers.has(bed_key):
+		var bc: Node = _bed_controllers[bed_key] as Node
+		if is_instance_valid(bc) and bc.has_method("get_bedding_state"):
+			return str(bc.call("get_bedding_state"))
+	return str(_bed_states.get(bed_key, "made"))
+
+
+func _resolve_bed_controllers() -> void:
+	if _beds_cached or not is_inside_tree():
+		return
+	var nodes := get_tree().get_nodes_in_group("hab_beds")
+	if nodes.is_empty():
+		return
+	_beds_cached = true
+	for nd in nodes:
+		var bk := str(nd.get("bed_key"))
+		# STRICTLY NEVER touch Player's H2 Berth 4 bed!
+		if bk.is_empty() or bk == "H2_PLAYER:berth4":
+			continue
+		_bed_controllers[bk] = nd
+
+
+func _resolve_hab_doors() -> void:
+	if _doors_cached or not is_inside_tree():
+		return
+	var list := get_tree().get_nodes_in_group("room_occupancy_lighting")
+	if list.is_empty():
+		return
+	var sb: Node = list[0] as Node
+	var hd: Variant = sb.get("_hab_doors")
+	if hd is Dictionary:
+		_hab_doors_cache = hd as Dictionary
+		_doors_cached = true
+
+
+func _sync_bed_state_for_crew(
+	cid: String, cs: Dictionary, is_sleeping: bool, arrived: bool, is_discrete_skip: bool, min_in_sol: float
+) -> void:
+	if not CREW_BED_KEYS.has(cid):
+		return
+	var bed_key: String = str(CREW_BED_KEYS[cid])
+	if bed_key == "H2_PLAYER:berth4":
+		return
+	_resolve_bed_controllers()
+	var desired: String = ""
+	if DEEP_ROUTINE_CREW.has(cid):
+		var cur_bs: String = str(cs.get("entry_bed_state", ""))
+		if is_discrete_skip:
+			desired = _resolve_deep_bed_state_at_minute(cid, min_in_sol, is_sleeping)
+		elif not cur_bs.is_empty() and arrived:
+			desired = cur_bs
+	else:
+		# H1 & H3 berths: tucked_occupied while sleeping, messy right after waking before leaving berth, made once up!
+		if is_sleeping:
+			desired = "tucked_occupied"
+		elif is_discrete_skip or arrived:
+			var act_s: String = str(cs.get("activity", ""))
+			if act_s == "Wind Down" or act_s.begins_with("Evening Hygiene"):
+				desired = "folded_back"
+			elif min_in_sol < 430.0 and act_s.begins_with("Morning Hygiene"):
+				desired = "messy"
+			else:
+				desired = "made"
+
+	if desired.is_empty():
+		return
+	if str(_bed_states.get(bed_key, "")) == desired:
+		return
+	_bed_states[bed_key] = desired
+	if _bed_controllers.has(bed_key):
+		var bc: Node = _bed_controllers[bed_key] as Node
+		if is_instance_valid(bc) and bc.has_method("set_bedding_state"):
+			bc.call("set_bedding_state", desired)
+
+
+func _resolve_deep_bed_state_at_minute(cid: String, minute_in_sol: float, is_sleeping: bool) -> String:
+	var all_blocks: Dictionary = _cached_schedule.get("blocks", {}) as Dictionary
+	if not all_blocks.has(cid):
+		return "tucked_occupied" if is_sleeping else "made"
+	var blocks: Array = all_blocks[cid] as Array
+	var latest: String = "tucked_occupied" if is_sleeping else "made"
+	for blk_v in blocks:
+		var b: Dictionary = blk_v as Dictionary
+		if float(b["start"]) > minute_in_sol + 0.001:
+			break
+		var bs: String = str(b.get("bed_state", ""))
+		if not bs.is_empty():
+			latest = bs
+	return latest
+
+
+func _apply_privacy_door_for_crew(cid: String, hab_name: String, priv_tag: String) -> void:
+	_resolve_hab_doors()
+	if not _hab_doors_cache.has(hab_name):
+		return
+	var hab_doors: Dictionary = _hab_doors_cache[hab_name] as Dictionary
+	var door_key: String = ""
+	if priv_tag == "berth":
+		if CREW_BED_KEYS.has(cid):
+			var parts: PackedStringArray = str(CREW_BED_KEYS[cid]).split(":")
+			if parts.size() == 2:
+				door_key = parts[1]
+	elif priv_tag == "hyg_w":
+		door_key = "hygiene_w"
+	elif priv_tag == "hyg_e":
+		door_key = "hygiene_e"
+	if door_key.is_empty() or not hab_doors.has(door_key):
+		return
+
+	# NEVER close the door if player is inside that exact room or standing in its proximity trigger!
+	var room_key := hab_name + ":" + door_key
+	if _cached_player_cam_pos != Vector3.INF:
+		if _classify_world_pos_to_room(_cached_player_cam_pos) == room_key:
+			return
+	var door: Node = hab_doors[door_key] as Node
+	if door == null or not is_instance_valid(door):
+		return
+	if int(door.get("_bodies_near")) > 0:
+		return
+	if door.has_method("get_openness") and float(door.call("get_openness")) > 0.05:
+		if door.has_method("set_openness"):
+			door.call("set_openness", 0.0)
+
+
+static func _select_carried_prop(
+	cid: String, act_label: String, target_wp: String, is_sleeping: bool, explicit_prop: String = "", active_pose: String = ""
+) -> String:
 	if is_sleeping:
 		return ""
+	if active_pose == PuppetScript.POSE_HYGIENE_TOILET or active_pose == PuppetScript.POSE_HYGIENE_SHOWER:
+		return ""
+	# Deep-routine explicit props (toothbrush, towel, sponge, water_bottle, mug, dish, broom, tablet, core) always take priority!
+	if not explicit_prop.is_empty():
+		return explicit_prop
 	if (
 		act_label.begins_with("Morning Hygiene")
 		or act_label.begins_with("Evening Hygiene")
@@ -1149,10 +1356,12 @@ static func _select_carried_prop(cid: String, act_label: String, target_wp: Stri
 		or act_label.contains("Shower")
 		or act_label.begins_with("H1 Gym")
 		or act_label == "Wind Down"
+		or active_pose == PuppetScript.POSE_CHANGE_CLOTHES
+		or active_pose == PuppetScript.POSE_MAKE_BED
+		or active_pose == PuppetScript.POSE_STRETCH_WAKE
+		or active_pose == PuppetScript.POSE_GROOM_HAIR
 	):
 		return ""
-	if not explicit_prop.is_empty():
-		return explicit_prop
 	# Mateo's travel acoustic guitar leaves his H1 B3 wall cradle whenever he heads to H1 Lounge rec!
 	if cid == "mateo" and (
 		act_label == "Lounge TV / Movie"
@@ -1412,6 +1621,7 @@ static func build_sol_schedule(sol_index: int) -> Dictionary:
 		}
 
 	# --- Morning Hygiene: Restroom FIRST (3.5-4.5 min toilet -> 4.5-5.5 min vanity = 8.0-10.0 min total!) ---
+	# NOTE: Hab 2 deep-routine crew (keiko, tessa, kwame) reserve ALL their own pod slots directly via pod_allocator!
 	var morning_hyg: Dictionary = {}
 	for hab_key in wake_order_by_hab.keys():
 		var hab: String = str(hab_key)
@@ -1421,6 +1631,9 @@ static func build_sol_schedule(sol_index: int) -> Dictionary:
 			var cid: String = str(item["id"])
 			var cidx: int = int(item["idx"])
 			var w: float = float(item["wake"])
+			if DEEP_ROUTINE_CREW.has(cid):
+				morning_hyg[cid] = {"hyg_end": w + 14.0}
+				continue
 			var toilet_dur: float = 3.6 + _rand_unit(sol_index, cidx, 121) * 0.9 # 3.6..4.5 min
 			var vanity_dur: float = 4.6 + _rand_unit(sol_index, cidx, 131) * 0.9 # 4.6..5.5 min
 			var total_dur: float = toilet_dur + vanity_dur                       # 8.2..10.0 min
@@ -1504,7 +1717,54 @@ static func build_sol_schedule(sol_index: int) -> Dictionary:
 	var h3_game_slot: int = 0
 	var schedules: Dictionary = {}
 
-	# Pass 1: Build base contiguous daily timelines per crewmember (wake -> meals -> shifts/rest -> rec -> sleep)
+	# Pass 0: Hab 2 Hyper-Detailed Daily Routines (Keiko, Tessa, Kwame — 5 outfits, 4-state bedding, privacy doors, zero pod collisions!)
+	var h2_pod_alloc := func(desired_start: float, duration: float) -> Dictionary:
+		return _reserve_pod_slot(pod_bookings, "H2_PLAYER", desired_start, duration)
+	var h2_order: Array = (wake_order_by_hab["H2_PLAYER"] as Array).duplicate()
+	h2_order.sort_custom(func(a: Dictionary, b: Dictionary) -> bool: return float(a["wake"]) < float(b["wake"]))
+	for h2_item in h2_order:
+		var cid: String = str(h2_item["id"])
+		var cidx: int = int(h2_item["idx"])
+		var def_h2: Dictionary = CREW_DEFS[cidx]
+		var actual_wake_h2: float = float(sleep_in_mins[cid])
+		var bed_target_h2: float = maxf(1302.0, float(def_h2["bed_base_min"]) + (_rand_unit(sol_index, cidx, 505) * 16.0 - 8.0))
+		var rec_type_h2: String = str(rec_assign[cid])
+		var gym_win_h2: Dictionary = {"window": 0}
+		if gym_w1_assign.has(cid):
+			gym_win_h2 = (gym_w1_assign[cid] as Dictionary).duplicate()
+			gym_win_h2["window"] = 1
+		elif gym_w2_assign.has(cid):
+			gym_win_h2 = (gym_w2_assign[cid] as Dictionary).duplicate()
+			gym_win_h2["window"] = 2
+		elif rec_type_h2 == "GYM":
+			var slot_w3: int = int(gym_slots_w3.get(cid, 0))
+			gym_win_h2 = {
+				"window": 3,
+				"wp": "bsmt_gym_treadmill" if slot_w3 == 0 else "bsmt_gym_bike",
+				"pose": PuppetScript.POSE_GYM_TREADMILL if slot_w3 == 0 else PuppetScript.POSE_GYM_BIKE,
+				"lbl": "H1 Gym (Treadmill)" if slot_w3 == 0 else "H1 Gym (Cycle)",
+				"start": 1165.0,
+				"end": 1220.0,
+			}
+		var h2_roster: Dictionary = galley_roster["H2_PLAYER"] as Dictionary
+		match cid:
+			"keiko":
+				schedules[cid] = KeikoDeepRoutine.build_deep_schedule(
+					sol_index, actual_wake_h2, bed_target_h2, h2_pod_alloc,
+					h2_roster, gym_win_h2, rec_type_h2, collab_mode, is_rest_day
+				)
+			"tessa":
+				schedules[cid] = TessaDeepRoutine.build_deep_schedule(
+					sol_index, actual_wake_h2, bed_target_h2, h2_pod_alloc,
+					h2_roster, gym_win_h2, rec_type_h2, collab_mode, is_rest_day
+				)
+			"kwame":
+				schedules[cid] = KwameDeepRoutine.build_deep_schedule(
+					sol_index, actual_wake_h2, bed_target_h2, h2_pod_alloc,
+					h2_roster, gym_win_h2, rec_type_h2, collab_mode, is_rest_day
+				)
+
+	# Pass 1: Build base contiguous daily timelines per H1/H3 crewmember (wake -> meals -> shifts/rest -> rec -> sleep)
 	var post_gym_showers_queue: Array[Dictionary] = []
 	var dirty_showers_queue: Array[Dictionary] = []
 	var workday_toilets_queue: Array[Dictionary] = []
@@ -1513,6 +1773,8 @@ static func build_sol_schedule(sol_index: int) -> Dictionary:
 	for idx in range(CREW_DEFS.size()):
 		var def: Dictionary = CREW_DEFS[idx]
 		var cid: String = str(def["id"])
+		if DEEP_ROUTINE_CREW.has(cid):
+			continue
 		var hab: String = str(def["hab"])
 		var h_roster: Dictionary = galley_roster[hab] as Dictionary
 		var is_bfast_cook: bool = (str(h_roster["bfast_cook"]) == cid)
@@ -2300,12 +2562,13 @@ func _build_hab_living_graph(hx: float, pfx: String, berth_ids: Array[String]) -
 	_add_wp_at(hx, pfx + "airlock_console", 0.00, LIVING_FLOOR_Y, 4.90, PI)
 
 	# Exact SiteBuilder _add_berth() platform bed centers & N-S alignment (headboard/pillows at North +Z!)
-	# PLUS private berth study desk (<bid>_desk, facing -Z South desk wall, strictly omitting H2 B4!)
+	# PLUS private berth study desk (<bid>_desk) & wardrobe (<bid>_wardrobe, strictly omitting H2 B4!)
+	# Note: -Z forward -> yaw +PI/2 faces WEST (-X toward B1/B2 beds), yaw -PI/2 faces EAST (+X toward B3/B4 beds)!
 	var berth_coords := [
-		[-4.60, -3.375, -9.15, -4.060, -10.34, -4.060, -6.96, -4.200, pfx + "corridor_w_s", -PI * 0.5, 0.0],
-		[-4.60, -0.600, -9.15, -1.285, -10.34, -1.285, -6.96, -1.425, pfx + "corridor_w_n", -PI * 0.5, 0.0],
-		[ 4.60, -3.375,  9.15, -4.060,  10.34, -4.060,  6.96, -4.200, pfx + "corridor_e_s",  PI * 0.5, 0.0],
-		[ 4.60, -0.600,  9.15, -1.285,  10.34, -1.285,  6.96, -1.425, pfx + "corridor_e_n",  PI * 0.5, 0.0],
+		[-4.60, -3.375, -9.15, -4.060, -10.34, -4.060, -6.96, -4.200, -9.17, -4.100, pfx + "corridor_w_s",  PI * 0.5, 0.0],
+		[-4.60, -0.600, -9.15, -1.285, -10.34, -1.285, -6.96, -1.425, -9.17, -1.420, pfx + "corridor_w_n",  PI * 0.5, 0.0],
+		[ 4.60, -3.375,  9.15, -4.060,  10.34, -4.060,  6.96, -4.200,  9.17, -4.100, pfx + "corridor_e_s", -PI * 0.5, 0.0],
+		[ 4.60, -0.600,  9.15, -1.285,  10.34, -1.285,  6.96, -1.425,  9.17, -1.420, pfx + "corridor_e_n", -PI * 0.5, 0.0],
 	]
 	for bi in range(4):
 		var bid: String = berth_ids[bi]
@@ -2313,13 +2576,17 @@ func _build_hab_living_graph(hx: float, pfx: String, berth_ids: Array[String]) -
 			continue # Reserved Player Bedroom in H2!
 		var bc: Array = berth_coords[bi]
 		_add_wp_at(hx, bid + "_door", float(bc[0]), LIVING_FLOOR_Y, float(bc[1]))
-		_add_wp_at(hx, bid + "_side", float(bc[2]), LIVING_FLOOR_Y, float(bc[3]), float(bc[9]))
-		_add_wp_at(hx, bid, float(bc[4]), LIVING_FLOOR_Y, float(bc[5]), float(bc[10]))
+		_add_wp_at(hx, bid + "_side", float(bc[2]), LIVING_FLOOR_Y, float(bc[3]), float(bc[11]))
+		_add_wp_at(hx, bid, float(bc[4]), LIVING_FLOOR_Y, float(bc[5]), float(bc[12]))
 		_add_wp_at(hx, bid + "_desk", float(bc[6]), LIVING_FLOOR_Y, float(bc[7]), 0.0)
-		_connect(str(bc[8]), bid + "_door")
+		_add_wp_at(hx, bid + "_wardrobe", float(bc[8]), LIVING_FLOOR_Y, float(bc[9]), 0.0)
+		_connect(str(bc[10]), bid + "_door")
 		_connect(bid + "_door", bid + "_side")
 		_connect(bid + "_door", bid + "_desk")
+		_connect(bid + "_door", bid + "_wardrobe")
 		_connect(bid + "_side", bid + "_desk")
+		_connect(bid + "_side", bid + "_wardrobe")
+		_connect(bid + "_desk", bid + "_wardrobe")
 		_connect(bid + "_side", bid)
 
 	# Dedicated inside-pod hygiene stations (Toilet cubicle + Vanity mirror + Shower stall inside :hygiene_w / :hygiene_e!)
@@ -2567,6 +2834,10 @@ func _spawn_crew_placeholders() -> void:
 			"station_pose": PuppetScript.POSE_IDLE,
 			"pose": PuppetScript.POSE_IDLE,
 			"entry_prop": "",
+			"outfit": "work",
+			"target_outfit": "work",
+			"entry_bed_state": "",
+			"privacy_door": "",
 			"room_key": "",
 			"is_awake": false,
 			"carried_prop": "",

@@ -11,6 +11,7 @@ const HabUtilitiesBuilder := preload("res://scripts/site/hab_utilities_builder.g
 const MarsLandscapeBuilder := preload("res://scripts/site/mars_landscape_builder.gd")
 const MarsSurfaceInfraBuilder := preload("res://scripts/site/mars_surface_infra_builder.gd")
 const HydroLabManagerScript := preload("res://scripts/hydro/hydro_lab_manager.gd")
+const HabBedControllerScript := preload("res://scripts/site/hab_bed_controller.gd")
 const MarsClockScript := preload("res://scripts/world/mars_clock.gd")
 const LavacreteShader := preload("res://shaders/lavacrete_wall.gdshader")
 const HabFloorShader := preload("res://shaders/hab_floor.gdshader")
@@ -3482,11 +3483,6 @@ func _add_berth(
 	var wood_dk_m := _pbr_mat("wood", Color(0.54, 0.43, 0.33))
 	var steel_m := _pbr_mat("brushed_steel", Color(0.78, 0.80, 0.83))
 	var brass_m := _pbr_mat("brushed_brass", Color(0.84, 0.70, 0.42))
-	var sheet_m := _pbr_mat("linen", Color(0.84, 0.82, 0.78))
-	var pillow_m := _pbr_mat("linen", Color(0.89, 0.87, 0.83))
-	var duvet_m := _pbr_mat("duvet", prof["duvet"] as Color)
-	var throw_m := _pbr_mat("knit", prof["throw"] as Color)
-	var headboard_pad_m := _pbr_mat("knit", Color(0.38, 0.37, 0.36))
 	var leather_m := _pbr_mat("leather", Color(0.22, 0.23, 0.25))
 	var rug_border_m := _pbr_mat("woven_rug", (prof["rug_field"] as Color).darkened(0.25))
 	var rug_field_m := _pbr_mat("woven_rug", prof["rug_field"] as Color)
@@ -3494,44 +3490,16 @@ func _add_berth(
 	var gold_c := Color(0.80, 0.68, 0.40)
 	var lamp_warm: Color = prof["lamp_col"] as Color
 
-	# --- 1. PLATFORM BED against far outer wall & South wall, head at North ---
-	var bed_w := 1.18
-	var bed_l := 1.94
+	# --- 1. HERO PLATFORM BED & 4-STATE INTERACTIVE BEDDING (shared GlbAssetCache GLB!) ---
 	var bed_cx := out_x + in_dir * 0.66
 	var bed_cz := in_z0 + 1.04
-	# Recessed powder-coated toe-kick plinth + structural bed box + grained wood top rail
-	_prop_pbr_box(Vector3(bed_w - 0.08, 0.06, bed_l - 0.08), frame_dk_m, Vector3(bed_cx, ftop + 0.03, bed_cz), berth_root, false, false)
-	_prop_pbr_box(Vector3(bed_w, 0.28, bed_l), frame_m, Vector3(bed_cx, ftop + 0.20, bed_cz), berth_root, true, true)
-	_prop_pbr_box(Vector3(0.036, 0.036, bed_l + 0.01), wood_m, Vector3(out_x + in_dir * (0.66 + bed_w * 0.5 - 0.012), ftop + 0.34, bed_cz), berth_root, false, false)
-	# Single unblocked under-bed storage drawer on the NORTH half (dz in [0.77, 1.83]), clear of Wardrobe-Chest
-	var drawer_x := out_x + in_dir * (0.66 + bed_w * 0.5 + 0.012)
-	var drw_cz := in_z0 + 1.30
-	_prop_pbr_box(Vector3(0.024, 0.22, 1.06), frame_lt_m, Vector3(drawer_x, ftop + 0.19, drw_cz), berth_root, false, false)
-	for hz: float in [-0.26, 0.26]:
-		_add_bar_handle(berth_root, Vector3(drawer_x + in_dir * 0.012, ftop + 0.23, drw_cz + hz), 0.15, "z", Vector3(in_dir, 0.0, 0.0), steel_m, 0.007)
-	# Cleanly stacked soft bedding (zero overlap / zero Z-fighting)
-	var matt_mesh := _mesh_superellipsoid(Vector3(bed_w - 0.05, 0.150, bed_l - 0.05), 0.30, 0.28, false, 18, 10)
-	_prop_mesh(matt_mesh, sheet_m, Vector3(bed_cx, ftop + 0.415, bed_cz), berth_root, Vector3.ZERO, false)
-	var duvet_l := bed_l * 0.64
-	var duvet_cz := in_z0 + 0.09 + duvet_l * 0.5
-	var duvet_mesh := _mesh_superellipsoid(Vector3(bed_w + 0.03, 0.072, duvet_l), 0.42, 0.34, false, 18, 10)
-	_prop_mesh(duvet_mesh, duvet_m, Vector3(bed_cx, ftop + 0.514, duvet_cz), berth_root, Vector3.ZERO, false)
-	var duvet_side_mesh := _mesh_superellipsoid(Vector3(0.052, 0.165, duvet_l - 0.02), 0.46, 0.36, false, 12, 8)
-	_prop_mesh(duvet_side_mesh, duvet_m, Vector3(out_x + in_dir * (0.66 + bed_w * 0.5 + 0.004), ftop + 0.445, duvet_cz), berth_root, Vector3.ZERO, false)
-	var cuff_mesh := _mesh_superellipsoid(Vector3(bed_w + 0.04, 0.050, 0.22), 0.48, 0.36, false, 16, 8)
-	_prop_mesh(cuff_mesh, sheet_m, Vector3(bed_cx, ftop + 0.556, duvet_cz + duvet_l * 0.5 - 0.07), berth_root, Vector3.ZERO, false)
-	var throw_top_mesh := _mesh_superellipsoid(Vector3(bed_w + 0.05, 0.044, 0.34), 0.46, 0.36, false, 16, 8)
-	_prop_mesh(throw_top_mesh, throw_m, Vector3(bed_cx, ftop + 0.558, in_z0 + 0.28), berth_root, Vector3.ZERO, false)
-	var throw_drop_mesh := _mesh_superellipsoid(Vector3(0.048, 0.205, 0.33), 0.48, 0.38, false, 12, 8)
-	_prop_mesh(throw_drop_mesh, throw_m, Vector3(out_x + in_dir * (0.66 + bed_w * 0.5 + 0.024), ftop + 0.462, in_z0 + 0.28), berth_root, Vector3.ZERO, false)
-	var pillow_mesh := _mesh_superellipsoid(Vector3(0.49, 0.145, 0.36), 0.72, 0.60, false, 16, 10)
-	_prop_mesh(pillow_mesh, pillow_m, Vector3(bed_cx - 0.26, ftop + 0.555, in_z0 + 1.74), berth_root, Vector3(0.08, 0.06, 0.0), false)
-	_prop_mesh(pillow_mesh, pillow_m, Vector3(bed_cx + 0.26, ftop + 0.555, in_z0 + 1.74), berth_root, Vector3(0.08, -0.05, 0.0), false)
-	var lumbar_mesh := _mesh_superellipsoid(Vector3(0.44, 0.160, 0.145), 0.72, 0.58, false, 16, 10)
-	_prop_mesh(lumbar_mesh, throw_m, Vector3(bed_cx, ftop + 0.575, in_z0 + 1.54), berth_root, Vector3(0.18, 0.07, 0.0), false)
-	_prop_pbr_box(Vector3(bed_w, 0.62, 0.052), wood_dk_m, Vector3(bed_cx, ftop + 0.65, in_z0 + 1.985), berth_root, true, true)
-	var pad_mesh := _mesh_superellipsoid(Vector3(bed_w - 0.10, 0.44, 0.058), 0.38, 0.34, false, 16, 10)
-	_prop_mesh(pad_mesh, headboard_pad_m, Vector3(bed_cx, ftop + 0.70, in_z0 + 1.942), berth_root, Vector3.ZERO, false)
+	var bed_ctrl := HabBedControllerScript.new()
+	bed_ctrl.name = "HeroPlatformBed"
+	bed_ctrl.position = Vector3(bed_cx, ftop, bed_cz)
+	berth_root.add_child(bed_ctrl)
+	var bed_key := "%s:berth%d" % [hab_name, berth_idx]
+	var allow_bed_interact := (hab_name == "H2_PLAYER" and berth_idx == 4 and not empty_block2)
+	bed_ctrl.setup_bed(bed_key, in_dir, prof["duvet"] as Color, prof["throw"] as Color, allow_bed_interact)
 
 	# --- 2. SLEEK BEDSIDE NIGHTSTAND ONLY (Director trim: removed bulky corner bookshelf!) ---
 	var corner_z0 := in_z0 + 2.04

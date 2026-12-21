@@ -13,6 +13,10 @@ signal shuttle_ride_completed(skipped: bool)
 
 const MarsLandscapeBuilderScript := preload("res://scripts/site/mars_landscape_builder.gd")
 const MarsSurfaceInfraBuilderScript := preload("res://scripts/site/mars_surface_infra_builder.gd")
+const GlbAssetCacheScript := preload("res://scripts/core/glb_asset_cache.gd")
+
+const COCKPIT_INTERIOR_GLB_PATH: String = "res://assets/vehicles/mob_sev_01_cockpit_interior.glb"
+const COCKPIT_INTERIOR_NODE_NAME: String = "MOB_SEV_01_CockpitInterior"
 
 enum ShuttleState {
 	IDLE_AT_HOME,
@@ -28,8 +32,9 @@ const PAD2_CENTER_XZ: Vector2 = Vector2(360.0, 300.0)
 const PAD2_ARRIVAL_DETECT_RADIUS: float = 90.0
 const ON_FOOT_H2_FALLBACK_RADIUS: float = 14.0
 
-const DEFAULT_RIDE_DURATION_S: float = 18.0
+const DEFAULT_RIDE_DURATION_S: float = 20.0
 const ROVER_WHEEL_RADIUS_M: float = 0.50
+const RIDE_RAMP_FRAC: float = 0.16 # Smooth ~3.2 s EV spool-up & ~3.2 s deceleration at Pad 2 / Hab 2
 
 # Verified obstacle-free waypoints after Pad2_SEV1_Pickup (398.37, 282.92):
 # - (360, 240): clears Pad 2 outer shadow berm (r <= 52 m; dist = 60 m)
@@ -53,11 +58,13 @@ const H2_DISEMBARK_XZ: Vector2 = Vector2(0.0, 11.8)
 const H2_DISEMBARK_YAW: float = 0.0 # Faces South (-Z) straight up H2 Airlock ramp
 const H2_DISEMBARK_PITCH: float = 0.02
 
-# Forward cockpit brow camera anchor (mob_sev_01.glb: +Z forward, nose prow z=+2.60, roof y=2.96)
-const COCKPIT_CAM_LOCAL_POS: Vector3 = Vector3(0.0, 2.72, 2.68)
-const COCKPIT_LOOK_YAW_MAX_RAD: float = 0.66   # +/- 38 deg panoramic glance
-const COCKPIT_LOOK_PITCH_MIN_RAD: float = -0.32
-const COCKPIT_LOOK_PITCH_MAX_RAD: float = 0.28
+# Seated starboard passenger eye inside Pure-Blender MOB-SEV-01 pressurized cockpit interior
+# (mob_sev_01_cockpit_interior.glb: +Z forward, +Y up, +X port/left; eye clearance >= 0.28 m vs near=0.05 m!)
+const COCKPIT_CAM_LOCAL_POS: Vector3 = Vector3(-0.46, 2.02, 1.05)
+const COCKPIT_LOOK_YAW_MAX_RAD: float = 1.4835   # +/- 85 deg wide cockpit free-look (driver console <-> side bubble window)
+const COCKPIT_LOOK_PITCH_MIN_RAD: float = -0.5236 # -30 deg down at glowing MFDs, switches & chin-window front wheels
+const COCKPIT_LOOK_PITCH_MAX_RAD: float = 0.5934  # +34 deg up at overhead switches, eyebrow skylight & grab handles
+const COCKPIT_DEFAULT_PITCH_RAD: float = -0.055   # Natural seated horizon + backlit dashboard framing
 
 const BOARD_PROMPT_TEXT: String = "[F] / Click: Board MOB-SEV-01 Shuttle → Hab 2 (Arcadia Outpost)"
 const PAD2_RADIO_MSG: String = "Dr. Tessa (Comms): Welcome to Arcadia! Follow the amber lane out the Pad 2 berm chicane — SEV-1 is parked just past the outer baffle to shuttle you to Hab 2."
@@ -116,6 +123,8 @@ var _walk_player: Node3D = null
 var _player_cam: Camera3D = null
 var _rover: Node3D = null
 var _wheel_nodes: Array[Node3D] = []
+var _exterior_cabin_hull: Node3D = null
+var _cockpit_interior: Node3D = null
 var _interact_body: _ShuttleInteractBody = null
 var _shuttle_cam: Camera3D = null
 
@@ -123,9 +132,10 @@ var _spline_pts: PackedVector3Array = PackedVector3Array()
 var _spline_cum_dist: PackedFloat32Array = PackedFloat32Array()
 var _spline_total_len: float = 0.0
 var _last_arc_dist: float = 0.0
+var _current_ride_speed_mps: float = 0.0
 var _wheel_spin_rad: float = 0.0
 var _look_yaw_offset: float = 0.0
-var _look_pitch_offset: float = -0.06
+var _look_pitch_offset: float = COCKPIT_DEFAULT_PITCH_RAD
 var _stage_poll_accum: float = 0.0
 var _last_milestone_idx: int = -1
 
@@ -146,6 +156,11 @@ func _ready() -> void:
 	_build_hud()
 	_build_shuttle_camera()
 	call_deferred("_bind_scene_and_evaluate")
+
+
+func _exit_tree() -> void:
+	_set_interior_ride_view(false)
+	_current_ride_speed_mps = 0.0
 
 
 func _bind_scene_and_evaluate() -> void:
@@ -185,6 +200,7 @@ func _resolve_scene_refs() -> void:
 
 func _cache_rover_wheels() -> void:
 	_wheel_nodes.clear()
+	_exterior_cabin_hull = null
 	if _rover == null or not is_instance_valid(_rover):
 		return
 	var stack: Array[Node] = [_rover]
@@ -194,8 +210,65 @@ func _cache_rover_wheels() -> void:
 			var nm := String(cur.name).to_lower()
 			if nm.begins_with("springwheel_"):
 				_wheel_nodes.append(cur as Node3D)
+			elif nm == "pressurized_cabin_hull":
+				_exterior_cabin_hull = cur as Node3D
 		for ch in cur.get_children():
 			stack.append(ch)
+
+
+func _ensure_cockpit_interior() -> Node3D:
+	if _cockpit_interior != null and is_instance_valid(_cockpit_interior):
+		return _cockpit_interior
+	if _rover == null or not is_instance_valid(_rover):
+		return null
+	var existing := _rover.get_node_or_null(COCKPIT_INTERIOR_NODE_NAME) as Node3D
+	if existing != null:
+		_cockpit_interior = existing
+		return _cockpit_interior
+	var inst := GlbAssetCacheScript.instantiate_glb(COCKPIT_INTERIOR_GLB_PATH)
+	if inst == null:
+		push_warning("ArrivalShuttleController: failed to load cockpit interior GLB at %s" % COCKPIT_INTERIOR_GLB_PATH)
+		return null
+	inst.name = COCKPIT_INTERIOR_NODE_NAME
+	inst.visible = false
+	_rover.add_child(inst)
+	_cockpit_interior = inst
+	return _cockpit_interior
+
+
+func _set_interior_ride_view(active: bool) -> void:
+	if active:
+		if _rover != null and is_instance_valid(_rover):
+			_rover.visible = true
+		if _exterior_cabin_hull == null or not is_instance_valid(_exterior_cabin_hull):
+			_cache_rover_wheels()
+		var interior := _ensure_cockpit_interior()
+		if interior != null and is_instance_valid(interior):
+			interior.visible = true
+		# Hide ONLY the opaque exterior cabin shell during interior ride view so ZERO exterior hull
+		# or smoked gold glass blocks the panoramic viewports, while EV_Skateboard_Chassis + front bumper
+		# + headlights + all 6 spinning titanium spring-mesh wheels stay 100% VISIBLE!
+		if _exterior_cabin_hull != null and is_instance_valid(_exterior_cabin_hull):
+			_exterior_cabin_hull.visible = false
+	else:
+		if _cockpit_interior != null and is_instance_valid(_cockpit_interior):
+			_cockpit_interior.visible = false
+		if _exterior_cabin_hull != null and is_instance_valid(_exterior_cabin_hull):
+			_exterior_cabin_hull.visible = true
+
+
+func _notify_audio_manager_refresh() -> void:
+	if not is_inside_tree():
+		return
+	var tree := get_tree()
+	if tree == null:
+		return
+	var audio := tree.get_first_node_in_group("watney_audio")
+	if audio != null and is_instance_valid(audio):
+		if audio.has_method("set_shuttle_controller"):
+			audio.call("set_shuttle_controller", self)
+		if audio.has_method("refresh_point_sources_now"):
+			audio.call("refresh_point_sources_now")
 
 
 func _compute_pickup_pos() -> void:
@@ -357,6 +430,26 @@ func get_rover_node() -> Node3D:
 	return _rover
 
 
+func get_cockpit_interior_node() -> Node3D:
+	return _cockpit_interior
+
+
+func get_exterior_cabin_hull_node() -> Node3D:
+	if _exterior_cabin_hull == null or not is_instance_valid(_exterior_cabin_hull):
+		_resolve_scene_refs()
+		if _exterior_cabin_hull == null:
+			_cache_rover_wheels()
+	return _exterior_cabin_hull
+
+
+func get_shuttle_camera() -> Camera3D:
+	return _shuttle_cam
+
+
+func get_ride_speed_mps() -> float:
+	return _current_ride_speed_mps if state == ShuttleState.RIDING_TO_HAB2 else 0.0
+
+
 func get_interact_node() -> StaticBody3D:
 	return _interact_body
 
@@ -418,6 +511,7 @@ func _stage_rover_at_pad2() -> void:
 		_compute_pickup_pos()
 		_build_route_spline()
 	var start_sample := _sample_spline_at_dist(0.0)
+	_rover.visible = true
 	_rover.global_transform = _compute_terrain_aligned_rover_transform(start_sample["pos"] as Vector3, start_sample["dir"] as Vector3)
 	if _rover.has_method("reset_physics_interpolation"):
 		_rover.reset_physics_interpolation()
@@ -461,6 +555,8 @@ func _detach_interactable() -> void:
 
 
 func _restore_rover_home() -> void:
+	_set_interior_ride_view(false)
+	_current_ride_speed_mps = 0.0
 	if _rover != null and is_instance_valid(_rover) and has_home_transform:
 		_rover.global_transform = home_transform
 		if _rover.has_method("reset_physics_interpolation"):
@@ -481,19 +577,24 @@ func start_shuttle_ride() -> bool:
 	state = ShuttleState.RIDING_TO_HAB2
 	ride_elapsed_s = 0.0
 	_last_arc_dist = 0.0
+	_current_ride_speed_mps = 0.0
 	_wheel_spin_rad = 0.0
 	_look_yaw_offset = 0.0
-	_look_pitch_offset = -0.06
+	_look_pitch_offset = COCKPIT_DEFAULT_PITCH_RAD
 	_last_milestone_idx = -1
+
+	# Mount pressurized cockpit interior & temporarily hide opaque exterior cabin shell
+	_set_interior_ride_view(true)
 
 	# Lock player movement & pause PLSS drain cleanly (pressurized cabin)
 	if _walk_player.has_method("set_shuttle_ride_active"):
 		_walk_player.call("set_shuttle_ride_active", true)
 
-	# Snap rover cleanly to spline start & activate panoramic cockpit brow camera
+	# Snap rover cleanly to spline start & activate seated cockpit passenger camera
 	_apply_ride_pose(0.0)
 	if _shuttle_cam != null:
 		_shuttle_cam.current = true
+	_notify_audio_manager_refresh()
 	_refresh_hud()
 	shuttle_ride_started.emit()
 	return true
@@ -525,20 +626,38 @@ func step_ride(delta: float) -> void:
 		_complete_shuttle_ride(false)
 
 
-func _ease_in_out_cubic(t: float) -> float:
-	if t < 0.5:
-		return 4.0 * t * t * t
-	var u := -2.0 * t + 2.0
-	return 1.0 - (u * u * u) * 0.5
+func _ease_trapezoid_pos_and_deriv(t: float) -> Vector2:
+	## C1-continuous sinusoidal acceleration/deceleration + steady scenic cruise velocity curve.
+	## Returns Vector2(normalized_distance_u in [0,1], normalized_velocity_du_dt >= 0).
+	var tc := clampf(t, 0.0, 1.0)
+	var r := RIDE_RAMP_FRAC
+	var area := 1.0 - r # Integral of velocity envelope v(t) over [0, 1]
+	var inv_area := 1.0 / maxf(0.05, area)
+	if tc < r:
+		var ang := (PI * tc) / r
+		var dist := 0.5 * tc - (r / (2.0 * PI)) * sin(ang)
+		var vel := 0.5 * (1.0 - cos(ang))
+		return Vector2(dist * inv_area, vel * inv_area)
+	if tc <= 1.0 - r:
+		var dist := 0.5 * r + (tc - r)
+		return Vector2(dist * inv_area, inv_area)
+	var u := 1.0 - tc
+	var ang_d := (PI * u) / r
+	var rem_dist := 0.5 * u - (r / (2.0 * PI)) * sin(ang_d)
+	var vel_d := 0.5 * (1.0 - cos(ang_d))
+	return Vector2(1.0 - rem_dist * inv_area, vel_d * inv_area)
 
 
 func _apply_ride_pose(raw_t: float) -> void:
 	if _rover == null or not is_instance_valid(_rover):
 		return
-	var eased_t := _ease_in_out_cubic(clampf(raw_t, 0.0, 1.0))
+	var curve := _ease_trapezoid_pos_and_deriv(raw_t)
+	var eased_t := curve.x
+	var du_dt := curve.y
 	var arc_d := eased_t * _spline_total_len
 	var delta_d := maxf(0.0, arc_d - _last_arc_dist)
 	_last_arc_dist = arc_d
+	_current_ride_speed_mps = du_dt * (_spline_total_len / maxf(0.1, ride_duration_s))
 
 	var sample := _sample_spline_at_dist(arc_d)
 	var r_xf := _compute_terrain_aligned_rover_transform(sample["pos"] as Vector3, sample["dir"] as Vector3)
@@ -568,17 +687,31 @@ func _sync_shuttle_camera() -> void:
 	if _shuttle_cam == null or _rover == null or not is_instance_valid(_rover):
 		return
 	var r_xf := _rover.global_transform
-	var cam_pos := r_xf * COCKPIT_CAM_LOCAL_POS
+	# Subtle terrain-synced 6WD rocker-suspension micro-bounce (comfortable, zero motion sickness)
+	var speed_t := clampf(_current_ride_speed_mps / 10.0, 0.0, 1.0)
+	var bounce_y := (sin(_last_arc_dist * 0.95) * 0.008 + sin(_last_arc_dist * 2.15 + 1.1) * 0.004) * speed_t
+	var bounce_pitch := sin(_last_arc_dist * 0.72 + 0.4) * 0.0045 * speed_t
+	var bounce_roll := sin(_last_arc_dist * 1.18 + 2.0) * 0.0065 * speed_t
+
+	var cam_local := COCKPIT_CAM_LOCAL_POS + Vector3(0.0, bounce_y, 0.0)
+	var cam_pos := r_xf * cam_local
 	# Rover +Z is forward; Godot Camera3D looks along -Z, so rotate basis by PI around local Y
 	var base_basis := r_xf.basis * Basis(Vector3.UP, PI)
-	var look_basis := base_basis * Basis(Vector3.UP, _look_yaw_offset) * Basis(Vector3.RIGHT, _look_pitch_offset)
+	var look_basis := (
+		base_basis
+		* Basis(Vector3.UP, _look_yaw_offset)
+		* Basis(Vector3.RIGHT, _look_pitch_offset + bounce_pitch)
+		* Basis(Vector3.FORWARD, bounce_roll)
+	)
 	_shuttle_cam.global_transform = Transform3D(look_basis.orthonormalized(), cam_pos)
 
 
 func _complete_shuttle_ride(skipped: bool) -> void:
 	_resolve_scene_refs()
 	state = ShuttleState.COMPLETED
+	_current_ride_speed_mps = 0.0
 	_detach_interactable()
+	_set_interior_ride_view(false)
 
 	# Restore player camera & movement lock cleanly
 	if _shuttle_cam != null:
@@ -621,6 +754,7 @@ func _complete_shuttle_ride(skipped: bool) -> void:
 			_walk_player.call("show_toast", "Arrived at Hab 2 Airlock · Cycle exterior keypad [Click/F], then [G] at PLSS Dock")
 
 	_mark_shuttle_completed_and_handoff()
+	_notify_audio_manager_refresh()
 	_refresh_hud()
 	shuttle_ride_completed.emit(skipped)
 
@@ -751,8 +885,8 @@ func _build_shuttle_camera() -> void:
 	_shuttle_cam.name = "ShuttlePanoramicCamera"
 	_shuttle_cam.top_level = true
 	_shuttle_cam.physics_interpolation_mode = Node.PHYSICS_INTERPOLATION_MODE_OFF
-	_shuttle_cam.fov = 74.0
-	_shuttle_cam.near = 0.08
+	_shuttle_cam.fov = 72.0
+	_shuttle_cam.near = 0.05
 	_shuttle_cam.far = 12000.0
 	_shuttle_cam.current = false
 	add_child(_shuttle_cam)

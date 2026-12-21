@@ -1,0 +1,163 @@
+{
+  "character_id": "kwame_mensah",
+  "display_name": "Dr. Kwame Mensah",
+  "height_m": 1.88,
+  "texture_dir": "res://assets/npc/textures/kwame",
+  "fallback_texture_dir": "res://assets/npc/textures/harlan_v2",
+  "outfits": {
+    "work": [
+      "Outfit_Work",
+      "Outfit_Shoes_Work"
+    ],
+    "casual": [
+      "Outfit_Casual",
+      "Outfit_Shoes_Casual"
+    ],
+    "gym": [
+      "Outfit_Gym",
+      "Outfit_Shoes_Gym"
+    ],
+    "sleep": [
+      "Outfit_Sleep",
+      "Outfit_Shoes_Sleep"
+    ],
+    "shower": [
+      "Outfit_Shower"
+    ]
+  },
+  "default_outfit": "work",
+  "shaders": {
+    "Body": {
+      "normal_strength": 0.95,
+      "micro_tile": 30.0,
+      "micro_strength": 0.5,
+      "sss_scale": 0.36,
+      "sss_screen_strength": 0.04,
+      "dual_spec_scale": 0.48,
+      "peach_fuzz_strength": 0.012,
+      "sss_scatter_tint": [
+        0.5,
+        0.15,
+        0.06
+      ],
+      "ao_strength": 0.48
+    },
+    "Eyes": {
+      "iris_center_a": [
+        0.7063,
+        0.2957
+      ],
+      "iris_center_b": [
+        0.2933,
+        0.7015
+      ],
+      "iris_radius_uv": 0.126,
+      "parallax_depth": 0.024,
+      "caustic_strength": 0.66,
+      "cornea_roughness": 0.018,
+      "sclera_roughness": 0.09,
+      "iris_brightness": 1.32
+    },
+    "ScalpUnderCap": {
+      "scalp_dark_color": [
+        0.022,
+        0.018,
+        0.016
+      ],
+      "scalp_silver_tint": [
+        0.036,
+        0.03,
+        0.026
+      ],
+      "max_opacity": 0.92,
+      "micro_grain_strength": 0.24
+    },
+    "HairCore": {
+      "color_dark": [
+        0.022,
+        0.018,
+        0.016
+      ],
+      "color_mid": [
+        0.048,
+        0.04,
+        0.035
+      ],
+      "color_pewter": [
+        0.058,
+        0.05,
+        0.044
+      ],
+      "color_silver": [
+        0.072,
+        0.064,
+        0.056
+      ],
+      "silver_scale": 0.0,
+      "alpha_scissor": 0.05,
+      "alpha_aa_edge": 0.14,
+      "normal_strength": 0.92,
+      "root_occlusion": 0.62,
+      "ao_strength": 0.55,
+      "spec_intensity_primary": 0.075,
+      "spec_intensity_secondary": 0.095,
+      "rim_scatter": 0.03,
+      "max_spec_clamp": 0.18,
+      "shadow_transmission": 0.34
+    },
+    "HairFringe": {
+      "color_dark": [
+        0.022,
+        0.018,
+        0.016
+      ],
+      "color_mid": [
+        0.048,
+        0.04,
+        0.035
+      ],
+      "silver_scale": 0.0,
+      "opacity_scale": 0.96,
+      "alpha_gamma": 0.88,
+      "spec_intensity_primary": 0.065,
+      "spec_intensity_secondary": 0.085,
+      "rim_scatter": 0.028
+    },
+    "Eyebrows": {
+      "color_dark": [
+        0.02,
+        0.017,
+        0.015
+      ],
+      "color_mid": [
+        0.044,
+        0.036,
+        0.03
+      ],
+      "silver_scale": 0.0,
+      "opacity_scale": 1.14,
+      "alpha_gamma": 0.82,
+      "spec_intensity_primary": 0.048,
+      "spec_intensity_secondary": 0.062,
+      "rim_scatter": 0.015
+    },
+    "Eyelashes": {
+      "color_dark": [
+        0.015,
+        0.013,
+        0.012
+      ],
+      "color_mid": [
+        0.03,
+        0.025,
+        0.022
+      ],
+      "silver_scale": 0.0,
+      "opacity_scale": 1.24,
+      "alpha_gamma": 0.78,
+      "spec_intensity_primary": 0.04,
+      "spec_intensity_secondary": 0.048,
+      "rim_scatter": 0.01
+    }
+  }
+}

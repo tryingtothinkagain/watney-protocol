@@ -43,6 +43,7 @@ const CLIP_IDS: Array[String] = [
 	"loop_shower_mist",
 	"loop_kiln_thermal",
 	"loop_galley_cook",
+	"loop_sev_cabin_drive",
 	"sfx_airlock_depress",
 	"sfx_airlock_repress",
 	"sfx_airlock_hatch_slide",
@@ -130,6 +131,13 @@ const EVA_BASE_DB := -16.0 # Over -18 dBFS clip -> ~-34 dB perceived intimate la
 const EVA_SPRINT_DB_BOOST := 3.0
 const EVA_SPRINT_PITCH := 1.04
 
+# MOB-SEV-01 pressurized rover cabin drive audio constants (101.3 kPa interior)
+const SEV_CABIN_IDLE_DB := -14.0
+const SEV_CABIN_CRUISE_DB := -8.0
+const SEV_CABIN_MIN_PITCH := 0.88
+const SEV_CABIN_MAX_PITCH := 1.14
+const SEV_CABIN_REF_SPEED_MPS := 24.0
+
 # Footstep cadence constants (exact 144 Hz zero-aliasing athletic stride)
 const FOOTSTEP_STRIDE_CROUCH_M := 1.30
 const FOOTSTEP_STRIDE_WALK_M := 1.75
@@ -146,10 +154,14 @@ const FOOTSTEP_MIN_SPEED := 0.15
 var _streams: Dictionary = {} # clip_id -> AudioStream
 var _clip_durations: Dictionary = {} # clip_id -> float seconds
 
-# Dedicated xEMU Helmet PLSS stereo player (ONLY active when suit_donned && !main_menu)
+# Dedicated xEMU Helmet PLSS stereo player (ONLY active when suit_donned && !main_menu && !shuttle_riding)
 var _eva_player: AudioStreamPlayer = null
 var _eva_exertion_t: float = 0.0
 var _dust_tick_timer: float = 1.8
+
+# Dedicated MOB-SEV-01 pressurized cabin drive loop player (active ONLY while riding shuttle && !main_menu)
+var _sev_cabin_player: AudioStreamPlayer = null
+var _sev_speed_norm: float = 0.0
 
 # Pre-allocated 3D point-source loop pool (strictly <= 6 concurrent active loops!)
 var _loop_slots: Array[Dictionary] = [] # [{player: AudioStreamPlayer3D, source_id: String, clip_id: String}]
@@ -181,6 +193,7 @@ var _site_builder: Node = null
 var _hydro_mgr: Node = null
 var _crew_routines: Node = null
 var _mars_clock: Node = null
+var _shuttle_ctrl: Node = null
 var _economy_ref: Object = null
 var _hab_doors_cache: Dictionary = {} # hab_id -> {door_key -> SlideDoor}
 var _door_overrides: Dictionary = {}  # "H1:lab_b" -> float (0..1) for deterministic tests
@@ -197,6 +210,7 @@ var _airlock_states: Dictionary = {}
 var _tracked_player: CharacterBody3D = null
 var _tracked_player_has_hyperspeed: bool = false
 var _tracked_player_has_test_ground: bool = false
+var _tracked_player_has_shuttle_check: bool = false
 var _last_step_pos: Vector3 = Vector3.ZERO
 var _has_last_step_pos: bool = false
 var _step_dist_accum: float = 0.0
@@ -211,6 +225,7 @@ func _ready() -> void:
 	_load_all_streams()
 	_build_static_emitter_catalog()
 	_build_eva_player()
+	_build_sev_cabin_player()
 	_build_loop_3d_pool()
 	_build_sfx_pools()
 	call_deferred("_auto_bind_scene_signals")
@@ -221,6 +236,9 @@ func _exit_tree() -> void:
 	if _eva_player != null and is_instance_valid(_eva_player):
 		_eva_player.stop()
 		_eva_player.stream = null
+	if _sev_cabin_player != null and is_instance_valid(_sev_cabin_player):
+		_sev_cabin_player.stop()
+		_sev_cabin_player.stream = null
 	for slot: Dictionary in _loop_slots:
 		var lp: AudioStreamPlayer3D = slot["player"] as AudioStreamPlayer3D
 		if lp != null and is_instance_valid(lp):
@@ -253,10 +271,13 @@ func _exit_tree() -> void:
 	_hydro_mgr = null
 	_crew_routines = null
 	_mars_clock = null
+	_shuttle_ctrl = null
 	_economy_ref = null
 	_tracked_player = null
 	_tracked_player_has_hyperspeed = false
 	_tracked_player_has_test_ground = false
+	_tracked_player_has_shuttle_check = false
+	_sev_speed_norm = 0.0
 	_has_last_step_pos = false
 	_step_dist_accum = 0.0
 	_step_idle_time = 0.0
@@ -468,6 +489,16 @@ func _build_eva_player() -> void:
 	add_child(_eva_player)
 
 
+func _build_sev_cabin_player() -> void:
+	_sev_cabin_player = AudioStreamPlayer.new()
+	_sev_cabin_player.name = "SevCabinDrive"
+	_sev_cabin_player.bus = "Ambient" if AudioServer.get_bus_index("Ambient") >= 0 else "Master"
+	_sev_cabin_player.volume_db = MIN_DB
+	if _streams.has("loop_sev_cabin_drive"):
+		_sev_cabin_player.stream = _streams["loop_sev_cabin_drive"] as AudioStream
+	add_child(_sev_cabin_player)
+
+
 func _build_loop_3d_pool() -> void:
 	_loop_slots.clear()
 	for i in range(MAX_ACTIVE_3D_LOOPS):
@@ -642,6 +673,10 @@ func set_crew_routines(node: Node) -> void:
 
 func set_mars_clock(node: Node) -> void:
 	_mars_clock = node
+
+
+func set_shuttle_controller(node: Node) -> void:
+	_shuttle_ctrl = node
 
 
 func set_economy(econ: Object) -> void:
@@ -859,6 +894,22 @@ func _is_suit_donned() -> bool:
 	return false
 
 
+func _is_shuttle_ride_active() -> bool:
+	if _tracked_player != null and is_instance_valid(_tracked_player) and _tracked_player_has_shuttle_check:
+		if bool(_tracked_player.call("is_shuttle_ride_active")):
+			return true
+	if _shuttle_ctrl != null and is_instance_valid(_shuttle_ctrl) and _shuttle_ctrl.has_method("is_riding"):
+		if bool(_shuttle_ctrl.call("is_riding")):
+			return true
+	return false
+
+
+func _get_shuttle_ride_speed_mps() -> float:
+	if _shuttle_ctrl != null and is_instance_valid(_shuttle_ctrl) and _shuttle_ctrl.has_method("get_ride_speed_mps"):
+		return maxf(0.0, float(_shuttle_ctrl.call("get_ride_speed_mps")))
+	return 0.0
+
+
 func _is_player_sprinting() -> bool:
 	if _eva_suit != null and is_instance_valid(_eva_suit) and ("_last_exertion_mode" in _eva_suit):
 		if String(_eva_suit.get("_last_exertion_mode")) == "sprint":
@@ -918,6 +969,10 @@ func is_eva_helmet_playing() -> bool:
 	return _eva_player != null and is_instance_valid(_eva_player) and _eva_player.playing and _eva_player.volume_db > (MIN_DB + 1.0)
 
 
+func is_sev_cabin_playing() -> bool:
+	return _sev_cabin_player != null and is_instance_valid(_sev_cabin_player) and _sev_cabin_player.playing and _sev_cabin_player.volume_db > (MIN_DB + 1.0)
+
+
 func refresh_point_sources_now(listener_pos_override: Vector3 = Vector3(INF, INF, INF)) -> void:
 	## Deterministic evaluation helper for runtime & headless unit tests.
 	_refresh_point_sources_and_eva(0.0, listener_pos_override)
@@ -943,9 +998,17 @@ func _process(delta: float) -> void:
 	if not is_equal_approx(_pause_duck_db, target_duck):
 		_pause_duck_db = move_toward(_pause_duck_db, target_duck, delta * PAUSE_FADE_SPEED * 18.0)
 
-	# 3. High-resolution per-frame footstep cadence (suppressed cleanly during menus!)
+	# 3. High-resolution per-frame footstep cadence (suppressed cleanly during menus & shuttle rides!)
 	if not _is_main_menu_open() and not _is_pause_menu_open():
 		_tick_player_footsteps(delta)
+
+	# 3b. Smooth per-frame MOB-SEV-01 pressurized cabin drive loop modulation
+	var shuttle_active := _is_shuttle_ride_active()
+	if shuttle_active or (_sev_cabin_player != null and is_instance_valid(_sev_cabin_player) and _sev_cabin_player.playing):
+		var mm_open := _is_main_menu_open()
+		var blin := 0.0 if (_muted or mm_open) else (_master_volume * _ambient_volume)
+		var bdb := MIN_DB if blin <= 0.0005 else (linear_to_db(blin) + _pause_duck_db)
+		_update_sev_cabin_audio(delta, mm_open, blin, bdb)
 
 	# 4. Sparse electrostatic visor dust ticks during DUST_STORM outdoors
 	_tick_dust_storm_visor(delta)
@@ -962,7 +1025,7 @@ func _process(delta: float) -> void:
 
 
 func _tick_dust_storm_visor(delta: float) -> void:
-	if _is_main_menu_open() or _is_pause_menu_open() or _muted:
+	if _is_main_menu_open() or _is_pause_menu_open() or _muted or _is_shuttle_ride_active():
 		return
 	if _current_zone != "mars_outdoor" or not _is_suit_donned():
 		return
@@ -1203,8 +1266,38 @@ func _parse_hygiene_tag(tag: String) -> Dictionary:
 	}
 
 
+func _update_sev_cabin_audio(dt: float, main_menu: bool, bus_lin: float, bus_db: float) -> void:
+	if _sev_cabin_player == null or not is_instance_valid(_sev_cabin_player) or _sev_cabin_player.stream == null:
+		return
+	var riding := _is_shuttle_ride_active()
+	if main_menu or bus_lin <= 0.0005 or not riding:
+		_sev_speed_norm = 0.0
+		_sev_cabin_player.volume_db = MIN_DB
+		if _sev_cabin_player.playing:
+			_sev_cabin_player.stop()
+		return
+
+	# Pause xEMU EVA helmet whisper immediately inside the 101.3 kPa pressurized rover cabin!
+	if _eva_player != null and is_instance_valid(_eva_player) and _eva_player.playing:
+		_eva_exertion_t = 0.0
+		_eva_player.volume_db = MIN_DB
+		_eva_player.stop()
+
+	var speed_mps := _get_shuttle_ride_speed_mps()
+	var target_norm := clampf(speed_mps / SEV_CABIN_REF_SPEED_MPS, 0.0, 1.0)
+	if dt > 0.0:
+		_sev_speed_norm = move_toward(_sev_speed_norm, target_norm, dt * 3.0)
+	else:
+		_sev_speed_norm = target_norm
+	var cabin_db := clampf(lerpf(SEV_CABIN_IDLE_DB, SEV_CABIN_CRUISE_DB, _sev_speed_norm) + bus_db, MIN_DB, 0.0)
+	_sev_cabin_player.volume_db = cabin_db
+	_sev_cabin_player.pitch_scale = lerpf(SEV_CABIN_MIN_PITCH, SEV_CABIN_MAX_PITCH, _sev_speed_norm)
+	if not _sev_cabin_player.playing:
+		_sev_cabin_player.play()
+
+
 func _refresh_point_sources_and_eva(dt: float, listener_pos_override: Vector3 = Vector3(INF, INF, INF)) -> void:
-	# 1. MAIN MENU = 100% SILENT (-inf dB) — Stop ALL 3D loops & EVA helmet immediately!
+	# 1. MAIN MENU = 100% SILENT (-inf dB) — Stop ALL 3D loops, EVA helmet & SEV cabin immediately!
 	var main_menu := _is_main_menu_open()
 	var bus_lin := 0.0 if (_muted or main_menu) else (_master_volume * _ambient_volume)
 	if main_menu or bus_lin <= 0.0005:
@@ -1213,14 +1306,19 @@ func _refresh_point_sources_and_eva(dt: float, listener_pos_override: Vector3 = 
 			_eva_player.volume_db = MIN_DB
 			if _eva_player.playing:
 				_eva_player.stop()
+		_update_sev_cabin_audio(0.0, true, 0.0, MIN_DB)
 		return
 
 	var bus_db := linear_to_db(bus_lin) + _pause_duck_db
 	var listener_pos := listener_pos_override if listener_pos_override.is_finite() else _resolve_listener_position()
+	var shuttle_riding := _is_shuttle_ride_active()
 
-	# 2. Authentic 0.6 kPa xEMU Helmet PLSS Whisper (strictly gated on suit_donned == true!)
+	# 2. MOB-SEV-01 pressurized rover cabin drive loop (active ONLY during shuttle ride)
+	_update_sev_cabin_audio(dt, main_menu, bus_lin, bus_db)
+
+	# 2b. Authentic 0.6 kPa xEMU Helmet PLSS Whisper (strictly gated on suit_donned && NOT inside pressurized rover cabin!)
 	if _eva_player != null and is_instance_valid(_eva_player) and _eva_player.stream != null:
-		if _is_suit_donned():
+		if _is_suit_donned() and not shuttle_riding:
 			var want_sprint := 1.0 if _is_player_sprinting() else 0.0
 			if dt > 0.0:
 				_eva_exertion_t = move_toward(_eva_exertion_t, want_sprint, dt * 2.5)
@@ -1403,6 +1501,7 @@ func _ensure_cached_scene_refs() -> void:
 		or (_eva_suit == null or not is_instance_valid(_eva_suit))
 		or (_site_builder == null or not is_instance_valid(_site_builder))
 		or (_hydro_mgr == null or not is_instance_valid(_hydro_mgr))
+		or (_shuttle_ctrl == null or not is_instance_valid(_shuttle_ctrl))
 	)
 	if not need_scan:
 		return
@@ -1435,6 +1534,8 @@ func _inspect_controller_node(n: Node) -> void:
 		_crew_routines = n
 	if (_mars_clock == null or not is_instance_valid(_mars_clock)) and ("minutes_in_sol" in n) and ("sol_length_minutes" in n):
 		_mars_clock = n
+	if (_shuttle_ctrl == null or not is_instance_valid(_shuttle_ctrl)) and n.has_method("is_riding") and n.has_method("get_ride_speed_mps"):
+		_shuttle_ctrl = n
 	if (_tracked_player == null or not is_instance_valid(_tracked_player)) and (n is CharacterBody3D) and n.has_method("step_movement"):
 		set_tracked_player(n as CharacterBody3D)
 
@@ -1505,6 +1606,7 @@ func set_tracked_player(player: CharacterBody3D) -> void:
 	_tracked_player = player
 	_tracked_player_has_hyperspeed = (player != null and is_instance_valid(player) and ("hyperspeed_enabled" in player))
 	_tracked_player_has_test_ground = (player != null and is_instance_valid(player) and player.has_method("is_grounded_for_audio_test"))
+	_tracked_player_has_shuttle_check = (player != null and is_instance_valid(player) and player.has_method("is_shuttle_ride_active"))
 	_step_dist_accum = 0.0
 	_step_idle_time = 0.0
 	_step_speed_ema = 0.0
@@ -1599,6 +1701,15 @@ func _tick_player_footsteps(delta: float) -> bool:
 		return false
 	var body := _tracked_player
 	var pos := body.global_position
+	# Suppress footsteps completely while riding inside pressurized MOB-SEV-01 shuttle!
+	if _is_shuttle_ride_active():
+		_last_step_pos = pos
+		_has_last_step_pos = true
+		_step_dist_accum = 0.0
+		_step_idle_time = 0.0
+		_step_speed_ema = 0.0
+		_step_foot_index = 0
+		return false
 	if not _has_last_step_pos:
 		_last_step_pos = pos
 		_has_last_step_pos = true

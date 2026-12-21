@@ -1,7 +1,7 @@
 extends SceneTree
 ## Headless verification suite for WatneyAudioManager (NASA-STD-3001 Vol. 2 Point-Source Overhaul):
-## 1. All 27 broadband-natural .wav clips load cleanly in --headless Godot (AudioDriverDummy),
-##    LOOP_FORWARD set on all 13 loops, legacy aliases resolve, default ambient == 0.50, zero global drones.
+## 1. All 28 broadband-natural .wav clips load cleanly in --headless Godot (AudioDriverDummy),
+##    LOOP_FORWARD set on all 14 loops, legacy aliases resolve, default ambient == 0.50, zero global drones.
 ## 2. Main Menu = 100% SILENT (-inf dB, 0 active 3D loops & EVA helmet OFF); Pause Menu ducks -18 dB.
 ## 3. Quiet Sanctuaries: Common Living couch/dining, Crew Berths, Brick Tunnels & Elena H3 N-01 NC-25 Suite.
 ## 4. Dynamic Duty-Cycle Gating: Sol 1 empty H2 Lab = 0 hydro loops; active sump spawns localized 3D loop
@@ -26,6 +26,7 @@ const EXPECTED_CLIPS: Array[String] = [
 	"loop_shower_mist",
 	"loop_kiln_thermal",
 	"loop_galley_cook",
+	"loop_sev_cabin_drive",
 	"sfx_airlock_depress",
 	"sfx_airlock_repress",
 	"sfx_airlock_hatch_slide",
@@ -132,12 +133,27 @@ class _MockAirlock extends Node3D:
 class _MockPlayerBody extends CharacterBody3D:
 	var hyperspeed_enabled: bool = false
 	var grounded: bool = true
+	var shuttle_riding: bool = false
 
 	func step_movement(_wish: Vector3, _sprinting: bool, _jumping: bool, _delta: float) -> void:
 		pass
 
 	func is_grounded_for_audio_test() -> bool:
 		return grounded
+
+	func is_shuttle_ride_active() -> bool:
+		return shuttle_riding
+
+
+class _MockShuttleController extends Node:
+	var riding: bool = false
+	var speed_mps: float = 0.0
+
+	func is_riding() -> bool:
+		return riding
+
+	func get_ride_speed_mps() -> float:
+		return speed_mps if riding else 0.0
 
 
 var _failures: Array[String] = []
@@ -178,6 +194,7 @@ func _run_suite() -> void:
 	_test_hydro_and_npc_duty_cycle_gating(audio)
 	_test_slab_and_door_occlusion(audio)
 	_test_eva_helmet_gating(audio)
+	_test_shuttle_cabin_audio_and_footstep_suppression(audio)
 	_test_settings_signals_and_footstep_cadence(audio)
 
 	# Clean teardown + flush Godot headless AudioServer mix thread -> 0 ObjectDB leaks!
@@ -186,6 +203,7 @@ func _run_suite() -> void:
 	audio.call("set_hydro_lab_manager", null)
 	audio.call("set_crew_routines", null)
 	audio.call("set_mars_clock", null)
+	audio.call("set_shuttle_controller", null)
 	audio.call("set_tracked_player", null)
 	for child in audio.get_children():
 		if child is AudioStreamPlayer:
@@ -203,7 +221,7 @@ func _run_suite() -> void:
 		await process_frame
 
 	if _failures.is_empty():
-		print("PASS: all WatneyAudioManager NASA-STD-3001 checks succeeded (27/27 WAVs, Main Menu silence, quiet commons/Elena NC-25, duty-cycle hydro/NPC, O(1) occlusion, EVA gating, 0.0000 s footsteps).")
+		print("PASS: all WatneyAudioManager NASA-STD-3001 checks succeeded (28/28 WAVs, Main Menu silence, quiet commons/Elena NC-25, duty-cycle hydro/NPC, O(1) occlusion, EVA gating, SEV-1 cabin drive audio + zero shuttle footsteps, 0.0000 s footsteps).")
 		quit(0)
 	else:
 		print("FAILED: %d check(s) failed." % _failures.size())
@@ -211,7 +229,7 @@ func _run_suite() -> void:
 
 
 func _test_stream_loading_and_no_global_drones(audio: Node) -> void:
-	print("[Test 1] 27 WAVs, loop config, legacy aliases & zero global room-wide drones...")
+	print("[Test 1] 28 WAVs (incl. loop_sev_cabin_drive), loop config, legacy aliases & zero global room-wide drones...")
 	_assert(audio.is_in_group("watney_audio"), "WatneyAudioManager registers in group 'watney_audio'")
 
 	var loaded: Array = audio.call("get_loaded_clip_ids")
@@ -448,6 +466,86 @@ func _test_eva_helmet_gating(audio: Node) -> void:
 	audio.call("set_eva_suit_controller", null)
 	menu.free()
 	eva.free()
+
+
+func _test_shuttle_cabin_audio_and_footstep_suppression(audio: Node) -> void:
+	print("[Test 6b] MOB-SEV-01 shuttle suppresses footsteps strictly, plays speed-modulated cabin loop & pauses EVA whisper...")
+	var menu := _MockMenuController.new()
+	var eva := _MockEvaSuit.new()
+	var shuttle := _MockShuttleController.new()
+	var player := _MockPlayerBody.new()
+	root.add_child(menu)
+	root.add_child(eva)
+	root.add_child(shuttle)
+	root.add_child(player)
+	audio.call("set_menu_controller", menu)
+	audio.call("set_eva_suit_controller", eva)
+	audio.call("set_shuttle_controller", shuttle)
+	audio.call("set_tracked_player", player)
+
+	# 1. Idle (not riding) -> SEV cabin player strictly OFF; suited EVA helmet ON
+	menu.main_open = false
+	eva.suit_donned = true
+	shuttle.riding = false
+	player.shuttle_riding = false
+	audio.call("refresh_point_sources_now", Vector3(398.0, 1.5, 283.0))
+	_assert(not bool(audio.call("is_sev_cabin_playing")), "Not riding shuttle -> loop_sev_cabin_drive OFF")
+	_assert(bool(audio.call("is_eva_helmet_playing")), "Suited outdoors before boarding -> EVA helmet whisper ON")
+
+	# 2. Board shuttle (riding=true, idle speed=0 -> cruise speed=24 m/s):
+	#    - loop_sev_cabin_drive plays & modulates pitch/volume with speed
+	#    - EVA helmet whisper pauses inside pressurized 101.3 kPa cabin
+	#    - _tick_player_footsteps() strictly returns false on EVERY tick at 26 m/s!
+	shuttle.riding = true
+	player.shuttle_riding = true
+	shuttle.speed_mps = 0.0
+	audio.call("refresh_point_sources_now", Vector3(398.0, 2.0, 283.0))
+	var sev_p: AudioStreamPlayer = audio.get("_sev_cabin_player") as AudioStreamPlayer
+	_assert(bool(audio.call("is_sev_cabin_playing")), "Riding SEV-1 -> loop_sev_cabin_drive playing")
+	_assert(not bool(audio.call("is_eva_helmet_playing")), "Inside pressurized SEV-1 cabin -> EVA helmet whisper paused")
+	var idle_db := sev_p.volume_db
+	var idle_pitch := sev_p.pitch_scale
+	_assert_near(idle_pitch, 0.88, 0.01, "SEV cabin idle pitch == 0.88")
+
+	shuttle.speed_mps = 24.0
+	audio.call("refresh_point_sources_now", Vector3(245.0, 2.0, 215.0))
+	_assert_near(sev_p.pitch_scale, 1.14, 0.01, "SEV cabin cruise pitch == 1.14 at 24 m/s")
+	_assert_near(sev_p.volume_db - idle_db, 6.0, 0.15, "SEV cabin cruise lifts +6.0 dB from idle (-14 -> -8 dB)")
+
+	# Main menu while riding -> 100% SILENT!
+	menu.main_open = true
+	audio.call("refresh_point_sources_now", Vector3(245.0, 2.0, 215.0))
+	_assert(not bool(audio.call("is_sev_cabin_playing")), "Main Menu open during ride -> loop_sev_cabin_drive strictly OFF")
+	menu.main_open = false
+	audio.call("refresh_point_sources_now", Vector3(245.0, 2.0, 215.0))
+
+	# Simulate 3.0 s @ 144 Hz riding at 26 m/s with grounded=true -> MUST fire 0 footsteps!
+	player.grounded = true
+	player.global_position = Vector3(360.0, 1.1, 240.0)
+	var shuttle_footsteps := 0
+	var dt := 1.0 / 144.0
+	for _i in range(432):
+		player.global_position.x -= 26.0 * dt
+		if bool(audio.call("_tick_player_footsteps", dt)):
+			shuttle_footsteps += 1
+	_assert(shuttle_footsteps == 0, "Zero footsteps fired across 3.0 s @ 26 m/s while is_shuttle_ride_active() == true (got %d)" % shuttle_footsteps)
+
+	# 3. Disembark outside Hab 2 -> SEV cabin stops, EVA helmet resumes!
+	shuttle.riding = false
+	shuttle.speed_mps = 0.0
+	player.shuttle_riding = false
+	audio.call("refresh_point_sources_now", Vector3(0.0, 1.5, 11.8))
+	_assert(not bool(audio.call("is_sev_cabin_playing")), "After disembark -> loop_sev_cabin_drive stops cleanly")
+	_assert(bool(audio.call("is_eva_helmet_playing")), "After suited disembark outside Hab 2 -> EVA helmet whisper resumes")
+
+	audio.call("set_menu_controller", null)
+	audio.call("set_eva_suit_controller", null)
+	audio.call("set_shuttle_controller", null)
+	audio.call("set_tracked_player", null)
+	menu.free()
+	eva.free()
+	shuttle.free()
+	player.free()
 
 
 func _simulate_footstep_run(audio: Node, player: _MockPlayerBody, speed_mps: float, is_hyperspeed: bool, hz: float, duration_s: float) -> Dictionary:

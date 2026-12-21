@@ -1,0 +1,196 @@
+{
+  "character_id": "tessa_lindholm",
+  "display_name": "Dr. Tessa Lindholm",
+  "height_m": 1.72,
+  "hair_atlas_dir": "res://assets/npc/textures/harlan_v2",
+  "companion_textures": {
+    "skin_mask_tex": "res://assets/npc/textures/tessa/skin_mask.png",
+    "micro_normal_tex": "res://assets/npc/textures/tessa/skin_micro_normal.png",
+    "sclera_normal_tex": "res://assets/npc/textures/tessa/sclera_normal.png"
+  },
+  "skin": {
+    "normal_strength": 0.92,
+    "micro_tile": 32.0,
+    "micro_strength": 0.42,
+    "sss_scale": 0.64,
+    "sss_screen_strength": 0.1,
+    "dual_spec_scale": 0.5,
+    "peach_fuzz_strength": 0.048,
+    "sss_scatter_tint": [
+      0.95,
+      0.34,
+      0.22
+    ],
+    "ao_strength": 0.46
+  },
+  "eyes": {
+    "iris_center_a": [
+      0.7063,
+      0.2957
+    ],
+    "iris_center_b": [
+      0.2933,
+      0.7015
+    ],
+    "iris_radius_uv": 0.114,
+    "parallax_depth": 0.025,
+    "caustic_strength": 0.62,
+    "cornea_roughness": 0.018,
+    "sclera_roughness": 0.09,
+    "iris_brightness": 1.28
+  },
+  "eye_wetness": {
+    "caruncle_color": [
+      0.66,
+      0.32,
+      0.31
+    ],
+    "meniscus_alpha": 0.16
+  },
+  "scalp_cap": {
+    "scalp_dark_color": [
+      0.16,
+      0.11,
+      0.05
+    ],
+    "scalp_silver_tint": [
+      0.24,
+      0.17,
+      0.08
+    ],
+    "max_opacity": 0.82,
+    "micro_grain_strength": 0.16
+  },
+  "hair_core": {
+    "color_dark": [
+      0.16,
+      0.1,
+      0.045
+    ],
+    "color_mid": [
+      0.42,
+      0.3,
+      0.14
+    ],
+    "color_pewter": [
+      0.56,
+      0.43,
+      0.22
+    ],
+    "color_silver": [
+      0.64,
+      0.52,
+      0.3
+    ],
+    "silver_scale": 0.0,
+    "alpha_scissor": 0.18,
+    "alpha_aa_edge": 0.24,
+    "normal_strength": 0.78,
+    "root_occlusion": 0.62,
+    "ao_strength": 0.56,
+    "spec_intensity_primary": 0.055,
+    "spec_intensity_secondary": 0.085,
+    "rim_scatter": 0.035,
+    "shadow_transmission": 0.46
+  },
+  "hair_fringe": {
+    "color_dark": [
+      0.16,
+      0.1,
+      0.045
+    ],
+    "color_mid": [
+      0.42,
+      0.3,
+      0.14
+    ],
+    "color_pewter": [
+      0.56,
+      0.43,
+      0.22
+    ],
+    "color_silver": [
+      0.64,
+      0.52,
+      0.3
+    ],
+    "silver_scale": 0.0,
+    "opacity_scale": 0.94,
+    "alpha_gamma": 0.9,
+    "normal_strength": 0.74,
+    "root_occlusion": 0.66,
+    "ao_strength": 0.5,
+    "spec_intensity_primary": 0.055,
+    "spec_intensity_secondary": 0.085,
+    "rim_scatter": 0.035,
+    "shadow_transmission": 0.46
+  },
+  "eyebrows": {
+    "color_dark": [
+      0.24,
+      0.19,
+      0.13
+    ],
+    "color_mid": [
+      0.42,
+      0.35,
+      0.24
+    ],
+    "color_pewter": [
+      0.52,
+      0.44,
+      0.32
+    ],
+    "color_silver": [
+      0.62,
+      0.55,
+      0.42
+    ],
+    "silver_scale": 0.0,
+    "opacity_scale": 0.96,
+    "alpha_gamma": 0.86,
+    "spec_intensity_primary": 0.06,
+    "spec_intensity_secondary": 0.085,
+    "rim_scatter": 0.025
+  },
+  "eyelashes": {
+    "color_dark": [
+      0.075,
+      0.058,
+      0.044
+    ],
+    "color_mid": [
+      0.145,
+      0.115,
+      0.085
+    ],
+    "silver_scale": 0.0,
+    "opacity_scale": 1.18,
+    "alpha_gamma": 0.8,
+    "spec_intensity_primary": 0.045,
+    "spec_intensity_secondary": 0.055,
+    "rim_scatter": 0.015
+  },
+  "outfits": {
+    "work": [
+      "Outfit_Work",
+      "Outfit_Shoes_Work"
+    ],
+    "casual": [
+      "Outfit_Casual",
+      "Outfit_Shoes_Casual"
+    ],
+    "gym": [
+      "Outfit_Gym",
+      "Outfit_Shoes_Gym"
+    ],
+    "sleep": [
+      "Outfit_Sleep",
+      "Outfit_Shoes_Sleep"
+    ],
+    "shower": [
+      "Outfit_Shower"
+    ]
+  },
+  "default_outfit": "work"
+}
