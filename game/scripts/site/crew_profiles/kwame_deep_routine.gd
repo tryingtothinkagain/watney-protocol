@@ -10,6 +10,9 @@ extends RefCounted
 ## sweeping & mandatory post-rock-saw showers on even sols), and Sol-7 rest/housekeeping/chess days.
 
 
+const MY_HYG_SIDE := "hyg_e" # Berth 3 (East side) -> strictly uses H2 East hygiene pod!
+
+
 static func build_deep_schedule(
 	sol_index: int,
 	wake_min: float,
@@ -57,7 +60,7 @@ static func build_deep_schedule(
 	var vanity_dur: float = 4.2
 	var groom_dur: float = 1.8
 	var hyg_total: float = toilet_dur + vanity_dur + groom_dur
-	var m_slot: Dictionary = _alloc_pod(pod_allocator, t_cur, hyg_total, "H2_PLAYER")
+	var m_slot: Dictionary = _alloc_pod(pod_allocator, t_cur, hyg_total, "H2_PLAYER", "toilet", toilet_dur, "vanity", vanity_dur + groom_dur)
 	var m_start: float = maxf(t_cur, float(m_slot["start"]))
 	var m_end: float = maxf(m_start + hyg_total, float(m_slot["end"]))
 	var m_tag: String = str(m_slot["tag"])
@@ -127,7 +130,7 @@ static func build_deep_schedule(
 		))
 		t_cur = g1_e + 3.0
 
-		var sh1: Dictionary = _alloc_pod(pod_allocator, t_cur, 9.5, "H2_PLAYER")
+		var sh1: Dictionary = _alloc_pod(pod_allocator, t_cur, 9.5, "H2_PLAYER", "shower", 7.0, "vanity", 2.5)
 		var sh1_s: float = maxf(t_cur, float(sh1["start"]))
 		var sh1_e: float = maxf(sh1_s + 9.5, float(sh1["end"]))
 		var sh1_tag: String = str(sh1["tag"])
@@ -347,7 +350,7 @@ static func build_deep_schedule(
 			))
 			t_cur = g2_e + 3.0
 
-			var sh2: Dictionary = _alloc_pod(pod_allocator, t_cur, 9.5, "H2_PLAYER")
+			var sh2: Dictionary = _alloc_pod(pod_allocator, t_cur, 9.5, "H2_PLAYER", "shower", 7.0, "vanity", 2.5)
 			var sh2_s: float = maxf(t_cur, float(sh2["start"]))
 			var sh2_e: float = maxf(sh2_s + 9.5, float(sh2["end"]))
 			var sh2_tag: String = str(sh2["tag"])
@@ -379,7 +382,7 @@ static func build_deep_schedule(
 			))
 			t_cur += 3.0
 
-			var sh_saw: Dictionary = _alloc_pod(pod_allocator, t_cur, 10.0, "H2_PLAYER")
+			var sh_saw: Dictionary = _alloc_pod(pod_allocator, t_cur, 10.0, "H2_PLAYER", "shower", 7.5, "vanity", 2.5)
 			var shs_s: float = maxf(t_cur, float(sh_saw["start"]))
 			var shs_e: float = maxf(shs_s + 10.0, float(sh_saw["end"]))
 			var shs_tag: String = str(sh_saw["tag"])
@@ -484,7 +487,7 @@ static func build_deep_schedule(
 		))
 		t_cur = g3_e + 3.0
 
-		var sh3: Dictionary = _alloc_pod(pod_allocator, t_cur, 9.5, "H2_PLAYER")
+		var sh3: Dictionary = _alloc_pod(pod_allocator, t_cur, 9.5, "H2_PLAYER", "shower", 7.0, "vanity", 2.5)
 		var sh3_s: float = maxf(t_cur, float(sh3["start"]))
 		var sh3_e: float = maxf(sh3_s + 9.5, float(sh3["end"]))
 		var sh3_tag: String = str(sh3["tag"])
@@ -528,7 +531,7 @@ static func build_deep_schedule(
 	# 9. BEDTIME WIND-DOWN, PRE-BED HYGIENE, SLEEPWEAR, TURN-DOWN & SLEEPING
 	# =========================================================================
 	var prebed_req: float = maxf(t_cur + 6.0, bed_eff - 12.0)
-	var pb_slot: Dictionary = _alloc_pod(pod_allocator, prebed_req, 7.3, "H2_PLAYER")
+	var pb_slot: Dictionary = _alloc_pod(pod_allocator, prebed_req, 7.3, "H2_PLAYER", "toilet", 2.8, "vanity", 4.5)
 	var pb_s: float = maxf(t_cur + 2.0, float(pb_slot["start"]))
 	var pb_e: float = maxf(pb_s + 7.3, float(pb_slot["end"]))
 	var pb_tag: String = str(pb_slot["tag"])
@@ -599,26 +602,38 @@ static func _blk(
 	}
 
 
-static func _alloc_pod(pod_allocator: Callable, desired_start: float, duration: float, hab: String = "H2_PLAYER") -> Dictionary:
+static func _alloc_pod(
+	pod_allocator: Callable,
+	desired_start: float,
+	duration: float,
+	hab: String = "H2_PLAYER",
+	fix_a: String = "toilet",
+	dur_a: float = -1.0,
+	fix_b: String = "vanity",
+	dur_b: float = 0.0
+) -> Dictionary:
+	var eff_da: float = dur_a if dur_a > 0.0 else duration
+	var eff_db: float = dur_b if dur_b > 0.0 else maxf(0.0, duration - eff_da)
 	if pod_allocator.is_valid():
 		var argc: int = pod_allocator.get_argument_count()
 		var res: Variant = null
-		if argc == 3:
+		if argc >= 6:
+			res = pod_allocator.call(MY_HYG_SIDE, fix_a, eff_da, fix_b, eff_db, desired_start)
+		elif argc == 3:
 			res = pod_allocator.call(hab, desired_start, duration)
 		else:
 			res = pod_allocator.call(desired_start, duration)
 		if res is Dictionary:
 			var d: Dictionary = res as Dictionary
-			var tag: String = str(d.get("tag", "hyg_w"))
 			var s0: float = float(d.get("start", desired_start))
 			var e0: float = float(d.get("end", s0 + duration))
 			return {
-				"pod": int(d.get("pod", 0 if tag == "hyg_w" else 1)),
-				"tag": tag,
+				"pod": 1,
+				"tag": MY_HYG_SIDE,
 				"start": s0,
 				"end": e0,
 			}
-	return {"pod": 0, "tag": "hyg_w", "start": desired_start, "end": desired_start + duration}
+	return {"pod": 1, "tag": MY_HYG_SIDE, "start": desired_start, "end": desired_start + duration}
 
 
 static func _splice_restroom(
@@ -632,7 +647,7 @@ static func _splice_restroom(
 	is_basalt_wash: bool
 ) -> Array[Dictionary]:
 	var total_dur: float = toilet_dur + wash_dur
-	var slot: Dictionary = _alloc_pod(pod_allocator, desired_start, total_dur, hab)
+	var slot: Dictionary = _alloc_pod(pod_allocator, desired_start, total_dur, hab, "toilet", toilet_dur, "vanity", wash_dur)
 	var s0: float = float(slot["start"])
 	var e0: float = maxf(s0 + total_dur, float(slot["end"]))
 	var ptag: String = str(slot["tag"])

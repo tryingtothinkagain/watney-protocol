@@ -45,6 +45,8 @@ const POSE_CLEAN_WIPE := "CLEAN_WIPE"
 const POSE_GROOM_HAIR := "GROOM_HAIR"
 const POSE_TOWEL_DRY := "TOWEL_DRY"
 const POSE_STRETCH_WAKE := "STRETCH_WAKE"
+const POSE_STAIR_UP := "stair_up"
+const POSE_STAIR_DOWN := "stair_down"
 
 const GlbAssetCacheScript := preload("res://scripts/core/glb_asset_cache.gd")
 const NpcUltraMaterialsScript := preload("res://scripts/npc/npc_ultra_materials.gd")
@@ -129,6 +131,7 @@ const ACTION_PACK_PATHS: Array[String] = [
 	"res://assets/npc/animations/actions/wardrobe_actions.json",
 	"res://assets/npc/animations/actions/hygiene_actions.json",
 	"res://assets/npc/animations/actions/galley_cleaning_actions.json",
+	"res://assets/npc/animations/actions/stair_actions.json",
 ]
 
 static var _action_packs_loaded: bool = false
@@ -1290,7 +1293,7 @@ func set_status_text(txt: String) -> void:
 
 
 func set_activity_pose(
-	pose_id: String, dt: float, speed: float = 0.0, look_target: Vector3 = Vector3.INF, moved_dist: float = -1.0
+	pose_id: String, dt: float, speed: float = 0.0, look_target: Vector3 = Vector3.INF, moved_dist: float = -1.0, stair_step_progress: float = 0.0
 ) -> void:
 	# While a real-time choreographed ActionSequence owns this puppet, step_action_sequence() drives the rig!
 	if _action_active:
@@ -1314,7 +1317,19 @@ func set_activity_pose(
 		# Reset non-driven finger/toe bones cleanly back to rest when leaving Mixamo walk
 		_reset_non_core_bones_to_rest()
 
-	if pose_id == POSE_WALK:
+	# Hab 2 Realistic 53-bone GLB: Dedicated Tread-Locked Ship's Stair Climb (from stair_actions.json when present!)
+	if (pose_id == POSE_STAIR_UP or pose_id == POSE_STAIR_DOWN) and _realistic_rig and _skeleton != null:
+		_ensure_action_packs_loaded()
+		var stair_seq := "stair_climb_up" if pose_id == POSE_STAIR_UP else "stair_climb_down"
+		if _action_registry.has(stair_seq):
+			var cycle_t := fposmod(stair_step_progress * 0.5, 1.0)
+			_apply_stair_json_pose(stair_seq, cycle_t, dt)
+			return
+
+	if pose_id == POSE_STAIR_UP or pose_id == POSE_STAIR_DOWN:
+		# Tread-locked phase: 2 treads per full TAU cycle (exact foot-per-step cadence!)
+		_phase = fposmod(stair_step_progress * 0.5, 1.0) * TAU - _phase_offset
+	elif pose_id == POSE_WALK:
 		# Procedural H1/H3 Ground-Locked Walk: couple phase strictly to actual world distance traveled
 		# using exact geometric leg stride length so the stance foot NEVER skates!
 		var amp_w: float = clampf(speed / 1.25, 0.45, 1.15)
@@ -1692,6 +1707,52 @@ func set_activity_pose(
 			sh_r = Vector3(0.54 - s1 * 0.12, 0.22, 0.06)
 			elb_r = Vector3(1.16 - c1 * 0.12, 0.0, 0.0)
 			base_head_pitch = -0.04
+
+		POSE_STAIR_UP:
+			# Steep 56.2-deg ship's stair ascent: high alternating knee lift, forward torso lean, handrail reach!
+			var lift_l: float = maxf(0.0, s1)
+			var lift_r: float = maxf(0.0, -s1)
+			var swing_l: float = maxf(0.0, c1)
+			var swing_r: float = maxf(0.0, -c1)
+			pel_pos = Vector3(0.0, _stand_pelvis_y - 0.045 + absf(s1) * 0.032, 0.02)
+			tor_rot = Vector3(-0.28, -s1 * 0.11, 0.0)
+			hp_l = Vector3(0.24 + lift_l * 0.94 - lift_r * 0.34, 0.0, -0.04)
+			kn_l = Vector3(-0.28 - lift_l * 1.04 - swing_l * 0.18, 0.0, 0.0)
+			ft_l = Vector3(0.18 + lift_l * 0.16, 0.0, 0.0)
+			hp_r = Vector3(0.24 + lift_r * 0.94 - lift_l * 0.34, 0.0, 0.04)
+			kn_r = Vector3(-0.28 - lift_r * 1.04 - swing_r * 0.18, 0.0, 0.0)
+			ft_r = Vector3(0.18 + lift_r * 0.16, 0.0, 0.0)
+			sh_l = Vector3(0.76 - s1 * 0.18, 0.0, -0.26)
+			elb_l = Vector3(1.06 - s1 * 0.12, 0.0, 0.0)
+			if current_prop == "mug" or current_prop == "tablet" or current_prop == "core" or current_prop == "water_bottle" or current_prop == "dish":
+				sh_r = Vector3(0.46, 0.20, 0.06)
+				elb_r = Vector3(1.12, 0.0, 0.0)
+			else:
+				sh_r = Vector3(0.76 + s1 * 0.18, 0.0, 0.26)
+				elb_r = Vector3(1.06 + s1 * 0.12, 0.0, 0.0)
+			base_head_pitch = 0.12
+
+		POSE_STAIR_DOWN:
+			# Steep 56.2-deg ship's stair descent: controlled knee flex, reaching foot down to lower tread, hands on rails!
+			var step_l: float = maxf(0.0, s1)
+			var step_r: float = maxf(0.0, -s1)
+			pel_pos = Vector3(0.0, _stand_pelvis_y - 0.055 + absf(c1) * 0.024, -0.02)
+			tor_rot = Vector3(0.09, -s1 * 0.08, 0.0)
+			hp_l = Vector3(0.14 + step_l * 0.56 - step_r * 0.12, 0.0, -0.05)
+			kn_l = Vector3(-0.34 - step_r * 0.68 - step_l * 0.18, 0.0, 0.0)
+			ft_l = Vector3(-0.20 * step_l + 0.10 * step_r, 0.0, 0.0)
+			hp_r = Vector3(0.14 + step_r * 0.56 - step_l * 0.12, 0.0, 0.05)
+			kn_r = Vector3(-0.34 - step_l * 0.68 - step_r * 0.18, 0.0, 0.0)
+			ft_r = Vector3(-0.20 * step_r + 0.10 * step_l, 0.0, 0.0)
+			sh_l = Vector3(0.48 - s1 * 0.14, 0.0, -0.28)
+			elb_l = Vector3(0.84 + s1 * 0.10, 0.0, 0.0)
+			if current_prop == "mug" or current_prop == "tablet" or current_prop == "core" or current_prop == "water_bottle" or current_prop == "dish":
+				sh_r = Vector3(0.42, 0.20, 0.06)
+				elb_r = Vector3(1.10, 0.0, 0.0)
+			else:
+				sh_r = Vector3(0.48 + s1 * 0.14, 0.0, 0.28)
+				elb_r = Vector3(0.84 - s1 * 0.10, 0.0, 0.0)
+			base_head_pitch = -0.32
 
 		_:
 			# POSE_IDLE (gentle breathing + holding mug/bottle/dish/tablet cleanly if equipped)
@@ -2088,7 +2149,8 @@ static func _ensure_action_packs_loaded() -> void:
 	_action_registry.clear()
 	for p_path in ACTION_PACK_PATHS:
 		if not FileAccess.file_exists(p_path):
-			push_warning("ArticulatedCrewPuppet: missing action pack '%s'" % p_path)
+			if not p_path.ends_with("stair_actions.json"):
+				push_warning("ArticulatedCrewPuppet: missing action pack '%s'" % p_path)
 			continue
 		var raw_txt: String = FileAccess.get_file_as_string(p_path)
 		var parsed: Variant = JSON.parse_string(raw_txt)
@@ -2390,6 +2452,68 @@ func _apply_action_sheet_morph(ka: Dictionary, kb: Dictionary, u: float) -> void
 	var p_w: float = lerpf(float(sa.get("pillow_occ", 0.0)), float(sb.get("pillow_occ", 0.0)), u)
 	if _action_bed_ctrl.has_method("set_sheet_morph_weights"):
 		_action_bed_ctrl.call("set_sheet_morph_weights", f_w, t_w, m_w, p_w)
+
+
+func _apply_stair_json_pose(seq_name: String, cycle_t: float, dt: float) -> void:
+	## Evaluates looping stair_actions.json ("stair_climb_up" / "stair_climb_down") strictly coupled to tread progress!
+	if not _action_registry.has(seq_name) or _skeleton == null:
+		return
+	var entry: Dictionary = _action_registry[seq_name] as Dictionary
+	var seq: Dictionary = entry["seq"] as Dictionary
+	var kfs: Array = seq.get("keyframes", []) as Array
+	if kfs.is_empty():
+		return
+	var dur: float = maxf(0.1, float(seq.get("duration", 1.0)))
+	var eval_t: float = fposmod(cycle_t, 1.0) * dur
+
+	var ka: Dictionary = kfs[0] as Dictionary
+	var kb: Dictionary = kfs[kfs.size() - 1] as Dictionary
+	var u: float = 0.0
+	for ki in range(kfs.size() - 1):
+		var c0: Dictionary = kfs[ki] as Dictionary
+		var c1: Dictionary = kfs[ki + 1] as Dictionary
+		var t0: float = float(c0.get("t", 0.0))
+		var t1: float = float(c1.get("t", 0.0))
+		if eval_t <= t1 or ki == kfs.size() - 2:
+			ka = c0
+			kb = c1
+			var span: float = maxf(0.0001, t1 - t0)
+			var lin_u: float = clampf((eval_t - t0) / span, 0.0, 1.0)
+			u = lin_u * lin_u * (3.0 - 2.0 * lin_u)
+			break
+
+	var ppa: Array = ka.get("pelvis_pos", [0.0, 0.0, 0.0]) as Array
+	var ppb: Array = kb.get("pelvis_pos", ppa) as Array
+	var pp := Vector3(
+		lerpf(float(ppa[0]), float(ppb[0]), u),
+		lerpf(float(ppa[1]), float(ppb[1]), u),
+		lerpf(float(ppa[2]), float(ppb[2]), u)
+	)
+	var pra: Array = ka.get("pelvis_rot_deg", [0.0, 0.0, 0.0]) as Array
+	var prb: Array = kb.get("pelvis_rot_deg", pra) as Array
+	var pr_deg := Vector3(
+		lerpf(float(pra[0]), float(prb[0]), u),
+		lerpf(float(pra[1]), float(prb[1]), u),
+		lerpf(float(pra[2]), float(prb[2]), u)
+	)
+	var bones_a: Dictionary = ka.get("bones_deg", {}) as Dictionary
+	var bones_b: Dictionary = kb.get("bones_deg", bones_a) as Dictionary
+
+	# Snapshot live bone pose so entry/step smoothing is buttery with zero pops
+	var blend_w: float = 1.0 if (dt <= 0.0 or dt >= 0.35) else clampf(1.0 - exp(-dt * 15.0), 0.0, 1.0)
+	_action_start_bones.clear()
+	for bi in range(_skeleton.get_bone_count()):
+		_action_start_bones[bi] = _skeleton.get_bone_pose_rotation(bi)
+	if _bi_pelvis >= 0:
+		_action_start_pelvis = _skeleton.get_bone_pose_position(_bi_pelvis)
+	var prev_space := _action_pack_space
+	_action_pack_space = str(entry.get("pack_space", "relaxed_standing"))
+	_apply_action_to_realistic_skeleton(pp, pr_deg, bones_a, bones_b, u, blend_w, false)
+	_action_pack_space = prev_space
+
+	_update_face_blendshapes(dt, false, 0.06)
+	_level_carried_drinkware_realistic()
+	_sync_realistic_mirrors()
 
 
 func _apply_action_to_realistic_skeleton(

@@ -70,9 +70,27 @@ const CREW_BED_KEYS := {
 }
 
 const WALK_SPEED_REAL_MPS: float = 1.25
+const STAIR_CLIMB_SPEED_MPS: float = 0.62
+const STAIR_X_TOP: float = -0.96
+const STAIR_X_FOOT: float = 0.96
+const STAIR_LIP_TOP_X: float = -1.04
+const STAIR_LIP_FOOT_X: float = 1.04
+const STAIR_Z: float = 1.35
+const STAIR_RUN_M: float = 0.16
 const SNAP_JUMP_THRESHOLD_MIN: float = 45.0
 const LIVING_FLOOR_Y: float = 0.19
 const BASEMENT_FLOOR_Y: float = -2.68
+
+# Canonical same-side hygiene pod pinning (West berths 1/2 -> hyg_w, East berths 3/4 -> hyg_e)
+const CREW_HYGIENE_SIDE := {
+	"nadya": "hyg_w", "cal": "hyg_w",
+	"mateo": "hyg_e", "samira": "hyg_e",
+	"tessa": "hyg_w", "keiko": "hyg_w",
+	"kwame": "hyg_e",
+	"elena": "hyg_w", "lukas": "hyg_w",
+	"mei": "hyg_e", "ollie": "hyg_e",
+}
+const HYGIENE_FIXTURES: Array[String] = ["toilet", "shower", "vanity"]
 const SOL_LENGTH_FALLBACK: float = 1477.0
 const DECISION_TICK_SEC: float = 0.25 # 4 Hz staggered decision/occupancy/social/audio tick
 const MICRO_CHAT_DIST_SQ: float = 2.2 * 2.2
@@ -358,6 +376,7 @@ var _economy_obj: Object = null
 var _waypoints: Dictionary = {}  # String -> Vector3 (world space)
 var _wp_facing: Dictionary = {}  # String -> float (world yaw radians, -Z forward)
 var _edges: Dictionary = {}      # String -> Array[String]
+var _live_hygiene_locks: Dictionary = {} # "<hab>:<side>:<fixture>" -> crew_id
 var _path_cache: Dictionary = {} # "start>goal" -> Array[String]
 var _crew_state: Dictionary = {} # crew_id -> Dictionary
 
@@ -919,7 +938,23 @@ func step_real(delta_real: float) -> void:
 				if _wp_facing.has(target_wp):
 					node.rotation.y = float(_wp_facing[target_wp])
 			elif not bool(cs.get("force_walk", false)):
-				if str(cs["target_wp"]) != target_wp:
+				var wait_fk: String = str(cs.get("waiting_for_fixture", ""))
+				if not wait_fk.is_empty():
+					if str(cs.get("waiting_target_wp", "")) != target_wp:
+						cs["waiting_for_fixture"] = ""
+						cs["waiting_target_wp"] = ""
+						cs["waiting_timer"] = 0.0
+						_transition_crew_to_waypoint(cid, def, cs, puppet, node, target_wp, time_scale)
+					elif _try_acquire_hygiene_lock(cid, cs, wait_fk):
+						var w_goal: String = str(cs.get("waiting_target_wp", target_wp))
+						cs["waiting_for_fixture"] = ""
+						cs["waiting_target_wp"] = ""
+						cs["waiting_timer"] = 0.0
+						cs["target_wp"] = w_goal
+						cs["path"] = _build_trimmed_path(node.position, w_goal)
+					else:
+						cs["activity"] = "Waiting for %s (Occupied)" % _fixture_display_name(wait_fk)
+				elif str(cs["target_wp"]) != target_wp:
 					_transition_crew_to_waypoint(cid, def, cs, puppet, node, target_wp, time_scale)
 
 		# --- Per-frame lightweight movement, real-time choreography & articulated pose update ---
@@ -929,6 +964,8 @@ func step_real(delta_real: float) -> void:
 		var chat_timer: float = float(cs.get("chat_timer", 0.0))
 		var move_speed: float = 0.0
 		var moved_dist: float = 0.0
+		var stair_dir: int = 0
+		var stair_step_prog: float = 0.0
 
 		if not is_discrete_skip and puppet != null and puppet.is_playing_action_sequence():
 			puppet.step_action_sequence(dt)
@@ -941,44 +978,27 @@ func step_real(delta_real: float) -> void:
 			if chat_timer <= 0.0:
 				cs["chat_partner"] = ""
 		elif not is_discrete_skip and not path_arr.is_empty():
-			# Advance strictly at WALK_SPEED_REAL_MPS (1.25 m/real-second) on UNSCALED wall-clock delta!
-			var budget: float = dt * WALK_SPEED_REAL_MPS
-			while budget > 0.00001 and not path_arr.is_empty():
-				var next_wp_id: String = str(path_arr[0])
-				var next_pos: Vector3 = _waypoints[next_wp_id] as Vector3
-				var to_next: Vector3 = next_pos - node.position
-				var dist: float = to_next.length()
-				if dist <= budget:
-					node.position = next_pos
-					budget -= dist
-					moved_dist += dist
-					cs["current_wp"] = next_wp_id
-					path_arr.pop_front()
-				else:
-					var dir: Vector3 = to_next / dist
-					node.position += dir * budget
-					moved_dist += budget
-					var flat_len_sq: float = dir.x * dir.x + dir.z * dir.z
-					if flat_len_sq > 0.0001:
-						var desired_yaw: float = atan2(-dir.x, -dir.z)
-						node.rotation.y = lerp_angle(node.rotation.y, desired_yaw, clampf(dt * 12.0, 0.25, 1.0))
-					budget = 0.0
-			cs["path"] = path_arr
-			if dt > 0.0001:
-				move_speed = moved_dist / dt
+			var mv: Dictionary = _advance_crew_along_path(cid, cs, node, dt)
+			moved_dist = float(mv["moved"])
+			move_speed = float(mv["speed"])
+			stair_dir = int(mv["stair_dir"])
+			stair_step_prog = float(mv["stair_step"])
+			path_arr = cs["path"] as Array
 			if path_arr.is_empty():
 				cs["force_walk"] = false
 				any_arrived_this_frame = true
 		elif not is_discrete_skip:
+			cs["on_stair_dir"] = 0
+			var facing_wp_key: String = str(cs.get("current_wp", target_wp_cur)) if not str(cs.get("waiting_for_fixture", "")).is_empty() else target_wp_cur
 			if _orientation_active and cid == _orientation_guide_id and ORIENTATION_STAGES.has(_orientation_stage_id):
 				var o_yaw: float = float((ORIENTATION_STAGES[_orientation_stage_id] as Dictionary).get("yaw", 0.0))
 				node.rotation.y = lerp_angle(node.rotation.y, o_yaw, clampf(dt * 8.0, 0.0, 1.0))
-			elif _wp_facing.has(target_wp_cur):
-				var goal_yaw: float = float(_wp_facing[target_wp_cur])
+			elif _wp_facing.has(facing_wp_key):
+				var goal_yaw: float = float(_wp_facing[facing_wp_key])
 				node.rotation.y = lerp_angle(node.rotation.y, goal_yaw, clampf(dt * 8.0, 0.0, 1.0))
 
-			# Trigger real-time choreographed station sequence on arrival (when live & time_scale <= 15x)!
-			if absf(time_scale) <= ACTION_MAX_TIME_SCALE and node.visible and not bool(cs.get("deployed_to_block2", false)):
+			# Trigger real-time choreographed station sequence on arrival (skip while waiting outside occupied hygiene pod!)
+			if str(cs.get("waiting_for_fixture", "")).is_empty() and absf(time_scale) <= ACTION_MAX_TIME_SCALE and node.visible and not bool(cs.get("deployed_to_block2", false)):
 				var station_pose_cur: String = str(cs.get("station_pose", PuppetScript.POSE_IDLE))
 				var st_key: String = "%s|%s|%s" % [target_wp_cur, station_pose_cur, act_lbl]
 				if str(cs.get("last_station_key", "")) != st_key:
@@ -990,8 +1010,18 @@ func step_real(delta_real: float) -> void:
 
 		# Resolve active articulated pose & look-at target (suppresses player glance in sleep/shower/toilet/changing!)
 		var is_walking: bool = not path_arr.is_empty() and chat_timer <= 0.0
+		var is_waiting_hyg: bool = (not is_walking) and (not str(cs.get("waiting_for_fixture", "")).is_empty())
 		var is_sleeping: bool = (act_lbl == "Sleeping" and path_arr.is_empty())
-		var active_pose: String = PuppetScript.POSE_WALK if is_walking else str(cs.get("station_pose", PuppetScript.POSE_IDLE))
+		var active_pose: String = str(cs.get("station_pose", PuppetScript.POSE_IDLE))
+		if is_walking:
+			if stair_dir > 0:
+				active_pose = PuppetScript.POSE_STAIR_UP
+			elif stair_dir < 0:
+				active_pose = PuppetScript.POSE_STAIR_DOWN
+			else:
+				active_pose = PuppetScript.POSE_WALK
+		elif is_waiting_hyg:
+			active_pose = PuppetScript.POSE_IDLE
 		var look_target: Vector3 = Vector3.INF
 
 		if chat_timer > 0.0:
@@ -1005,6 +1035,7 @@ func step_real(delta_real: float) -> void:
 				look_target = p_node.position + Vector3(0.0, 1.56, 0.0)
 		elif (
 			not is_sleeping
+			and stair_dir == 0
 			and active_pose != PuppetScript.POSE_HYGIENE_SHOWER
 			and active_pose != PuppetScript.POSE_HYGIENE_TOILET
 			and active_pose != PuppetScript.POSE_CHANGE_CLOTHES
@@ -1019,7 +1050,7 @@ func step_real(delta_real: float) -> void:
 				look_target = _cached_player_cam_pos
 
 		if puppet != null and node.visible:
-			puppet.set_activity_pose(active_pose, 0.0 if is_discrete_skip else dt, move_speed, look_target, moved_dist)
+			puppet.set_activity_pose(active_pose, 0.0 if is_discrete_skip else dt, move_speed, look_target, moved_dist, stair_step_prog)
 		cs["pose"] = active_pose
 
 	# 10 Hz NPC Auto-Opening Interior SlideDoors (respecting privacy stalls & private berths!)
@@ -1618,38 +1649,97 @@ static func _blk(s: float, e: float, wp: String, lbl: String, pose: String, prop
 	return {"start": s, "end": e, "wp": wp, "label": lbl, "pose": pose, "prop": prop}
 
 
-static func _reserve_pod_slot(pod_bookings: Dictionary, hab: String, desired_start: float, duration: float) -> Dictionary:
-	## Zero-collision hygiene pod allocator across a hab's 2 pods (0 = hyg_w, 1 = hyg_e).
-	## Finds earliest non-overlapping [start, start + duration] >= desired_start across both pods.
-	var hab_pods: Array = pod_bookings[hab] as Array
-	var best_pod: int = 0
-	var best_start: float = 1e9
+static func _earliest_free_slot(ivs: Array, desired_start: float, duration: float, pad: float = 0.20) -> float:
+	var cand: float = desired_start
+	for iv_v in ivs:
+		var iv: Array = iv_v as Array
+		var s0: float = float(iv[0])
+		var e0: float = float(iv[1])
+		if cand + duration + pad <= s0:
+			break
+		if cand < e0 + pad:
+			cand = e0 + pad
+	return cand
+
+
+static func _insert_booking(ivs: Array, s0: float, e0: float) -> void:
+	ivs.append([s0, e0])
+	ivs.sort_custom(func(a: Array, b: Array) -> bool: return float(a[0]) < float(b[0]))
+
+
+static func _reserve_fixture_slot(
+	pod_bookings: Dictionary, hab: String, side: String, fixture: String, desired_start: float, duration: float
+) -> Dictionary:
+	## Strict same-side, per-fixture zero-collision hygiene booking (toilet / shower / vanity independent!).
+	var eff_side: String = side if (side == "hyg_w" or side == "hyg_e") else "hyg_w"
+	var eff_fix: String = fixture if HYGIENE_FIXTURES.has(fixture) else "toilet"
+	var hab_d: Dictionary = pod_bookings[hab] as Dictionary
+	var side_d: Dictionary = hab_d[eff_side] as Dictionary
+	var ivs: Array = side_d[eff_fix] as Array
+	var st: float = _earliest_free_slot(ivs, desired_start, duration, 0.20)
+	_insert_booking(ivs, st, st + duration)
+	return {
+		"pod": 0 if eff_side == "hyg_w" else 1,
+		"tag": eff_side,
+		"fixture": eff_fix,
+		"start": st,
+		"end": st + duration,
+	}
+
+
+static func _reserve_fixture_pair(
+	pod_bookings: Dictionary,
+	hab: String,
+	side: String,
+	fix_a: String,
+	dur_a: float,
+	fix_b: String,
+	dur_b: float,
+	desired_start: float
+) -> Dictionary:
+	## Books two consecutive independent fixtures (e.g. toilet -> vanity OR shower -> vanity) strictly on `side`
+	## so two same-side crew can use shower & toilet concurrently, while never double-booking the same fixture!
+	var eff_side: String = side if (side == "hyg_w" or side == "hyg_e") else "hyg_w"
+	var fa: String = fix_a if HYGIENE_FIXTURES.has(fix_a) else "toilet"
+	if dur_b <= 0.01 or fix_b.is_empty():
+		return _reserve_fixture_slot(pod_bookings, hab, eff_side, fa, desired_start, dur_a)
+	var fb: String = fix_b if HYGIENE_FIXTURES.has(fix_b) else "vanity"
+	var hab_d: Dictionary = pod_bookings[hab] as Dictionary
+	var side_d: Dictionary = hab_d[eff_side] as Dictionary
+	var ivs_a: Array = side_d[fa] as Array
+	var ivs_b: Array = side_d[fb] as Array
 	const PAD: float = 0.20
 
-	for pi in range(2):
-		var ivs: Array = hab_pods[pi] as Array
-		var cand: float = desired_start
-		for iv_v in ivs:
-			var iv: Array = iv_v as Array
-			var s0: float = float(iv[0])
-			var e0: float = float(iv[1])
-			if cand + duration + PAD <= s0:
-				break
-			if cand < e0 + PAD:
-				cand = e0 + PAD
-		if cand < best_start - 0.001:
-			best_start = cand
-			best_pod = pi
+	var cand: float = desired_start
+	for _iter in range(24):
+		var s_a: float = _earliest_free_slot(ivs_a, cand, dur_a, PAD)
+		var s_b_need: float = s_a + dur_a
+		var s_b: float = _earliest_free_slot(ivs_b, s_b_need, dur_b, PAD)
+		if absf(s_b - s_b_need) < 0.001:
+			cand = s_a
+			break
+		cand = s_b - dur_a
+		if cand < s_a:
+			cand = s_a + 0.25
 
-	var chosen_ivs: Array = hab_pods[best_pod] as Array
-	chosen_ivs.append([best_start, best_start + duration])
-	chosen_ivs.sort_custom(func(a: Array, b: Array) -> bool: return float(a[0]) < float(b[0]))
+	var final_a: float = _earliest_free_slot(ivs_a, cand, dur_a, PAD)
+	var final_b: float = _earliest_free_slot(ivs_b, final_a + dur_a, dur_b, PAD)
+	_insert_booking(ivs_a, final_a, final_a + dur_a)
+	_insert_booking(ivs_b, final_b, final_b + dur_b)
 	return {
-		"pod": best_pod,
-		"tag": "hyg_w" if best_pod == 0 else "hyg_e",
-		"start": best_start,
-		"end": best_start + duration,
+		"pod": 0 if eff_side == "hyg_w" else 1,
+		"tag": eff_side,
+		"start": final_a,
+		"mid": final_b,
+		"end": final_b + dur_b,
 	}
+
+
+static func _reserve_pod_slot(
+	pod_bookings: Dictionary, hab: String, desired_start: float, duration: float,
+	side: String = "hyg_w", fixture: String = "toilet"
+) -> Dictionary:
+	return _reserve_fixture_slot(pod_bookings, hab, side, fixture, desired_start, duration)
 
 
 static func _splice_block(blocks: Array[Dictionary], sub: Dictionary) -> Array[Dictionary]:
@@ -1701,11 +1791,21 @@ static func build_sol_schedule(sol_index: int) -> Dictionary:
 	var wake_order_by_hab: Dictionary = {"H1": [], "H2_PLAYER": [], "H3": []}
 	var crew_by_hab: Dictionary = {"H1": [] as Array[String], "H2_PLAYER": [] as Array[String], "H3": [] as Array[String]}
 
-	# Zero-collision per-hab hygiene pod bookings across the entire sol: hab -> [pod0_ivs, pod1_ivs]
+	# Zero-collision per-hab, per-side, per-fixture hygiene bookings across the entire sol:
+	# hab -> { "hyg_w": {"toilet": [], "shower": [], "vanity": []}, "hyg_e": {"toilet": [], "shower": [], "vanity": []} }
 	var pod_bookings: Dictionary = {
-		"H1": [[], []],
-		"H2_PLAYER": [[], []],
-		"H3": [[], []],
+		"H1": {
+			"hyg_w": {"toilet": [], "shower": [], "vanity": []},
+			"hyg_e": {"toilet": [], "shower": [], "vanity": []},
+		},
+		"H2_PLAYER": {
+			"hyg_w": {"toilet": [], "shower": [], "vanity": []},
+			"hyg_e": {"toilet": [], "shower": [], "vanity": []},
+		},
+		"H3": {
+			"hyg_w": {"toilet": [], "shower": [], "vanity": []},
+			"hyg_e": {"toilet": [], "shower": [], "vanity": []},
+		},
 	}
 
 	for idx in range(CREW_DEFS.size()):
@@ -1748,14 +1848,14 @@ static func build_sol_schedule(sol_index: int) -> Dictionary:
 				continue
 			var toilet_dur: float = 3.6 + _rand_unit(sol_index, cidx, 121) * 0.9 # 3.6..4.5 min
 			var vanity_dur: float = 4.6 + _rand_unit(sol_index, cidx, 131) * 0.9 # 4.6..5.5 min
-			var total_dur: float = toilet_dur + vanity_dur                       # 8.2..10.0 min
-			var slot: Dictionary = _reserve_pod_slot(pod_bookings, hab, w, total_dur)
+			var my_side: String = str(CREW_HYGIENE_SIDE.get(cid, "hyg_w"))
+			var slot: Dictionary = _reserve_fixture_pair(pod_bookings, hab, my_side, "toilet", toilet_dur, "vanity", vanity_dur, w)
 			var start_hyg: float = float(slot["start"])
 			var ptag: String = str(slot["tag"])
 			morning_hyg[cid] = {
 				"wait_coffee": (start_hyg > w + 0.5),
 				"hyg_start": start_hyg,
-				"toilet_end": start_hyg + toilet_dur,
+				"toilet_end": float(slot.get("mid", start_hyg + toilet_dur)),
 				"hyg_end": float(slot["end"]),
 				"toilet_wp": _hab_wp(hab, ptag + "_toilet"),
 				"vanity_wp": _hab_wp(hab, ptag + "_vanity"),
@@ -1829,9 +1929,9 @@ static func build_sol_schedule(sol_index: int) -> Dictionary:
 	var h3_game_slot: int = 0
 	var schedules: Dictionary = {}
 
-	# Pass 0: Hab 2 Hyper-Detailed Daily Routines (Keiko, Tessa, Kwame — 5 outfits, 4-state bedding, privacy doors, zero pod collisions!)
-	var h2_pod_alloc := func(desired_start: float, duration: float) -> Dictionary:
-		return _reserve_pod_slot(pod_bookings, "H2_PLAYER", desired_start, duration)
+	# Pass 0: Hab 2 Hyper-Detailed Daily Routines (Keiko & Tessa -> hyg_w, Kwame -> hyg_e; per-fixture independent booking!)
+	var h2_pod_alloc := func(side: String, fix_a: String, dur_a: float, fix_b: String, dur_b: float, desired_start: float) -> Dictionary:
+		return _reserve_fixture_pair(pod_bookings, "H2_PLAYER", side, fix_a, dur_a, fix_b, dur_b, desired_start)
 	var h2_order: Array = (wake_order_by_hab["H2_PLAYER"] as Array).duplicate()
 	h2_order.sort_custom(func(a: Dictionary, b: Dictionary) -> bool: return float(a["wake"]) < float(b["wake"]))
 	for h2_item in h2_order:
@@ -1916,13 +2016,15 @@ static func build_sol_schedule(sol_index: int) -> Dictionary:
 			if g1_s > hyg_end + 0.5:
 				blocks.append(_blk(hyg_end, g1_s, coffee_wp, "Pre-Workout Hydration", PuppetScript.POSE_IDLE, "water_bottle"))
 			blocks.append(_blk(g1_s, g1_e, str(gw1["wp"]), str(gw1["lbl"]), str(gw1["pose"])))
-			# Immediate mandatory post-gym shower (7.0 min shower + 2.0 min vanity)
-			var sh1: Dictionary = _reserve_pod_slot(pod_bookings, hab, g1_e + 1.0, 9.0)
+			# Immediate mandatory post-gym shower strictly on crewmember's own side (7.0 min shower + 2.0 min vanity)
+			var sh1_side: String = str(CREW_HYGIENE_SIDE.get(cid, "hyg_w"))
+			var sh1: Dictionary = _reserve_fixture_pair(pod_bookings, hab, sh1_side, "shower", 7.0, "vanity", 2.0, g1_e + 1.0)
 			if float(sh1["start"]) > g1_e + 0.2:
 				blocks.append(_blk(g1_e, float(sh1["start"]), coffee_wp, "Post-Gym Cool Down", PuppetScript.POSE_IDLE, "water_bottle"))
 			var sh1_tag: String = str(sh1["tag"])
-			blocks.append(_blk(float(sh1["start"]), float(sh1["start"]) + 7.0, _hab_wp(hab, sh1_tag + "_shower"), "Post-Gym Shower", PuppetScript.POSE_HYGIENE_SHOWER))
-			blocks.append(_blk(float(sh1["start"]) + 7.0, float(sh1["end"]), _hab_wp(hab, sh1_tag + "_vanity"), "Post-Gym Vanity", PuppetScript.POSE_HYGIENE_VANITY))
+			var sh1_mid: float = float(sh1.get("mid", float(sh1["start"]) + 7.0))
+			blocks.append(_blk(float(sh1["start"]), sh1_mid, _hab_wp(hab, sh1_tag + "_shower"), "Post-Gym Shower", PuppetScript.POSE_HYGIENE_SHOWER))
+			blocks.append(_blk(sh1_mid, float(sh1["end"]), _hab_wp(hab, sh1_tag + "_vanity"), "Post-Gym Vanity", PuppetScript.POSE_HYGIENE_VANITY))
 			bfast_start = float(sh1["end"])
 
 		# Rotating Breakfast Cook Prep (15 min at galley_stove) -> Seated Breakfast / Sol-7 Communal Brunch
@@ -2079,29 +2181,33 @@ static func build_sol_schedule(sol_index: int) -> Dictionary:
 
 		schedules[cid] = blocks
 
-	# Pass 2: Allocate zero-collision pod slots for Post-Gym Showers, Dirty-Shift Showers, Workday Restrooms & Pre-Bed Hygiene!
+	# Pass 2: Allocate zero-collision same-side per-fixture slots for Post-Gym Showers, Dirty-Shift Showers, Workday Restrooms & Pre-Bed Hygiene!
 	for sh_item in post_gym_showers_queue:
 		var cid: String = str(sh_item["cid"])
 		var hab: String = str(sh_item["hab"])
 		var dur: float = float(sh_item["dur"])
-		var slot: Dictionary = _reserve_pod_slot(pod_bookings, hab, float(sh_item["start"]), dur)
+		var my_side: String = str(CREW_HYGIENE_SIDE.get(cid, "hyg_w"))
+		var slot: Dictionary = _reserve_fixture_pair(pod_bookings, hab, my_side, "shower", dur - 2.0, "vanity", 2.0, float(sh_item["start"]))
 		var ptag: String = str(slot["tag"])
 		var s0: float = float(slot["start"])
+		var smid: float = float(slot.get("mid", s0 + dur - 2.0))
 		var blks: Array[Dictionary] = schedules[cid] as Array[Dictionary]
-		blks = _splice_block(blks, _blk(s0, s0 + dur - 2.0, _hab_wp(hab, ptag + "_shower"), str(sh_item["lbl"]), PuppetScript.POSE_HYGIENE_SHOWER))
-		blks = _splice_block(blks, _blk(s0 + dur - 2.0, float(slot["end"]), _hab_wp(hab, ptag + "_vanity"), "Post-Gym Vanity", PuppetScript.POSE_HYGIENE_VANITY))
+		blks = _splice_block(blks, _blk(s0, smid, _hab_wp(hab, ptag + "_shower"), str(sh_item["lbl"]), PuppetScript.POSE_HYGIENE_SHOWER))
+		blks = _splice_block(blks, _blk(smid, float(slot["end"]), _hab_wp(hab, ptag + "_vanity"), "Post-Gym Vanity", PuppetScript.POSE_HYGIENE_VANITY))
 		schedules[cid] = blks
 
 	for sh_item in dirty_showers_queue:
 		var cid: String = str(sh_item["cid"])
 		var hab: String = str(sh_item["hab"])
 		var dur: float = float(sh_item["dur"])
-		var slot: Dictionary = _reserve_pod_slot(pod_bookings, hab, float(sh_item["start"]), dur)
+		var my_side: String = str(CREW_HYGIENE_SIDE.get(cid, "hyg_w"))
+		var slot: Dictionary = _reserve_fixture_pair(pod_bookings, hab, my_side, "shower", dur - 2.0, "vanity", 2.0, float(sh_item["start"]))
 		var ptag: String = str(slot["tag"])
 		var s0: float = float(slot["start"])
+		var smid: float = float(slot.get("mid", s0 + dur - 2.0))
 		var blks: Array[Dictionary] = schedules[cid] as Array[Dictionary]
-		blks = _splice_block(blks, _blk(s0, s0 + dur - 2.0, _hab_wp(hab, ptag + "_shower"), str(sh_item["lbl"]), PuppetScript.POSE_HYGIENE_SHOWER))
-		blks = _splice_block(blks, _blk(s0 + dur - 2.0, float(slot["end"]), _hab_wp(hab, ptag + "_vanity"), "Post-Shift Vanity", PuppetScript.POSE_HYGIENE_VANITY))
+		blks = _splice_block(blks, _blk(s0, smid, _hab_wp(hab, ptag + "_shower"), str(sh_item["lbl"]), PuppetScript.POSE_HYGIENE_SHOWER))
+		blks = _splice_block(blks, _blk(smid, float(slot["end"]), _hab_wp(hab, ptag + "_vanity"), "Post-Shift Vanity", PuppetScript.POSE_HYGIENE_VANITY))
 		schedules[cid] = blks
 
 	workday_toilets_queue.sort_custom(func(a: Dictionary, b: Dictionary) -> bool: return float(a["start"]) < float(b["start"]))
@@ -2110,26 +2216,30 @@ static func build_sol_schedule(sol_index: int) -> Dictionary:
 		var blks: Array[Dictionary] = schedules[cid] as Array[Dictionary]
 		var req_s: float = float(wt["start"])
 		var cur_hab: String = _find_base_hab_at(blks, req_s, str(wt["hab"]))
-		var slot: Dictionary = _reserve_pod_slot(pod_bookings, cur_hab, req_s, 5.0)
+		var my_side: String = str(CREW_HYGIENE_SIDE.get(cid, "hyg_w"))
+		var slot: Dictionary = _reserve_fixture_pair(pod_bookings, cur_hab, my_side, "toilet", 3.2, "vanity", 1.8, req_s)
 		var ptag: String = str(slot["tag"])
 		var s0: float = float(slot["start"])
+		var smid: float = float(slot.get("mid", s0 + 3.2))
 		# Guard: never overwrite sacred Lunch (735) or Afternoon B (910) pins!
 		if (s0 < 712.0 or s0 > 756.0) and (s0 < 895.0 or s0 > 925.0):
-			blks = _splice_block(blks, _blk(s0, s0 + 3.2, _hab_wp(cur_hab, ptag + "_toilet"), "Restroom Break", PuppetScript.POSE_HYGIENE_TOILET))
-			blks = _splice_block(blks, _blk(s0 + 3.2, float(slot["end"]), _hab_wp(cur_hab, ptag + "_vanity"), "Handwash (Vanity)", PuppetScript.POSE_HYGIENE_VANITY))
+			blks = _splice_block(blks, _blk(s0, smid, _hab_wp(cur_hab, ptag + "_toilet"), "Restroom Break", PuppetScript.POSE_HYGIENE_TOILET))
+			blks = _splice_block(blks, _blk(smid, float(slot["end"]), _hab_wp(cur_hab, ptag + "_vanity"), "Handwash (Vanity)", PuppetScript.POSE_HYGIENE_VANITY))
 			schedules[cid] = blks
 
 	prebed_hyg_queue.sort_custom(func(a: Dictionary, b: Dictionary) -> bool: return float(a["start"]) < float(b["start"]))
 	for pb in prebed_hyg_queue:
 		var cid: String = str(pb["cid"])
 		var hab: String = str(pb["hab"])
-		var slot: Dictionary = _reserve_pod_slot(pod_bookings, hab, float(pb["start"]), 8.0)
+		var my_side: String = str(CREW_HYGIENE_SIDE.get(cid, "hyg_w"))
+		var slot: Dictionary = _reserve_fixture_pair(pod_bookings, hab, my_side, "toilet", 2.8, "vanity", 5.2, float(pb["start"]))
 		var ptag: String = str(slot["tag"])
 		var s0: float = float(slot["start"])
+		var smid: float = float(slot.get("mid", s0 + 2.8))
 		var s1: float = float(slot["end"])
 		var blks: Array[Dictionary] = schedules[cid] as Array[Dictionary]
-		blks = _splice_block(blks, _blk(s0, s0 + 2.8, _hab_wp(hab, ptag + "_toilet"), "Evening Hygiene (Restroom)", PuppetScript.POSE_HYGIENE_TOILET))
-		blks = _splice_block(blks, _blk(s0 + 2.8, s1, _hab_wp(hab, ptag + "_vanity"), "Evening Hygiene (Vanity)", PuppetScript.POSE_HYGIENE_VANITY))
+		blks = _splice_block(blks, _blk(s0, smid, _hab_wp(hab, ptag + "_toilet"), "Evening Hygiene (Restroom)", PuppetScript.POSE_HYGIENE_TOILET))
+		blks = _splice_block(blks, _blk(smid, s1, _hab_wp(hab, ptag + "_vanity"), "Evening Hygiene (Vanity)", PuppetScript.POSE_HYGIENE_VANITY))
 		schedules[cid] = blks
 
 	return {
@@ -2465,10 +2575,10 @@ func _build_waypoint_graph() -> void:
 	# --- HAB 1 (preserves exact legacy waypoint names!) ---
 	_build_hab_living_graph(h1_x, "", ["berth_nadya", "berth_cal", "berth_mateo", "berth_samira"])
 	_build_hab_stair_graph(h1_x, "")
-	# Samira's H1 living mint-tea shelf
+	# Samira's H1 living mint-tea shelf (clean connection via SW living alcove!)
 	_add_wp_at(h1_x, "h1_samira_tea", -6.00, LIVING_FLOOR_Y, 1.25, 0.0)
-	_connect("corridor_w_mid", "h1_samira_tea")
-	_connect("lounge_entry", "h1_samira_tea")
+	_connect("corridor_w_mouth", "h1_samira_tea")
+	_connect("lounge_s_turn", "h1_samira_tea")
 
 	# H1 Basement Spine & Workstations / Gym / Storm Haven
 	_add_wp_at(h1_x, "bsmt_spine_fab", -8.36, BASEMENT_FLOOR_Y, 0.00)
@@ -2582,18 +2692,18 @@ func _build_waypoint_graph() -> void:
 	_connect("h2_door_lab_b", "h2_tessa_dropoff")
 	_connect("h2_lab_n01", "h2_kwame_saw")
 	_connect("h2_lab_n01", "h2_kwame_rack")
-	# D-034 Hab 2 Living Room custom interaction spots
+	# D-034 Hab 2 Living Room custom interaction spots (obstacle-clear perimeter aisle connections!)
 	_add_wp_at(h2_x, "h2_keiko_terrarium", -9.20, LIVING_FLOOR_Y, 1.52, 0.0)
 	_add_wp_at(h2_x, "h2_kwame_shelf", -6.20, LIVING_FLOOR_Y, 1.32, 0.0)
 	_add_wp_at(h2_x, "h2_tessa_coffee", 9.75, LIVING_FLOOR_Y, 2.12, -PI * 0.5)
 	_add_wp_at(h2_x, "h2_tessa_whiteboard", 9.05, LIVING_FLOOR_Y, 4.55, PI)
-	_connect("h2_lounge_entry", "h2_keiko_terrarium")
-	_connect("h2_corridor_w_mid", "h2_kwame_shelf")
-	_connect("h2_lounge_entry", "h2_kwame_shelf")
-	_connect("h2_galley_coffee", "h2_tessa_coffee")
+	_connect("h2_lounge_s_aisle", "h2_keiko_terrarium")
+	_connect("h2_corridor_w_mouth", "h2_kwame_shelf")
+	_connect("h2_lounge_s_turn", "h2_kwame_shelf")
+	_connect("h2_galley_counter_s", "h2_tessa_coffee")
 	_connect("h2_tessa_coffee", "h2_galley_stove")
-	_connect("h2_tessa_coffee", "h2_tessa_whiteboard")
-	_connect("h2_galley_seat_3", "h2_tessa_whiteboard")
+	_connect("h2_galley_counter_n", "h2_tessa_whiteboard")
+	_connect("h2_galley_counter_m", "h2_tessa_whiteboard")
 
 	# --- HAB 3 (x = +30.0 m; all 4 berths, N-01 Elena, B-01 Lukas, B-02 Ollie, unified B-03+B-04 Mei!) ---
 	_build_hab_living_graph(h3_x, "h3_", ["h3_berth_elena", "h3_berth_lukas", "h3_berth_mei", "h3_berth_ollie"])
@@ -2626,24 +2736,31 @@ func _build_waypoint_graph() -> void:
 	_connect("h3_lab_c", "h3_mei_crusher")
 	_connect("h3_lab_d", "h3_mei_pottery")
 	_connect("h3_lab_d", "h3_mei_glaze_rack")
-	# D-034 Hab 3 Living Room: Elena's 4-Seat behind-couch Euro Game Table (-5.35, +3.90 => world +24.65, +3.90)!
+	# D-034 Hab 3 Living Room: Elena's 4-Seat behind-couch Euro Game Table (-5.35, +3.90, AABB [-5.83..-4.87, 3.51..4.29])!
 	_add_wp_at(h3_x, "h3_game_entry", -4.25, LIVING_FLOOR_Y, 3.90)
+	_add_wp_at(h3_x, "h3_game_s", -5.35, LIVING_FLOOR_Y, 3.00)
+	_add_wp_at(h3_x, "h3_game_n", -5.35, LIVING_FLOOR_Y, 4.80)
 	_add_wp_at(h3_x, "h3_game_seat_0", -5.59, LIVING_FLOOR_Y, 3.40, PI)
 	_add_wp_at(h3_x, "h3_game_seat_1", -5.11, LIVING_FLOOR_Y, 3.40, PI)
 	_add_wp_at(h3_x, "h3_game_seat_2", -5.59, LIVING_FLOOR_Y, 4.40, 0.0)
 	_add_wp_at(h3_x, "h3_game_seat_3", -5.11, LIVING_FLOOR_Y, 4.40, 0.0)
 	_connect("h3_corridor_w_mid", "h3_game_entry")
-	_connect("h3_lounge_entry", "h3_game_entry")
-	_connect("h3_game_entry", "h3_game_seat_0")
-	_connect("h3_game_entry", "h3_game_seat_1")
-	_connect("h3_game_entry", "h3_game_seat_2")
-	_connect("h3_game_entry", "h3_game_seat_3")
-	# D-034 Hab 3 Mei's basalt ceramics shelf & Ollie's media/NAS console
+	_connect("h3_corridor_w_mid", "h3_game_s")
+	_connect("h3_lounge_entry", "h3_game_s")
+	_connect("h3_game_entry", "h3_game_s")
+	_connect("h3_game_entry", "h3_game_n")
+	_connect("h3_game_s", "h3_game_seat_0")
+	_connect("h3_game_s", "h3_game_seat_1")
+	_connect("h3_game_n", "h3_game_seat_2")
+	_connect("h3_game_n", "h3_game_seat_3")
+	# D-034 Hab 3 Mei's basalt ceramics shelf & Ollie's media/NAS console (clear of coffee table & sofa!)
 	_add_wp_at(h3_x, "h3_mei_shelf", -6.12, LIVING_FLOOR_Y, 1.25, 0.0)
+	_add_wp_at(h3_x, "h3_lounge_w_aisle", -9.60, LIVING_FLOOR_Y, 1.65)
 	_add_wp_at(h3_x, "h3_ollie_nas", -9.85, LIVING_FLOOR_Y, 3.45, PI * 0.5)
-	_connect("h3_corridor_w_mid", "h3_mei_shelf")
-	_connect("h3_lounge_entry", "h3_mei_shelf")
-	_connect("h3_lounge_entry", "h3_ollie_nas")
+	_connect("h3_corridor_w_mouth", "h3_mei_shelf")
+	_connect("h3_lounge_s_turn", "h3_mei_shelf")
+	_connect("h3_lounge_s_aisle", "h3_lounge_w_aisle")
+	_connect("h3_lounge_w_aisle", "h3_ollie_nas")
 
 	# --- PRESSURIZED CIRCULAR MARTIAN-BRICK BASEMENT TUNNELS (z = 0.0, y = -2.68 m) ---
 	_add_wp_world("tunnel_h1_h2_w", h1_x + 11.15, BASEMENT_FLOOR_Y, 0.00)
@@ -2664,18 +2781,26 @@ func _build_waypoint_graph() -> void:
 
 
 func _build_hab_living_graph(hx: float, pfx: String, berth_ids: Array[String]) -> void:
+	# West & East Hallways + Hallway Mouths (clear of bullnose corners at z = 0.30!) + Open Common Highway (z = 2.55)
 	_add_wp_at(hx, pfx + "corridor_w_s", -3.40, LIVING_FLOOR_Y, -3.375)
+	_add_wp_at(hx, pfx + "hyg_w_wait", -3.25, LIVING_FLOOR_Y, -2.25, -PI * 0.5)
 	_add_wp_at(hx, pfx + "corridor_w_n", -3.40, LIVING_FLOOR_Y, -0.60)
-	_add_wp_at(hx, pfx + "corridor_w_mid", -3.40, LIVING_FLOOR_Y, 2.50)
+	_add_wp_at(hx, pfx + "corridor_w_mouth", -3.40, LIVING_FLOOR_Y, 1.15)
+	_add_wp_at(hx, pfx + "corridor_w_mid", -3.40, LIVING_FLOOR_Y, 2.55)
+
 	_add_wp_at(hx, pfx + "corridor_e_s", 3.40, LIVING_FLOOR_Y, -3.375)
+	_add_wp_at(hx, pfx + "hyg_e_wait", 3.25, LIVING_FLOOR_Y, -2.25, PI * 0.5)
 	_add_wp_at(hx, pfx + "corridor_e_n", 3.40, LIVING_FLOOR_Y, -0.60)
-	_add_wp_at(hx, pfx + "corridor_e_mid", 3.40, LIVING_FLOOR_Y, 2.50)
-	_add_wp_at(hx, pfx + "common_center", 0.00, LIVING_FLOOR_Y, 2.50)
+	_add_wp_at(hx, pfx + "corridor_e_mouth", 3.40, LIVING_FLOOR_Y, 1.15)
+	_add_wp_at(hx, pfx + "corridor_e_mid", 3.40, LIVING_FLOOR_Y, 2.55)
+
+	_add_wp_at(hx, pfx + "common_w", -2.05, LIVING_FLOOR_Y, 2.55)
+	_add_wp_at(hx, pfx + "common_center", 0.00, LIVING_FLOOR_Y, 2.55)
+	_add_wp_at(hx, pfx + "common_e", 2.05, LIVING_FLOOR_Y, 2.55)
 	_add_wp_at(hx, pfx + "airlock_console", 0.00, LIVING_FLOOR_Y, 4.90, PI)
 
-	# Exact SiteBuilder _add_berth() platform bed centers & N-S alignment (headboard/pillows at North +Z!)
-	# PLUS private berth study desk (<bid>_desk) & wardrobe (<bid>_wardrobe, strictly omitting H2 B4!)
-	# Note: -Z forward -> yaw +PI/2 faces WEST (-X toward B1/B2 beds), yaw -PI/2 faces EAST (+X toward B3/B4 beds)!
+	# Exact SiteBuilder _add_berth() clear North walking aisle (door -> aisle_e -> aisle_w -> {desk, wardrobe, side -> bed})!
+	# ZERO diagonal cuts through the desk chair, bookcase, or platform bed corner!
 	var berth_coords := [
 		[-4.60, -3.375, -9.15, -4.060, -10.34, -4.060, -6.96, -4.200, -9.17, -3.760, pfx + "corridor_w_s",  PI * 0.5, 0.0],
 		[-4.60, -0.600, -9.15, -1.285, -10.34, -1.285, -6.96, -1.425, -9.17, -1.080, pfx + "corridor_w_n",  PI * 0.5, 0.0],
@@ -2687,46 +2812,65 @@ func _build_hab_living_graph(hx: float, pfx: String, berth_ids: Array[String]) -
 		if bid.is_empty():
 			continue # Reserved Player Bedroom in H2!
 		var bc: Array = berth_coords[bi]
-		_add_wp_at(hx, bid + "_door", float(bc[0]), LIVING_FLOOR_Y, float(bc[1]))
+		var door_z: float = float(bc[1])
+		_add_wp_at(hx, bid + "_door", float(bc[0]), LIVING_FLOOR_Y, door_z)
+		_add_wp_at(hx, bid + "_aisle_e", float(bc[6]), LIVING_FLOOR_Y, door_z)
+		_add_wp_at(hx, bid + "_aisle_w", float(bc[8]), LIVING_FLOOR_Y, door_z)
 		_add_wp_at(hx, bid + "_side", float(bc[2]), LIVING_FLOOR_Y, float(bc[3]), float(bc[11]))
 		_add_wp_at(hx, bid, float(bc[4]), LIVING_FLOOR_Y, float(bc[5]), float(bc[12]))
 		_add_wp_at(hx, bid + "_desk", float(bc[6]), LIVING_FLOOR_Y, float(bc[7]), 0.0)
 		_add_wp_at(hx, bid + "_wardrobe", float(bc[8]), LIVING_FLOOR_Y, float(bc[9]), 0.0)
 		_connect(str(bc[10]), bid + "_door")
-		_connect(bid + "_door", bid + "_side")
-		_connect(bid + "_door", bid + "_desk")
-		_connect(bid + "_door", bid + "_wardrobe")
-		_connect(bid + "_side", bid + "_desk")
-		_connect(bid + "_side", bid + "_wardrobe")
-		_connect(bid + "_desk", bid + "_wardrobe")
+		_connect(bid + "_door", bid + "_aisle_e")
+		_connect(bid + "_aisle_e", bid + "_aisle_w")
+		_connect(bid + "_aisle_e", bid + "_desk")
+		_connect(bid + "_aisle_w", bid + "_wardrobe")
+		_connect(bid + "_aisle_w", bid + "_side")
 		_connect(bid + "_side", bid)
 
-	# Dedicated inside-pod hygiene stations (Toilet cubicle + Vanity mirror + Shower stall inside :hygiene_w / :hygiene_e!)
-	# Toilet entry yaw faces cistern (-PI/2 East for hyg_w, +PI/2 West for hyg_e); use_toilet_enter pivots +180 deg to sit facing outward!
+	# Dedicated inside-pod hygiene stations aligned squarely through the stall doorway centers (x = +/-1.53 m)!
+	# Fixed aluminum stall wings span wet_wall (+/-0.15) to +/-1.09 at z = -3.35 & -1.25; clear doorways are x = +/-1.53!
 	_add_wp_at(hx, pfx + "hyg_w_door", -2.15, LIVING_FLOOR_Y, -2.25)
+	_add_wp_at(hx, pfx + "hyg_w_vest", -1.53, LIVING_FLOOR_Y, -2.25)
 	_add_wp_at(hx, pfx + "hyg_w", -1.12, LIVING_FLOOR_Y, -2.25, -PI * 0.5)
 	_add_wp_at(hx, pfx + "hyg_w_vanity", -1.12, LIVING_FLOOR_Y, -2.25, -PI * 0.5)
-	_add_wp_at(hx, pfx + "hyg_w_shower_entry", -1.55, LIVING_FLOOR_Y, -3.15)
+	_add_wp_at(hx, pfx + "hyg_w_shower_entry", -1.53, LIVING_FLOOR_Y, -3.10)
+	_add_wp_at(hx, pfx + "hyg_w_shower_in", -1.53, LIVING_FLOOR_Y, -3.75)
 	_add_wp_at(hx, pfx + "hyg_w_shower", -1.10, LIVING_FLOOR_Y, -4.15, -PI * 0.5)
-	_add_wp_at(hx, pfx + "hyg_w_toilet_entry", -1.55, LIVING_FLOOR_Y, -1.55)
+	_add_wp_at(hx, pfx + "hyg_w_toilet_entry", -1.53, LIVING_FLOOR_Y, -1.50)
+	_add_wp_at(hx, pfx + "hyg_w_toilet_in", -1.53, LIVING_FLOOR_Y, -0.80)
 	_add_wp_at(hx, pfx + "hyg_w_toilet", -0.64, LIVING_FLOOR_Y, -0.55, -PI * 0.5)
 
 	_add_wp_at(hx, pfx + "hyg_e_door", 2.15, LIVING_FLOOR_Y, -2.25)
+	_add_wp_at(hx, pfx + "hyg_e_vest", 1.53, LIVING_FLOOR_Y, -2.25)
 	_add_wp_at(hx, pfx + "hyg_e", 1.12, LIVING_FLOOR_Y, -2.25, PI * 0.5)
 	_add_wp_at(hx, pfx + "hyg_e_vanity", 1.12, LIVING_FLOOR_Y, -2.25, PI * 0.5)
-	_add_wp_at(hx, pfx + "hyg_e_shower_entry", 1.55, LIVING_FLOOR_Y, -3.15)
+	_add_wp_at(hx, pfx + "hyg_e_shower_entry", 1.53, LIVING_FLOOR_Y, -3.10)
+	_add_wp_at(hx, pfx + "hyg_e_shower_in", 1.53, LIVING_FLOOR_Y, -3.75)
 	_add_wp_at(hx, pfx + "hyg_e_shower", 1.10, LIVING_FLOOR_Y, -4.15, PI * 0.5)
-	_add_wp_at(hx, pfx + "hyg_e_toilet_entry", 1.55, LIVING_FLOOR_Y, -1.55)
+	_add_wp_at(hx, pfx + "hyg_e_toilet_entry", 1.53, LIVING_FLOOR_Y, -1.50)
+	_add_wp_at(hx, pfx + "hyg_e_toilet_in", 1.53, LIVING_FLOOR_Y, -0.80)
 	_add_wp_at(hx, pfx + "hyg_e_toilet", 0.64, LIVING_FLOOR_Y, -0.55, PI * 0.5)
 
-	# Standardized D-034 Lounge across H1/H2/H3
-	_add_wp_at(hx, pfx + "lounge_entry", -6.35, LIVING_FLOOR_Y, 3.30)
-	_add_wp_at(hx, pfx + "lounge_tv_1", -7.48, LIVING_FLOOR_Y, 3.05, PI * 0.5)
-	_add_wp_at(hx, pfx + "lounge_tv_2", -7.48, LIVING_FLOOR_Y, 4.05, PI * 0.5)
-	_add_wp_at(hx, pfx + "lounge_read", -8.80, LIVING_FLOOR_Y, 4.95, 0.0)
+	# Standardized D-034 Lounge — routes cleanly AROUND South end of East L-sectional sofa (x in [-7.94..-7.10], z in [2.135..4.985])!
+	_add_wp_at(hx, pfx + "lounge_entry", -6.20, LIVING_FLOOR_Y, 2.35)
+	_add_wp_at(hx, pfx + "lounge_s_turn", -6.65, LIVING_FLOOR_Y, 1.65)
+	_add_wp_at(hx, pfx + "lounge_s_aisle", -8.22, LIVING_FLOOR_Y, 1.65)
+	_add_wp_at(hx, pfx + "lounge_front_sofa", -8.22, LIVING_FLOOR_Y, 3.25)
+	_add_wp_at(hx, pfx + "lounge_front_n", -8.22, LIVING_FLOOR_Y, 4.15)
+	_add_wp_at(hx, pfx + "lounge_tv_1", -7.52, LIVING_FLOOR_Y, 3.05, PI * 0.5)
+	_add_wp_at(hx, pfx + "lounge_tv_2", -7.52, LIVING_FLOOR_Y, 4.05, PI * 0.5)
+	_add_wp_at(hx, pfx + "lounge_read", -8.80, LIVING_FLOOR_Y, 4.78, 0.0)
 
-	# Galley Dining + Active Stove / Sink / Fridge Counter Stations!
-	_add_wp_at(hx, pfx + "galley_coffee", 4.35, LIVING_FLOOR_Y, 2.50, -PI * 0.5)
+	# Galley Dining Perimeter Aisles — ZERO edges crossing dining table AABB (x in [4.45..6.65], z in [3.07..4.03])!
+	_add_wp_at(hx, pfx + "galley_coffee", 4.15, LIVING_FLOOR_Y, 2.25, -PI * 0.5)
+	_add_wp_at(hx, pfx + "galley_aisle_w", 3.95, LIVING_FLOOR_Y, 3.55)
+	_add_wp_at(hx, pfx + "galley_aisle_nw", 3.95, LIVING_FLOOR_Y, 4.88)
+	_add_wp_at(hx, pfx + "galley_aisle_s", 5.55, LIVING_FLOOR_Y, 1.90)
+	_add_wp_at(hx, pfx + "galley_aisle_n", 5.55, LIVING_FLOOR_Y, 4.88)
+	_add_wp_at(hx, pfx + "galley_counter_s", 8.55, LIVING_FLOOR_Y, 2.12)
+	_add_wp_at(hx, pfx + "galley_counter_m", 8.55, LIVING_FLOOR_Y, 3.55)
+	_add_wp_at(hx, pfx + "galley_counter_n", 8.55, LIVING_FLOOR_Y, 4.78)
 	_add_wp_at(hx, pfx + "galley_seat_0", 5.00, LIVING_FLOOR_Y, 2.93, PI)
 	_add_wp_at(hx, pfx + "galley_seat_1", 6.10, LIVING_FLOOR_Y, 2.93, PI)
 	_add_wp_at(hx, pfx + "galley_seat_2", 5.00, LIVING_FLOOR_Y, 4.17, 0.0)
@@ -2735,60 +2879,94 @@ func _build_hab_living_graph(hx: float, pfx: String, berth_ids: Array[String]) -
 	_add_wp_at(hx, pfx + "galley_sink", 9.72, LIVING_FLOOR_Y, 3.70, -PI * 0.5)
 	_add_wp_at(hx, pfx + "galley_fridge", 9.62, LIVING_FLOOR_Y, 4.78, -PI * 0.5)
 
-	_connect(pfx + "corridor_w_s", pfx + "corridor_w_n")
-	_connect(pfx + "corridor_w_s", pfx + "hyg_w_door")
-	_connect(pfx + "corridor_w_n", pfx + "hyg_w_door")
-	_connect(pfx + "hyg_w_door", pfx + "hyg_w")
-	_connect(pfx + "hyg_w_door", pfx + "hyg_w_vanity")
+	# West Hallway & West Hygiene Pod edges
+	_connect(pfx + "corridor_w_s", pfx + "hyg_w_wait")
+	_connect(pfx + "hyg_w_wait", pfx + "corridor_w_n")
+	_connect(pfx + "corridor_w_n", pfx + "corridor_w_mouth")
+	_connect(pfx + "corridor_w_mouth", pfx + "corridor_w_mid")
+	_connect(pfx + "hyg_w_wait", pfx + "hyg_w_door")
+	_connect(pfx + "hyg_w_door", pfx + "hyg_w_vest")
+	_connect(pfx + "hyg_w_vest", pfx + "hyg_w")
+	_connect(pfx + "hyg_w_vest", pfx + "hyg_w_vanity")
 	_connect(pfx + "hyg_w", pfx + "hyg_w_vanity")
-	_connect(pfx + "hyg_w_vanity", pfx + "hyg_w_shower_entry")
-	_connect(pfx + "hyg_w_shower_entry", pfx + "hyg_w_shower")
-	_connect(pfx + "hyg_w_vanity", pfx + "hyg_w_toilet_entry")
-	_connect(pfx + "hyg_w_toilet_entry", pfx + "hyg_w_toilet")
-	_connect(pfx + "corridor_w_n", pfx + "corridor_w_mid")
+	_connect(pfx + "hyg_w_vest", pfx + "hyg_w_shower_entry")
+	_connect(pfx + "hyg_w_shower_entry", pfx + "hyg_w_shower_in")
+	_connect(pfx + "hyg_w_shower_in", pfx + "hyg_w_shower")
+	_connect(pfx + "hyg_w_vest", pfx + "hyg_w_toilet_entry")
+	_connect(pfx + "hyg_w_toilet_entry", pfx + "hyg_w_toilet_in")
+	_connect(pfx + "hyg_w_toilet_in", pfx + "hyg_w_toilet")
 
-	_connect(pfx + "corridor_e_s", pfx + "corridor_e_n")
-	_connect(pfx + "corridor_e_s", pfx + "hyg_e_door")
-	_connect(pfx + "corridor_e_n", pfx + "hyg_e_door")
-	_connect(pfx + "hyg_e_door", pfx + "hyg_e")
-	_connect(pfx + "hyg_e_door", pfx + "hyg_e_vanity")
+	# East Hallway & East Hygiene Pod edges
+	_connect(pfx + "corridor_e_s", pfx + "hyg_e_wait")
+	_connect(pfx + "hyg_e_wait", pfx + "corridor_e_n")
+	_connect(pfx + "corridor_e_n", pfx + "corridor_e_mouth")
+	_connect(pfx + "corridor_e_mouth", pfx + "corridor_e_mid")
+	_connect(pfx + "hyg_e_wait", pfx + "hyg_e_door")
+	_connect(pfx + "hyg_e_door", pfx + "hyg_e_vest")
+	_connect(pfx + "hyg_e_vest", pfx + "hyg_e")
+	_connect(pfx + "hyg_e_vest", pfx + "hyg_e_vanity")
 	_connect(pfx + "hyg_e", pfx + "hyg_e_vanity")
-	_connect(pfx + "hyg_e_vanity", pfx + "hyg_e_shower_entry")
-	_connect(pfx + "hyg_e_shower_entry", pfx + "hyg_e_shower")
-	_connect(pfx + "hyg_e_vanity", pfx + "hyg_e_toilet_entry")
-	_connect(pfx + "hyg_e_toilet_entry", pfx + "hyg_e_toilet")
-	_connect(pfx + "corridor_e_n", pfx + "corridor_e_mid")
+	_connect(pfx + "hyg_e_vest", pfx + "hyg_e_shower_entry")
+	_connect(pfx + "hyg_e_shower_entry", pfx + "hyg_e_shower_in")
+	_connect(pfx + "hyg_e_shower_in", pfx + "hyg_e_shower")
+	_connect(pfx + "hyg_e_vest", pfx + "hyg_e_toilet_entry")
+	_connect(pfx + "hyg_e_toilet_entry", pfx + "hyg_e_toilet_in")
+	_connect(pfx + "hyg_e_toilet_in", pfx + "hyg_e_toilet")
 
-	_connect(pfx + "corridor_w_mid", pfx + "common_center")
-	_connect(pfx + "common_center", pfx + "corridor_e_mid")
+	# Open Common Highway (strictly North of stairwell guardrail z = 2.075!)
+	_connect(pfx + "corridor_w_mid", pfx + "common_w")
+	_connect(pfx + "common_w", pfx + "common_center")
+	_connect(pfx + "common_center", pfx + "common_e")
+	_connect(pfx + "common_e", pfx + "corridor_e_mid")
 	_connect(pfx + "common_center", pfx + "airlock_console")
-	_connect(pfx + "corridor_w_mid", pfx + "lounge_entry")
-	_connect(pfx + "lounge_entry", pfx + "lounge_tv_1")
-	_connect(pfx + "lounge_entry", pfx + "lounge_tv_2")
-	_connect(pfx + "lounge_entry", pfx + "lounge_read")
 
+	# Lounge Perimeter Edges
+	_connect(pfx + "corridor_w_mid", pfx + "lounge_entry")
+	_connect(pfx + "corridor_w_mouth", pfx + "lounge_s_turn")
+	_connect(pfx + "lounge_entry", pfx + "lounge_s_turn")
+	_connect(pfx + "lounge_s_turn", pfx + "lounge_s_aisle")
+	_connect(pfx + "lounge_s_aisle", pfx + "lounge_front_sofa")
+	_connect(pfx + "lounge_front_sofa", pfx + "lounge_front_n")
+	_connect(pfx + "lounge_front_sofa", pfx + "lounge_tv_1")
+	_connect(pfx + "lounge_front_n", pfx + "lounge_tv_2")
+	_connect(pfx + "lounge_front_n", pfx + "lounge_read")
+
+	# Galley Perimeter Edges (completely clears dining table & chairs!)
 	_connect(pfx + "corridor_e_mid", pfx + "galley_coffee")
-	_connect(pfx + "galley_coffee", pfx + "galley_seat_0")
-	_connect(pfx + "galley_coffee", pfx + "galley_seat_1")
-	_connect(pfx + "galley_coffee", pfx + "galley_seat_2")
-	_connect(pfx + "galley_seat_1", pfx + "galley_seat_3")
-	_connect(pfx + "galley_seat_2", pfx + "galley_seat_3")
-	_connect(pfx + "galley_coffee", pfx + "galley_stove")
-	_connect(pfx + "galley_seat_1", pfx + "galley_stove")
-	_connect(pfx + "galley_seat_3", pfx + "galley_sink")
-	_connect(pfx + "galley_seat_3", pfx + "galley_fridge")
-	_connect(pfx + "galley_stove", pfx + "galley_sink")
-	_connect(pfx + "galley_sink", pfx + "galley_fridge")
+	_connect(pfx + "corridor_e_mid", pfx + "galley_aisle_w")
+	_connect(pfx + "corridor_e_mouth", pfx + "galley_coffee")
+	_connect(pfx + "corridor_e_mouth", pfx + "galley_aisle_s")
+	_connect(pfx + "galley_coffee", pfx + "galley_aisle_s")
+	_connect(pfx + "galley_coffee", pfx + "galley_aisle_w")
+	_connect(pfx + "galley_aisle_s", pfx + "galley_seat_0")
+	_connect(pfx + "galley_aisle_s", pfx + "galley_seat_1")
+	_connect(pfx + "galley_aisle_s", pfx + "galley_counter_s")
+	_connect(pfx + "galley_aisle_w", pfx + "galley_aisle_nw")
+	_connect(pfx + "galley_aisle_nw", pfx + "galley_aisle_n")
+	_connect(pfx + "galley_aisle_n", pfx + "galley_seat_2")
+	_connect(pfx + "galley_aisle_n", pfx + "galley_seat_3")
+	_connect(pfx + "galley_aisle_n", pfx + "galley_counter_n")
+	_connect(pfx + "galley_counter_s", pfx + "galley_counter_m")
+	_connect(pfx + "galley_counter_m", pfx + "galley_counter_n")
+	_connect(pfx + "galley_counter_s", pfx + "galley_stove")
+	_connect(pfx + "galley_counter_m", pfx + "galley_stove")
+	_connect(pfx + "galley_counter_m", pfx + "galley_sink")
+	_connect(pfx + "galley_counter_n", pfx + "galley_sink")
+	_connect(pfx + "galley_counter_n", pfx + "galley_fridge")
 
 
 func _build_hab_stair_graph(hx: float, pfx: String) -> void:
-	_add_wp_at(hx, pfx + "stair_top", -1.45, LIVING_FLOOR_Y, 1.35)
-	_add_wp_at(hx, pfx + "stair_mid", 0.05, (LIVING_FLOOR_Y + BASEMENT_FLOOR_Y) * 0.5, 1.35)
-	_add_wp_at(hx, pfx + "stair_foot", 1.55, BASEMENT_FLOOR_Y, 1.35)
-	_connect(pfx + "corridor_w_mid", pfx + "stair_top")
-	_connect(pfx + "common_center", pfx + "stair_top")
-	_connect(pfx + "stair_top", pfx + "stair_mid")
-	_connect(pfx + "stair_mid", pfx + "stair_foot")
+	## Exact 56.2-deg ship's stair geometry (SiteBuilder._stair_dims(): x in [-0.96..+0.96], z = 1.35)!
+	## Guardrail encloses [-0.96..+1.11, 0.625..2.075] on N/S/E — opening STRICTLY on West (-X)!
+	_add_wp_at(hx, pfx + "stair_approach_w", -2.05, LIVING_FLOOR_Y, STAIR_Z)
+	_add_wp_at(hx, pfx + "stair_lip_top", STAIR_LIP_TOP_X, LIVING_FLOOR_Y, STAIR_Z)
+	_add_wp_at(hx, pfx + "stair_lip_foot", STAIR_LIP_FOOT_X, BASEMENT_FLOOR_Y, STAIR_Z)
+	_add_wp_at(hx, pfx + "stair_foot", 1.55, BASEMENT_FLOOR_Y, STAIR_Z)
+	_connect(pfx + "corridor_w_mouth", pfx + "stair_approach_w")
+	_connect(pfx + "common_w", pfx + "stair_approach_w")
+	_connect(pfx + "stair_approach_w", pfx + "stair_lip_top")
+	_connect(pfx + "stair_lip_top", pfx + "stair_lip_foot")
+	_connect(pfx + "stair_lip_foot", pfx + "stair_foot")
 
 
 func _build_storm_haven_graph(hx: float, pfx: String, spine_anchor_wp: String) -> void:
@@ -2876,37 +3054,106 @@ func _connect(a: String, b: String) -> void:
 
 
 func _nearest_waypoint(world_pos: Vector3) -> String:
-	var best_id: String = "common_center"
-	var best_d2: float = 1e18
-	for wp_id in _waypoints.keys():
-		var d2: float = world_pos.distance_squared_to(_waypoints[wp_id] as Vector3)
-		if d2 < best_d2:
-			best_d2 = d2
-			best_id = str(wp_id)
-	return best_id
+	## Floor-aware AND room-aware nearest waypoint lookup (NEVER snaps through a solid wall or across floors!).
+	var src_room: String = _classify_world_pos_to_room(world_pos)
+	var best_same_room: String = ""
+	var best_same_room_d2: float = 1e18
+	var best_same_floor: String = ""
+	var best_same_floor_d2: float = 1e18
+	var best_any: String = "common_center"
+	var best_any_d2: float = 1e18
+
+	for wp_id_v in _waypoints.keys():
+		var wp_id: String = str(wp_id_v)
+		var wp_pos: Vector3 = _waypoints[wp_id_v] as Vector3
+		var d2: float = world_pos.distance_squared_to(wp_pos)
+		if d2 < best_any_d2:
+			best_any_d2 = d2
+			best_any = wp_id
+		if absf(wp_pos.y - world_pos.y) < 1.25:
+			if d2 < best_same_floor_d2:
+				best_same_floor_d2 = d2
+				best_same_floor = wp_id
+			if not src_room.is_empty() and _classify_world_pos_to_room(wp_pos) == src_room:
+				if d2 < best_same_room_d2:
+					best_same_room_d2 = d2
+					best_same_room = wp_id
+
+	if not best_same_room.is_empty():
+		return best_same_room
+	if not best_same_floor.is_empty():
+		return best_same_floor
+	return best_any
+
+
+static func _is_stair_lip_wp(wp_id: String) -> bool:
+	return wp_id.ends_with("stair_lip_top") or wp_id.ends_with("stair_lip_foot")
+
+
+static func _is_tight_wp(wp_id: String) -> bool:
+	return (
+		_is_stair_lip_wp(wp_id)
+		or wp_id.ends_with("stair_approach_w")
+		or wp_id.ends_with("stair_foot")
+		or wp_id.contains("_door")
+		or wp_id.contains("door_")
+		or wp_id.contains("_vest")
+		or wp_id.contains("_toilet")
+		or wp_id.contains("_shower")
+		or wp_id.contains("_wait")
+		or wp_id.ends_with("_side")
+		or wp_id.ends_with("_wardrobe")
+		or wp_id.ends_with("_desk")
+		or wp_id.contains("berth_")
+	)
 
 
 func _find_path(start_wp: String, goal_wp: String) -> Array[String]:
+	## True Euclidean 3D distance-weighted Dijkstra (with 1.35x stair-flight factor), cached O(1) per pair!
 	if start_wp == goal_wp:
+		return [goal_wp]
+	if not _waypoints.has(start_wp) or not _waypoints.has(goal_wp):
 		return [goal_wp]
 	var cache_key: String = "%s>%s" % [start_wp, goal_wp]
 	if _path_cache.has(cache_key):
 		return (_path_cache[cache_key] as Array[String]).duplicate()
 
-	var queue: Array[String] = [start_wp]
+	var dist_map: Dictionary = {start_wp: 0.0}
 	var came_from: Dictionary = {start_wp: ""}
-	var head: int = 0
-	while head < queue.size():
-		var cur: String = queue[head]
-		head += 1
+	var visited: Dictionary = {}
+	var open_nodes: Array[String] = [start_wp]
+
+	while not open_nodes.is_empty():
+		var best_idx: int = 0
+		var best_cost: float = float(dist_map.get(open_nodes[0], 1e18))
+		for oi in range(1, open_nodes.size()):
+			var c_val: float = float(dist_map.get(open_nodes[oi], 1e18))
+			if c_val < best_cost:
+				best_cost = c_val
+				best_idx = oi
+		var cur: String = open_nodes[best_idx]
+		open_nodes.remove_at(best_idx)
+		if visited.has(cur):
+			continue
+		visited[cur] = true
 		if cur == goal_wp:
 			break
-		var nbrs: Array = _edges[cur] as Array
-		for nxt in nbrs:
-			var n_str: String = str(nxt)
-			if not came_from.has(n_str):
+		var cur_pos: Vector3 = _waypoints[cur] as Vector3
+		var nbrs: Array = _edges.get(cur, []) as Array
+		for nxt_v in nbrs:
+			var n_str: String = str(nxt_v)
+			if visited.has(n_str) or not _waypoints.has(n_str):
+				continue
+			var nxt_pos: Vector3 = _waypoints[n_str] as Vector3
+			var edge_cost: float = cur_pos.distance_to(nxt_pos)
+			if absf(nxt_pos.y - cur_pos.y) > 0.5:
+				edge_cost *= 1.35 # Realistic vertical effort factor on 56.2-deg ship stairs
+			var alt: float = best_cost + edge_cost
+			if alt < float(dist_map.get(n_str, 1e18)) - 0.0001:
+				dist_map[n_str] = alt
 				came_from[n_str] = cur
-				queue.append(n_str)
+				open_nodes.append(n_str)
+
 	if not came_from.has(goal_wp):
 		return [goal_wp]
 	var rev: Array[String] = []
@@ -2917,6 +3164,30 @@ func _find_path(start_wp: String, goal_wp: String) -> Array[String]:
 	rev.reverse()
 	_path_cache[cache_key] = rev
 	return rev.duplicate()
+
+
+func _build_trimmed_path(world_pos: Vector3, goal_wp: String) -> Array[String]:
+	## Builds a Dijkstra path and trims backward-snap U-turn at path[0] when already ahead along path[0]->path[1]!
+	var start_wp: String = _nearest_waypoint(world_pos)
+	var p: Array[String] = _find_path(start_wp, goal_wp)
+	if p.size() >= 2 and not _is_stair_lip_wp(p[0]) and not _is_stair_lip_wp(p[1]):
+		var p0: Vector3 = _waypoints[p[0]] as Vector3
+		var p1: Vector3 = _waypoints[p[1]] as Vector3
+		if absf(p0.y - world_pos.y) < 0.4 and absf(p1.y - world_pos.y) < 0.4:
+			var r_pos: String = _classify_world_pos_to_room(world_pos)
+			var r0: String = _classify_world_pos_to_room(p0)
+			var r1: String = _classify_world_pos_to_room(p1)
+			if r_pos == r0 and r_pos == r1:
+				var seg: Vector3 = p1 - p0
+				var seg_len_sq: float = seg.x * seg.x + seg.z * seg.z
+				if seg_len_sq > 0.04:
+					var rel: Vector3 = world_pos - p0
+					var t_proj: float = (rel.x * seg.x + rel.z * seg.z) / seg_len_sq
+					if t_proj > 0.02 and t_proj < 1.05:
+						var closest := p0 + seg * clampf(t_proj, 0.0, 1.0)
+						if world_pos.distance_squared_to(closest) < 0.55 * 0.55:
+							p.pop_front()
+	return p
 
 
 # ---------------------------------------------------------------------------
@@ -2975,6 +3246,12 @@ func _spawn_crew_placeholders() -> void:
 			"debug_hold_timer": 0.0,
 			"debug_hold_pose": PuppetScript.POSE_IDLE,
 			"debug_hold_label": "",
+			"held_hygiene_lock": "",
+			"waiting_for_fixture": "",
+			"waiting_target_wp": "",
+			"waiting_timer": 0.0,
+			"on_stair_dir": 0,
+			"stair_step_progress": 0.0,
 		}
 
 
@@ -3109,7 +3386,7 @@ func _tick_npc_slide_doors(dt: float) -> void:
 					var tw: String = str(w["target_wp"])
 					var cw: String = str(w["current_wp"])
 					var suffix := "_" + stall_kind
-					if tw.ends_with(suffix) or cw.ends_with(suffix):
+					if tw.contains(suffix) or cw.contains(suffix):
 						want_npc_open = true
 						break
 				else:
@@ -3119,12 +3396,211 @@ func _tick_npc_slide_doors(dt: float) -> void:
 			dn.call("set_npc_proximity_open", want_npc_open)
 
 
+func _advance_crew_along_path(cid: String, cs: Dictionary, node: Node3D, dt: float) -> Dictionary:
+	## Unified stair-kinematic + corner-smoothed movement engine shared by live schedules & [F9] Debug Director!
+	var path_arr: Array = cs["path"] as Array
+	var moved_dist: float = 0.0
+	var stair_dir: int = 0
+	var stair_step: float = 0.0
+	var rem_dt: float = maxf(0.0, dt)
+
+	# Detect if currently traversing the 56.2-deg ship's stair flight (stair_lip_foot <-> stair_lip_top)
+	var cur_wp: String = str(cs.get("current_wp", ""))
+	if not path_arr.is_empty():
+		var first_next: String = str(path_arr[0])
+		if first_next.ends_with("stair_lip_top") and (cur_wp.ends_with("stair_lip_foot") or node.position.y < LIVING_FLOOR_Y - 0.06):
+			stair_dir = 1
+		elif first_next.ends_with("stair_lip_foot") and (cur_wp.ends_with("stair_lip_top") or node.position.y > BASEMENT_FLOOR_Y + 0.06):
+			stair_dir = -1
+
+	var step_speed: float = STAIR_CLIMB_SPEED_MPS if stair_dir != 0 else WALK_SPEED_REAL_MPS
+	var budget: float = rem_dt * step_speed
+
+	while budget > 0.00001 and not path_arr.is_empty():
+		var next_wp_id: String = str(path_arr[0])
+		var next_pos: Vector3 = _waypoints[next_wp_id] as Vector3
+		var to_next: Vector3 = next_pos - node.position
+		var dist: float = to_next.length()
+
+		# Re-check stair state when transitioning onto a new segment inside the same tick
+		var seg_stair_dir: int = 0
+		if next_wp_id.ends_with("stair_lip_top") and (str(cs.get("current_wp", "")).ends_with("stair_lip_foot") or node.position.y < LIVING_FLOOR_Y - 0.06):
+			seg_stair_dir = 1
+		elif next_wp_id.ends_with("stair_lip_foot") and (str(cs.get("current_wp", "")).ends_with("stair_lip_top") or node.position.y > BASEMENT_FLOOR_Y + 0.06):
+			seg_stair_dir = -1
+
+		# Open-floor natural corner lookahead (NEVER cuts corners on stairs, doorways, stalls, or berths!)
+		if seg_stair_dir == 0 and path_arr.size() >= 2 and dist <= 0.20:
+			var after_wp_id: String = str(path_arr[1])
+			if not _is_tight_wp(next_wp_id) and not _is_tight_wp(after_wp_id):
+				cs["current_wp"] = next_wp_id
+				path_arr.pop_front()
+				continue
+
+		if dist <= budget:
+			node.position = next_pos
+			budget -= dist
+			moved_dist += dist
+			cs["current_wp"] = next_wp_id
+			path_arr.pop_front()
+			# If entering stairs mid-frame, scale remaining movement budget cleanly down to stair speed
+			if not path_arr.is_empty():
+				var nxt2: String = str(path_arr[0])
+				var entering_stair: bool = (
+					(next_wp_id.ends_with("stair_lip_foot") and nxt2.ends_with("stair_lip_top"))
+					or (next_wp_id.ends_with("stair_lip_top") and nxt2.ends_with("stair_lip_foot"))
+				)
+				if entering_stair and seg_stair_dir == 0:
+					budget *= (STAIR_CLIMB_SPEED_MPS / WALK_SPEED_REAL_MPS)
+		else:
+			var dir: Vector3 = to_next / dist
+			node.position += dir * budget
+			moved_dist += budget
+			if seg_stair_dir != 0:
+				stair_dir = seg_stair_dir
+				var hx_ref: float = _hab_origin_x_for_world_x(node.position.x)
+				var local_x: float = node.position.x - hx_ref
+				# Strictly lock Z on stair centerline (1.35 m) and Y on exact 56.2-deg tread slope!
+				var u_slope: float = clampf((STAIR_LIP_FOOT_X - local_x) / (STAIR_LIP_FOOT_X - STAIR_LIP_TOP_X), 0.0, 1.0)
+				node.position.y = lerpf(BASEMENT_FLOOR_Y, LIVING_FLOOR_Y, u_slope)
+				node.position.z = STAIR_Z
+				# Face strictly straight up (+PI/2 West) or straight down (-PI/2 East) with zero yaw jitter
+				var stair_yaw: float = (PI * 0.5) if seg_stair_dir > 0 else (-PI * 0.5)
+				node.rotation.y = lerp_angle(node.rotation.y, stair_yaw, clampf(dt * 16.0, 0.35, 1.0))
+				if seg_stair_dir > 0:
+					stair_step = clampf((STAIR_X_FOOT - local_x) / STAIR_RUN_M, 0.0, 12.0)
+				else:
+					stair_step = clampf((local_x - STAIR_X_TOP) / STAIR_RUN_M, 0.0, 12.0)
+			else:
+				var flat_len_sq: float = dir.x * dir.x + dir.z * dir.z
+				if flat_len_sq > 0.0001:
+					var desired_yaw: float = atan2(-dir.x, -dir.z)
+					node.rotation.y = lerp_angle(node.rotation.y, desired_yaw, clampf(dt * 11.0, 0.22, 1.0))
+			budget = 0.0
+
+	cs["path"] = path_arr
+	cs["on_stair_dir"] = stair_dir
+	cs["stair_step_progress"] = stair_step
+	var eff_spd: float = (moved_dist / dt) if dt > 0.0001 else step_speed
+	return {"moved": moved_dist, "speed": eff_spd, "stair_dir": stair_dir, "stair_step": stair_step}
+
+
+func _hab_origin_x_for_world_x(wx: float) -> float:
+	if wx < _hab_x + 15.0:
+		return _hab_x
+	if wx < _hab_x + 45.0:
+		return _hab_x + 30.0
+	return _hab_x + 60.0
+
+
+static func _wp_hygiene_fixture_key(wp: String) -> String:
+	## Maps any hygiene fixture waypoint to canonical lock key "<hab>:<side>:<fixture>" (or "" if not hygiene).
+	if not (wp.contains("hyg_w") or wp.contains("hyg_e")):
+		return ""
+	if wp.ends_with("_wait") or wp.ends_with("_door") or wp.ends_with("_vest"):
+		return ""
+	var hab: String = _wp_hab_key(wp)
+	var side: String = "hyg_e" if wp.contains("hyg_e") else "hyg_w"
+	var fix: String = ""
+	if wp.contains("_toilet"):
+		fix = "toilet"
+	elif wp.contains("_shower"):
+		fix = "shower"
+	elif wp.ends_with("_vanity") or wp.ends_with("hyg_w") or wp.ends_with("hyg_e"):
+		fix = "vanity"
+	if fix.is_empty():
+		return ""
+	return "%s:%s:%s" % [hab, side, fix]
+
+
+static func _fixture_display_name(fixture_key: String) -> String:
+	if fixture_key.ends_with(":toilet"):
+		return "Restroom"
+	if fixture_key.ends_with(":shower"):
+		return "Shower"
+	if fixture_key.ends_with(":vanity"):
+		return "Vanity"
+	return "Hygiene"
+
+
+func _wait_wp_for_fixture_key(fixture_key: String) -> String:
+	var parts: PackedStringArray = fixture_key.split(":")
+	if parts.size() < 2:
+		return ""
+	return _hab_wp(parts[0], parts[1] + "_wait")
+
+
+func _is_player_occupying_fixture(fixture_key: String) -> bool:
+	if _cached_player_cam_pos == Vector3.INF:
+		return false
+	var parts: PackedStringArray = fixture_key.split(":")
+	if parts.size() < 3:
+		return false
+	var hab: String = parts[0]
+	var side: String = parts[1]
+	var fix: String = parts[2]
+	var hx: float = _hab_x if hab == "H1" else (_hab_x + 30.0 if hab == "H2_PLAYER" else _hab_x + 60.0)
+	var p: Vector3 = _cached_player_cam_pos
+	if p.y < -0.5 or p.y > 2.6:
+		return false
+	var lx: float = p.x - hx
+	var lz: float = p.z
+	if side == "hyg_w":
+		if lx < -2.15 or lx > 0.0:
+			return false
+	else:
+		if lx < 0.0 or lx > 2.15:
+			return false
+	match fix:
+		"toilet":
+			return lz >= -1.25 and lz <= 0.30
+		"shower":
+			return lz >= -5.10 and lz <= -3.35
+		"vanity":
+			return lz >= -3.35 and lz <= -1.25
+	return false
+
+
+func _try_acquire_hygiene_lock(cid: String, cs: Dictionary, fixture_key: String) -> bool:
+	if fixture_key.is_empty():
+		return true
+	if _is_player_occupying_fixture(fixture_key):
+		return false
+	if _live_hygiene_locks.has(fixture_key) and str(_live_hygiene_locks[fixture_key]) != cid:
+		return false
+	var prev_lk: String = str(cs.get("held_hygiene_lock", ""))
+	if not prev_lk.is_empty() and prev_lk != fixture_key:
+		if str(_live_hygiene_locks.get(prev_lk, "")) == cid:
+			_live_hygiene_locks.erase(prev_lk)
+	_live_hygiene_locks[fixture_key] = cid
+	cs["held_hygiene_lock"] = fixture_key
+	return true
+
+
+func _release_hygiene_lock(cid: String, cs: Dictionary) -> void:
+	var prev_lk: String = str(cs.get("held_hygiene_lock", ""))
+	if not prev_lk.is_empty():
+		if str(_live_hygiene_locks.get(prev_lk, "")) == cid:
+			_live_hygiene_locks.erase(prev_lk)
+		cs["held_hygiene_lock"] = ""
+
+
+func get_live_hygiene_locks() -> Dictionary:
+	return _live_hygiene_locks.duplicate()
+
+
 func _cleanup_all_actions_and_fixtures() -> void:
+	_live_hygiene_locks.clear()
 	for def in CREW_DEFS:
 		var cid: String = str(def["id"])
 		if not _crew_state.has(cid):
 			continue
 		var cs: Dictionary = _crew_state[cid]
+		cs["held_hygiene_lock"] = ""
+		cs["waiting_for_fixture"] = ""
+		cs["waiting_target_wp"] = ""
+		cs["waiting_timer"] = 0.0
+		cs["on_stair_dir"] = 0
 		var puppet: PuppetScript = cs["puppet"] as PuppetScript
 		if puppet != null:
 			if puppet.is_playing_action_sequence():
@@ -3214,6 +3690,10 @@ func _transition_crew_to_waypoint(
 			"on_event": func(evt: Dictionary) -> void: _handle_action_event(cid, def, cs, puppet, evt, pod_key, ""),
 			"on_finish": func(_sn: String) -> void:
 				puppet.set_pants_lowered(false)
+				_release_hygiene_lock(cid, cs)
+				var next_fk: String = _wp_hygiene_fixture_key(str(cs.get("target_wp", "")))
+				if not next_fk.is_empty():
+					_try_acquire_hygiene_lock(cid, cs, next_fk)
 				_flush_pending_path(cs, node, start_w)
 		})
 		return
@@ -3234,6 +3714,10 @@ func _transition_crew_to_waypoint(
 			"on_event": func(evt: Dictionary) -> void: _handle_action_event(cid, def, cs, puppet, evt, pod_key, ""),
 			"on_finish": func(_sn: String) -> void:
 				puppet.set_shower_active(false)
+				_release_hygiene_lock(cid, cs)
+				var next_fk: String = _wp_hygiene_fixture_key(str(cs.get("target_wp", "")))
+				if not next_fk.is_empty():
+					_try_acquire_hygiene_lock(cid, cs, next_fk)
 				_flush_pending_path(cs, node, start_w)
 		})
 		return
@@ -3250,13 +3734,33 @@ func _transition_crew_to_waypoint(
 	cs["action_status_text"] = ""
 	cs["last_station_key"] = ""
 
+	# Per-fixture live occupancy gate: if target hygiene fixture is occupied, wait cleanly outside hygiene door!
+	var dest_fk: String = _wp_hygiene_fixture_key(target_wp)
+	if dest_fk.is_empty():
+		_release_hygiene_lock(cid, cs)
+		cs["waiting_for_fixture"] = ""
+		cs["waiting_target_wp"] = ""
+	elif not _try_acquire_hygiene_lock(cid, cs, dest_fk):
+		var wait_wp: String = _wait_wp_for_fixture_key(dest_fk)
+		cs["waiting_for_fixture"] = dest_fk
+		cs["waiting_target_wp"] = target_wp
+		cs["waiting_timer"] = 0.0
+		cs["activity"] = "Waiting for %s (Occupied)" % _fixture_display_name(dest_fk)
+		cs["target_wp"] = target_wp
+		cs["path"] = _build_trimmed_path(node.position, wait_wp) if _waypoints.has(wait_wp) else ([] as Array[String])
+		cs["chat_timer"] = 0.0
+		cs["chat_partner"] = ""
+		return
+	else:
+		cs["waiting_for_fixture"] = ""
+		cs["waiting_target_wp"] = ""
+
 	# When heading to bed for sleep at live speed, walk to `<berth>_side` first so `get_into_bed` starts cleanly at aisle!
 	var nav_goal: String = target_wp
 	if allow_choreo and target_wp == berth_wp and _waypoints.has(berth_wp + "_side"):
 		nav_goal = berth_wp + "_side"
-	var start_wp: String = _nearest_waypoint(node.position)
 	cs["target_wp"] = target_wp
-	cs["path"] = _find_path(start_wp, nav_goal)
+	cs["path"] = _build_trimmed_path(node.position, nav_goal)
 	cs["chat_timer"] = 0.0
 	cs["chat_partner"] = ""
 
@@ -3551,10 +4055,14 @@ func command_crew_routine(crew_id: String, routine_cmd: String, arg: String = ""
 
 	var hab: String = str(def["hab"])
 	var berth_wp: String = str(def["berth_wp"])
-	var slot_i: int = int(def.get("hab_slot", 0))
-	var pod_tag: String = "hyg_w" if (slot_i % 2 == 0) else "hyg_e"
+	# Strict same-side hygiene pod assignment (West berths -> hyg_w, East berths -> hyg_e!)
+	var pod_tag: String = str(CREW_HYGIENE_SIDE.get(crew_id, "hyg_w"))
 	var pod_key: String = "%s:%s" % [hab, pod_tag]
 	var sink_fk: String = "%s:galley_sink" % hab
+	_release_hygiene_lock(crew_id, cs)
+	cs["waiting_for_fixture"] = ""
+	cs["waiting_target_wp"] = ""
+	cs["waiting_timer"] = 0.0
 
 	var q: Array[Dictionary] = []
 
@@ -3669,6 +4177,7 @@ func clear_crew_routine_override(crew_id: String) -> void:
 	var cs: Dictionary = _crew_state[crew_id]
 	var puppet: PuppetScript = cs["puppet"] as PuppetScript
 	_release_crew_fixtures_if_any(cs)
+	_release_hygiene_lock(crew_id, cs)
 	if puppet != null:
 		if puppet.is_playing_action_sequence():
 			puppet.stop_action_sequence(false)
@@ -3678,6 +4187,9 @@ func clear_crew_routine_override(crew_id: String) -> void:
 	cs["debug_step_lbl"] = ""
 	cs["debug_queue"] = [] as Array[Dictionary]
 	cs["debug_hold_timer"] = 0.0
+	cs["waiting_for_fixture"] = ""
+	cs["waiting_target_wp"] = ""
+	cs["waiting_timer"] = 0.0
 	cs["in_toilet_stall"] = false
 	cs["in_shower_stall"] = false
 	cs["action_status_text"] = ""
@@ -3722,39 +4234,50 @@ func _step_debug_override_for_crew(
 			_advance_debug_queue(cid, def, cs, puppet, node)
 		return false
 
-	# 2. Active Walk step (real unscaled 1.25 m/s path traversal from current world pos!)
+	# 2. Active Walk / Stair-Climb step (unified stair kinematics + corner smoothing!)
 	var path_arr: Array = cs["path"] as Array
 	if not path_arr.is_empty():
-		var budget: float = dt * WALK_SPEED_REAL_MPS
-		var moved_dist: float = 0.0
-		while budget > 0.00001 and not path_arr.is_empty():
-			var next_wp_id: String = str(path_arr[0])
-			var next_pos: Vector3 = _waypoints[next_wp_id] as Vector3
-			var to_next: Vector3 = next_pos - node.position
-			var dist: float = to_next.length()
-			if dist <= budget:
-				node.position = next_pos
-				budget -= dist
-				moved_dist += dist
-				cs["current_wp"] = next_wp_id
-				path_arr.pop_front()
-			else:
-				var dir: Vector3 = to_next / dist
-				node.position += dir * budget
-				moved_dist += budget
-				var flat_len_sq: float = dir.x * dir.x + dir.z * dir.z
-				if flat_len_sq > 0.0001:
-					node.rotation.y = lerp_angle(node.rotation.y, atan2(-dir.x, -dir.z), clampf(dt * 12.0, 0.25, 1.0))
-				budget = 0.0
-		cs["path"] = path_arr
-		var spd: float = (moved_dist / dt) if dt > 0.0001 else WALK_SPEED_REAL_MPS
+		var mv: Dictionary = _advance_crew_along_path(cid, cs, node, dt)
+		var moved_dist: float = float(mv["moved"])
+		var spd: float = float(mv["speed"])
+		var sdir: int = int(mv["stair_dir"])
+		var sstep: float = float(mv["stair_step"])
+		var wpose: String = PuppetScript.POSE_STAIR_UP if sdir > 0 else (PuppetScript.POSE_STAIR_DOWN if sdir < 0 else PuppetScript.POSE_WALK)
 		if puppet != null:
-			puppet.set_activity_pose(PuppetScript.POSE_WALK, dt, spd, Vector3.INF, moved_dist)
-		cs["pose"] = PuppetScript.POSE_WALK
+			puppet.set_activity_pose(wpose, dt, spd, Vector3.INF, moved_dist, sstep)
+		cs["pose"] = wpose
+		path_arr = cs["path"] as Array
 		if path_arr.is_empty():
 			arrived = true
-			_advance_debug_queue(cid, def, cs, puppet, node)
+			if str(cs.get("waiting_for_fixture", "")).is_empty():
+				_advance_debug_queue(cid, def, cs, puppet, node)
 		return arrived
+
+	# 2b. Waiting cleanly outside hygiene door while another crewmember (or player) occupies that exact fixture!
+	var wait_fk: String = str(cs.get("waiting_for_fixture", ""))
+	if not wait_fk.is_empty():
+		cs["waiting_timer"] = float(cs.get("waiting_timer", 0.0)) + dt
+		var wait_lbl: String = "Waiting for %s (Occupied)" % _fixture_display_name(wait_fk)
+		cs["activity"] = wait_lbl
+		cs["debug_step_lbl"] = wait_lbl
+		if _try_acquire_hygiene_lock(cid, cs, wait_fk):
+			var goal_wp: String = str(cs.get("waiting_target_wp", ""))
+			cs["waiting_for_fixture"] = ""
+			cs["waiting_target_wp"] = ""
+			cs["waiting_timer"] = 0.0
+			if not goal_wp.is_empty() and _waypoints.has(goal_wp):
+				cs["target_wp"] = goal_wp
+				cs["path"] = _build_trimmed_path(node.position, goal_wp)
+				cs["activity"] = "Entering %s" % _fixture_display_name(wait_fk)
+				cs["debug_step_lbl"] = str(cs["activity"])
+				return false
+		var cur_w: String = str(cs.get("current_wp", ""))
+		if _wp_facing.has(cur_w):
+			node.rotation.y = lerp_angle(node.rotation.y, float(_wp_facing[cur_w]), clampf(dt * 8.0, 0.0, 1.0))
+		if puppet != null:
+			puppet.set_activity_pose(PuppetScript.POSE_IDLE, dt, 0.0, Vector3.INF, 0.0)
+		cs["pose"] = PuppetScript.POSE_IDLE
+		return false
 
 	# 3. Hold final state cleanly for inspection before auto-resuming live schedule!
 	var hold_t: float = float(cs.get("debug_hold_timer", 0.0))
@@ -3798,8 +4321,22 @@ func _advance_debug_queue(
 			if not _waypoints.has(goal_wp):
 				_advance_debug_queue(cid, def, cs, puppet, node)
 				return
-			var start_wp: String = _nearest_waypoint(node.position)
-			var p_wps: Array[String] = _find_path(start_wp, goal_wp)
+			var dest_fk: String = _wp_hygiene_fixture_key(goal_wp)
+			if dest_fk.is_empty():
+				_release_hygiene_lock(cid, cs)
+			elif not _try_acquire_hygiene_lock(cid, cs, dest_fk):
+				# Exact fixture is occupied -> walk to hallway wait spot outside hygiene door & hold until free!
+				var wait_wp: String = _wait_wp_for_fixture_key(dest_fk)
+				var wait_lbl: String = "Waiting for %s (Occupied)" % _fixture_display_name(dest_fk)
+				cs["waiting_for_fixture"] = dest_fk
+				cs["waiting_target_wp"] = goal_wp
+				cs["waiting_timer"] = 0.0
+				cs["debug_step_lbl"] = wait_lbl
+				cs["activity"] = wait_lbl
+				cs["target_wp"] = wait_wp
+				cs["path"] = _build_trimmed_path(node.position, wait_wp) if _waypoints.has(wait_wp) else ([] as Array[String])
+				return
+			var p_wps: Array[String] = _build_trimmed_path(node.position, goal_wp)
 			cs["target_wp"] = goal_wp
 			cs["path"] = p_wps
 			cs["privacy_door"] = str(step.get("priv_door", ""))
@@ -3854,10 +4391,12 @@ func _advance_debug_queue(
 						cs["outfit"] = tgt_o
 					if bool(step.get("clear_toilet", false)):
 						cs["in_toilet_stall"] = false
+						_release_hygiene_lock(cid, cs)
 						if puppet != null:
 							puppet.set_pants_lowered(false)
 					if bool(step.get("clear_shower", false)):
 						cs["in_shower_stall"] = false
+						_release_hygiene_lock(cid, cs)
 						if puppet != null:
 							puppet.set_shower_active(false)
 					if not stop_fk.is_empty():
@@ -3865,6 +4404,8 @@ func _advance_debug_queue(
 						if fc2 != null:
 							fc2.call("set_faucet_running", stop_fk, false)
 						cs["active_faucet_key"] = ""
+					if seq_a == "vanity_wash_hands" or seq_a == "vanity_towel_dry" or seq_a == "vanity_groom_hair":
+						_release_hygiene_lock(cid, cs)
 			}
 			if step.has("max_dur"):
 				opts["max_duration"] = float(step["max_dur"])

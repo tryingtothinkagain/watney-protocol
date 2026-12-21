@@ -593,14 +593,17 @@ func _run() -> void:
 			var hr: Dictionary = gr[hk] as Dictionary
 			if str(hr["dinner_cook"]) == str(hr["dinner_dish"]):
 				roster_ok = false
-		# Check zero pod double-booking across all 3 habs x 2 pods!
+		# Check zero per-side, per-fixture hygiene double-booking across all 3 habs x 2 sides x 3 fixtures!
 		var pbs: Dictionary = sc_chk["pod_bookings"] as Dictionary
 		for hk in ["H1", "H2_PLAYER", "H3"]:
-			for pi in range(2):
-				var ivs: Array = (pbs[hk] as Array)[pi] as Array
-				for k in range(ivs.size() - 1):
-					if float((ivs[k] as Array)[1]) > float((ivs[k + 1] as Array)[0]) + 0.001:
-						pod_double_bookings += 1
+			var hab_d: Dictionary = pbs[hk] as Dictionary
+			for side_k in ["hyg_w", "hyg_e"]:
+				var side_d: Dictionary = hab_d[side_k] as Dictionary
+				for fix_k in ["toilet", "shower", "vanity"]:
+					var ivs: Array = side_d[fix_k] as Array
+					for k in range(ivs.size() - 1):
+						if float((ivs[k] as Array)[1]) > float((ivs[k + 1] as Array)[0]) + 0.001:
+							pod_double_bookings += 1
 		# Check zero gym equipment collisions in Window 1 & Window 2
 		var gw: Dictionary = sc_chk["gym_windows"] as Dictionary
 		var w1_seen: Dictionary = {}
@@ -1156,6 +1159,177 @@ func _run() -> void:
 	_assert(tessa_orient_outfit == "work" and sprout_dressed_ok,
 		"Event outfit overrides enforced (Tessa orientation='%s', First Sprout all dressed=%s)" % [tessa_orient_outfit, str(sprout_dressed_ok)])
 
+	print("\n[7/7] Verifying Wave 1 Overhaul: Stair Kinematics, Strict Same-Side Hygiene Queue & Dijkstra Obstacle-Free Pathing...")
+	# 7A. Stair-Climbing Kinematics (UP + DOWN): tread-locked 56.2-deg slope, 0.62 m/s speed, POSE_STAIR_UP/DOWN, ZERO guardrail clip!
+	clock.call("set_time", 1, 540.0) # 09:00: Keiko in H2 basement lab (y=-2.68)
+	crew._snap_all_to_current_time()
+	crew.command_crew_routine("keiko", "bedtime")
+	var saw_stair_up := false
+	var stair_up_slope_ok := true
+	var stair_up_yaw_ok := true
+	var guardrail_clip := false
+	for _su in range(260):
+		crew.step_real(0.10)
+		var kp: Vector3 = keiko_n.position
+		var kpose: String = str((crew._crew_state["keiko"] as Dictionary).get("pose", ""))
+		if kp.y > -2.50 and kp.y < 0.05:
+			if kpose == "stair_up":
+				saw_stair_up = true
+			var u_exp: float = clampf((1.04 - kp.x) / 2.08, 0.0, 1.0)
+			var y_exp: float = lerpf(-2.68, 0.19, u_exp)
+			if absf(kp.y - y_exp) > 0.04 or absf(kp.z - 1.35) > 0.04:
+				stair_up_slope_ok = false
+			if absf(wrapf(keiko_n.rotation.y - PI * 0.5, -PI, PI)) > 0.25:
+				stair_up_yaw_ok = false
+		elif absf(kp.y - 0.19) < 0.05:
+			# Living deck: MUST NEVER enter stairwell guardrail box x in [-0.92..+1.08], z in [0.65..2.05]
+			if kp.x > -0.92 and kp.x < 1.08 and kp.z > 0.65 and kp.z < 2.05:
+				guardrail_clip = true
+		if kp.y > 0.15 and kp.x < -3.0:
+			break
+	crew.command_crew_routine("keiko", "go_to_lab")
+	var saw_stair_down := false
+	var stair_down_yaw_ok := true
+	for _sd in range(260):
+		crew.step_real(0.10)
+		var kp2: Vector3 = keiko_n.position
+		var kpose2: String = str((crew._crew_state["keiko"] as Dictionary).get("pose", ""))
+		if kp2.y > -2.50 and kp2.y < 0.05:
+			if kpose2 == "stair_down":
+				saw_stair_down = true
+			if absf(wrapf(keiko_n.rotation.y - (-PI * 0.5), -PI, PI)) > 0.25:
+				stair_down_yaw_ok = false
+		elif absf(kp2.y - 0.19) < 0.05:
+			if kp2.x > -0.92 and kp2.x < 1.08 and kp2.z > 0.65 and kp2.z < 2.05:
+				guardrail_clip = true
+		if kp2.y < -2.60 and kp2.x < -2.0:
+			break
+	crew.command_crew_routine("keiko", "resume_schedule")
+	_assert(saw_stair_up and saw_stair_down and stair_up_slope_ok and stair_up_yaw_ok and stair_down_yaw_ok and not guardrail_clip,
+		"Ship's stair kinematics verified (up=%s, down=%s, slope=%s, yaw_up=%s, yaw_dn=%s, zero_rail_clip=%s)" % [
+			str(saw_stair_up), str(saw_stair_down), str(stair_up_slope_ok), str(stair_up_yaw_ok), str(stair_down_yaw_ok), str(not guardrail_clip)
+		])
+
+	# 7B. Strict Same-Side Hygiene Assignment Across ALL 11 Crew (Sols 1..7 + [F9] Debug Commands!)
+	var same_side_violations := 0
+	for s_side in range(1, 8):
+		var sc_s: Dictionary = CrewRoutines.build_sol_schedule(s_side)
+		var blks_s: Dictionary = sc_s["blocks"] as Dictionary
+		for def_s in CrewRoutines.CREW_DEFS:
+			var cid_s: String = str(def_s["id"])
+			var req_side: String = str(CrewRoutines.CREW_HYGIENE_SIDE[cid_s])
+			var bad_side: String = "hyg_e" if req_side == "hyg_w" else "hyg_w"
+			for b_v in (blks_s[cid_s] as Array):
+				var bwp: String = str((b_v as Dictionary)["wp"])
+				if bwp.contains(bad_side):
+					same_side_violations += 1
+	for def_f9 in CrewRoutines.CREW_DEFS:
+		var cid_f9: String = str(def_f9["id"])
+		var req_s9: String = str(CrewRoutines.CREW_HYGIENE_SIDE[cid_f9])
+		var bad_s9: String = "hyg_e" if req_s9 == "hyg_w" else "hyg_w"
+		crew.command_crew_routine(cid_f9, "use_restroom")
+		var q9: Array = (crew._crew_state[cid_f9] as Dictionary).get("debug_queue", []) as Array
+		var tw9: String = str((crew._crew_state[cid_f9] as Dictionary).get("target_wp", ""))
+		if tw9.contains(bad_s9):
+			same_side_violations += 1
+		for st9 in q9:
+			if str((st9 as Dictionary).get("wp", "")).contains(bad_s9):
+				same_side_violations += 1
+		crew.clear_crew_routine_override(cid_f9)
+	_assert(same_side_violations == 0, "ZERO cross-side hygiene violations across all 11 crew x 7 sols + [F9] commands (violations=%d)" % same_side_violations)
+
+	# 7C. Live Per-Fixture Contention & Hallway Wait Queue (Tessa + Keiko simultaneously want H2 West Restroom!)
+	clock.call("set_time", 1, 540.0)
+	crew._snap_all_to_current_time()
+	var tessa_n: Node3D = crew.get_crew_node("tessa")
+	tessa_n.position = crew._waypoints["h2_corridor_w_n"]
+	keiko_n.position = crew._waypoints["h2_corridor_w_s"]
+	crew.command_crew_routine("tessa", "use_restroom")
+	crew.command_crew_routine("keiko", "use_restroom")
+	var saw_keiko_waiting := false
+	var saw_overlap_in_toilet := false
+	var saw_keiko_entered_after := false
+	for _wq in range(280):
+		crew.step_real(0.10)
+		var t_cs: Dictionary = crew._crew_state["tessa"] as Dictionary
+		var k_cs: Dictionary = crew._crew_state["keiko"] as Dictionary
+		var k_act: String = str(k_cs.get("activity", ""))
+		if k_act.contains("Waiting for Restroom"):
+			saw_keiko_waiting = true
+		if bool(t_cs.get("in_toilet_stall", false)) and bool(k_cs.get("in_toilet_stall", false)):
+			saw_overlap_in_toilet = true
+		if saw_keiko_waiting and bool(k_cs.get("in_toilet_stall", false)):
+			saw_keiko_entered_after = true
+			break
+	# Independent per-fixture check: Tessa holds H2_PLAYER:hyg_w:shower -> Keiko CAN acquire H2_PLAYER:hyg_w:toilet concurrently!
+	crew.clear_crew_routine_override("tessa")
+	crew.clear_crew_routine_override("keiko")
+	var sh_lock_ok: bool = crew._try_acquire_hygiene_lock("tessa", crew._crew_state["tessa"], "H2_PLAYER:hyg_w:shower")
+	var tl_concurrent_ok: bool = crew._try_acquire_hygiene_lock("keiko", crew._crew_state["keiko"], "H2_PLAYER:hyg_w:toilet")
+	var sh_blocked_ok: bool = not crew._try_acquire_hygiene_lock("keiko", crew._crew_state["keiko"], "H2_PLAYER:hyg_w:shower")
+	crew._release_hygiene_lock("tessa", crew._crew_state["tessa"])
+	crew._release_hygiene_lock("keiko", crew._crew_state["keiko"])
+	_assert(saw_keiko_waiting and not saw_overlap_in_toilet and saw_keiko_entered_after and sh_lock_ok and tl_concurrent_ok and sh_blocked_ok,
+		"Per-fixture hygiene lock & hallway wait queue verified (waited=%s, zero_overlap=%s, entered_after=%s, concurrent_shower_toilet=%s)" % [
+			str(saw_keiko_waiting), str(not saw_overlap_in_toilet), str(saw_keiko_entered_after), str(sh_lock_ok and tl_concurrent_ok and sh_blocked_ok)
+		])
+
+	# 7D. Automated Geometric Obstacle-Clear Pathing & Dijkstra Audit (ALL living-deck edges across H1, H2, H3!)
+	var edge_collisions: Array[String] = []
+	var hab_origins := {"": -30.0, "h2_": 0.0, "h3_": 30.0}
+	for pfx_v in hab_origins.keys():
+		var pfx_s: String = str(pfx_v)
+		var hx_o: float = float(hab_origins[pfx_v])
+		# Obstacle AABBs in hab-local (x0, x1, z0, z1)
+		var obs_aabbs: Array[Array] = [
+			["stair_guardrail", -0.92, 1.08, 0.66, 2.04],
+			["dining_table", 4.48, 6.62, 3.10, 4.00],
+			["lounge_sofa_e", -7.90, -7.14, 2.18, 4.94],
+			["hyg_w_sh_wing", -1.07, -0.15, -3.39, -3.31],
+			["hyg_w_tl_wing", -1.07, -0.15, -1.29, -1.21],
+			["hyg_e_sh_wing", 0.15, 1.07, -3.39, -3.31],
+			["hyg_e_tl_wing", 0.15, 1.07, -1.29, -1.21],
+		]
+		if pfx_s == "h3_":
+			obs_aabbs.append(["h3_game_table", -5.80, -4.90, 3.54, 4.26])
+		for wp_a_v in crew._edges.keys():
+			var wp_a: String = str(wp_a_v)
+			if pfx_s == "" and (wp_a.begins_with("h2_") or wp_a.begins_with("h3_") or wp_a.begins_with("tunnel_")):
+				continue
+			if pfx_s != "" and not wp_a.begins_with(pfx_s):
+				continue
+			var pa: Vector3 = crew._waypoints[wp_a] as Vector3
+			if absf(pa.y - 0.19) > 0.05:
+				continue
+			for wp_b_v in (crew._edges[wp_a] as Array):
+				var wp_b: String = str(wp_b_v)
+				if wp_b <= wp_a:
+					continue
+				var pb: Vector3 = crew._waypoints[wp_b] as Vector3
+				if absf(pb.y - 0.19) > 0.05:
+					continue
+				var ax: float = pa.x - hx_o
+				var az: float = pa.z
+				var bx: float = pb.x - hx_o
+				var bz: float = pb.z
+				for ob in obs_aabbs:
+					var ob_name: String = str(ob[0])
+					# Allow the final front-entry step onto the sofa cushion itself (lounge_front_* -> lounge_tv_1/2 from x < -7.94)
+					if ob_name == "lounge_sofa_e" and ((wp_a.contains("lounge_tv_") and wp_b.contains("lounge_front_")) or (wp_b.contains("lounge_tv_") and wp_a.contains("lounge_front_"))):
+						continue
+					if _seg_intersects_rect(ax, az, bx, bz, float(ob[1]), float(ob[2]), float(ob[3]), float(ob[4])):
+						edge_collisions.append("%s->%s hits %s" % [wp_a, wp_b, ob_name])
+	# Dijkstra sanity: Berth 2 -> Stairs MUST go via corridor_w_mouth -> stair_approach_w (NEVER overshooting to corridor_w_mid z=2.55!)
+	var b2_to_stair: Array = crew._find_path("h2_berth_keiko_door", "h2_stair_lip_top")
+	var b2_direct_ok: bool = b2_to_stair.has("h2_corridor_w_mouth") and not b2_to_stair.has("h2_corridor_w_mid")
+	# Common East -> Stairs MUST go around North of guardrail via common_center -> common_w -> stair_approach_w!
+	var ce_to_stair: Array = crew._find_path("h2_common_e", "h2_stair_lip_top")
+	var ce_around_rail_ok: bool = ce_to_stair.has("h2_common_w") and ce_to_stair.has("h2_stair_approach_w")
+	_assert(edge_collisions.is_empty() and b2_direct_ok and ce_around_rail_ok,
+		"Obstacle-free living graph & Dijkstra verified (collisions=%d %s, b2_direct=%s, around_rail=%s)" % [
+			edge_collisions.size(), str(edge_collisions.slice(0, 4)), str(b2_direct_ok), str(ce_around_rail_ok)
+		])
+
 	# Sealed-Hab PVS Culling Regression Guard: ALL 11 indoor crew MUST stay visible in tree inside sealed H1
 	# (both sleeping at 02:00 AND awake at 10:30) while exterior MarsGround & Starship_Ship4 are PVS-culled!
 	var wp_pvs := main_inst.get_node_or_null("WalkPlayer") as CharacterBody3D
@@ -1187,3 +1361,35 @@ func _run() -> void:
 	else:
 		print("[FAILED] test_crew_routines_and_lighting.gd: %d failure(s)" % _failures)
 		quit(1)
+
+
+static func _seg_intersects_rect(
+	ax: float, az: float, bx: float, bz: float,
+	rx0: float, rx1: float, rz0: float, rz1: float
+) -> bool:
+	# Liang-Barsky 2D line segment vs AABB intersection test
+	var dx: float = bx - ax
+	var dz: float = bz - az
+	var t0: float = 0.0
+	var t1: float = 1.0
+	var ps := [-dx, dx, -dz, dz]
+	var qs := [ax - rx0, rx1 - ax, az - rz0, rz1 - az]
+	for i in range(4):
+		var p: float = float(ps[i])
+		var q: float = float(qs[i])
+		if absf(p) < 1e-6:
+			if q < 0.0:
+				return false
+		else:
+			var r: float = q / p
+			if p < 0.0:
+				if r > t1:
+					return false
+				if r > t0:
+					t0 = r
+			else:
+				if r < t0:
+					return false
+				if r < t1:
+					t1 = r
+	return t0 <= t1

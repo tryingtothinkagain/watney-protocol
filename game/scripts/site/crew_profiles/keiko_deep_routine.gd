@@ -9,6 +9,7 @@ extends RefCounted
 ## rotating galley cook/dish duties, 3-window gym + shower rituals, and Sol-7 Rest Day housekeeping.
 
 const HAB_ID := "H2_PLAYER"
+const MY_HYG_SIDE := "hyg_w" # Berth 2 (West side) -> strictly uses H2 West hygiene pod!
 const END_OF_TIMELINE := 1600.0
 
 
@@ -48,23 +49,33 @@ static func _blk(
 	}
 
 
-static func _reserve_pod(pod_allocator: Callable, hab: String, desired_start: float, duration: float) -> Dictionary:
+static func _reserve_pod(
+	pod_allocator: Callable,
+	hab: String,
+	desired_start: float,
+	duration: float,
+	fix_a: String = "toilet",
+	dur_a: float = -1.0,
+	fix_b: String = "vanity",
+	dur_b: float = 0.0
+) -> Dictionary:
+	var eff_da: float = dur_a if dur_a > 0.0 else duration
+	var eff_db: float = dur_b if dur_b > 0.0 else maxf(0.0, duration - eff_da)
 	if pod_allocator.is_valid():
 		var argc: int = pod_allocator.get_argument_count()
 		var res: Variant = null
-		if argc == 2:
+		if argc >= 6:
+			res = pod_allocator.call(MY_HYG_SIDE, fix_a, eff_da, fix_b, eff_db, desired_start)
+		elif argc == 2:
 			res = pod_allocator.call(desired_start, duration)
 		else:
 			res = pod_allocator.call(hab, desired_start, duration)
 		if res is Dictionary:
 			var d: Dictionary = res as Dictionary
-			var tag: String = str(d.get("tag", "hyg_w"))
-			if tag != "hyg_w" and tag != "hyg_e":
-				tag = "hyg_w" if int(d.get("pod", 0)) == 0 else "hyg_e"
 			var st: float = float(d.get("start", desired_start))
 			var en: float = float(d.get("end", st + duration))
-			return {"tag": tag, "start": st, "end": maxf(st + 0.5, en)}
-	return {"tag": "hyg_w", "start": desired_start, "end": desired_start + duration}
+			return {"tag": MY_HYG_SIDE, "start": st, "end": maxf(st + 0.5, en)}
+	return {"tag": MY_HYG_SIDE, "start": desired_start, "end": desired_start + duration}
 
 
 static func _hab_prefix(hab: String) -> String:
@@ -144,8 +155,8 @@ static func _append_shower_ritual(
 		"h2_berth_keiko_wardrobe", "Grabbing Bath Wrap",
 		"CHANGE_CLOTHES", "towel", "shower", bed_state, "berth"
 	)
-	# 2. Zero-collision hygiene pod reservation: 7.0 min shower + 3.0 min towel dry & comb hair
-	var slot: Dictionary = _reserve_pod(pod_allocator, HAB_ID, cur_t, 10.0)
+	# 2. Zero-collision West-side per-fixture reservation: 7.0 min shower + 3.0 min vanity dry & comb hair
+	var slot: Dictionary = _reserve_pod(pod_allocator, HAB_ID, cur_t, 10.0, "shower", 7.0, "vanity", 3.0)
 	var sh_start: float = float(slot["start"])
 	var sh_end: float = float(slot["end"])
 	var tag: String = str(slot["tag"])
@@ -250,7 +261,7 @@ static func build_deep_schedule(
 	var vanity_dur: float = 4.0
 	var hair_dur: float = 2.0
 	var m_hyg_tot: float = toilet_dur + vanity_dur + hair_dur
-	var m_slot: Dictionary = _reserve_pod(pod_allocator, HAB_ID, cur_t, m_hyg_tot)
+	var m_slot: Dictionary = _reserve_pod(pod_allocator, HAB_ID, cur_t, m_hyg_tot, "toilet", toilet_dur, "vanity", vanity_dur + hair_dur)
 	var m_start: float = float(m_slot["start"])
 	var m_tag: String = str(m_slot["tag"])
 	if m_start > cur_t + 0.5:
@@ -420,7 +431,7 @@ static func build_deep_schedule(
 
 		# Splice AM & PM Restroom + Mandatory Handwash cleanly into rest day
 		for t_req: float in [maxf(dust_end + 25.0, am_toilet_target), pm_toilet_target]:
-			var r_slot: Dictionary = _reserve_pod(pod_allocator, HAB_ID, t_req, 5.0)
+			var r_slot: Dictionary = _reserve_pod(pod_allocator, HAB_ID, t_req, 5.0, "toilet", 3.0, "vanity", 2.0)
 			var rs: float = float(r_slot["start"])
 			var re: float = float(r_slot["end"])
 			var rtag: String = str(r_slot["tag"])
@@ -493,7 +504,7 @@ static func build_deep_schedule(
 		cur_t = shift_end
 
 		# Splice AM & PM Workday Restrooms (3.0 min toilet + 2.0 min mandatory handwash!)
-		var am_slot: Dictionary = _reserve_pod(pod_allocator, HAB_ID, am_toilet_target, 5.0)
+		var am_slot: Dictionary = _reserve_pod(pod_allocator, HAB_ID, am_toilet_target, 5.0, "toilet", 3.0, "vanity", 2.0)
 		var am_s: float = float(am_slot["start"])
 		var am_e: float = float(am_slot["end"])
 		var am_tag: String = str(am_slot["tag"])
@@ -501,7 +512,7 @@ static func build_deep_schedule(
 			blocks = _splice_block(blocks, _blk(am_s, am_s + 3.0, "h2_" + am_tag + "_toilet", "Restroom Break", "HYGIENE_TOILET", "", "work", "made", am_tag))
 			blocks = _splice_block(blocks, _blk(am_s + 3.0, am_e, "h2_" + am_tag + "_vanity", "Handwash (Vanity)", "HYGIENE_VANITY", "", "work", "made", am_tag))
 
-		var pm_slot: Dictionary = _reserve_pod(pod_allocator, HAB_ID, pm_toilet_target, 5.0)
+		var pm_slot: Dictionary = _reserve_pod(pod_allocator, HAB_ID, pm_toilet_target, 5.0, "toilet", 3.0, "vanity", 2.0)
 		var pm_s: float = float(pm_slot["start"])
 		var pm_e: float = float(pm_slot["end"])
 		var pm_tag: String = str(pm_slot["tag"])
@@ -620,7 +631,7 @@ static func build_deep_schedule(
 	# 9. BEDTIME WIND-DOWN, PRE-BED HYGIENE, PAJAMAS, SHEETS & SLEEP
 	# =========================================================================
 	var prebed_req: float = maxf(cur_t + 4.0, eff_bed - 11.8) # 2.8 toilet + 4.5 skincare/teeth + 3.0 pajamas + 1.5 sheets
-	var pb_slot: Dictionary = _reserve_pod(pod_allocator, HAB_ID, prebed_req, 7.3)
+	var pb_slot: Dictionary = _reserve_pod(pod_allocator, HAB_ID, prebed_req, 7.3, "toilet", 2.8, "vanity", 4.5)
 	var pb_start: float = float(pb_slot["start"])
 	var pb_end: float = float(pb_slot["end"])
 	var pb_tag: String = str(pb_slot["tag"])

@@ -11,6 +11,9 @@ extends RefCounted
 ## (09:00 = 540.0 in h2_lab_b outfit="work"; 12:15 = 735.0 at Lunch h2_galley_seat_1).
 
 
+const MY_HYG_SIDE := "hyg_w" # Berth 1 (West side) -> strictly uses H2 West hygiene pod!
+
+
 static func _hash_u32(a: int, b: int, salt: int) -> int:
 	var h: int = (a * 73856093) ^ (b * 19349663) ^ (salt * 83492791)
 	h = ((h >> 16) ^ h) * 0x45d9f3b
@@ -65,24 +68,34 @@ static func _push(
 	return end_t
 
 
-static func _alloc_pod(pod_allocator: Callable, desired_start: float, duration: float) -> Dictionary:
+static func _alloc_pod(
+	pod_allocator: Callable,
+	desired_start: float,
+	duration: float,
+	fix_a: String = "toilet",
+	dur_a: float = -1.0,
+	fix_b: String = "vanity",
+	dur_b: float = 0.0
+) -> Dictionary:
+	var eff_da: float = dur_a if dur_a > 0.0 else duration
+	var eff_db: float = dur_b if dur_b > 0.0 else maxf(0.0, duration - eff_da)
 	var res: Dictionary = {}
 	if pod_allocator.is_valid():
-		var raw: Variant = pod_allocator.call(desired_start, duration)
+		var argc: int = pod_allocator.get_argument_count()
+		var raw: Variant = null
+		if argc >= 6:
+			raw = pod_allocator.call(MY_HYG_SIDE, fix_a, eff_da, fix_b, eff_db, desired_start)
+		else:
+			raw = pod_allocator.call(desired_start, duration)
 		if raw is Dictionary:
 			res = raw as Dictionary
-	var tag: String = str(res.get("tag", "hyg_w"))
-	if tag.begins_with("h2_"):
-		tag = tag.substr(3)
-	if tag != "hyg_w" and tag != "hyg_e":
-		tag = "hyg_w"
 	var s0: float = float(res.get("start", desired_start))
 	var e0: float = float(res.get("end", s0 + duration))
 	if s0 < desired_start:
 		s0 = desired_start
 	if e0 < s0 + duration - 0.001:
 		e0 = s0 + duration
-	return {"tag": tag, "start": s0, "end": e0}
+	return {"tag": MY_HYG_SIDE, "start": s0, "end": e0}
 
 
 static func _append_shower_ritual(
@@ -102,8 +115,8 @@ static func _append_shower_ritual(
 		"Wrapping Bath Towel" if from_outfit != "shower" else "Grabbing Fresh Towel",
 		"CHANGE_CLOTHES", "towel", "shower", bed_state, "berth"
 	)
-	# Step 2: Zero-collision hygiene pod reservation (7.0 min shower + 3.0 min towel dry & retie ponytail)
-	var sh_slot: Dictionary = _alloc_pod(pod_allocator, cur, 10.0)
+	# Step 2: Zero-collision West-side per-fixture reservation (7.0 min shower + 3.0 min towel dry & retie ponytail)
+	var sh_slot: Dictionary = _alloc_pod(pod_allocator, cur, 10.0, "shower", 7.0, "vanity", 3.0)
 	var sh_s: float = float(sh_slot["start"])
 	var sh_e: float = float(sh_slot["end"])
 	var sh_tag: String = str(sh_slot["tag"])
@@ -148,7 +161,7 @@ static func _append_restroom_stop(
 ) -> float:
 	var cur: float = float(blocks[blocks.size() - 1]["end"])
 	var total_dur: float = toilet_dur + vanity_dur
-	var slot: Dictionary = _alloc_pod(pod_allocator, cur, total_dur)
+	var slot: Dictionary = _alloc_pod(pod_allocator, cur, total_dur, "toilet", toilet_dur, "vanity", vanity_dur)
 	var s0: float = float(slot["start"])
 	var e0: float = float(slot["end"])
 	var tag: String = str(slot["tag"])
@@ -220,7 +233,7 @@ static func build_deep_schedule(
 	var m_toilet_dur: float = 3.5 + _rand_unit(sol_index, 117) * 1.0 # 3.5..4.5 min
 	var m_vanity_dur: float = 4.0
 	var m_hair_dur: float = 2.0
-	var m_slot: Dictionary = _alloc_pod(pod_allocator, cur, m_toilet_dur + m_vanity_dur + m_hair_dur)
+	var m_slot: Dictionary = _alloc_pod(pod_allocator, cur, m_toilet_dur + m_vanity_dur + m_hair_dur, "toilet", m_toilet_dur, "vanity", m_vanity_dur + m_hair_dur)
 	var m_s: float = float(m_slot["start"])
 	var m_e: float = float(m_slot["end"])
 	var m_tag: String = str(m_slot["tag"])
@@ -532,7 +545,7 @@ static func build_deep_schedule(
 	var pb_hyg_dur: float = pb_toilet_dur + pb_vanity_dur # 7.3 min
 	# Leave room for 7.3 min hygiene + 3.0 min pajamas + 1.5 min sheets = 11.8 min right before eff_bed!
 	var pb_req: float = maxf(cur + 6.0, eff_bed - 12.0)
-	var pb_slot: Dictionary = _alloc_pod(pod_allocator, pb_req, pb_hyg_dur)
+	var pb_slot: Dictionary = _alloc_pod(pod_allocator, pb_req, pb_hyg_dur, "toilet", pb_toilet_dur, "vanity", pb_vanity_dur)
 	var pb_s: float = float(pb_slot["start"])
 	var pb_e: float = float(pb_slot["end"])
 	var pb_tag: String = str(pb_slot["tag"])
