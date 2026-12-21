@@ -553,13 +553,11 @@ static func build_deep_schedule(
 		blocks, cur + 3.0, "h2_berth_tessa_wardrobe", "Changing into Pajamas",
 		"CHANGE_CLOTHES", "", "sleep", "made", "berth"
 	)
-	cur = _push(
-		blocks, cur + 1.5, "h2_berth_tessa_side", "Turning Down Sheets",
-		"MAKE_BED", "", "sleep", "folded_back", ""
-	)
+	# Bedtime: directly enter sleep block — Hab1CrewRoutines plays atomic 4.6 s `get_into_bed`
+	# choreography (peels sheet back 0.0-1.4 s -> climbs in -> pulls blanket over chest -> tucked_occupied!)
 	cur = _push(
 		blocks, 1600.0, "h2_berth_tessa", "Sleeping",
-		"SLEEP_SUPINE", "", "sleep", "tucked_occupied", ""
+		"SLEEP_SUPINE", "", "sleep", "tucked_occupied", "berth"
 	)
 
 	return blocks

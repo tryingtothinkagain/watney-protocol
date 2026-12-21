@@ -1750,7 +1750,7 @@ func _tick_player_footsteps(delta: float) -> bool:
 		var step_pitch := lr_bias * _rng.randf_range(0.975, 1.025)
 		var is_out := (_current_zone == "mars_outdoor")
 		var clip := "sfx_footstep_regolith" if is_out else "sfx_footstep_tile"
-		var step_db := -11.5 if is_out else -9.0
+		var step_db := -11.5 if is_out else -24.5 # Damn near silent padded indoor sole; keep EVA regolith at -11.5 dB
 		play_sfx(clip, Vector3.ZERO, step_db, step_pitch)
 		return true
 	return false

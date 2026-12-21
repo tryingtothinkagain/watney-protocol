@@ -173,23 +173,33 @@
   },
   "outfits": {
     "work": [
-      "Outfit_Work",
+      "Outfit_Work_Top",
+      "Outfit_Work_Bottom",
       "Outfit_Shoes_Work"
     ],
     "casual": [
-      "Outfit_Casual",
+      "Outfit_Casual_Top",
+      "Outfit_Casual_Bottom",
       "Outfit_Shoes_Casual"
     ],
     "gym": [
-      "Outfit_Gym",
+      "Outfit_Gym_Top",
+      "Outfit_Gym_Bottom",
       "Outfit_Shoes_Gym"
     ],
     "sleep": [
-      "Outfit_Sleep",
+      "Outfit_Sleep_Top",
+      "Outfit_Sleep_Bottom",
       "Outfit_Shoes_Sleep"
     ],
     "shower": [
       "Outfit_Shower"
+    ],
+    "underwear": [
+      "Outfit_Underwear"
+    ],
+    "toilet_pants_down": [
+      "Outfit_Toilet_PantsDown"
     ]
   },
   "default_outfit": "work"

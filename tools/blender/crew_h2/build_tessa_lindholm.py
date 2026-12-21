@@ -64,7 +64,7 @@ from harlan_hair_groom_module import COL_UV, HairMeshAccumulator, HeadCranialRig
 OUT_GLB = REPO_ROOT / "game" / "assets" / "npc" / "tessa_lindholm.glb"
 TESSA_TEX_DIR = REPO_ROOT / "game" / "assets" / "npc" / "textures" / "tessa"
 HARLAN_ATLAS_DIR = REPO_ROOT / "game" / "assets" / "npc" / "textures" / "harlan_v2"
-QA_DIR = Path(r"C:\Users\Samuel\.gemini\antigravity\brain\5cd257d6-8992-49f6-bd17-57ade1d62bb6\scratch\h2_realism_qa\tessa")
+QA_DIR = Path(r"C:\Users\Samuel\.gemini\antigravity\brain\5cd257d6-8992-49f6-bd17-57ade1d62bb6\scratch\action_choreography_qa\tessa_garments")
 PBR_CACHE = Path(os.environ.get("TEMP", "/tmp")) / "wp_pbr_cache"
 
 OUT_GLB.parent.mkdir(parents=True, exist_ok=True)
@@ -1815,6 +1815,136 @@ class OutfitAssembler:
         return self.obj
 
 
+LOWER_BODY_BONES = frozenset({
+    "pelvis", "spine_01",
+    "thigh_l", "thigh_r", "calf_l", "calf_r",
+    "foot_l", "foot_r", "ball_l", "ball_r",
+})
+
+
+def sanitize_lower_body_weights(verts_g: np.ndarray, weights: list, allowed_bones=LOWER_BODY_BONES) -> list:
+    """
+    Guarantee ZERO arm, hand, shoulder, neck, or head bone weights ever leak onto any `_Bottom`,
+    `_Shoes`, `Outfit_Underwear` briefs, or `Outfit_Toilet_PantsDown` vertices!
+    """
+    cleaned = []
+    for i, wlist in enumerate(weights):
+        kept = [(bn, float(wt)) for (bn, wt) in wlist if bn in allowed_bones and float(wt) > 1e-6]
+        total = sum(wt for _, wt in kept)
+        if total > 1e-6:
+            cleaned.append([(bn, wt / total) for bn, wt in kept])
+        else:
+            x, y = float(verts_g[i, 0]), float(verts_g[i, 1])
+            side = "l" if x < 0.0 else "r"
+            if ("calf_" + side) in allowed_bones and y < 0.46:
+                cleaned.append([("calf_" + side, 1.0)])
+            elif ("thigh_" + side) in allowed_bones and y < 0.86:
+                cleaned.append([("thigh_" + side, 1.0)])
+            elif "pelvis" in allowed_bones:
+                cleaned.append([("pelvis", 1.0)])
+            else:
+                fb = next(iter(sorted(allowed_bones)))
+                cleaned.append([(fb, 1.0)])
+    return cleaned
+
+
+def bake_shared_top_bottom_material(
+    top_g: OutfitAssembler, top_obj, bot_g: OutfitAssembler, bot_obj, mat_name: str,
+    scans, top_occ, bot_occ, alb_size=1024, nrm_size=1024, orm_size=512,
+    ao_samples=28, custom_paint_fn=None, normal_jpg=True,
+):
+    """
+    Bake independent Cycles AO for `_Top` (without trouser overhang shadows) and `_Bottom` (without
+    coat/sweater shadows so mid-change mixes look 100% clean!), merge onto their disjoint UV regions,
+    and assign ONE shared crisp PBR material to both independent MeshInstance3D objects (zero GLB bloat!).
+    """
+    ao_top = P.bake_cycles_ao(top_obj, top_occ, size=orm_size, samples=ao_samples, fixed_samples=True)
+    ao_bot = P.bake_cycles_ao(bot_obj, bot_occ, size=orm_size, samples=ao_samples, fixed_samples=True)
+
+    def slice_rect(u0, v0, u1, v1, res):
+        x0 = max(0, int(math.floor(u0 * res)) - 2)
+        x1 = min(res, int(math.ceil(u1 * res)) + 2)
+        y0 = max(0, int(math.floor((1.0 - v1) * res)) - 2)
+        y1 = min(res, int(math.ceil((1.0 - v0) * res)) + 2)
+        return np.s_[y0:y1, x0:x1]
+
+    ao_orm = np.ones((orm_size, orm_size), dtype=np.float32)
+    for (u0, v0, u1, v1, _st) in top_g.regions:
+        s = slice_rect(u0, v0, u1, v1, orm_size)
+        ao_orm[s] = np.clip(0.26 + 0.74 * ao_top[s], 0.24, 1.0)
+    for (u0, v0, u1, v1, _st) in bot_g.regions:
+        s = slice_rect(u0, v0, u1, v1, orm_size)
+        ao_orm[s] = np.clip(0.26 + 0.74 * ao_bot[s], 0.24, 1.0)
+
+    alb = np.full((alb_size, alb_size, 3), 0.5, dtype=np.float32)
+    nrm = np.empty((nrm_size, nrm_size, 3), dtype=np.float32)
+    nrm[:] = (0.5, 0.5, 1.0)
+    orm = np.zeros((orm_size, orm_size, 3), dtype=np.float32)
+    orm[:, :, 0] = ao_orm
+    orm[:, :, 1] = 0.84
+    orm[:, :, 2] = 0.0
+
+    for (u0, v0, u1, v1, st) in (top_g.regions + bot_g.regions):
+        sa = slice_rect(u0, v0, u1, v1, alb_size)
+        sn = slice_rect(u0, v0, u1, v1, nrm_size)
+        so = slice_rect(u0, v0, u1, v1, orm_size)
+        col = S3.rgb(st["hex"])
+        rough = float(st.get("rough", 0.84))
+        metal = float(st.get("metal", 0.0))
+        scan_name = st.get("scan")
+        repeats = int(st.get("repeats", 5))
+        tint_amp = float(st.get("tint_amp", 0.65))
+        nrm_w = float(st.get("nrm_w", 0.80))
+
+        alb[sa] = col
+        orm[so][:, :, 1] = rough
+        orm[so][:, :, 2] = metal
+
+        if scan_name and scan_name in scans:
+            lum, s_nrm, s_r, s_ao = scans[scan_name]
+            t_lum = tile_scan(lum, alb_size, repeats)
+            t_nrm = tile_scan(s_nrm, nrm_size, repeats)
+            t_r = tile_scan(s_r, orm_size, repeats)
+            t_ao = tile_scan(s_ao, orm_size, repeats)
+
+            alb[sa] = np.clip(col[None, None, :] * (1.0 + tint_amp * (t_lum[sa] - 1.0))[:, :, None], 0.0, 1.0)
+            nrm[sn] = P.blend_normals_udn_01(nrm[sn], t_nrm[sn], detail_weight=nrm_w)
+            orm[so][:, :, 1] = np.clip(rough + np.clip(t_r[so] * 0.45, -0.09, 0.09), 0.12, 0.96)
+            orm[so][:, :, 0] *= (0.68 + 0.32 * t_ao[so])
+
+        mh_nrm = st.get("mh_normal")
+        if mh_nrm is not None:
+            h_n, w_n = nrm[sn].shape[:2]
+            if h_n > 2 and w_n > 2:
+                mh_rz = P.resize_bilinear(mh_nrm, h_n, w_n)
+                nrm[sn] = P.blend_normals_udn_01(mh_rz, nrm[sn], detail_weight=0.55)
+
+        mh_ao = st.get("mh_ao")
+        if mh_ao is not None:
+            h_o, w_o = orm[so].shape[:2]
+            if h_o > 2 and w_o > 2:
+                orm[so][:, :, 0] *= np.clip(0.50 + 0.50 * P.resize_bilinear(mh_ao, h_o, w_o), 0.40, 1.0)
+
+    if custom_paint_fn is not None:
+        custom_paint_fn(alb, nrm, orm)
+
+    ao_alb = P.resize_bilinear(orm[:, :, 0], alb_size, alb_size)
+    alb = np.clip(alb * (0.76 + 0.24 * ao_alb)[:, :, None], 0.0, 1.0)
+
+    img_a = P.create_packed_blender_image(f"tessa_{mat_name}_alb", alb, is_data=False, jpeg_quality=90)
+    img_n = P.create_packed_blender_image(f"tessa_{mat_name}_nrm", np.clip(nrm, 0.0, 1.0), is_data=True, jpeg_quality=92 if normal_jpg else None)
+    img_o = P.create_packed_blender_image(f"tessa_{mat_name}_orm", np.clip(orm, 0.0, 1.0), is_data=True)
+
+    mat = P.make_pbr_material(
+        f"Mat_{mat_name}", albedo_img=img_a, normal_img=img_n, orm_img=img_o,
+        normal_strength=0.82, double_sided=True,
+    )
+    for o in (top_obj, bot_obj):
+        o.data.materials.clear()
+        o.data.materials.append(mat)
+    return mat
+
+
 def extract_mh_component(fit: TessaFit, rel_path: str, comp_idx: int):
     """Fit a CC0 MakeHuman proxy onto Tessa's female anatomy and extract a single connected component."""
     verts_g, uvs, faces, link, _ = fit.proxy(rel_path, False)
@@ -1935,7 +2065,8 @@ def build_outfit_work(fit: TessaFit, scans, body_obj, hair_core_obj):
     coat_nrm, coat_ao = load_mh_cloth_maps(fit.assets, "male_casualsuit05")
     pant_nrm, pant_ao = load_mh_cloth_maps(fit.assets, "female_casualsuit01")
 
-    g = OutfitAssembler("Outfit_Work")
+    g_top = OutfitAssembler("Outfit_Work_Top")
+    g_bot = OutfitAssembler("Outfit_Work_Bottom")
 
     # A. Tailored Nordic Ice-Teal Lab Coat (from CC0 male_casualsuit05 comp 0 fitted onto Tessa's female dm!)
     cv, cuv, cf, cw = extract_mh_component(fit, "clothes/male_casualsuit05/male_casualsuit05", 0)
@@ -1956,7 +2087,6 @@ def build_outfit_work(fit: TessaFit, scans, body_obj, hair_core_obj):
 
     # Trim sleeves cleanly at mid-forearm (`elbow_span > 0.095 m`) so cuffs sit neatly rolled mid-forearm!
     keep_coat_faces = []
-    cuff_edge_rings = {"l": [], "r": []}
     el_spans = {}
     for side, sign in (("l", -1), ("r", 1)):
         el_spans[side] = S3.elbow_span(fit, cv, side)
@@ -1974,7 +2104,7 @@ def build_outfit_work(fit: TessaFit, scans, body_obj, hair_core_obj):
 
     # Slightly smooth coat vertices near rolled cuff edge & enforce zero body poke-through!
     cv = fit.enforce_clearance(cv, min_clear=0.0055)
-    g.add_component(
+    g_top.add_component(
         cv, cuv, keep_coat_faces, cw, (0.01, 0.51, 0.49, 0.99),
         {"hex": "478394", "rough": 0.85, "scan": "Fabric036", "repeats": 6, "tint_amp": 0.55, "nrm_w": 0.72, "mh_normal": coat_nrm, "mh_ao": coat_ao},
     )
@@ -1990,9 +2120,8 @@ def build_outfit_work(fit: TessaFit, scans, body_obj, hair_core_obj):
             c_pt = elbow + axis * t_s
             cuff_rows.append(S3.circle(c_pt, u * rad, v * rad, 16))
         cuff_rows = np.array(cuff_rows)
-        # Enforce clearance on rolled cuff
         cuff_rows = fit.enforce_clearance(cuff_rows.reshape(-1, 3), min_clear=0.0050).reshape(cuff_rows.shape)
-        g.add_grid(
+        g_top.add_grid(
             cuff_rows, [("lowerarm_" + side, 0.85), ("upperarm_" + side, 0.15)],
             (0.51, 0.51, 0.73, 0.73),
             {"hex": "3D7484", "rough": 0.86, "scan": "Fabric036", "repeats": 6, "tint_amp": 0.55, "nrm_w": 0.75},
@@ -2001,30 +2130,28 @@ def build_outfit_work(fit: TessaFit, scans, body_obj, hair_core_obj):
 
     # B. Fitted Slate-Charcoal Crew Under-Tee (full front panel tucked cleanly inside navy trousers at y=0.89 -> ZERO bare midriff!)
     tv, tuv, tf, tw = extract_mh_component(fit, "clothes/female_casualsuit01/female_casualsuit01", 0)
-    # Keep strictly front chest panel tucked cleanly inside navy trousers at y=0.89 (z < -0.015 -> ZERO back bleed!)
     tee_faces = [p for p in tf if all(tv[vi, 1] > 0.89 and tv[vi, 2] < -0.015 and abs(tv[vi, 0]) < 0.165 for vi, _ in p)]
-    # Tuck bottom edge slightly inward so it seats cleanly inside trouser waistband with zero overlap!
     for i in range(len(tv)):
         if tv[i, 1] < 0.975:
             t_in = max(0.0, min(1.0, (0.975 - tv[i, 1]) / 0.055))
             tv[i, 2] += 0.004 * t_in
     tv = fit.enforce_clearance(tv, min_clear=0.0036)
-    g.add_component(
+    g_top.add_component(
         tv, tuv, tee_faces, tw, (0.51, 0.75, 0.99, 0.99),
         {"hex": "38414B", "rough": 0.89, "scan": "Fabric036", "repeats": 7, "tint_amp": 0.55, "nrm_w": 0.70},
     )
 
-    # C. Dark Navy Utility Trousers (from CC0 female_casualsuit01 comp 1)
+    # C. Dark Navy Utility Trousers (`Outfit_Work_Bottom`, sanitized strictly to lower-body bones -> ZERO arm weight leak!)
     pv, puv, pf, pw = extract_mh_component(fit, "clothes/female_casualsuit01/female_casualsuit01", 1)
     pv = add_trouser_folds_g(fit, pv, ease_m=0.0045, hem_y_min=0.072, fold_amp=1.0)
     pv = fit.enforce_clearance(pv, min_clear=0.0065)
-    g.add_component(
+    pw = sanitize_lower_body_weights(pv, pw)
+    g_bot.add_component(
         pv, puv, pf, pw, (0.01, 0.01, 0.49, 0.49),
         {"hex": "1F2B3B", "rough": 0.88, "scan": "Fabric066", "repeats": 6, "tint_amp": 0.62, "nrm_w": 0.78, "mh_normal": pant_nrm, "mh_ao": pant_ao},
     )
 
-    # D. 3D Left Chest Pocket + Pipettor Pen + Embroidered Circular Nordic Geochem Patch + Matte Coat Buttons!
-    # Sample exact left-chest coat surface (-X is anatomical LEFT, -Z is forward!)
+    # D. 3D Left Chest Pocket + Pipettor Pen + Embroidered Circular Nordic Geochem Patch + Matte Coat Buttons (all on Top!)
     lc_cand = cv[(cv[:, 0] > -0.115) & (cv[:, 0] < -0.045) & (cv[:, 1] > 1.21) & (cv[:, 1] < 1.31) & (cv[:, 2] < -0.08)]
     if len(lc_cand) > 0:
         px = float(np.median(lc_cand[:, 0]))
@@ -2034,7 +2161,6 @@ def build_outfit_work(fit: TessaFit, scans, body_obj, hair_core_obj):
         px, py, pz = -0.078, 1.255, -0.158
 
     def chest_pt(dx, dy, lift):
-        # Project gently onto coat chest surface so pocket & patch hug bust curvature cleanly!
         q = np.array([px + dx, py + dy, pz - 0.02])
         d2 = (cv[:, 0] - q[0]) ** 2 + (cv[:, 1] - q[1]) ** 2
         d2[cv[:, 2] > -0.05] = 1e4
@@ -2042,24 +2168,20 @@ def build_outfit_work(fit: TessaFit, scans, body_obj, hair_core_obj):
         z_surf = float(np.average(cv[ii, 2], weights=1.0 / (d2[ii] + 1e-5)))
         return np.array([q[0], q[1], z_surf - lift], dtype=np.float64)
 
-    # Left chest pocket panel (6.8 x 8.0 cm)
     us = np.linspace(-0.034, 0.034, 5)
     vs = np.linspace(-0.044, 0.036, 5)
     pock_rows = [[chest_pt(u, v, 0.0045 if abs(u) < 0.030 and v > -0.040 else 0.0010) for u in us] for v in vs]
-    g.add_grid(
+    g_top.add_grid(
         pock_rows, [("spine_03", 1.0)], (0.75, 0.51, 0.99, 0.73),
         {"hex": "3F7889", "rough": 0.85, "scan": "Fabric036", "repeats": 6, "tint_amp": 0.50, "nrm_w": 0.70},
         wrap=False, reverse=True,
     )
 
-    # Brushed-steel precision pipettor pen clipped neatly into left breast pocket!
     pen_bot = chest_pt(0.020, 0.008, 0.0068)
     pen_top = chest_pt(0.024, 0.064, 0.0085)
-    g.add_cylinder_prop(pen_bot, pen_top, 0.0038, 8, [("spine_03", 1.0)], (0.52, 0.26, 0.72, 0.48), {"hex": "B8C0C8", "rough": 0.28, "metal": 0.82})
-    # Ice-teal plunger cap on top of pipettor pen
-    g.add_cylinder_prop(pen_top, pen_top + np.array([0.0008, 0.011, -0.001]), 0.0046, 8, [("spine_03", 1.0)], (0.52, 0.02, 0.72, 0.24), {"hex": "38A2B8", "rough": 0.34, "metal": 0.15})
+    g_top.add_cylinder_prop(pen_bot, pen_top, 0.0038, 8, [("spine_03", 1.0)], (0.52, 0.26, 0.72, 0.48), {"hex": "B8C0C8", "rough": 0.28, "metal": 0.82})
+    g_top.add_cylinder_prop(pen_top, pen_top + np.array([0.0008, 0.011, -0.001]), 0.0046, 8, [("spine_03", 1.0)], (0.52, 0.02, 0.72, 0.24), {"hex": "38A2B8", "rough": 0.34, "metal": 0.15})
 
-    # Circular Embroidered Nordic Geochem Crest Patch seated cleanly on right chest (+X)!
     patch_uv = (0.75, 0.02, 0.98, 0.25)
     rc_c = np.array([abs(px) + 0.002, py + 0.018, pz])
     d2_r = (cv[:, 0] - rc_c[0]) ** 2 + (cv[:, 1] - rc_c[1]) ** 2
@@ -2078,43 +2200,43 @@ def build_outfit_work(fit: TessaFit, scans, body_obj, hair_core_obj):
         ik = np.argpartition(d2k, 4)[:5]
         qz = float(np.average(cv[ik, 2], weights=1.0 / (d2k[ik] + 1e-5))) - 0.0035
         p_ring.append(np.array([qx, qy, qz], dtype=np.float64))
-    # Build circular patch disk face with radial UV mapped into patch_uv
-    v_mid = len(g.verts)
-    t_mid = len(g.uvs)
+    v_mid = len(g_top.verts)
+    t_mid = len(g_top.uvs)
     u0, v0, u1, v1 = patch_uv
-    g.verts.append(rc_c)
-    g.uvs.append((0.5 * (u0 + u1), 0.5 * (v0 + v1)))
-    g.weights.append([("spine_03", 1.0)])
+    g_top.verts.append(rc_c)
+    g_top.uvs.append((0.5 * (u0 + u1), 0.5 * (v0 + v1)))
+    g_top.weights.append([("spine_03", 1.0)])
     for k in range(n_p):
         ang = k * TAU / n_p
-        g.verts.append(p_ring[k])
-        g.uvs.append((0.5 * (u0 + u1) + 0.48 * (u1 - u0) * math.cos(ang), 0.5 * (v0 + v1) + 0.48 * (v1 - v0) * math.sin(ang)))
-        g.weights.append([("spine_03", 1.0)])
+        g_top.verts.append(p_ring[k])
+        g_top.uvs.append((0.5 * (u0 + u1) + 0.48 * (u1 - u0) * math.cos(ang), 0.5 * (v0 + v1) + 0.48 * (v1 - v0) * math.sin(ang)))
+        g_top.weights.append([("spine_03", 1.0)])
     for k in range(n_p):
         nk = (k + 1) % n_p
-        g.faces.append([(v_mid, t_mid), (v_mid + 1 + nk, t_mid + 1 + nk), (v_mid + 1 + k, t_mid + 1 + k)])
-    g.regions.append((u0, v0, u1, v1, {"hex": "1A3644", "rough": 0.86}))
+        g_top.faces.append([(v_mid, t_mid), (v_mid + 1 + nk, t_mid + 1 + nk), (v_mid + 1 + k, t_mid + 1 + k)])
+    g_top.regions.append((u0, v0, u1, v1, {"hex": "1A3644", "rough": 0.86}))
 
-    # 3 Matte Slate Lab Coat Buttons down front placket
     for by in (1.16, 1.06, 0.96):
         d2b = (cv[:, 0] - 0.012) ** 2 + (cv[:, 1] - by) ** 2
         d2b[cv[:, 2] > -0.04] = 1e4
         ib = np.argpartition(d2b, 4)[:5]
         bz = float(np.average(cv[ib, 2], weights=1.0 / (d2b[ib] + 1e-5))) - 0.0035
         w_b = [("spine_02", 1.0)] if by > 1.02 else [("pelvis", 1.0)]
-        g.add_disk_button(np.array([0.012, by, bz]), -Z, 0.0062, 0.0028, w_b, (0.75, 0.27, 0.98, 0.48), {"hex": "242B33", "rough": 0.48, "metal": 0.08}, n_seg=8)
+        g_top.add_disk_button(np.array([0.012, by, bz]), -Z, 0.0062, 0.0028, w_b, (0.75, 0.27, 0.98, 0.48), {"hex": "242B33", "rough": 0.48, "metal": 0.08}, n_seg=8)
 
-    work_obj = g.build_mesh(fit.arm)
+    work_top_obj = g_top.build_mesh(fit.arm)
+    work_bot_obj = g_bot.build_mesh(fit.arm)
 
     # E. Matte Black Chemical-Resistant Lab Boots (`Outfit_Shoes_Work`, strictly flush at y=0.0000 m!)
     boots_obj = build_shoes_work_boots(fit, scans, body_obj)
 
-    occ = [body_obj, hair_core_obj, work_obj, boots_obj]
-    g.bake_and_assign_material(
-        scans, occ, alb_size=1024, nrm_size=1024, orm_size=512, ao_samples=28,
+    bake_shared_top_bottom_material(
+        g_top, work_top_obj, g_bot, work_bot_obj, "Outfit_Work",
+        scans, [body_obj, hair_core_obj, work_top_obj], [body_obj, work_bot_obj, boots_obj],
+        alb_size=1024, nrm_size=1024, orm_size=512, ao_samples=28,
         custom_paint_fn=lambda a, n, o: build_nordic_geochem_patch_paint(a, n, o, patch_uv),
     )
-    return work_obj, boots_obj
+    return work_top_obj, work_bot_obj, boots_obj
 
 
 def _foot_bounds(fit: TessaFit, side: str):
@@ -2186,11 +2308,11 @@ def build_outfit_casual(fit: TessaFit, scans, body_obj, hair_core_obj):
     top_nrm, top_ao = load_mh_cloth_maps(fit.assets, "female_elegantsuit01")
     pant_nrm, pant_ao = load_mh_cloth_maps(fit.assets, "female_casualsuit01")
 
-    g = OutfitAssembler("Outfit_Casual")
+    g_top = OutfitAssembler("Outfit_Casual_Top")
+    g_bot = OutfitAssembler("Outfit_Casual_Bottom")
 
-    # A. Scandinavian Waffle-Knit Crewneck Sweater (reshaped smoothly from female_elegantsuit01 comp 0!)
+    # A. Scandinavian Waffle-Knit Crewneck Sweater (`Outfit_Casual_Top`)
     sv, suv, sf, sw = extract_mh_component(fit, "clothes/female_elegantsuit01/female_elegantsuit01", 0)
-    # Trim pointed shirt collar leaves above neck base (y > 1.442) & flare lower hem smoothly OVER trousers (ZERO rear poke-through!)
     keep_sf = [p for p in sf if all(sv[vi, 1] < 1.440 for vi, _ in p)]
     pel_z = float(fit.bones["pelvis"][2]) - 0.015
     for i in range(len(sv)):
@@ -2198,7 +2320,6 @@ def build_outfit_casual(fit: TessaFit, scans, body_obj, hair_core_obj):
         if abs(x) < 0.24 and y < 1.06:
             hem_t = max(0.0, min(1.0, (1.06 - y) / 0.12))
             sv[i, 1] -= 0.042 * (hem_t ** 1.2)
-            # Push lower sweater hem cleanly outside the indigo trouser waistband (+17.5 mm back/hips -> ZERO rear clip!)
             rad = np.array([x, 0.0, z - pel_z])
             rl = float(np.linalg.norm(rad))
             if rl > 1e-4:
@@ -2213,21 +2334,19 @@ def build_outfit_casual(fit: TessaFit, scans, body_obj, hair_core_obj):
             sv[i, 2] += (0.0024 * math.sin(68.0 * x + 1.2) * w_f) * (-1.0 if z < -0.02 else 1.0)
     sv = fit.enforce_clearance(sv, min_clear=0.0080)
 
-    g.add_component(
+    g_top.add_component(
         sv, suv, keep_sf, sw, (0.01, 0.51, 0.49, 0.99),
         {"hex": "CFC9BC", "rough": 0.91, "scan": "Fabric026", "repeats": 6, "tint_amp": 0.68, "nrm_w": 0.88, "mh_normal": top_nrm, "mh_ao": top_ao},
     )
 
-    # Knit Crewneck Upper-Chest Closure Panel (cropped tightly inside V-neck opening -> ZERO chest seam!)
     tv_c, tuv_c, tf_c, tw_c = extract_mh_component(fit, "clothes/female_casualsuit01/female_casualsuit01", 0)
     bib_faces = [p for p in tf_c if all(tv_c[vi, 1] > 1.29 and tv_c[vi, 2] < -0.05 and abs(tv_c[vi, 0]) < 0.075 for vi, _ in p)]
     tv_c = fit.enforce_clearance(tv_c, min_clear=0.0068)
-    g.add_component(
+    g_top.add_component(
         tv_c, tuv_c, bib_faces, tw_c, (0.01, 0.51, 0.49, 0.99),
         {"hex": "CFC9BC", "rough": 0.91, "scan": "Fabric026", "repeats": 6, "tint_amp": 0.68, "nrm_w": 0.88},
     )
 
-    # Cozy thick ribbed crewneck collar ring wrapping cleanly around neck base
     neck_p = fit.bones["neck_01"]
     col_rows = []
     for y_o, rx, rz_f, rz_b in (
@@ -2248,13 +2367,12 @@ def build_outfit_casual(fit: TessaFit, scans, body_obj, hair_core_obj):
         col_rows.append(ring)
     col_rows = np.array(col_rows)
     col_rows = fit.enforce_clearance(col_rows.reshape(-1, 3), min_clear=0.0055).reshape(col_rows.shape)
-    g.add_grid(
+    g_top.add_grid(
         col_rows, [("spine_03", 0.55), ("neck_01", 0.45)], (0.51, 0.51, 0.99, 0.99),
         {"hex": "C0B9AA", "rough": 0.92, "scan": "Fabric026", "repeats": 8, "tint_amp": 0.62, "nrm_w": 0.90},
         wrap=True, reverse=False,
     )
 
-    # Ribbed wrist cuffs on sweater sleeves
     for side, sign in (("l", -1), ("r", 1)):
         elb, wr = fit.bones["lowerarm_" + side], fit.bones["hand_" + side]
         ax_v = S3.unit(wr - elb)
@@ -2262,35 +2380,35 @@ def build_outfit_casual(fit: TessaFit, scans, body_obj, hair_core_obj):
         c_rows = [S3.circle(wr - ax_v * d, u * r, v * r, 14) for d, r in ((0.048, 0.042), (0.030, 0.043), (0.012, 0.041), (0.008, 0.036))]
         c_rows = np.array(c_rows)
         c_rows = fit.enforce_clearance(c_rows.reshape(-1, 3), min_clear=0.0045).reshape(c_rows.shape)
-        g.add_grid(
+        g_top.add_grid(
             c_rows, [("lowerarm_" + side, 0.85), ("hand_" + side, 0.15)], (0.51, 0.51, 0.99, 0.99),
             {"hex": "C0B9AA", "rough": 0.92, "scan": "Fabric026", "repeats": 8, "tint_amp": 0.62, "nrm_w": 0.90},
             wrap=True, reverse=(sign < 0),
         )
 
-    # B. Slate-Indigo Tapered Trousers (6.8 mm shin/calf clearance -> ZERO skin poke-through!)
+    # B. Slate-Indigo Tapered Trousers (`Outfit_Casual_Bottom`, sanitized strictly to lower-body bones!)
     pv, puv, pf, pw = extract_mh_component(fit, "clothes/female_casualsuit01/female_casualsuit01", 1)
     pv = add_trouser_folds_g(fit, pv, ease_m=0.0040, hem_y_min=0.096, fold_amp=0.90)
     pv = fit.enforce_clearance(pv, min_clear=0.0068)
-    g.add_component(
+    pw = sanitize_lower_body_weights(pv, pw)
+    g_bot.add_component(
         pv, puv, pf, pw, (0.01, 0.01, 0.49, 0.49),
         {"hex": "3B4A5E", "rough": 0.88, "scan": "Fabric066", "repeats": 6, "tint_amp": 0.60, "nrm_w": 0.78, "mh_normal": pant_nrm, "mh_ao": pant_ao},
     )
 
-    cas_obj = g.build_mesh(fit.arm)
+    cas_top_obj = g_top.build_mesh(fit.arm)
+    cas_bot_obj = g_bot.build_mesh(fit.arm)
 
     # C. Sage Felt Nordic Slippers (`Outfit_Shoes_Casual`, matching Berth 1 props, flush at y = 0.0000 m!)
     gs = OutfitAssembler("Outfit_Shoes_Casual")
     for side in ("l", "r"):
         cx, hw, zt, zh = _foot_bounds(fit, side)
         bname = "foot_" + side
-        # Warm thin suede sole (y = 0.0000 .. 0.010 m, generous enclosed toe box -> ZERO bare toe poke!)
         sole = [
             _shoe_last_ring(cx, 0.0000, hw + 0.012, zt - 0.016, zh + 0.009, 18),
             _shoe_last_ring(cx, 0.0095, hw + 0.013, zt - 0.017, zh + 0.010, 18),
         ]
         gs.add_grid(sole, bname, (0.02, 0.02, 0.48, 0.48), {"hex": "6B5A4C", "rough": 0.88, "scan": "Fabric020", "repeats": 4}, wrap=True, reverse=True, caps=True)
-        # Molded plush sage wool felt upper (`#7E927E` matching `UV_FELT_SAGE` in Berth 1!)
         felt = [
             _shoe_last_ring(cx, 0.0095, hw + 0.013, zt - 0.017, zh + 0.010, 18),
             _shoe_last_ring(cx, 0.0320, hw + 0.012, zt - 0.015, zh + 0.009, 18),
@@ -2299,7 +2417,6 @@ def build_outfit_casual(fit: TessaFit, scans, body_obj, hair_core_obj):
             _shoe_last_ring(cx, 0.0540, hw + 0.001, zt + 0.088, zh + 0.002, 18),
         ]
         gs.add_grid(felt, bname, (0.02, 0.52, 0.98, 0.98), {"hex": "7C927E", "rough": 0.93, "scan": "Fabric020", "repeats": 5, "tint_amp": 0.55, "nrm_w": 0.80}, wrap=True, reverse=True, caps=False)
-        # Soft oatmeal felt collar trim around slipper opening
         rim = [
             _shoe_last_ring(cx, 0.061, hw + 0.0055, zt + 0.070, zh + 0.0065, 18),
             _shoe_last_ring(cx, 0.069, hw + 0.0060, zt + 0.074, zh + 0.0065, 18),
@@ -2309,8 +2426,12 @@ def build_outfit_casual(fit: TessaFit, scans, body_obj, hair_core_obj):
     slip_obj = gs.build_mesh(fit.arm)
     gs.bake_and_assign_material(scans, [body_obj, slip_obj], alb_size=512, nrm_size=512, orm_size=512, ao_samples=20)
 
-    g.bake_and_assign_material(scans, [body_obj, hair_core_obj, cas_obj, slip_obj], alb_size=1024, nrm_size=1024, orm_size=512, ao_samples=28)
-    return cas_obj, slip_obj
+    bake_shared_top_bottom_material(
+        g_top, cas_top_obj, g_bot, cas_bot_obj, "Outfit_Casual",
+        scans, [body_obj, hair_core_obj, cas_top_obj], [body_obj, cas_bot_obj, slip_obj],
+        alb_size=1024, nrm_size=1024, orm_size=512, ao_samples=28,
+    )
+    return cas_top_obj, cas_bot_obj, slip_obj
 
 
 def build_outfit_gym(fit: TessaFit, scans, body_obj, hair_core_obj):
@@ -2323,11 +2444,11 @@ def build_outfit_gym(fit: TessaFit, scans, body_obj, hair_core_obj):
     tee_nrm, tee_ao = load_mh_cloth_maps(fit.assets, "female_casualsuit01")
     tig_nrm, tig_ao = load_mh_cloth_maps(fit.assets, "female_sportsuit01")
 
-    g = OutfitAssembler("Outfit_Gym")
+    g_top = OutfitAssembler("Outfit_Gym_Top")
+    g_bot = OutfitAssembler("Outfit_Gym_Bottom")
 
-    # A. Cobalt-Blue Technical Runner Tee (`female_casualsuit01` comp 0)
+    # A. Cobalt-Blue Technical Runner Tee (`Outfit_Gym_Top`)
     tv, tuv, tf, tw = extract_mh_component(fit, "clothes/female_casualsuit01/female_casualsuit01", 0)
-    # Flare bottom tee hem gently +7 mm over running tights waistband so ZERO waistband clips through tee!
     pel_z_g = float(fit.bones["pelvis"][2]) - 0.015
     for i in range(len(tv)):
         x, y, z = tv[i]
@@ -2339,42 +2460,40 @@ def build_outfit_gym(fit: TessaFit, scans, body_obj, hair_core_obj):
                 tv[i, 0] += (rad[0] / rl) * 0.0075 * ht
                 tv[i, 2] += (rad[2] / rl) * 0.0075 * ht
     tv = fit.enforce_clearance(tv, min_clear=0.0068)
-    g.add_component(
+    g_top.add_component(
         tv, tuv, tf, tw, (0.01, 0.51, 0.49, 0.99),
         {"hex": "24569C", "rough": 0.80, "scan": "Fabric061", "repeats": 7, "tint_amp": 0.48, "nrm_w": 0.72, "mh_normal": tee_nrm, "mh_ao": tee_ao},
     )
 
-    # B. Black Running Tights (`female_sportsuit01` comp 1, 6.5 mm shin/knee clearance + clean ankle cuff over socks!)
+    # B. Black Running Tights (`Outfit_Gym_Bottom`, sanitized strictly to lower-body bones!)
     lv, luv, lf, lw = extract_mh_component(fit, "clothes/female_sportsuit01/female_sportsuit01", 1)
     lv = fit.enforce_clearance(lv, min_clear=0.0065)
-    # Trim very bottom jagged ankle verts (y < 0.115) cleanly above runner sock collar so ZERO black triangle overlaps sock!
+    lw = sanitize_lower_body_weights(lv, lw)
     keep_lf = [p for p in lf if all(lv[vi, 1] > 0.112 for vi, _ in p)]
-    g.add_component(
+    g_bot.add_component(
         lv, luv, keep_lf, lw, (0.01, 0.01, 0.49, 0.49),
         {"hex": "1B1F25", "rough": 0.78, "scan": "Fabric061", "repeats": 8, "tint_amp": 0.38, "nrm_w": 0.65, "mh_normal": tig_nrm, "mh_ao": tig_ao},
     )
 
-    gym_obj = g.build_mesh(fit.arm)
+    gym_top_obj = g_top.build_mesh(fit.arm)
+    gym_bot_obj = g_bot.build_mesh(fit.arm)
 
     # C. Light-Gray / Nordic Teal Trail Running Sneakers (`Outfit_Shoes_Gym`, flush at y = 0.0000 m!)
     gs = OutfitAssembler("Outfit_Shoes_Gym")
     for side in ("l", "r"):
         cx, hw, zt, zh = _foot_bounds(fit, side)
         bname = "foot_" + side
-        # Trail rubber outsole (y = 0.0000 .. 0.008 m, generous enclosed toe box!)
         outsole = [
             _shoe_last_ring(cx, 0.0000, hw + 0.012, zt - 0.016, zh + 0.011, 20, 0.74),
             _shoe_last_ring(cx, 0.0080, hw + 0.014, zt - 0.018, zh + 0.013, 20, 0.74),
         ]
         gs.add_grid(outsole, bname, (0.02, 0.02, 0.48, 0.24), {"hex": "22262C", "rough": 0.90}, wrap=True, reverse=True, caps=True)
-        # Sculpted light-gray/off-white EVA cushioned runner midsole (y = 0.008 .. 0.028 m, slightly rockered toe)
         midsole = [
             _shoe_last_ring(cx, 0.0080, hw + 0.014, zt - 0.018, zh + 0.013, 20, 0.74),
             _shoe_last_ring(cx, 0.0200, hw + 0.014, zt - 0.016, zh + 0.013, 20, 0.74),
             _shoe_last_ring(cx, 0.0275, hw + 0.011, zt - 0.013, zh + 0.010, 20, 0.74),
         ]
         gs.add_grid(midsole, bname, (0.02, 0.26, 0.48, 0.48), {"hex": "D8DDE2", "rough": 0.62}, wrap=True, reverse=True, caps=True)
-        # Breathable light-gray mesh sneaker upper (y = 0.026 .. 0.088 m)
         upper = [
             _shoe_last_ring(cx, 0.026, hw + 0.0110, zt - 0.013, zh + 0.0095, 20, 0.76),
             _shoe_last_ring(cx, 0.048, hw + 0.0100, zt - 0.009, zh + 0.0085, 20, 0.76),
@@ -2383,14 +2502,12 @@ def build_outfit_gym(fit: TessaFit, scans, body_obj, hair_core_obj):
             _shoe_last_ring(cx, 0.080, hw - 0.0025, zt + 0.105, zh + 0.0010, 20, 0.76),
         ]
         gs.add_grid(upper, bname, (0.02, 0.52, 0.48, 0.98), {"hex": "AEB6BF", "rough": 0.82, "scan": "Fabric061", "repeats": 6, "tint_amp": 0.55, "nrm_w": 0.75}, wrap=True, reverse=True, caps=False)
-        # Nordic teal heel counter & midfoot accent band
         teal_c = [
             _shoe_last_ring(cx, 0.028, hw + 0.0095, zt + 0.095, zh + 0.0095, 16, 0.78),
             _shoe_last_ring(cx, 0.062, hw + 0.0082, zt + 0.098, zh + 0.0082, 16, 0.78),
             _shoe_last_ring(cx, 0.080, hw + 0.0045, zt + 0.102, zh + 0.0065, 16, 0.78),
         ]
         gs.add_grid(teal_c, bname, (0.52, 0.52, 0.98, 0.98), {"hex": "2E8A9E", "rough": 0.64, "scan": "Fabric061", "repeats": 6}, wrap=True, reverse=True)
-        # Low athletic white/heather runner socks peeking cleanly to ankle (y = 0.075 .. 0.125 m)
         sock = [
             _shoe_last_ring(cx, 0.074, hw - 0.002, zt + 0.108, zh + 0.001, 16),
             _shoe_last_ring(cx, 0.105, hw - 0.006, zt + 0.130, zh + 0.001, 16),
@@ -2402,8 +2519,12 @@ def build_outfit_gym(fit: TessaFit, scans, body_obj, hair_core_obj):
     snk_obj = gs.build_mesh(fit.arm)
     gs.bake_and_assign_material(scans, [body_obj, snk_obj], alb_size=512, nrm_size=512, orm_size=512, ao_samples=20)
 
-    g.bake_and_assign_material(scans, [body_obj, hair_core_obj, gym_obj, snk_obj], alb_size=1024, nrm_size=1024, orm_size=512, ao_samples=28)
-    return gym_obj, snk_obj
+    bake_shared_top_bottom_material(
+        g_top, gym_top_obj, g_bot, gym_bot_obj, "Outfit_Gym",
+        scans, [body_obj, hair_core_obj, gym_top_obj], [body_obj, gym_bot_obj, snk_obj],
+        alb_size=1024, nrm_size=1024, orm_size=512, ao_samples=28,
+    )
+    return gym_top_obj, gym_bot_obj, snk_obj
 
 
 def build_outfit_sleep(fit: TessaFit, scans, body_obj, hair_core_obj):
@@ -2416,13 +2537,13 @@ def build_outfit_sleep(fit: TessaFit, scans, body_obj, hair_core_obj):
     top_nrm, top_ao = load_mh_cloth_maps(fit.assets, "female_elegantsuit01")
     pant_nrm, pant_ao = load_mh_cloth_maps(fit.assets, "female_casualsuit01")
 
-    g = OutfitAssembler("Outfit_Sleep")
+    g_top = OutfitAssembler("Outfit_Sleep_Top")
+    g_bot = OutfitAssembler("Outfit_Sleep_Bottom")
 
-    # A. Dove-Gray Brushed Cotton Flannel Pajama Top (relaxed lounge ease from female_elegantsuit01 comp 0)
+    # A. Dove-Gray Brushed Cotton Flannel Pajama Top (`Outfit_Sleep_Top`)
     sv, suv, sf, sw = extract_mh_component(fit, "clothes/female_elegantsuit01/female_elegantsuit01", 0)
     for i in range(len(sv)):
         x, y, z = sv[i]
-        # Relax waist & hem into comfortable sleep shirt drape
         if abs(x) < 0.22 and y < 1.24:
             r_w = math.exp(-(((y - 1.06) / 0.12) ** 2))
             sv[i, 0] *= (1.0 + 0.065 * r_w)
@@ -2431,30 +2552,31 @@ def build_outfit_sleep(fit: TessaFit, scans, body_obj, hair_core_obj):
             ht = max(0.0, min(1.0, (1.00 - y) / 0.06))
             sv[i, 1] -= 0.048 * ht
     sv = fit.enforce_clearance(sv, min_clear=0.0068)
-    g.add_component(
+    g_top.add_component(
         sv, suv, sf, sw, (0.01, 0.51, 0.49, 0.99),
         {"hex": "A7B0B9", "rough": 0.92, "scan": "Fabric020", "repeats": 7, "tint_amp": 0.42, "nrm_w": 0.68, "mh_normal": top_nrm, "mh_ao": top_ao},
     )
 
-    # 4 Tiny Mother-of-Pearl Pajama Buttons down front placket
     for by in (1.28, 1.19, 1.10, 1.01):
         d2 = (sv[:, 0] ** 2) + (sv[:, 1] - by) ** 2
         d2[sv[:, 2] > -0.04] = 1e4
         ii = np.argpartition(d2, 4)[:5]
         bz = float(np.average(sv[ii, 2], weights=1.0 / (d2[ii] + 1e-5))) - 0.0028
         w_b = [("spine_03", 1.0)] if by > 1.15 else [("spine_02", 1.0)]
-        g.add_disk_button(np.array([0.0, by, bz]), -Z, 0.0046, 0.0022, w_b, (0.52, 0.52, 0.98, 0.98), {"hex": "EBE8E2", "rough": 0.30, "metal": 0.05}, n_seg=8)
+        g_top.add_disk_button(np.array([0.0, by, bz]), -Z, 0.0046, 0.0022, w_b, (0.52, 0.52, 0.98, 0.98), {"hex": "EBE8E2", "rough": 0.30, "metal": 0.05}, n_seg=8)
 
-    # B. Relaxed Dove-Gray Brushed Flannel Pajama Pants (generous lounge drape down to socks!)
+    # B. Relaxed Dove-Gray Brushed Flannel Pajama Pants (`Outfit_Sleep_Bottom`, sanitized strictly to lower-body bones!)
     pv, puv, pf, pw = extract_mh_component(fit, "clothes/female_casualsuit01/female_casualsuit01", 1)
     pv = add_trouser_folds_g(fit, pv, ease_m=0.0085, hem_y_min=0.068, fold_amp=1.25)
     pv = fit.enforce_clearance(pv, min_clear=0.0062)
-    g.add_component(
+    pw = sanitize_lower_body_weights(pv, pw)
+    g_bot.add_component(
         pv, puv, pf, pw, (0.01, 0.01, 0.49, 0.49),
         {"hex": "9CA5AE", "rough": 0.92, "scan": "Fabric020", "repeats": 7, "tint_amp": 0.42, "nrm_w": 0.68, "mh_normal": pant_nrm, "mh_ao": pant_ao},
     )
 
-    sleep_obj = g.build_mesh(fit.arm)
+    sleep_top_obj = g_top.build_mesh(fit.arm)
+    sleep_bot_obj = g_bot.build_mesh(fit.arm)
 
     # C. Heather Wool Knit Sleep Socks (`Outfit_Shoes_Sleep`, cozy ribbed wool knit, strictly y_min = 0.0000 m!)
     gs = OutfitAssembler("Outfit_Shoes_Sleep")
@@ -2471,10 +2593,8 @@ def build_outfit_sleep(fit: TessaFit, scans, body_obj, hair_core_obj):
             _shoe_last_ring(cx, 0.1650, hw - 0.0040, zt + 0.134, zh + 0.0025, 18, 0.72),
         ]
         s_arr = np.array(sock_rows)
-        # Keep sole strictly at y=0.0000 while enforcing radial clearance on upper foot/ankle
         s_arr[1:] = fit.enforce_clearance(s_arr[1:].reshape(-1, 3), min_clear=0.0030).reshape(s_arr[1:].shape)
         gs.add_grid(s_arr, bname, (0.02, 0.02, 0.98, 0.72), {"hex": "B8B3A7", "rough": 0.94, "scan": "Fabric030", "repeats": 6, "tint_amp": 0.62, "nrm_w": 0.85}, wrap=True, reverse=True, caps=True)
-        # Contrasting slate-heather ribbed cuff band at top of sleep sock
         cuff = [s_arr[-2] * [1.0, 1.0, 1.0], s_arr[-1] + np.array([0.0, 0.012, 0.0])]
         cuff = np.array(cuff)
         cuff = fit.enforce_clearance(cuff.reshape(-1, 3), min_clear=0.0038).reshape(cuff.shape)
@@ -2483,18 +2603,20 @@ def build_outfit_sleep(fit: TessaFit, scans, body_obj, hair_core_obj):
     gs.bake_and_assign_material(scans, [body_obj, socks_obj], alb_size=512, nrm_size=512, orm_size=512, ao_samples=20)
 
     def paint_pj_pinstripe(alb, nrm, orm):
-        # Subtle delicate Scandinavian pale-ivory vertical pajama weave stripe!
         sz = alb.shape[0]
         xx = np.arange(sz, dtype=np.float32)[None, :]
         stripe = (np.sin(xx * 2.0 * math.pi * 44.0 / sz) > 0.86).astype(np.float32)
         ivory = S3.rgb("E2E6EA")
-        # Apply cleanly across top-left & bottom-left garment quadrants
         mask = np.zeros((sz, sz), dtype=np.float32)
         mask[:, :int(sz * 0.50)] = stripe[:, :int(sz * 0.50)] * 0.28
         alb[:] = alb * (1.0 - mask[:, :, None]) + ivory[None, None, :] * mask[:, :, None]
 
-    g.bake_and_assign_material(scans, [body_obj, hair_core_obj, sleep_obj, socks_obj], alb_size=1024, nrm_size=1024, orm_size=512, ao_samples=28, custom_paint_fn=paint_pj_pinstripe)
-    return sleep_obj, socks_obj
+    bake_shared_top_bottom_material(
+        g_top, sleep_top_obj, g_bot, sleep_bot_obj, "Outfit_Sleep",
+        scans, [body_obj, hair_core_obj, sleep_top_obj], [body_obj, sleep_bot_obj, socks_obj],
+        alb_size=1024, nrm_size=1024, orm_size=512, ao_samples=28, custom_paint_fn=paint_pj_pinstripe,
+    )
+    return sleep_top_obj, sleep_bot_obj, socks_obj
 
 
 def build_outfit_shower(fit: TessaFit, scans, body_obj, hair_core_obj):
@@ -2652,6 +2774,305 @@ def build_outfit_shower(fit: TessaFit, scans, body_obj, hair_core_obj):
 
     g.bake_and_assign_material(scans, [body_obj, hair_core_obj, shower_obj], alb_size=1024, nrm_size=1024, orm_size=512, ao_samples=28, custom_paint_fn=paint_towel_dobby)
     return shower_obj
+
+
+def build_outfit_underwear(fit: TessaFit, scans, body_obj, hair_core_obj):
+    """
+    Tasteful PG-13 Realism/Modesty Garment (`Outfit_Underwear`, ~1,150 tris):
+      - Clean fitted matte Nordic-slate athletic cotton sports-bra/camisole band (`y = 1.152..1.318 m`)
+        w/ contoured shoulder straps & soft ivory elastic underband (`#DEDAD0`)
+      - Matching modest Nordic-slate athletic cotton boyshort briefs (`y = 0.788..0.968 m`)
+        w/ soft ivory elastic waistband (`#DEDAD0`), strictly zero arm/hand bone weights!
+      Used ONLY during brief mid-change transitions, toilet lowered-pants state, and behind closed shower door.
+    """
+    g = OutfitAssembler("Outfit_Underwear")
+
+    # Build torso-only BVH (strictly excluding arms so radial sports-bra & waistband rays hug torso cleanly!)
+    b_ids = set(fit.body)
+    torso_faces = [
+        [vi for vi, _ in poly]
+        for poly in fit.faces
+        if all(vi in b_ids and not (fit.skin[vi, 1] > 1.04 and abs(fit.skin[vi, 0]) > 0.155) for vi, _ in poly)
+    ]
+    tl_bvh = BVHTree.FromPolygons([tuple(v) for v in fit.body_skin_export], torso_faces)
+    cz_ref = float(fit.bones["pelvis"][2]) - 0.015
+
+    # A. Fitted Athletic Cotton Sports-Bra Band (11 vertical rows x 36 angles -> ZERO bust chord poke-through!)
+    n_ang = 36
+    n_rows = 11
+    th_vals = np.linspace(0.0, TAU, n_ang, endpoint=False)
+    bra_rows = np.empty((n_rows, n_ang, 3), dtype=np.float64)
+    bra_weights = []
+
+    for i, th in enumerate(th_vals):
+        # Soft athletic scoop front neckline (`th ~ 0` is forward `-Z`) and clean athletic back
+        th_wrap = ((th + math.pi) % TAU) - math.pi
+        front_scoop = 0.018 * math.exp(-((th_wrap / 0.50) ** 2))
+        side_armhole = 0.022 * math.exp(-(((abs(th_wrap) - math.pi * 0.5) / 0.38) ** 2))
+        y_top = 1.326 - front_scoop - side_armhole
+        y_bot = 1.150
+        ys = np.linspace(y_bot, y_top, n_rows)
+
+        r_col = np.zeros(n_rows, dtype=np.float64)
+        for j, y in enumerate(ys):
+            cz = cz_ref + 0.012 * ((y - 0.95) / 0.35)
+            dx, dz = math.sin(th), -math.cos(th)
+            origin = Vector((0.0, float(y), cz))
+            ray_d = Vector((dx, 0.0, dz))
+            hit, _nrm, _fi, _dist = tl_bvh.ray_cast(origin + ray_d * 0.40, -ray_d, 0.40)
+            r_col[j] = math.hypot(hit.x, hit.z - cz) if hit is not None else 0.140
+        # Non-shrinking envelope smooth over bust peaks (never pulls concave into convex bust!)
+        r_sm = r_col.copy()
+        r_sm[1:-1] = 0.25 * (r_col[:-2] + 2.0 * r_col[1:-1] + r_col[2:])
+        r_col = np.maximum(r_col, r_sm)
+        for j, y in enumerate(ys):
+            cz = cz_ref + 0.012 * ((y - 0.95) / 0.35)
+            front_bust = 0.0032 * math.exp(-((th_wrap / 0.95) ** 2)) * _smoothstep(1.175, 1.240, float(y))
+            rad = r_col[j] + (0.0050 if j <= 2 else 0.0052) + front_bust
+            bra_rows[j, i] = np.array([rad * math.sin(th), float(y), cz - rad * math.cos(th)], dtype=np.float64)
+
+    # Non-shrinking azimuthal smooth + generous clearance (`min_clear = 0.0058 m` -> 100% ZERO bust poke-through!)
+    bra_sm = 0.50 * bra_rows + 0.25 * (np.roll(bra_rows, 1, axis=1) + np.roll(bra_rows, -1, axis=1))
+    # Only accept smoothed coords where radial distance doesn't shrink inward on the bust
+    bra_rows = np.where((bra_rows[:, :, 2] < cz_ref)[:, :, None], bra_rows, bra_sm)
+    bra_rows = fit.enforce_clearance(bra_rows.reshape(-1, 3), min_clear=0.0058).reshape(bra_rows.shape)
+
+    for p in bra_rows.reshape(-1, 3):
+        t_s = max(0.0, min(1.0, (float(p[1]) - 1.150) / 0.14))
+        bra_weights.append([("spine_03", 0.35 + 0.60 * t_s), ("spine_02", 0.65 - 0.60 * t_s)])
+
+    # Bottom elastic ivory underband (rows 0..3) + Matte Nordic-slate athletic cotton bra body (rows 2..10)
+    g.add_grid(
+        bra_rows[:3], bra_weights[:3 * n_ang], (0.52, 0.52, 0.98, 0.98),
+        {"hex": "DDD9CF", "rough": 0.88, "scan": "Fabric061", "repeats": 6, "tint_amp": 0.40, "nrm_w": 0.68},
+        wrap=True, reverse=False,
+    )
+    g.add_grid(
+        bra_rows[2:], bra_weights[2 * n_ang:], (0.02, 0.52, 0.48, 0.98),
+        {"hex": "4D5D6E", "rough": 0.88, "scan": "Fabric061", "repeats": 6, "tint_amp": 0.46, "nrm_w": 0.72},
+        wrap=True, reverse=False,
+    )
+
+    # B. Contoured Over-Shoulder Athletic Straps (2.4 cm wide, tucking cleanly into sports-bra top edge!)
+    for side, sign in (("l", -1.0), ("r", 1.0)):
+        n_s = 11
+        strap_rows = np.empty((n_s, 3, 3), dtype=np.float64)
+        strap_w = []
+        s_vals = np.linspace(0.0, 1.0, n_s)
+        for j, u in enumerate(s_vals):
+            x_c = sign * (0.086 + 0.012 * math.sin(math.pi * u) - 0.006 * u)
+            y_c = 1.292 + 0.154 * math.sin(math.pi * u) - 0.006 * u
+            z_c = -0.136 * (1.0 - u) + 0.086 * u - 0.022 * math.sin(math.pi * u)
+            for k, dw in enumerate((-0.012, 0.0, 0.012)):
+                q = np.array([x_c + dw, y_c, z_c], dtype=np.float64)
+                hit, nrm, _fi, _d = fit.body_bvh_g.find_nearest(Vector(q))
+                if hit is not None:
+                    hv = np.array(hit, dtype=np.float64)
+                    nv = S3.unit(np.array(nrm, dtype=np.float64))
+                    strap_rows[j, k] = hv + nv * 0.0052
+                else:
+                    strap_rows[j, k] = q
+                clav_w = 0.42 * math.sin(math.pi * u)
+                strap_w.append([("spine_03", 1.0 - clav_w), ("clavicle_" + side, clav_w)])
+        for _ in range(2):
+            strap_rows[1:-1] = 0.25 * (strap_rows[:-2] + 2.0 * strap_rows[1:-1] + strap_rows[2:])
+        strap_rows = fit.enforce_clearance(strap_rows.reshape(-1, 3), min_clear=0.0046).reshape(strap_rows.shape)
+        g.add_grid(
+            strap_rows, strap_w, (0.02, 0.52, 0.48, 0.98),
+            {"hex": "4D5D6E", "rough": 0.88, "scan": "Fabric061", "repeats": 6, "tint_amp": 0.46, "nrm_w": 0.72},
+            wrap=False, reverse=(sign < 0),
+        )
+
+    # C. Modest Nordic-Slate Athletic Cotton Boyshort Briefs (exact anatomical pelvis/crotch, ZERO rear glute poke!)
+    bv, buv, bf, bw = extract_mh_component(fit, "clothes/female_sportsuit01/female_sportsuit01", 1)
+    y_b_lo, y_b_hi = 0.785, 0.958
+    kept_bf = []
+    for poly in bf:
+        ys_p = [bv[vi, 1] for vi, _ in poly]
+        if max(ys_p) <= y_b_lo + 0.002 or min(ys_p) >= y_b_hi - 0.002:
+            continue
+        kept_bf.append(poly)
+    bv_clip = bv.copy()
+    for i in range(len(bv_clip)):
+        if bv_clip[i, 1] < y_b_lo:
+            bv_clip[i, 1] = y_b_lo
+        elif bv_clip[i, 1] > y_b_hi:
+            bv_clip[i, 1] = y_b_hi
+    bv_clip = fit.enforce_clearance(bv_clip, min_clear=0.0048)
+    bw_clean = sanitize_lower_body_weights(bv_clip, bw)
+    g.add_component(
+        bv_clip, buv, kept_bf, bw_clean, (0.02, 0.02, 0.48, 0.48),
+        {"hex": "4D5D6E", "rough": 0.88, "scan": "Fabric061", "repeats": 6, "tint_amp": 0.46, "nrm_w": 0.72},
+    )
+
+    # Clean 2.4 cm Soft Ivory Elastic Waistband Ring overlapping top of boyshort briefs cleanly (`y = 0.920..0.954 m` -> ZERO waist gap!)
+    wb_ys = np.array([0.920, 0.937, 0.954], dtype=np.float64)
+    wb_rows = np.empty((3, n_ang, 3), dtype=np.float64)
+    for j, y in enumerate(wb_ys):
+        cz = cz_ref + 0.012 * ((y - 0.95) / 0.35)
+        for i, th in enumerate(th_vals):
+            dx, dz = math.sin(th), -math.cos(th)
+            origin = Vector((0.0, float(y), cz))
+            ray_d = Vector((dx, 0.0, dz))
+            hit, _nrm, _fi, _dist = tl_bvh.ray_cast(origin + ray_d * 0.40, -ray_d, 0.40)
+            rad = (math.hypot(hit.x, hit.z - cz) if hit is not None else 0.155) + 0.0062
+            wb_rows[j, i] = np.array([rad * math.sin(th), float(y), cz - rad * math.cos(th)], dtype=np.float64)
+    wb_rows = 0.50 * wb_rows + 0.25 * (np.roll(wb_rows, 1, axis=1) + np.roll(wb_rows, -1, axis=1))
+    wb_rows = fit.enforce_clearance(wb_rows.reshape(-1, 3), min_clear=0.0056).reshape(wb_rows.shape)
+    wb_w = [[("pelvis", 0.72), ("spine_01", 0.28)]] * (3 * n_ang)
+    g.add_grid(
+        wb_rows, wb_w, (0.52, 0.02, 0.98, 0.48),
+        {"hex": "DDD9CF", "rough": 0.88, "scan": "Fabric061", "repeats": 6, "tint_amp": 0.40, "nrm_w": 0.68},
+        wrap=True, reverse=False,
+    )
+
+    und_obj = g.build_mesh(fit.arm)
+    g.bake_and_assign_material(scans, [body_obj, hair_core_obj, und_obj], alb_size=512, nrm_size=512, orm_size=512, ao_samples=24)
+    return und_obj
+
+
+def build_outfit_toilet_pants_down(fit: TessaFit, scans, body_obj):
+    """
+    Sculpted Bunched/Gathered Folded Trousers Resting Around Lower Shins/Ankles (`Outfit_Toilet_PantsDown`):
+      - Spans `y in [0.100 .. 0.330] m` around `calf_l` & `calf_r` w/ lush loose pooling accordion cloth
+        folds, turned inner-lip top rim (zero hollow edge from above), and wide flattened slumped cloth
+        waistband/seat drape bridging cleanly between both ankles!
+      - Skinned STRICTLY to `calf_l` & `calf_r` ONLY (zero pelvis/thigh/arm weights!).
+      - Neutral light-gray cotton-twill albedo (`#CACED2`) + wrinkled cloth normal so Godot can tint cleanly
+        at runtime to match her active outfit's pant color!
+    """
+    g = OutfitAssembler("Outfit_Toilet_PantsDown")
+
+    bpts = fit.body_skin_export[sorted(fit.body)]
+    n_rows = 12   # 10 outer gathered rows + 2 turned inner-lip top rows
+    n_ang = 20
+    th_vals = np.linspace(0.0, TAU, n_ang, endpoint=False)
+    y_outer = np.linspace(0.100, 0.330, 10)
+
+    leg_centers = {}
+    leg_outer_rings = {}
+
+    for s_idx, (side, sign) in enumerate((("l", -1.0), ("r", 1.0))):
+        bname = "calf_" + side
+        cx_arr = np.zeros(len(y_outer), dtype=np.float64)
+        cz_arr = np.zeros(len(y_outer), dtype=np.float64)
+        for j, y in enumerate(y_outer):
+            band = bpts[(np.abs(bpts[:, 1] - y) < 0.022) & (bpts[:, 0] * sign > 0.020)]
+            if len(band) > 0:
+                cx_arr[j] = float(0.5 * (band[:, 0].min() + band[:, 0].max()))
+                cz_arr[j] = float(0.5 * (band[:, 2].min() + band[:, 2].max()))
+            else:
+                cx_arr[j] = sign * 0.095
+                cz_arr[j] = 0.015
+        cx_arr = np.polyval(np.polyfit(y_outer, cx_arr, 1), y_outer)
+        cz_arr = np.polyval(np.polyfit(y_outer, cz_arr, 1), y_outer)
+        leg_centers[side] = (cx_arr, cz_arr)
+
+        r_shin = np.zeros((len(y_outer), n_ang), dtype=np.float64)
+        for j, y in enumerate(y_outer):
+            org = Vector((float(cx_arr[j]), float(y), float(cz_arr[j])))
+            for i, th in enumerate(th_vals):
+                dx, dz = math.sin(th), -math.cos(th)
+                rd = Vector((dx, 0.0, dz))
+                hit, _nrm, _fi, _dist = fit.body_bvh_g.ray_cast(org + rd * 0.14, -rd, 0.14)
+                r_shin[j, i] = math.hypot(hit.x - cx_arr[j], hit.z - cz_arr[j]) if hit is not None else 0.048
+
+        # Build 10 loose, realistically bunched/slumped trouser-leg accordion folds pooling wider near lower ankle!
+        rows = np.empty((n_rows, n_ang, 3), dtype=np.float64)
+        phase_leg = 0.72 * s_idx
+        for j, y in enumerate(y_outer):
+            u = j / float(len(y_outer) - 1)  # 0 at ankle cuff -> 1 at top rolled waistband edge
+            # Heavier pooling fullness in lower/mid bunched folds (`u ~ 0.15..0.75`), looser silhouette!
+            pool_env = 0.72 + 0.45 * math.sin(math.pi * (u ** 0.78))
+            for i, th in enumerate(th_vals):
+                # Flare inner side (`sin(th) * sign < 0`) slightly wider to merge organically into slumped crotch fold!
+                inner_side = max(0.0, -math.sin(th) * sign)
+                ripple = 0.5 + 0.5 * math.sin(u * 3.8 * TAU + 0.90 * math.sin(th * 2.0 + phase_leg) + phase_leg)
+                az_var = 0.0070 * math.cos(2.0 * th - 0.5 * sign) + 0.0045 * math.sin(3.0 * th + phase_leg)
+                bulge = 0.018 + (0.022 * ripple + 0.009 * u) * pool_env + 0.012 * inner_side * _smoothstep(0.35, 0.90, u) + az_var
+                y_sag = y - 0.010 * ripple * pool_env * (1.0 - 0.40 * u)
+                rad = max(r_shin[j, i] + 0.012, r_shin[j, i] + bulge)
+                rows[j, i] = np.array([cx_arr[j] + rad * math.sin(th), y_sag, cz_arr[j] - rad * math.cos(th)], dtype=np.float64)
+
+        rows[:10] = 0.55 * rows[:10] + 0.225 * (np.roll(rows[:10], 1, axis=1) + np.roll(rows[:10], -1, axis=1))
+
+        # 2 Turned inner-lip top cuff rows rolling cleanly inward toward shin
+        for i, th in enumerate(th_vals):
+            r_top = math.hypot(rows[9, i, 0] - cx_arr[-1], rows[9, i, 2] - cz_arr[-1])
+            r_mid = max(r_shin[-1, i] + 0.012, r_top - 0.010)
+            r_in = r_shin[-1, i] + 0.0095
+            rows[10, i] = np.array([cx_arr[-1] + r_mid * math.sin(th), y_outer[-1] + 0.005, cz_arr[-1] - r_mid * math.cos(th)], dtype=np.float64)
+            rows[11, i] = np.array([cx_arr[-1] + r_in * math.sin(th), y_outer[-1] - 0.024, cz_arr[-1] - r_in * math.cos(th)], dtype=np.float64)
+
+        rows = fit.enforce_clearance(rows.reshape(-1, 3), min_clear=0.0085).reshape(rows.shape)
+        leg_outer_rings[side] = rows
+        g.add_grid(
+            rows, bname, (0.02, 0.02, 0.98, 0.78),
+            {"hex": "CACED2", "rough": 0.90, "scan": "Fabric066", "repeats": 6, "tint_amp": 0.45, "nrm_w": 0.80},
+            wrap=True, reverse=False,
+        )
+
+    # Wide, Flattened Slumped Cloth Seat/Fly Drape connecting Left & Right Bunched Ankles (`calf_l`/`calf_r` ONLY!)
+    # Sculpted as soft folded trouser fabric hanging in a wide front-to-back apron (NOT a stiff cylindrical tube!)
+    xl_top, zl_top = float(leg_centers["l"][0][-1]), float(leg_centers["l"][1][-1])
+    xr_top, zr_top = float(leg_centers["r"][0][-1]), float(leg_centers["r"][1][-1])
+    z_mid_b = 0.5 * (zl_top + zr_top)
+    n_bx, n_bth = 7, 14
+    xs_b = np.linspace(xl_top + 0.024, xr_top - 0.024, n_bx)
+    bth_vals = np.linspace(0.0, TAU, n_bth, endpoint=False)
+    bridge_rows = np.empty((n_bx, n_bth, 3), dtype=np.float64)
+    bridge_w = []
+    for j, x in enumerate(xs_b):
+        u_x = j / float(n_bx - 1)  # 0 = left calf, 1 = right calf
+        # Deep natural cloth gravity catenary sag between ankles + soft pleated front/back sheet thickness
+        sag = 0.048 * (math.sin(math.pi * u_x) ** 1.15)
+        y_c = 0.258 - sag
+        # Wide front-to-back draped cloth span (rz ~ 0.068 m) & softer height profile (ry ~ 0.052 m tapering slightly in middle)
+        ry = 0.056 - 0.014 * math.sin(math.pi * u_x)
+        rz = 0.068 + 0.006 * math.cos(math.pi * (2.0 * u_x - 1.0))
+        w_r = _smoothstep(0.0, 1.0, u_x)
+        w_l = 1.0 - w_r
+        w_spec = [("calf_l", 1.0)] if w_r < 1e-4 else ([("calf_r", 1.0)] if w_l < 1e-4 else [("calf_l", w_l), ("calf_r", w_r)])
+        for i, th in enumerate(bth_vals):
+            # Pinch front & back faces slightly inward at mid-height (`sin(2*th)`) for realistic folded cloth drape!
+            pleat = 0.0085 * math.sin(3.0 * th + 3.2 * u_x) + 0.005 * math.cos(5.0 * th - 2.0 * u_x)
+            pinch = 1.0 - 0.22 * (math.sin(th) ** 2) * math.sin(math.pi * u_x)
+            py = y_c + (ry + pleat * 0.7) * math.sin(th)
+            pz = z_mid_b - (rz * pinch + pleat) * math.cos(th)
+            bridge_rows[j, i] = np.array([x, py, pz], dtype=np.float64)
+            bridge_w.append(w_spec)
+    bridge_rows = fit.enforce_clearance(bridge_rows.reshape(-1, 3), min_clear=0.0080).reshape(bridge_rows.shape)
+    g.add_grid(
+        bridge_rows, bridge_w, (0.02, 0.80, 0.98, 0.98),
+        {"hex": "C6CACF", "rough": 0.90, "scan": "Fabric066", "repeats": 6, "tint_amp": 0.45, "nrm_w": 0.80},
+        wrap=True, reverse=True,
+    )
+
+    pants_down_obj = g.build_mesh(fit.arm)
+
+    def paint_accordion_wrinkles(alb, nrm, orm):
+        # Crisp horizontal accordion-folded cloth wrinkle normal & subtle fold-crevice shading!
+        sn = nrm.shape[0]
+        yy, xx = np.indices((sn, sn), dtype=np.float32)
+        u_n = xx / float(sn)
+        v_n = yy / float(sn)
+        wrinkle_h = (
+            0.48 * np.sin(v_n * 26.0 * math.pi + 1.4 * np.sin(u_n * 6.0 * math.pi))
+            + 0.28 * np.sin(v_n * 54.0 * math.pi - 0.9 * np.cos(u_n * 10.0 * math.pi))
+            + 0.16 * np.cos(v_n * 92.0 * math.pi + 1.8 * np.sin(u_n * 14.0 * math.pi))
+        )
+        w_nrm = P.height_to_normal_01(wrinkle_h, strength=1.85)
+        nrm[:] = P.blend_normals_udn_01(nrm, w_nrm, detail_weight=0.72)
+        # Keep albedo neutral light-gray (only subtle fold shading) so runtime Godot albedo_color tinting stays crisp!
+        sa = alb.shape[0]
+        w_alb = P.resize_bilinear(0.95 + 0.05 * wrinkle_h, sa, sa)
+        alb[:] = np.clip(alb * w_alb[:, :, None], 0.0, 1.0)
+
+    g.bake_and_assign_material(
+        scans, [body_obj, pants_down_obj], alb_size=512, nrm_size=512, orm_size=512,
+        ao_samples=24, custom_paint_fn=paint_accordion_wrinkles,
+    )
+    return pants_down_obj
 
 
 # ---------------------------------------------------------------------------
@@ -2845,11 +3266,13 @@ def write_ultra_config_json():
             "rim_scatter": 0.015,
         },
         "outfits": {
-            "work": ["Outfit_Work", "Outfit_Shoes_Work"],
-            "casual": ["Outfit_Casual", "Outfit_Shoes_Casual"],
-            "gym": ["Outfit_Gym", "Outfit_Shoes_Gym"],
-            "sleep": ["Outfit_Sleep", "Outfit_Shoes_Sleep"],
+            "work": ["Outfit_Work_Top", "Outfit_Work_Bottom", "Outfit_Shoes_Work"],
+            "casual": ["Outfit_Casual_Top", "Outfit_Casual_Bottom", "Outfit_Shoes_Casual"],
+            "gym": ["Outfit_Gym_Top", "Outfit_Gym_Bottom", "Outfit_Shoes_Gym"],
+            "sleep": ["Outfit_Sleep_Top", "Outfit_Sleep_Bottom", "Outfit_Shoes_Sleep"],
             "shower": ["Outfit_Shower"],
+            "underwear": ["Outfit_Underwear"],
+            "toilet_pants_down": ["Outfit_Toilet_PantsDown"],
         },
         "default_outfit": "work",
     }
@@ -2862,13 +3285,38 @@ def write_ultra_config_json():
 # 8. Strict Verification & High-Res Cycles Studio QA Render Suite!
 # ---------------------------------------------------------------------------
 OUTFIT_SETS = {
-    "work": ("Outfit_Work", "Outfit_Shoes_Work"),
-    "casual": ("Outfit_Casual", "Outfit_Shoes_Casual"),
-    "gym": ("Outfit_Gym", "Outfit_Shoes_Gym"),
-    "sleep": ("Outfit_Sleep", "Outfit_Shoes_Sleep"),
+    "work": ("Outfit_Work_Top", "Outfit_Work_Bottom", "Outfit_Shoes_Work"),
+    "casual": ("Outfit_Casual_Top", "Outfit_Casual_Bottom", "Outfit_Shoes_Casual"),
+    "gym": ("Outfit_Gym_Top", "Outfit_Gym_Bottom", "Outfit_Shoes_Gym"),
+    "sleep": ("Outfit_Sleep_Top", "Outfit_Sleep_Bottom", "Outfit_Shoes_Sleep"),
     "shower": ("Outfit_Shower",),
+    "underwear": ("Outfit_Underwear",),
+    "toilet_pants_down": ("Outfit_Toilet_PantsDown",),
 }
 ALL_OUTFIT_MESHES = {nm for pair in OUTFIT_SETS.values() for nm in pair}
+
+LOWER_ONLY_MESHES = {
+    "Outfit_Work_Bottom", "Outfit_Casual_Bottom", "Outfit_Gym_Bottom", "Outfit_Sleep_Bottom",
+    "Outfit_Shoes_Work", "Outfit_Shoes_Casual", "Outfit_Shoes_Gym", "Outfit_Shoes_Sleep",
+}
+
+
+def verify_lower_body_blender_weights():
+    """Verify ZERO arm/hand/shoulder/head bone weights exist on any `_Bottom`, `_Shoes`, or `Outfit_Toilet_PantsDown` mesh!"""
+    for nm in sorted(LOWER_ONLY_MESHES | {"Outfit_Toilet_PantsDown"}):
+        obj = bpy.data.objects.get(nm)
+        assert obj is not None, f"Missing lower-body mesh object: {nm}"
+        allowed = {"calf_l", "calf_r"} if nm == "Outfit_Toilet_PantsDown" else LOWER_BODY_BONES
+        vg_names = {vg.index: vg.name for vg in obj.vertex_groups}
+        bad_bones = set()
+        for v in obj.data.vertices:
+            for g in v.groups:
+                if g.weight > 1e-4:
+                    bn = vg_names.get(g.group, "")
+                    if bn not in allowed:
+                        bad_bones.add(bn)
+        assert not bad_bones, f"Disallowed bone weights on {nm}: {sorted(bad_bones)} (allowed={sorted(allowed)})"
+    print("[Weights VERIFIED] ZERO arm/hand/upper-body bone weights on all _Bottom, _Shoes, and Outfit_Toilet_PantsDown!")
 
 
 def verify_tessa_glb(path: Path, fit: TessaFit):
@@ -2898,12 +3346,11 @@ def verify_tessa_glb(path: Path, fit: TessaFit):
     for nm in sorted(tri_map.keys()):
         morphs = meshes[nm].get("extras", {}).get("targetNames", [])
         attrs = sorted(meshes[nm]["primitives"][0]["attributes"].keys())
-        print(f"  {nm:22s}: {tri_map[nm]:6d} tris | morphs={morphs} | attrs={attrs}")
+        print(f"  {nm:24s}: {tri_map[nm]:6d} tris | morphs={morphs} | attrs={attrs}")
 
     assert meshes["Body"].get("extras", {}).get("targetNames") == ["eyes_closed", "smile_warm"]
     assert meshes["Eyelashes"].get("extras", {}).get("targetNames") == ["eyes_closed"]
     assert meshes["EyeWetness"].get("extras", {}).get("targetNames") == ["eyes_closed"]
-    # Verify default morph weights are strictly 0.0 (eyes OPEN at rest, zero closed-eye bug!)
     for m_chk in ("Body", "Eyelashes", "EyeWetness"):
         ws = meshes[m_chk].get("weights", [])
         if any(abs(w) > 1e-4 for w in ws):
@@ -2914,18 +3361,28 @@ def verify_tessa_glb(path: Path, fit: TessaFit):
         assert "TANGENT" in attrs, f"Missing TANGENT on {hnm}!"
 
     print("\n[Active Triangle Budget Verification (<= 48,000 tris)]")
+    check_combos = {
+        "work": OUTFIT_SETS["work"],
+        "casual": OUTFIT_SETS["casual"],
+        "gym": OUTFIT_SETS["gym"],
+        "sleep": OUTFIT_SETS["sleep"],
+        "shower": OUTFIT_SETS["shower"],
+        "underwear": OUTFIT_SETS["underwear"],
+        "mid_change": ("Outfit_Casual_Top", "Outfit_Work_Bottom", "Outfit_Shoes_Work"),
+        "toilet_work": ("Outfit_Work_Top", "Outfit_Underwear", "Outfit_Toilet_PantsDown", "Outfit_Shoes_Work"),
+    }
     max_active = 0
-    for key, pair in OUTFIT_SETS.items():
+    for key, pair in check_combos.items():
         active = base_tris + sum(tri_map[nm] for nm in pair)
         max_active = max(max_active, active)
         status = "PASS" if active <= 48000 else "FAIL"
-        print(f"  Outfit '{key:6s}': {active:6d} active tris (base={base_tris} + outfit={active-base_tris}) [{status}]")
-        assert active <= 48000, f"Outfit {key} exceeded 48,000 active tris: {active}"
+        print(f"  State '{key:11s}': {active:6d} active tris (base={base_tris} + outfit={active-base_tris}) [{status}]")
+        assert active <= 48000, f"State {key} exceeded 48,000 active tris: {active}"
 
     mb = length / (1024.0 * 1024.0)
     clips = sorted(a["name"] for a in doc.get("animations", []))
-    print(f"\n[GLB VERIFIED] {path.name}: {mb:.2f} MB (<= 14.0 MB) | max_active={max_active:,} tris | 53 bones | clips={clips}")
-    assert mb <= 14.0, f"GLB exceeded 14 MB budget: {mb:.2f} MB"
+    print(f"\n[GLB VERIFIED] {path.name}: {mb:.2f} MB (<= 13.50 MB) | max_active={max_active:,} tris | 53 bones | {len(meshes)} meshes | clips={clips}")
+    assert mb <= 13.5, f"GLB exceeded 13.5 MB budget: {mb:.2f} MB"
     return {"mb": mb, "tri_map": tri_map, "base_tris": base_tris, "max_active": max_active, "clips": clips}
 
 
@@ -3058,8 +3515,8 @@ def render_studio_qa_sheets(arm_obj, eye_y: float):
     scene.collection.objects.link(cam_o)
     scene.camera = cam_o
 
-    def set_outfit_vis(active_key: str):
-        keep = set(OUTFIT_SETS[active_key])
+    def set_visible_meshes(mesh_names):
+        keep = set(mesh_names)
         for nm in ALL_OUTFIT_MESHES:
             obj = bpy.data.objects.get(nm)
             if obj is not None:
@@ -3080,39 +3537,32 @@ def render_studio_qa_sheets(arm_obj, eye_y: float):
         bpy.data.images.remove(im)
         return arr
 
-    # 1. Portrait 4-Panel (Front | 3/4 | Side | Back Ponytail) in Work Lab Coat!
-    set_outfit_vis("work")
-    p_panels = []
-    head_t = (0.0, 0.0, eye_y - 0.025)
-    shots = [
-        ("front", (0.00, 0.72, eye_y - 0.01), head_t, 85),
-        ("34",    (0.42, 0.62, eye_y - 0.01), head_t, 85),
-        ("side",  (0.76, -0.04, eye_y - 0.01), (0.0, -0.04, eye_y - 0.02), 85),
-        ("back",  (-0.22, -0.78, eye_y - 0.04), (0.0, -0.06, eye_y - 0.05), 80),
+    # Wave 1 4-Panel Modesty & Split-Garment Cycles QA Sheets (Front & 3/4-Back):
+    #   Panel 1: Mid-change (`Outfit_Casual_Top` + `Outfit_Work_Bottom` + `Outfit_Shoes_Work`)
+    #   Panel 2: `Outfit_Underwear` (tasteful coverage & zero poke-through)
+    #   Panel 3: `Outfit_Underwear` + `Outfit_Toilet_PantsDown` (gathered bunched ankle trousers!)
+    #   Panel 4: `Work` full-body (`Outfit_Work_Top` + `Outfit_Work_Bottom` + `Outfit_Shoes_Work`)
+    qa_panels = [
+        ("mid_change", ("Outfit_Casual_Top", "Outfit_Work_Bottom", "Outfit_Shoes_Work")),
+        ("underwear",  ("Outfit_Underwear",)),
+        ("pants_down", ("Outfit_Underwear", "Outfit_Toilet_PantsDown")),
+        ("work",       OUTFIT_SETS["work"]),
     ]
-    for tag, loc, tgt, lens in shots:
-        tmp_p = QA_DIR / f"_tmp_port_{tag}.png"
-        p_panels.append(render_shot(loc, tgt, lens, 512, 640, tmp_p))
-        tmp_p.unlink(missing_ok=True)
-    save_png_td(QA_DIR / "tessa_portrait_qa.png", np.concatenate(p_panels, axis=1), is_data=False)
-    print(f"[QA] Saved {QA_DIR / 'tessa_portrait_qa.png'}")
-
-    # 2. Full-Body 5-Outfit Front & 3/4-Back Contact Sheets (complete head-to-toe framing showing soles flush on floor!)
-    fb_front, fb_back = [], []
-    for key in ("work", "casual", "gym", "sleep", "shower"):
-        set_outfit_vis(key)
-        tmp_f = QA_DIR / f"_tmp_fb_f_{key}.png"
-        fb_front.append(render_shot((0.26, 3.15, 0.90), (0.0, 0.0, 0.86), 52, 384, 720, tmp_f))
+    front_imgs, back_imgs = [], []
+    for tag, mlist in qa_panels:
+        set_visible_meshes(mlist)
+        tmp_f = QA_DIR / f"_tmp_w1_f_{tag}.png"
+        front_imgs.append(render_shot((0.26, 3.15, 0.90), (0.0, 0.0, 0.86), 52, 420, 760, tmp_f))
         tmp_f.unlink(missing_ok=True)
 
-        tmp_b = QA_DIR / f"_tmp_fb_b_{key}.png"
-        fb_back.append(render_shot((-1.15, -2.95, 0.92), (0.0, 0.0, 0.86), 52, 384, 720, tmp_b))
+        tmp_b = QA_DIR / f"_tmp_w1_b_{tag}.png"
+        back_imgs.append(render_shot((-1.15, -2.95, 0.92), (0.0, 0.0, 0.86), 52, 420, 760, tmp_b))
         tmp_b.unlink(missing_ok=True)
 
-    save_png_td(QA_DIR / "tessa_5outfits_front_qa.png", np.concatenate(fb_front, axis=1), is_data=False)
-    save_png_td(QA_DIR / "tessa_5outfits_back_qa.png", np.concatenate(fb_back, axis=1), is_data=False)
-    print(f"[QA] Saved {QA_DIR / 'tessa_5outfits_front_qa.png'}")
-    print(f"[QA] Saved {QA_DIR / 'tessa_5outfits_back_qa.png'}")
+    save_png_td(QA_DIR / "tessa_modesty_and_split_qa.png", np.concatenate(front_imgs, axis=1), is_data=False)
+    save_png_td(QA_DIR / "tessa_modesty_and_split_back_qa.png", np.concatenate(back_imgs, axis=1), is_data=False)
+    print(f"[QA] Saved {QA_DIR / 'tessa_modesty_and_split_qa.png'}")
+    print(f"[QA] Saved {QA_DIR / 'tessa_modesty_and_split_back_qa.png'}")
 
 
 # ---------------------------------------------------------------------------
@@ -3156,12 +3606,17 @@ def main():
         )
         bake_tessa_skin_maps(fit, body_obj, ao_body, nrm_body)
 
-        # 5. Build All 5 Complete Swappable Rigged Outfits + 4 Footwear Pairs (individually Cycles-AO baked!)
-        work_obj, boots_obj = build_outfit_work(fit, scans, body_obj, hair_objs["HairCore"])
-        cas_obj, slip_obj = build_outfit_casual(fit, scans, body_obj, hair_objs["HairCore"])
-        gym_obj, snk_obj = build_outfit_gym(fit, scans, body_obj, hair_objs["HairCore"])
-        sleep_obj, socks_obj = build_outfit_sleep(fit, scans, body_obj, hair_objs["HairCore"])
+        # 5. Build All 5 Split Outfits + Footwear + Modesty Underwear + Gathered Toilet Pants-Down!
+        work_top, work_bot, boots_obj = build_outfit_work(fit, scans, body_obj, hair_objs["HairCore"])
+        cas_top, cas_bot, slip_obj = build_outfit_casual(fit, scans, body_obj, hair_objs["HairCore"])
+        gym_top, gym_bot, snk_obj = build_outfit_gym(fit, scans, body_obj, hair_objs["HairCore"])
+        sleep_top, sleep_bot, socks_obj = build_outfit_sleep(fit, scans, body_obj, hair_objs["HairCore"])
         shower_obj = build_outfit_shower(fit, scans, body_obj, hair_objs["HairCore"])
+        underwear_obj = build_outfit_underwear(fit, scans, body_obj, hair_objs["HairCore"])
+        pants_down_obj = build_outfit_toilet_pants_down(fit, scans, body_obj)
+
+    # 5B. Assert ZERO arm/hand/upper-body bone weights on all lower-body & footwear meshes!
+    verify_lower_body_blender_weights()
 
     # 6. Author 5 Grounded Full-Body Mixamo NLA Clips
     animate_tessa(fit, motion)

@@ -705,20 +705,24 @@ def gen_sfx_harvest_snip() -> np.ndarray:
 
 
 def gen_sfx_footstep_tile() -> np.ndarray:
-    """0.18 s mono: soft indoor rubber-sole step on basalt-concrete tile."""
-    dur = 0.18
+    """0.17 s mono: ultra-soft padded sole on cork/mineral tile (90..420 Hz, zero heel clack)."""
+    dur = 0.17
     n = int(round(dur * SR))
     t = np.arange(n, dtype=np.float64) / SR
     rng = np.random.default_rng(1111)
 
-    f_thump = 52.0 + 68.0 * np.exp(-t / 0.018)
-    thump = np.exp(-t / 0.028) * np.sin(TWO_PI * np.cumsum(f_thump) / SR)
-    scuff = fft_bandpass(pink_noise(n, rng), low_hz=320.0, high_hz=2100.0, order=2.5)
-    scuff_env = np.exp(-t / 0.022) * 0.55 + np.exp(-((t - 0.048) ** 2) / (2.0 * 0.016 ** 2)) * 0.25
+    # Smooth low-frequency weight transfer cushion (zero sharp sine attack or heel clack)
+    pad_thud = fft_bandpass(brown_noise(n, rng), low_hz=75.0, high_hz=260.0, order=3.5)
+    thud_env = np.exp(-((t - 0.036) ** 2) / (2.0 * 0.020 ** 2))
 
-    sig = thump * 0.78 + scuff * scuff_env * 0.42
-    sig *= raised_cosine_env(n, 0.003, 0.035)
-    return normalize_peak_db(soft_limit(sig), target_db=-6.0)
+    # Very subtle padded rubber/cork sole brush (strictly <= 420 Hz)
+    brush = fft_bandpass(pink_noise(n, rng), low_hz=110.0, high_hz=420.0, order=3.5)
+    brush_env = np.exp(-((t - 0.058) ** 2) / (2.0 * 0.030 ** 2))
+
+    sig = pad_thud * thud_env * 0.72 + brush * brush_env * 0.34
+    sig = fft_bandpass(sig, low_hz=85.0, high_hz=420.0, order=3.0)
+    sig *= raised_cosine_env(n, 0.018, 0.055)
+    return normalize_peak_db(soft_limit(sig), target_db=-11.5)
 
 
 def gen_sfx_footstep_regolith() -> np.ndarray:

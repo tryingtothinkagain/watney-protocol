@@ -649,14 +649,11 @@ static func build_deep_schedule(
 		"h2_berth_keiko_wardrobe", "Changing into Pajamas",
 		"CHANGE_CLOTHES", "", "sleep", "made", "berth"
 	)
-	cur_t = _append_step(
-		blocks, cur_t, 1.5,
-		"h2_berth_keiko_side", "Turning Down Sheets",
-		"MAKE_BED", "", "sleep", "folded_back", ""
-	)
+	# Bedtime: directly enter sleep block — Hab1CrewRoutines plays atomic 4.6 s `get_into_bed`
+	# choreography (peels sheet back 0.0-1.4 s -> climbs in -> pulls blanket over chest -> tucked_occupied!)
 	blocks.append(_blk(
 		cur_t, END_OF_TIMELINE, "h2_berth_keiko", "Sleeping",
-		"SLEEP_SUPINE", "", "sleep", "tucked_occupied", ""
+		"SLEEP_SUPINE", "", "sleep", "tucked_occupied", "berth"
 	))
 
 	return _normalize_contiguous(blocks)

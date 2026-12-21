@@ -18,9 +18,35 @@ signal orientation_completed(skipped: bool)
 ##   H3 (x = +30): Dr. Elena Reyes, Dr. Lukas Weber, Owen "Ollie" Halvorsen, Lin Mei-Hua "Mei"
 
 const PuppetScript := preload("res://scripts/npc/articulated_crew_puppet.gd")
+const DebugPanelScript := preload("res://scripts/ui/npc_routine_debug_panel.gd")
 const KeikoDeepRoutine := preload("res://scripts/site/crew_profiles/keiko_deep_routine.gd")
 const TessaDeepRoutine := preload("res://scripts/site/crew_profiles/tessa_deep_routine.gd")
 const KwameDeepRoutine := preload("res://scripts/site/crew_profiles/kwame_deep_routine.gd")
+
+const DOOR_PROX_TICK_SEC: float = 0.10
+const DOOR_OPEN_DIST_SQ: float = 1.45 * 1.45
+const ACTION_MAX_TIME_SCALE: float = 15.0
+const DEBUG_HOLD_DEFAULT_SEC: float = 30.0
+
+const CREW_AISLE_SIGNS := {
+	"nadya": 1.0, "cal": 1.0, "mateo": -1.0, "samira": -1.0,
+	"tessa": 1.0, "keiko": 1.0, "kwame": -1.0,
+	"elena": 1.0, "lukas": 1.0, "mei": -1.0, "ollie": -1.0,
+}
+
+const CREW_TOWEL_TINTS := {
+	"keiko": Color(0.56, 0.72, 0.60),
+	"tessa": Color(0.58, 0.74, 0.80),
+	"kwame": Color(0.42, 0.46, 0.50),
+	"nadya": Color(0.76, 0.54, 0.42),
+	"cal": Color(0.46, 0.58, 0.70),
+	"mateo": Color(0.48, 0.68, 0.64),
+	"samira": Color(0.84, 0.82, 0.78),
+	"elena": Color(0.66, 0.56, 0.72),
+	"lukas": Color(0.52, 0.58, 0.66),
+	"mei": Color(0.76, 0.56, 0.48),
+	"ollie": Color(0.54, 0.62, 0.58),
+}
 
 const DEEP_ROUTINE_CREW := {
 	"keiko": true,
@@ -351,6 +377,12 @@ var _bed_states: Dictionary = {}      # bed_key -> last applied state string
 var _beds_cached: bool = false
 var _hab_doors_cache: Dictionary = {} # hab_name -> Dictionary(door_key -> SlideDoor)
 var _doors_cached: bool = false
+var _fixtures_ctrl: Node = null
+var _slide_doors: Array[Dictionary] = [] # [{door: Node, pos: Vector3, is_stall: bool, stall_pod: String, stall_kind: String, room_key: String}]
+var _slide_doors_cached: bool = false
+var _door_tick_accum: float = 0.0
+var _debug_panel: Node = null
+var _audio_mgr: Node = null
 
 # Live real-time audio trigger telemetry updated cheaply in the 4 Hz pass
 var _active_audio_triggers: Dictionary = {
@@ -416,7 +448,21 @@ func _ready() -> void:
 		_build_waypoint_graph()
 	if _crew_state.is_empty():
 		_spawn_crew_placeholders()
+	_mount_debug_panel()
 	_snap_all_to_current_time()
+
+
+func _mount_debug_panel() -> void:
+	if _debug_panel != null and is_instance_valid(_debug_panel):
+		return
+	var panel: Node = DebugPanelScript.new()
+	panel.call("setup", self)
+	add_child(panel)
+	_debug_panel = panel
+
+
+func get_debug_panel() -> Node:
+	return _debug_panel
 
 
 func _process(delta: float) -> void:
@@ -718,6 +764,9 @@ func step_real(delta_real: float) -> void:
 					b2_mode_lbl = "Block 2 Fitout"
 					b2_hab_name = str((w2_st as Dictionary).get("active_hab_name", "H5"))
 
+	if is_discrete_skip:
+		_cleanup_all_actions_and_fixtures()
+
 	var treadmill_busy: bool = false
 	var bike_busy: bool = false
 	var awake_occ: Dictionary = {}
@@ -733,6 +782,40 @@ func step_real(delta_real: float) -> void:
 			cs["force_walk"] = false
 			cs["chat_timer"] = 0.0
 			cs["chat_partner"] = ""
+			cs["pending_path"] = [] as Array[String]
+			cs["pending_target_wp"] = ""
+			cs["last_station_key"] = ""
+			cs["action_status_text"] = ""
+			cs["in_bed_sleeping"] = false
+			cs["in_toilet_stall"] = false
+			cs["in_shower_stall"] = false
+			cs["active_faucet_key"] = ""
+			cs["active_pod_key"] = ""
+			if not str(cs.get("debug_cmd", "")).is_empty():
+				cs["debug_cmd"] = ""
+				cs["debug_step_lbl"] = ""
+				cs["debug_queue"] = [] as Array[Dictionary]
+				cs["debug_hold_timer"] = 0.0
+
+		var has_debug_override: bool = (not is_discrete_skip) and (not str(cs.get("debug_cmd", "")).is_empty())
+
+		# High-speed fast-forward safety (> 15x): finish active choreography cleanly so nothing stalls
+		if not is_discrete_skip and not has_debug_override and absf(time_scale) > ACTION_MAX_TIME_SCALE:
+			if puppet != null and puppet.is_playing_action_sequence():
+				puppet.stop_action_sequence(true)
+			if puppet != null and (puppet.is_pants_lowered() or puppet.is_shower_active()):
+				puppet.set_pants_lowered(false)
+				puppet.set_shower_active(false)
+			_release_crew_fixtures_if_any(cs)
+			cs["in_toilet_stall"] = false
+			cs["in_shower_stall"] = false
+			cs["pending_path"] = [] as Array[String]
+
+		if has_debug_override:
+			var arr_dbg: bool = _step_debug_override_for_crew(cid, def, cs, puppet, node, dt)
+			if arr_dbg:
+				any_arrived_this_frame = true
+			continue
 
 		if run_decision_tick:
 			var entry: Dictionary = _query_activity_for_minute(_cached_schedule, cid, min_in_sol)
@@ -812,9 +895,18 @@ func step_real(delta_real: float) -> void:
 			cs["entry_bed_state"] = entry_bed_state
 			cs["privacy_door"] = entry_priv_door
 
-			if str(cs.get("outfit", "")) != entry_outfit:
+			var defer_outfit_for_wardrobe: bool = (
+				not is_discrete_skip
+				and absf(time_scale) <= ACTION_MAX_TIME_SCALE
+				and station_pose == PuppetScript.POSE_CHANGE_CLOTHES
+				and str(cs.get("outfit", "")) != entry_outfit
+			)
+			if defer_outfit_for_wardrobe:
+				cs["pending_outfit_target"] = entry_outfit
+			elif is_discrete_skip or str(cs.get("outfit", "")) != entry_outfit:
 				cs["outfit"] = entry_outfit
-				if puppet != null:
+				cs["pending_outfit_target"] = entry_outfit
+				if puppet != null and (is_discrete_skip or not puppet.is_playing_action_sequence()):
 					puppet.set_outfit(entry_outfit)
 
 			if is_discrete_skip:
@@ -823,23 +915,25 @@ func step_real(delta_real: float) -> void:
 				cs["current_wp"] = target_wp
 				cs["target_wp"] = target_wp
 				cs["path"] = [] as Array[String]
+				cs["in_bed_sleeping"] = (act_label == "Sleeping")
 				if _wp_facing.has(target_wp):
 					node.rotation.y = float(_wp_facing[target_wp])
 			elif not bool(cs.get("force_walk", false)):
 				if str(cs["target_wp"]) != target_wp:
-					var start_wp: String = _nearest_waypoint(node.position)
-					var path_wps: Array[String] = _find_path(start_wp, target_wp)
-					cs["target_wp"] = target_wp
-					cs["path"] = path_wps
-					cs["chat_timer"] = 0.0
-					cs["chat_partner"] = ""
+					_transition_crew_to_waypoint(cid, def, cs, puppet, node, target_wp, time_scale)
 
-		# --- Per-frame lightweight movement & articulated pose update ---
+		# --- Per-frame lightweight movement, real-time choreography & articulated pose update ---
 		var act_lbl: String = str(cs["activity"])
 		var target_wp_cur: String = str(cs["target_wp"])
 		var path_arr: Array = cs["path"] as Array
 		var chat_timer: float = float(cs.get("chat_timer", 0.0))
 		var move_speed: float = 0.0
+		var moved_dist: float = 0.0
+
+		if not is_discrete_skip and puppet != null and puppet.is_playing_action_sequence():
+			puppet.step_action_sequence(dt)
+			cs["pose"] = str(cs.get("station_pose", PuppetScript.POSE_IDLE))
+			continue
 
 		if chat_timer > 0.0:
 			chat_timer = maxf(0.0, chat_timer - dt)
@@ -849,7 +943,6 @@ func step_real(delta_real: float) -> void:
 		elif not is_discrete_skip and not path_arr.is_empty():
 			# Advance strictly at WALK_SPEED_REAL_MPS (1.25 m/real-second) on UNSCALED wall-clock delta!
 			var budget: float = dt * WALK_SPEED_REAL_MPS
-			var moved_dist: float = 0.0
 			while budget > 0.00001 and not path_arr.is_empty():
 				var next_wp_id: String = str(path_arr[0])
 				var next_pos: Vector3 = _waypoints[next_wp_id] as Vector3
@@ -884,7 +977,18 @@ func step_real(delta_real: float) -> void:
 				var goal_yaw: float = float(_wp_facing[target_wp_cur])
 				node.rotation.y = lerp_angle(node.rotation.y, goal_yaw, clampf(dt * 8.0, 0.0, 1.0))
 
-		# Resolve active articulated pose & look-at target (suppresses player glance in sleep/shower/toilet!)
+			# Trigger real-time choreographed station sequence on arrival (when live & time_scale <= 15x)!
+			if absf(time_scale) <= ACTION_MAX_TIME_SCALE and node.visible and not bool(cs.get("deployed_to_block2", false)):
+				var station_pose_cur: String = str(cs.get("station_pose", PuppetScript.POSE_IDLE))
+				var st_key: String = "%s|%s|%s" % [target_wp_cur, station_pose_cur, act_lbl]
+				if str(cs.get("last_station_key", "")) != st_key:
+					cs["last_station_key"] = st_key
+					if _trigger_station_choreography(cid, def, cs, puppet, target_wp_cur, station_pose_cur, act_lbl, str(cs.get("entry_prop", "")), str(cs.get("target_outfit", "work"))):
+						puppet.step_action_sequence(0.0)
+						cs["pose"] = station_pose_cur
+						continue
+
+		# Resolve active articulated pose & look-at target (suppresses player glance in sleep/shower/toilet/changing!)
 		var is_walking: bool = not path_arr.is_empty() and chat_timer <= 0.0
 		var is_sleeping: bool = (act_lbl == "Sleeping" and path_arr.is_empty())
 		var active_pose: String = PuppetScript.POSE_WALK if is_walking else str(cs.get("station_pose", PuppetScript.POSE_IDLE))
@@ -915,8 +1019,12 @@ func step_real(delta_real: float) -> void:
 				look_target = _cached_player_cam_pos
 
 		if puppet != null and node.visible:
-			puppet.set_activity_pose(active_pose, 0.0 if is_discrete_skip else dt, move_speed, look_target)
+			puppet.set_activity_pose(active_pose, 0.0 if is_discrete_skip else dt, move_speed, look_target, moved_dist)
 		cs["pose"] = active_pose
+
+	# 10 Hz NPC Auto-Opening Interior SlideDoors (respecting privacy stalls & private berths!)
+	if not is_discrete_skip:
+		_tick_npc_slide_doors(dt)
 
 	# Second pass (runs ONLY on 4 Hz decision tick, discrete skip, or arrival -> always complete 11-crew occupancy + audio triggers!)
 	if run_decision_tick or any_arrived_this_frame:
@@ -953,8 +1061,9 @@ func step_real(delta_real: float) -> void:
 				if puppet != null:
 					puppet.set_carried_prop(prop_kind)
 
-			# Sync 4-state HabBedController sheets (NEVER touches H2_PLAYER:berth4!)
-			_sync_bed_state_for_crew(cid, cs, is_sleeping, path_arr.is_empty(), is_discrete_skip, min_in_sol)
+			# Sync 4-state HabBedController sheets (NEVER touches H2_PLAYER:berth4! Skip while live bed morph ActionSequence owns sheet!)
+			if puppet == null or not puppet.is_playing_action_sequence() or is_discrete_skip:
+				_sync_bed_state_for_crew(cid, cs, is_sleeping, path_arr.is_empty(), is_discrete_skip, min_in_sol)
 
 			# Gently close privacy door when arrived at private block (NEVER closes if player is inside room!)
 			var priv_door_tag: String = str(cs.get("privacy_door", ""))
@@ -962,7 +1071,10 @@ func step_real(delta_real: float) -> void:
 				_apply_privacy_door_for_crew(cid, str(def["hab"]), priv_door_tag)
 
 			var display_act: String = act_lbl
-			if chat_timer > 0.0 and not str(cs.get("chat_partner_name", "")).is_empty():
+			var act_sub: String = str(cs.get("action_status_text", ""))
+			if not act_sub.is_empty() and puppet != null and puppet.is_playing_action_sequence():
+				display_act = act_sub
+			elif chat_timer > 0.0 and not str(cs.get("chat_partner_name", "")).is_empty():
 				display_act = "Chatting w/ %s" % str(cs["chat_partner_name"])
 			elif is_walking:
 				display_act = "%s (Walking)" % act_lbl
@@ -2565,10 +2677,10 @@ func _build_hab_living_graph(hx: float, pfx: String, berth_ids: Array[String]) -
 	# PLUS private berth study desk (<bid>_desk) & wardrobe (<bid>_wardrobe, strictly omitting H2 B4!)
 	# Note: -Z forward -> yaw +PI/2 faces WEST (-X toward B1/B2 beds), yaw -PI/2 faces EAST (+X toward B3/B4 beds)!
 	var berth_coords := [
-		[-4.60, -3.375, -9.15, -4.060, -10.34, -4.060, -6.96, -4.200, -9.17, -4.100, pfx + "corridor_w_s",  PI * 0.5, 0.0],
-		[-4.60, -0.600, -9.15, -1.285, -10.34, -1.285, -6.96, -1.425, -9.17, -1.420, pfx + "corridor_w_n",  PI * 0.5, 0.0],
-		[ 4.60, -3.375,  9.15, -4.060,  10.34, -4.060,  6.96, -4.200,  9.17, -4.100, pfx + "corridor_e_s", -PI * 0.5, 0.0],
-		[ 4.60, -0.600,  9.15, -1.285,  10.34, -1.285,  6.96, -1.425,  9.17, -1.420, pfx + "corridor_e_n", -PI * 0.5, 0.0],
+		[-4.60, -3.375, -9.15, -4.060, -10.34, -4.060, -6.96, -4.200, -9.17, -3.760, pfx + "corridor_w_s",  PI * 0.5, 0.0],
+		[-4.60, -0.600, -9.15, -1.285, -10.34, -1.285, -6.96, -1.425, -9.17, -1.080, pfx + "corridor_w_n",  PI * 0.5, 0.0],
+		[ 4.60, -3.375,  9.15, -4.060,  10.34, -4.060,  6.96, -4.200,  9.17, -3.760, pfx + "corridor_e_s", -PI * 0.5, 0.0],
+		[ 4.60, -0.600,  9.15, -1.285,  10.34, -1.285,  6.96, -1.425,  9.17, -1.080, pfx + "corridor_e_n", -PI * 0.5, 0.0],
 	]
 	for bi in range(4):
 		var bid: String = berth_ids[bi]
@@ -2590,13 +2702,14 @@ func _build_hab_living_graph(hx: float, pfx: String, berth_ids: Array[String]) -
 		_connect(bid + "_side", bid)
 
 	# Dedicated inside-pod hygiene stations (Toilet cubicle + Vanity mirror + Shower stall inside :hygiene_w / :hygiene_e!)
+	# Toilet entry yaw faces cistern (-PI/2 East for hyg_w, +PI/2 West for hyg_e); use_toilet_enter pivots +180 deg to sit facing outward!
 	_add_wp_at(hx, pfx + "hyg_w_door", -2.15, LIVING_FLOOR_Y, -2.25)
 	_add_wp_at(hx, pfx + "hyg_w", -1.12, LIVING_FLOOR_Y, -2.25, -PI * 0.5)
 	_add_wp_at(hx, pfx + "hyg_w_vanity", -1.12, LIVING_FLOOR_Y, -2.25, -PI * 0.5)
 	_add_wp_at(hx, pfx + "hyg_w_shower_entry", -1.55, LIVING_FLOOR_Y, -3.15)
 	_add_wp_at(hx, pfx + "hyg_w_shower", -1.10, LIVING_FLOOR_Y, -4.15, -PI * 0.5)
 	_add_wp_at(hx, pfx + "hyg_w_toilet_entry", -1.55, LIVING_FLOOR_Y, -1.55)
-	_add_wp_at(hx, pfx + "hyg_w_toilet", -0.58, LIVING_FLOOR_Y, -0.55, PI * 0.5)
+	_add_wp_at(hx, pfx + "hyg_w_toilet", -0.64, LIVING_FLOOR_Y, -0.55, -PI * 0.5)
 
 	_add_wp_at(hx, pfx + "hyg_e_door", 2.15, LIVING_FLOOR_Y, -2.25)
 	_add_wp_at(hx, pfx + "hyg_e", 1.12, LIVING_FLOOR_Y, -2.25, PI * 0.5)
@@ -2604,7 +2717,7 @@ func _build_hab_living_graph(hx: float, pfx: String, berth_ids: Array[String]) -
 	_add_wp_at(hx, pfx + "hyg_e_shower_entry", 1.55, LIVING_FLOOR_Y, -3.15)
 	_add_wp_at(hx, pfx + "hyg_e_shower", 1.10, LIVING_FLOOR_Y, -4.15, PI * 0.5)
 	_add_wp_at(hx, pfx + "hyg_e_toilet_entry", 1.55, LIVING_FLOOR_Y, -1.55)
-	_add_wp_at(hx, pfx + "hyg_e_toilet", 0.58, LIVING_FLOOR_Y, -0.55, -PI * 0.5)
+	_add_wp_at(hx, pfx + "hyg_e_toilet", 0.64, LIVING_FLOOR_Y, -0.55, PI * 0.5)
 
 	# Standardized D-034 Lounge across H1/H2/H3
 	_add_wp_at(hx, pfx + "lounge_entry", -6.35, LIVING_FLOOR_Y, 3.30)
@@ -2846,7 +2959,933 @@ func _spawn_crew_placeholders() -> void:
 			"chat_timer": 0.0,
 			"chat_partner": "",
 			"chat_partner_name": "",
+			"pending_path": [] as Array[String],
+			"pending_target_wp": "",
+			"last_station_key": "",
+			"action_status_text": "",
+			"in_bed_sleeping": false,
+			"in_toilet_stall": false,
+			"in_shower_stall": false,
+			"active_pod_key": "",
+			"active_faucet_key": "",
+			"pending_outfit_target": "work",
+			"debug_cmd": "",
+			"debug_step_lbl": "",
+			"debug_queue": [] as Array[Dictionary],
+			"debug_hold_timer": 0.0,
+			"debug_hold_pose": PuppetScript.POSE_IDLE,
+			"debug_hold_label": "",
 		}
+
+
+# ---------------------------------------------------------------------------
+# WAVE 2: AUTO-OPENING INTERIOR SLIDEDOORS, CHOREOGRAPHED ACTIONS & [F9] DEBUG DIRECTOR
+# ---------------------------------------------------------------------------
+
+func _resolve_fixtures_controller() -> Node:
+	if _fixtures_ctrl != null and is_instance_valid(_fixtures_ctrl):
+		return _fixtures_ctrl
+	if is_inside_tree():
+		var list := get_tree().get_nodes_in_group("hab_fixtures")
+		if not list.is_empty():
+			_fixtures_ctrl = list[0]
+			return _fixtures_ctrl
+	return null
+
+
+func _resolve_audio_manager() -> Node:
+	if _audio_mgr != null and is_instance_valid(_audio_mgr):
+		return _audio_mgr
+	if is_inside_tree():
+		var list := get_tree().get_nodes_in_group("watney_audio_manager")
+		if not list.is_empty():
+			_audio_mgr = list[0]
+			return _audio_mgr
+		var root_node := get_tree().root
+		if root_node != null:
+			var found := root_node.get_node_or_null("WatneyAudioManager")
+			if found != null:
+				_audio_mgr = found
+				return _audio_mgr
+	return null
+
+
+func _play_sfx(sfx_id: String, world_pos: Vector3) -> void:
+	var am := _resolve_audio_manager()
+	if am == null:
+		return
+	if am.has_method("play_sfx"):
+		am.call("play_sfx", sfx_id, world_pos)
+
+
+func _cache_slide_doors() -> void:
+	if _slide_doors_cached or not is_inside_tree():
+		return
+	var group_doors := get_tree().get_nodes_in_group("slide_doors")
+	if group_doors.is_empty():
+		return
+	_slide_doors_cached = true
+	_slide_doors.clear()
+
+	# Index stall doors from HabFixturesController so we distinguish privacy stalls from corridor/berth doors!
+	var stall_lookup: Dictionary = {} # door_instance_id -> {"pod": String, "kind": String}
+	var fc := _resolve_fixtures_controller()
+	if fc != null:
+		var pods_v: Variant = fc.get("_hygiene_pods")
+		if pods_v is Dictionary:
+			var pods_d := pods_v as Dictionary
+			for pk_v in pods_d.keys():
+				var pk := str(pk_v)
+				var pd: Dictionary = pods_d[pk_v] as Dictionary
+				var sd_sh: Variant = pd.get("shower_door", null)
+				if sd_sh is Node:
+					stall_lookup[(sd_sh as Node).get_instance_id()] = {"pod": pk, "kind": "shower"}
+				var sd_tl: Variant = pd.get("toilet_door", null)
+				if sd_tl is Node:
+					stall_lookup[(sd_tl as Node).get_instance_id()] = {"pod": pk, "kind": "toilet"}
+
+	for d_node in group_doors:
+		if not (d_node is Node3D):
+			continue
+		var dn := d_node as Node3D
+		var pos: Vector3 = dn.call("get_door_world_center") as Vector3 if dn.has_method("get_door_world_center") else dn.global_position
+		var is_stall := stall_lookup.has(dn.get_instance_id())
+		var st_info: Dictionary = stall_lookup.get(dn.get_instance_id(), {}) as Dictionary
+		_slide_doors.append({
+			"door": dn,
+			"pos": pos,
+			"is_stall": is_stall,
+			"stall_pod": str(st_info.get("pod", "")),
+			"stall_kind": str(st_info.get("kind", "")),
+		})
+
+
+func _tick_npc_slide_doors(dt: float) -> void:
+	_door_tick_accum += dt
+	if _door_tick_accum < DOOR_PROX_TICK_SEC:
+		return
+	_door_tick_accum = 0.0
+	_cache_slide_doors()
+	if _slide_doors.is_empty():
+		return
+
+	# Collect ONLY actively walking NPCs (stationary NPCs inside private berths/stalls keep doors closed!)
+	var walkers: Array[Dictionary] = []
+	for def in CREW_DEFS:
+		var cid: String = str(def["id"])
+		var cs: Dictionary = _crew_state[cid]
+		var node: Node3D = cs["node"] as Node3D
+		if not node.visible or bool(cs.get("deployed_to_block2", false)):
+			continue
+		var path_arr: Array = cs["path"] as Array
+		if path_arr.is_empty() or float(cs.get("chat_timer", 0.0)) > 0.0:
+			continue
+		var puppet: PuppetScript = cs["puppet"] as PuppetScript
+		if puppet != null and puppet.is_playing_action_sequence():
+			continue
+		walkers.append({
+			"pos": node.global_position,
+			"target_wp": str(cs.get("target_wp", "")),
+			"current_wp": str(cs.get("current_wp", "")),
+		})
+
+	for drec in _slide_doors:
+		var dn: Node3D = drec["door"] as Node3D
+		if dn == null or not is_instance_valid(dn):
+			continue
+		var dpos: Vector3 = drec["pos"] as Vector3
+		var is_stall: bool = bool(drec["is_stall"])
+		var stall_kind: String = str(drec["stall_kind"])
+		var want_npc_open := false
+		for w in walkers:
+			var wp: Vector3 = w["pos"] as Vector3
+			if absf(wp.y - dpos.y) > 1.8:
+				continue
+			var dx := wp.x - dpos.x
+			var dz := wp.z - dpos.z
+			if dx * dx + dz * dz <= DOOR_OPEN_DIST_SQ:
+				if is_stall:
+					# Only open stall slide doors for a walker explicitly entering or leaving that stall!
+					var tw: String = str(w["target_wp"])
+					var cw: String = str(w["current_wp"])
+					var suffix := "_" + stall_kind
+					if tw.ends_with(suffix) or cw.ends_with(suffix):
+						want_npc_open = true
+						break
+				else:
+					want_npc_open = true
+					break
+		if dn.has_method("set_npc_proximity_open"):
+			dn.call("set_npc_proximity_open", want_npc_open)
+
+
+func _cleanup_all_actions_and_fixtures() -> void:
+	for def in CREW_DEFS:
+		var cid: String = str(def["id"])
+		if not _crew_state.has(cid):
+			continue
+		var cs: Dictionary = _crew_state[cid]
+		var puppet: PuppetScript = cs["puppet"] as PuppetScript
+		if puppet != null:
+			if puppet.is_playing_action_sequence():
+				puppet.stop_action_sequence(false)
+			puppet.set_pants_lowered(false)
+			puppet.set_shower_active(false)
+	var fc := _resolve_fixtures_controller()
+	if fc != null and fc.has_method("reset_all_active_vfx"):
+		fc.call("reset_all_active_vfx")
+	for drec in _slide_doors:
+		var dn: Node3D = drec["door"] as Node3D
+		if dn != null and is_instance_valid(dn) and dn.has_method("set_npc_proximity_open"):
+			dn.call("set_npc_proximity_open", false)
+
+
+func _release_crew_fixtures_if_any(cs: Dictionary) -> void:
+	var fc := _resolve_fixtures_controller()
+	if fc == null:
+		return
+	var fk: String = str(cs.get("active_faucet_key", ""))
+	if not fk.is_empty():
+		fc.call("set_faucet_running", fk, false)
+		cs["active_faucet_key"] = ""
+	var pk: String = str(cs.get("active_pod_key", ""))
+	if not pk.is_empty():
+		if bool(cs.get("in_shower_stall", false)):
+			fc.call("set_shower_running", pk, false)
+			fc.call("set_shower_towel_hung", pk, false)
+			fc.call("set_stall_door_closed", pk, "shower", false)
+		if bool(cs.get("in_toilet_stall", false)):
+			fc.call("set_toilet_lid_open", pk, false)
+			fc.call("set_stall_door_closed", pk, "toilet", false)
+
+
+func _transition_crew_to_waypoint(
+	cid: String, def: Dictionary, cs: Dictionary, puppet: PuppetScript, node: Node3D,
+	target_wp: String, time_scale: float
+) -> void:
+	var allow_choreo: bool = (absf(time_scale) <= ACTION_MAX_TIME_SCALE and node.visible)
+	var berth_wp: String = str(def["berth_wp"])
+
+	# Turn off any active sink faucet cleanly before walking off
+	var fc := _resolve_fixtures_controller()
+	var fk: String = str(cs.get("active_faucet_key", ""))
+	if not fk.is_empty() and fc != null:
+		fc.call("set_faucet_running", fk, false)
+		cs["active_faucet_key"] = ""
+
+	# Stop looping non-exit action if playing
+	if puppet != null and puppet.is_playing_action_sequence():
+		var cur_seq := puppet.get_active_action_name()
+		if cur_seq == "get_out_of_bed" or cur_seq == "use_toilet_exit" or cur_seq == "take_shower_exit":
+			# Already playing an exit sequence; just update the destination once exit completes!
+			var exit_origin_wp := (berth_wp + "_side") if cur_seq == "get_out_of_bed" else str(cs.get("current_wp", _nearest_waypoint(node.position)))
+			cs["target_wp"] = target_wp
+			cs["pending_target_wp"] = target_wp
+			cs["pending_path"] = _find_path(exit_origin_wp, target_wp)
+			return
+		puppet.stop_action_sequence(false)
+
+	# 1. Leaving bed -> play real-time 4.2 s get_out_of_bed choreography FIRST!
+	if allow_choreo and bool(cs.get("in_bed_sleeping", false)) and target_wp != berth_wp and puppet != null:
+		cs["in_bed_sleeping"] = false
+		cs["target_wp"] = target_wp
+		cs["pending_target_wp"] = target_wp
+		cs["pending_path"] = _find_path(berth_wp + "_side", target_wp)
+		cs["path"] = [] as Array[String]
+		cs["last_station_key"] = ""
+		_start_bed_sequence(cid, def, cs, puppet, "get_out_of_bed", func(_sn: String) -> void:
+			_flush_pending_path(cs, node, berth_wp + "_side")
+		)
+		return
+
+	# 2. Leaving toilet stall -> play real-time 3.6 s use_toilet_exit (pants up, lid down, flush, door open) FIRST!
+	if allow_choreo and bool(cs.get("in_toilet_stall", false)) and not target_wp.ends_with("_toilet") and puppet != null:
+		var pod_key: String = str(cs.get("active_pod_key", ""))
+		var start_w: String = str(cs.get("current_wp", _nearest_waypoint(node.position)))
+		cs["in_toilet_stall"] = false
+		cs["target_wp"] = target_wp
+		cs["pending_target_wp"] = target_wp
+		cs["pending_path"] = _find_path(start_w, target_wp)
+		cs["path"] = [] as Array[String]
+		cs["last_station_key"] = ""
+		var base_yaw: float = float(_wp_facing.get(start_w, node.rotation.y))
+		puppet.play_action_sequence("use_toilet_exit", {
+			"base_yaw": base_yaw,
+			"on_event": func(evt: Dictionary) -> void: _handle_action_event(cid, def, cs, puppet, evt, pod_key, ""),
+			"on_finish": func(_sn: String) -> void:
+				puppet.set_pants_lowered(false)
+				_flush_pending_path(cs, node, start_w)
+		})
+		return
+
+	# 3. Leaving shower stall -> play real-time 3.8 s take_shower_exit (water off, grab towel, shower_active=false, door open) FIRST!
+	if allow_choreo and bool(cs.get("in_shower_stall", false)) and not target_wp.ends_with("_shower") and puppet != null:
+		var pod_key: String = str(cs.get("active_pod_key", ""))
+		var start_w: String = str(cs.get("current_wp", _nearest_waypoint(node.position)))
+		cs["in_shower_stall"] = false
+		cs["target_wp"] = target_wp
+		cs["pending_target_wp"] = target_wp
+		cs["pending_path"] = _find_path(start_w, target_wp)
+		cs["path"] = [] as Array[String]
+		cs["last_station_key"] = ""
+		var base_yaw: float = float(_wp_facing.get(start_w, node.rotation.y))
+		puppet.play_action_sequence("take_shower_exit", {
+			"base_yaw": base_yaw,
+			"on_event": func(evt: Dictionary) -> void: _handle_action_event(cid, def, cs, puppet, evt, pod_key, ""),
+			"on_finish": func(_sn: String) -> void:
+				puppet.set_shower_active(false)
+				_flush_pending_path(cs, node, start_w)
+		})
+		return
+
+	# Ensure modesty safety on direct walk transition
+	if puppet != null:
+		if puppet.is_pants_lowered():
+			puppet.set_pants_lowered(false)
+		if puppet.is_shower_active():
+			puppet.set_shower_active(false)
+	cs["in_bed_sleeping"] = false
+	cs["in_toilet_stall"] = false
+	cs["in_shower_stall"] = false
+	cs["action_status_text"] = ""
+	cs["last_station_key"] = ""
+
+	# When heading to bed for sleep at live speed, walk to `<berth>_side` first so `get_into_bed` starts cleanly at aisle!
+	var nav_goal: String = target_wp
+	if allow_choreo and target_wp == berth_wp and _waypoints.has(berth_wp + "_side"):
+		nav_goal = berth_wp + "_side"
+	var start_wp: String = _nearest_waypoint(node.position)
+	cs["target_wp"] = target_wp
+	cs["path"] = _find_path(start_wp, nav_goal)
+	cs["chat_timer"] = 0.0
+	cs["chat_partner"] = ""
+
+
+func _flush_pending_path(cs: Dictionary, node: Node3D, fallback_wp: String) -> void:
+	cs["action_status_text"] = ""
+	var ppath: Array = cs.get("pending_path", []) as Array
+	if not ppath.is_empty():
+		cs["path"] = ppath.duplicate()
+		cs["pending_path"] = [] as Array[String]
+		cs["pending_target_wp"] = ""
+	elif not str(cs.get("target_wp", "")).is_empty():
+		var start_w := _nearest_waypoint(node.position) if _waypoints.has(fallback_wp) else fallback_wp
+		cs["path"] = _find_path(start_w, str(cs["target_wp"]))
+
+
+func _trigger_station_choreography(
+	cid: String, def: Dictionary, cs: Dictionary, puppet: PuppetScript,
+	wp: String, pose: String, act_lbl: String, prop: String, target_outfit: String
+) -> bool:
+	if puppet == null:
+		return false
+	var hab: String = str(def["hab"])
+	var berth_wp: String = str(def["berth_wp"])
+	var base_yaw: float = float(_wp_facing.get(wp, puppet.rotation.y))
+
+	# 1. Bedtime -> Atomic 4.6 s `get_into_bed` (peels sheet back 0-1.4 s -> climbs in -> pulls blanket over chest!)
+	if wp == berth_wp and (act_lbl == "Sleeping" or pose == PuppetScript.POSE_SLEEP_SUPINE):
+		if bool(cs.get("in_bed_sleeping", false)):
+			return false
+		_start_bed_sequence(cid, def, cs, puppet, "get_into_bed", func(_sn: String) -> void:
+			cs["in_bed_sleeping"] = true
+			cs["action_status_text"] = ""
+			var bkey := str(CREW_BED_KEYS.get(cid, ""))
+			if _bed_controllers.has(bkey):
+				(_bed_controllers[bkey] as Node).call("set_bedding_state", "tucked_occupied")
+				_bed_states[bkey] = "tucked_occupied"
+		)
+		return true
+
+	# 2. Make Bed -> Real-time 6.2 s `make_bed` (smooths messy sheets -> made!)
+	if pose == PuppetScript.POSE_MAKE_BED and (wp == berth_wp + "_side" or wp == berth_wp):
+		_start_bed_sequence(cid, def, cs, puppet, "make_bed", func(_sn: String) -> void:
+			cs["action_status_text"] = ""
+			var bkey := str(CREW_BED_KEYS.get(cid, ""))
+			if _bed_controllers.has(bkey):
+				(_bed_controllers[bkey] as Node).call("set_bedding_state", "made")
+				_bed_states[bkey] = "made"
+		)
+		return true
+
+	# 3. Wardrobe Changing -> `change_to_shower_wrap` (5.4 s) or `change_clothes` (7.6 s)
+	if pose == PuppetScript.POSE_CHANGE_CLOTHES and wp.ends_with("_wardrobe"):
+		var tgt_o: String = str(cs.get("pending_outfit_target", target_outfit))
+		if tgt_o.is_empty():
+			tgt_o = target_outfit
+		cs["pending_outfit_target"] = tgt_o
+		var seq_w := "change_to_shower_wrap" if tgt_o == "shower" else "change_clothes"
+		puppet.play_action_sequence(seq_w, {
+			"base_yaw": base_yaw,
+			"on_event": func(evt: Dictionary) -> void: _handle_action_event(cid, def, cs, puppet, evt, "", ""),
+			"on_finish": func(_sn: String) -> void:
+				puppet.set_outfit(tgt_o)
+				cs["outfit"] = tgt_o
+				cs["action_status_text"] = ""
+		})
+		return true
+
+	# 4. Restroom Toilet -> `use_toilet_enter` (3.4 s) -> chains `use_toilet_sit_loop`!
+	if pose == PuppetScript.POSE_HYGIENE_TOILET and wp.ends_with("_toilet"):
+		var pod_key: String = _wp_pod_key(wp, hab)
+		cs["active_pod_key"] = pod_key
+		cs["in_toilet_stall"] = true
+		puppet.play_action_sequence("use_toilet_enter", {
+			"base_yaw": base_yaw,
+			"on_event": func(evt: Dictionary) -> void: _handle_action_event(cid, def, cs, puppet, evt, pod_key, ""),
+			"on_finish": func(_sn: String) -> void:
+				if bool(cs.get("in_toilet_stall", false)):
+					puppet.set_pants_lowered(true)
+					puppet.play_action_sequence("use_toilet_sit_loop", {
+						"base_yaw": base_yaw,
+						"blend_in": 0.08,
+					})
+		})
+		return true
+
+	# 5. Shower -> `take_shower_enter` (3.6 s) -> chains `take_shower_loop`!
+	if pose == PuppetScript.POSE_HYGIENE_SHOWER and wp.ends_with("_shower"):
+		var pod_key: String = _wp_pod_key(wp, hab)
+		cs["active_pod_key"] = pod_key
+		cs["in_shower_stall"] = true
+		puppet.play_action_sequence("take_shower_enter", {
+			"base_yaw": base_yaw,
+			"on_event": func(evt: Dictionary) -> void: _handle_action_event(cid, def, cs, puppet, evt, pod_key, ""),
+			"on_finish": func(_sn: String) -> void:
+				if bool(cs.get("in_shower_stall", false)):
+					puppet.set_shower_active(true)
+					puppet.play_action_sequence("take_shower_loop", {
+						"base_yaw": base_yaw,
+						"blend_in": 0.08,
+					})
+		})
+		return true
+
+	# 6. Vanity Hygiene (Brush Teeth / Groom Hair / Towel Dry / Wash Hands)
+	if wp.ends_with("_vanity") or wp.ends_with("_hyg_w") or wp.ends_with("_hyg_e"):
+		var pod_key: String = _wp_pod_key(wp, hab)
+		var v_seq := "vanity_wash_hands"
+		if prop == "toothbrush" or act_lbl.contains("Brush") or act_lbl.contains("Teeth"):
+			v_seq = "vanity_brush_teeth"
+		elif pose == PuppetScript.POSE_GROOM_HAIR:
+			v_seq = "vanity_groom_hair"
+		elif pose == PuppetScript.POSE_TOWEL_DRY:
+			v_seq = "vanity_towel_dry"
+		puppet.play_action_sequence(v_seq, {
+			"base_yaw": base_yaw,
+			"on_event": func(evt: Dictionary) -> void: _handle_action_event(cid, def, cs, puppet, evt, pod_key, pod_key),
+		})
+		return true
+
+	# 7. Galley & Cleaning Actions
+	var wp_hab := _wp_hab_key(wp)
+	if wp.ends_with("galley_fridge"):
+		puppet.play_action_sequence("fridge_grab", {
+			"base_yaw": base_yaw,
+			"on_event": func(evt: Dictionary) -> void: _handle_action_event(cid, def, cs, puppet, evt, "", ""),
+		})
+		return true
+	if wp.ends_with("galley_sink") and (pose == PuppetScript.POSE_WASH_DISHES or pose == PuppetScript.POSE_COOK_PREP):
+		var sink_fk := "%s:galley_sink" % wp_hab
+		puppet.play_action_sequence("wash_dishes_loop", {
+			"base_yaw": base_yaw,
+			"on_event": func(evt: Dictionary) -> void: _handle_action_event(cid, def, cs, puppet, evt, "", sink_fk),
+		})
+		return true
+	if wp.ends_with("galley_stove") and pose == PuppetScript.POSE_COOK_PREP:
+		puppet.play_action_sequence("cook_meal_loop", {
+			"base_yaw": base_yaw,
+			"on_event": func(evt: Dictionary) -> void: _handle_action_event(cid, def, cs, puppet, evt, "", ""),
+		})
+		return true
+	if pose == PuppetScript.POSE_EAT_MEAL and wp.contains("galley_seat"):
+		puppet.play_action_sequence("eat_meal_loop", {"base_yaw": base_yaw})
+		return true
+	if pose == PuppetScript.POSE_CLEAN_WIPE:
+		puppet.play_action_sequence("clean_wipe_loop", {
+			"base_yaw": base_yaw,
+			"on_event": func(evt: Dictionary) -> void: _handle_action_event(cid, def, cs, puppet, evt, "", ""),
+		})
+		return true
+	if pose == PuppetScript.POSE_SWEEP:
+		puppet.play_action_sequence("sweep_floor_loop", {
+			"base_yaw": base_yaw,
+			"on_event": func(evt: Dictionary) -> void: _handle_action_event(cid, def, cs, puppet, evt, "", ""),
+		})
+		return true
+
+	return false
+
+
+func _start_bed_sequence(
+	cid: String, def: Dictionary, cs: Dictionary, puppet: PuppetScript,
+	seq_name: String, on_finish_cb: Callable
+) -> void:
+	_resolve_bed_controllers()
+	var berth_wp: String = str(def["berth_wp"])
+	var bed_origin: Vector3 = _waypoints.get(berth_wp, puppet.position) as Vector3
+	var aisle_sign: float = float(CREW_AISLE_SIGNS.get(cid, 1.0))
+	var bkey: String = str(CREW_BED_KEYS.get(cid, ""))
+	var bed_ctrl: Node = _bed_controllers.get(bkey, null) as Node
+	puppet.play_action_sequence(seq_name, {
+		"aisle_sign": aisle_sign,
+		"bed_origin": bed_origin,
+		"bed_controller": bed_ctrl,
+		"on_event": func(evt: Dictionary) -> void: _handle_action_event(cid, def, cs, puppet, evt, "", ""),
+		"on_finish": on_finish_cb,
+	})
+
+
+func _handle_action_event(
+	cid: String, def: Dictionary, cs: Dictionary, puppet: PuppetScript,
+	evt: Dictionary, pod_key: String, faucet_key: String
+) -> void:
+	var etype: String = str(evt.get("type", ""))
+	var fc := _resolve_fixtures_controller()
+	var hab: String = str(def["hab"])
+	var bkey: String = str(CREW_BED_KEYS.get(cid, ""))
+
+	match etype:
+		"status":
+			cs["action_status_text"] = str(evt.get("text", ""))
+		"wardrobe_open":
+			if fc != null and not bkey.is_empty():
+				fc.call("set_wardrobe_open", bkey, bool(evt.get("value", false)), false)
+		"swap_top":
+			var tgt_t: String = str(cs.get("pending_outfit_target", cs.get("target_outfit", "work")))
+			if puppet != null:
+				puppet.set_top_outfit(tgt_t)
+		"swap_bottom_shoes":
+			var tgt_b: String = str(cs.get("pending_outfit_target", cs.get("target_outfit", "work")))
+			if puppet != null:
+				puppet.set_bottom_shoes_outfit(tgt_b)
+			cs["outfit"] = tgt_b
+		"swap_top_to_underwear":
+			if puppet != null:
+				puppet.set_top_outfit("underwear")
+		"swap_bottom_to_underwear":
+			if puppet != null:
+				puppet.set_bottom_shoes_outfit("underwear")
+		"apply_full_outfit":
+			var full_o: String = str(evt.get("value", cs.get("pending_outfit_target", "work")))
+			if puppet != null:
+				puppet.set_outfit(full_o)
+			cs["outfit"] = full_o
+		"stall_door":
+			if fc != null and not pod_key.is_empty():
+				fc.call("set_stall_door_closed", pod_key, str(evt.get("stall", "toilet")), bool(evt.get("closed", true)), false)
+		"toilet_lid":
+			if fc != null and not pod_key.is_empty():
+				fc.call("set_toilet_lid_open", pod_key, bool(evt.get("open", false)), false)
+		"pants_lowered":
+			if puppet != null:
+				puppet.set_pants_lowered(bool(evt.get("value", false)))
+		"sfx_flush":
+			_play_sfx("sfx_toilet_vac_flush", puppet.global_position if puppet != null else Vector3.ZERO)
+		"shower_active":
+			var sh_on: bool = bool(evt.get("value", false))
+			if fc != null and not pod_key.is_empty():
+				var tint: Color = CREW_TOWEL_TINTS.get(cid, Color(0.84, 0.82, 0.78)) as Color
+				fc.call("set_shower_towel_hung", pod_key, sh_on, tint)
+			if puppet != null:
+				puppet.set_shower_active(sh_on)
+		"shower_water":
+			if fc != null and not pod_key.is_empty():
+				fc.call("set_shower_running", pod_key, bool(evt.get("value", false)))
+		"faucet":
+			var active_f: bool = bool(evt.get("value", false))
+			var fk: String = faucet_key if not faucet_key.is_empty() else pod_key
+			if fc != null and not fk.is_empty():
+				fc.call("set_faucet_running", fk, active_f)
+				cs["active_faucet_key"] = fk if active_f else ""
+		"fridge_open":
+			var fhab := _wp_hab_key(str(cs.get("target_wp", "")))
+			if fhab.is_empty():
+				fhab = hab
+			if fc != null:
+				fc.call("set_fridge_open", fhab, bool(evt.get("value", false)), false)
+		"prop":
+			var pk: String = str(evt.get("value", ""))
+			cs["carried_prop"] = pk
+			if puppet != null:
+				puppet.set_carried_prop(pk)
+
+
+static func _wp_pod_key(wp: String, fallback_hab: String) -> String:
+	var h := _wp_hab_key(wp)
+	if h.is_empty():
+		h = fallback_hab
+	var side := "hyg_e" if wp.contains("hyg_e") else "hyg_w"
+	return "%s:%s" % [h, side]
+
+
+# ---------------------------------------------------------------------------
+# [F9] NPC ROUTINE DEBUG DIRECTOR — REAL MULTI-STEP NAVIGATION COMMAND QUEUE
+# ---------------------------------------------------------------------------
+
+func command_crew_routine(crew_id: String, routine_cmd: String, arg: String = "") -> bool:
+	if not _crew_state.has(crew_id):
+		return false
+	var def := _find_crew_def(crew_id)
+	if def.is_empty():
+		return false
+	var cs: Dictionary = _crew_state[crew_id]
+	var puppet: PuppetScript = cs["puppet"] as PuppetScript
+	var node: Node3D = cs["node"] as Node3D
+
+	var cmd := routine_cmd.strip_edges().to_lower()
+	if cmd == "resume_schedule":
+		clear_crew_routine_override(crew_id)
+		return true
+
+	# Stop any currently playing loop or stale debug queue cleanly (keeping current world position!)
+	_release_crew_fixtures_if_any(cs)
+	if puppet != null and puppet.is_playing_action_sequence():
+		puppet.stop_action_sequence(false)
+	if puppet != null:
+		puppet.set_pants_lowered(false)
+		puppet.set_shower_active(false)
+		if cmd in ["bedtime", "wake_and_make_bed", "change_clothes", "use_restroom", "take_shower", "brush_and_groom", "cook_and_eat", "clean_and_sweep"]:
+			cs["carried_prop"] = ""
+			puppet.set_carried_prop("")
+
+	var hab: String = str(def["hab"])
+	var berth_wp: String = str(def["berth_wp"])
+	var slot_i: int = int(def.get("hab_slot", 0))
+	var pod_tag: String = "hyg_w" if (slot_i % 2 == 0) else "hyg_e"
+	var pod_key: String = "%s:%s" % [hab, pod_tag]
+	var sink_fk: String = "%s:galley_sink" % hab
+
+	var q: Array[Dictionary] = []
+
+	# If currently sleeping in bed and commanding a non-bedtime / leaving-bed routine, climb out of bed FIRST!
+	var currently_in_bed: bool = bool(cs.get("in_bed_sleeping", false)) or (str(cs.get("activity", "")) == "Sleeping" and node.position.distance_to(_waypoints[berth_wp] as Vector3) < 0.35)
+	if currently_in_bed and cmd != "bedtime":
+		q.append({"type": "bed_action", "seq": "get_out_of_bed", "lbl": "Getting Out of Bed"})
+		cs["in_bed_sleeping"] = false
+
+	match cmd:
+		"bedtime":
+			if not currently_in_bed:
+				q.append({"type": "walk", "wp": berth_wp + "_wardrobe", "lbl": "Walking to Berth Wardrobe", "priv_door": ""})
+				q.append({"type": "action", "seq": "change_clothes", "target_outfit": "sleep", "lbl": "Changing into Sleepwear", "priv_door": "berth"})
+				q.append({"type": "walk", "wp": berth_wp + "_side", "lbl": "Walking to Bedside", "priv_door": "berth"})
+				q.append({"type": "bed_action", "seq": "get_into_bed", "lbl": "Getting Into Bed", "final_bed": "tucked_occupied"})
+			q.append({"type": "hold", "duration": DEBUG_HOLD_DEFAULT_SEC, "pose": PuppetScript.POSE_SLEEP_SUPINE, "lbl": "Sleeping (Debug)", "in_bed": true})
+
+		"wake_and_make_bed":
+			if not currently_in_bed:
+				q.append({"type": "walk", "wp": berth_wp + "_side", "lbl": "Walking to Bedside"})
+			q.append({"type": "bed_action", "seq": "make_bed", "lbl": "Making Bed", "final_bed": "made"})
+			q.append({"type": "walk", "wp": berth_wp + "_wardrobe", "lbl": "Walking to Wardrobe"})
+			q.append({"type": "action", "seq": "change_clothes", "target_outfit": "work", "lbl": "Changing into Workwear", "priv_door": "berth"})
+			q.append({"type": "hold", "duration": DEBUG_HOLD_DEFAULT_SEC, "pose": PuppetScript.POSE_IDLE, "lbl": "Ready for Shift (Debug)"})
+
+		"change_clothes":
+			var target_o: String = arg.strip_edges().to_lower()
+			if target_o.is_empty() or not PuppetScript.OUTFIT_MESH_GROUPS.has(target_o):
+				target_o = "casual"
+			q.append({"type": "walk", "wp": berth_wp + "_wardrobe", "lbl": "Walking to Berth Wardrobe"})
+			var wseq := "change_to_shower_wrap" if target_o == "shower" else "change_clothes"
+			q.append({"type": "action", "seq": wseq, "target_outfit": target_o, "lbl": "Changing into %s" % target_o.capitalize(), "priv_door": "berth"})
+			q.append({"type": "hold", "duration": DEBUG_HOLD_DEFAULT_SEC, "pose": PuppetScript.POSE_IDLE, "lbl": "Wearing %s (Debug)" % target_o.capitalize()})
+
+		"use_restroom":
+			var toilet_wp := _hab_wp(hab, pod_tag + "_toilet")
+			var vanity_wp := _hab_wp(hab, pod_tag + "_vanity")
+			q.append({"type": "walk", "wp": toilet_wp, "lbl": "Walking to Restroom"})
+			q.append({"type": "action", "seq": "use_toilet_enter", "pod_key": pod_key, "lbl": "Entering Restroom Stall", "mark_toilet": true})
+			q.append({"type": "action", "seq": "use_toilet_sit_loop", "pod_key": pod_key, "max_dur": 6.0, "lbl": "Using Restroom"})
+			q.append({"type": "action", "seq": "use_toilet_exit", "pod_key": pod_key, "lbl": "Finishing Restroom", "clear_toilet": true})
+			q.append({"type": "walk", "wp": vanity_wp, "lbl": "Walking to Vanity Sink"})
+			q.append({"type": "action", "seq": "vanity_wash_hands", "pod_key": pod_key, "faucet_key": pod_key, "lbl": "Washing Hands"})
+			q.append({"type": "hold", "duration": 10.0, "pose": PuppetScript.POSE_IDLE, "lbl": "Restroom Complete (Debug)"})
+
+		"take_shower":
+			var shower_wp := _hab_wp(hab, pod_tag + "_shower")
+			var vanity_wp := _hab_wp(hab, pod_tag + "_vanity")
+			q.append({"type": "walk", "wp": berth_wp + "_wardrobe", "lbl": "Walking to Berth (Get Towel)"})
+			q.append({"type": "action", "seq": "change_to_shower_wrap", "target_outfit": "shower", "lbl": "Wrapping Shower Towel", "priv_door": "berth"})
+			q.append({"type": "walk", "wp": shower_wp, "lbl": "Walking to Shower Stall"})
+			q.append({"type": "action", "seq": "take_shower_enter", "pod_key": pod_key, "lbl": "Entering Shower", "mark_shower": true})
+			q.append({"type": "action", "seq": "take_shower_loop", "pod_key": pod_key, "max_dur": 8.0, "lbl": "Showering"})
+			q.append({"type": "action", "seq": "take_shower_exit", "pod_key": pod_key, "lbl": "Exiting Shower", "clear_shower": true})
+			q.append({"type": "walk", "wp": vanity_wp, "lbl": "Walking to Vanity"})
+			q.append({"type": "action", "seq": "vanity_towel_dry", "pod_key": pod_key, "lbl": "Towel Drying"})
+			q.append({"type": "walk", "wp": berth_wp + "_wardrobe", "lbl": "Walking Back to Berth"})
+			q.append({"type": "action", "seq": "change_clothes", "target_outfit": "casual", "lbl": "Changing into Casual Wear", "priv_door": "berth"})
+			q.append({"type": "hold", "duration": DEBUG_HOLD_DEFAULT_SEC, "pose": PuppetScript.POSE_IDLE, "lbl": "Fresh from Shower (Debug)"})
+
+		"brush_and_groom":
+			var vanity_wp := _hab_wp(hab, pod_tag + "_vanity")
+			q.append({"type": "walk", "wp": vanity_wp, "lbl": "Walking to Vanity Mirror"})
+			q.append({"type": "action", "seq": "vanity_brush_teeth", "pod_key": pod_key, "faucet_key": pod_key, "lbl": "Brushing Teeth"})
+			q.append({"type": "action", "seq": "vanity_groom_hair", "pod_key": pod_key, "lbl": "Grooming Hair"})
+			q.append({"type": "hold", "duration": 12.0, "pose": PuppetScript.POSE_IDLE, "lbl": "Groomed (Debug)"})
+
+		"cook_and_eat":
+			q.append({"type": "walk", "wp": _hab_wp(hab, "galley_fridge"), "lbl": "Walking to Galley Fridge"})
+			q.append({"type": "action", "seq": "fridge_grab", "lbl": "Grabbing Ingredients"})
+			q.append({"type": "walk", "wp": _hab_wp(hab, "galley_stove"), "lbl": "Walking to Galley Stove"})
+			q.append({"type": "action", "seq": "cook_meal_loop", "max_dur": 6.0, "lbl": "Cooking Meal"})
+			q.append({"type": "walk", "wp": str(def["galley_wp"]), "lbl": "Walking to Dining Table"})
+			q.append({"type": "action", "seq": "eat_meal_loop", "max_dur": 6.0, "lbl": "Eating Meal"})
+			q.append({"type": "walk", "wp": _hab_wp(hab, "galley_sink"), "lbl": "Walking to Galley Sink"})
+			q.append({"type": "action", "seq": "wash_dishes_loop", "faucet_key": sink_fk, "max_dur": 5.0, "lbl": "Washing Dishes", "stop_faucet": sink_fk})
+			q.append({"type": "hold", "duration": 10.0, "pose": PuppetScript.POSE_IDLE, "lbl": "Kitchen Clean (Debug)"})
+
+		"clean_and_sweep":
+			q.append({"type": "walk", "wp": _hab_wp(hab, "common_center"), "lbl": "Walking to Hab Commons"})
+			q.append({"type": "action", "seq": "sweep_floor_loop", "max_dur": 6.0, "lbl": "Sweeping Commons"})
+			q.append({"type": "walk", "wp": _hab_wp(hab, "galley_stove"), "lbl": "Walking to Galley Counter"})
+			q.append({"type": "action", "seq": "clean_wipe_loop", "max_dur": 5.0, "lbl": "Wiping Counters"})
+			q.append({"type": "hold", "duration": 10.0, "pose": PuppetScript.POSE_IDLE, "lbl": "Cleaning Done (Debug)"})
+
+		"go_to_lab":
+			var cur_o := str(cs.get("outfit", "work"))
+			if cur_o == "sleep" or cur_o == "shower":
+				q.append({"type": "walk", "wp": berth_wp + "_wardrobe", "lbl": "Walking to Wardrobe"})
+				q.append({"type": "action", "seq": "change_clothes", "target_outfit": "work", "lbl": "Changing into Workwear", "priv_door": "berth"})
+			q.append({"type": "walk", "wp": str(def["shift1_wp"]), "lbl": "Walking Downstairs to Lab"})
+			q.append({"type": "hold", "duration": DEBUG_HOLD_DEFAULT_SEC, "pose": str(def.get("shift1_pose", PuppetScript.POSE_WORK_LAB)), "lbl": str(def["shift1_lbl"]) + " (Debug)"})
+
+		_:
+			return false
+
+	cs["debug_cmd"] = cmd
+	cs["debug_queue"] = q
+	cs["debug_hold_timer"] = 0.0
+	cs["debug_step_lbl"] = ""
+	cs["chat_timer"] = 0.0
+	cs["chat_partner"] = ""
+	cs["path"] = [] as Array[String]
+	_advance_debug_queue(crew_id, def, cs, puppet, node)
+	return true
+
+
+func clear_crew_routine_override(crew_id: String) -> void:
+	if not _crew_state.has(crew_id):
+		return
+	var cs: Dictionary = _crew_state[crew_id]
+	var puppet: PuppetScript = cs["puppet"] as PuppetScript
+	_release_crew_fixtures_if_any(cs)
+	if puppet != null:
+		if puppet.is_playing_action_sequence():
+			puppet.stop_action_sequence(false)
+		puppet.set_pants_lowered(false)
+		puppet.set_shower_active(false)
+	cs["debug_cmd"] = ""
+	cs["debug_step_lbl"] = ""
+	cs["debug_queue"] = [] as Array[Dictionary]
+	cs["debug_hold_timer"] = 0.0
+	cs["in_toilet_stall"] = false
+	cs["in_shower_stall"] = false
+	cs["action_status_text"] = ""
+	cs["last_station_key"] = ""
+	_decision_accum = DECISION_TICK_SEC
+
+
+func get_crew_debug_snapshot() -> Array[Dictionary]:
+	var out: Array[Dictionary] = []
+	for def in CREW_DEFS:
+		var cid: String = str(def["id"])
+		if not _crew_state.has(cid):
+			continue
+		var cs: Dictionary = _crew_state[cid]
+		var puppet: PuppetScript = cs["puppet"] as PuppetScript
+		var node: Node3D = cs["node"] as Node3D
+		out.append({
+			"crew_id": cid,
+			"display_name": str(def.get("full_name", def["name"])),
+			"hab": str(def["hab"]),
+			"room": str(cs.get("room_key", "")),
+			"activity": str(cs.get("activity", "")),
+			"outfit": str(cs.get("outfit", "work")),
+			"pants_lowered": puppet.is_pants_lowered() if puppet != null else false,
+			"shower_active": puppet.is_shower_active() if puppet != null else false,
+			"active_action": puppet.get_active_action_name() if puppet != null else "",
+			"override_cmd": str(cs.get("debug_cmd", "")),
+			"override_step": str(cs.get("debug_step_lbl", "")),
+			"world_pos": node.global_position if node != null else Vector3.ZERO,
+		})
+	return out
+
+
+func _step_debug_override_for_crew(
+	cid: String, def: Dictionary, cs: Dictionary, puppet: PuppetScript, node: Node3D, dt: float
+) -> bool:
+	var arrived := false
+	# 1. Active ActionSequence step
+	if puppet != null and puppet.is_playing_action_sequence():
+		puppet.step_action_sequence(dt)
+		if not puppet.is_playing_action_sequence():
+			_advance_debug_queue(cid, def, cs, puppet, node)
+		return false
+
+	# 2. Active Walk step (real unscaled 1.25 m/s path traversal from current world pos!)
+	var path_arr: Array = cs["path"] as Array
+	if not path_arr.is_empty():
+		var budget: float = dt * WALK_SPEED_REAL_MPS
+		var moved_dist: float = 0.0
+		while budget > 0.00001 and not path_arr.is_empty():
+			var next_wp_id: String = str(path_arr[0])
+			var next_pos: Vector3 = _waypoints[next_wp_id] as Vector3
+			var to_next: Vector3 = next_pos - node.position
+			var dist: float = to_next.length()
+			if dist <= budget:
+				node.position = next_pos
+				budget -= dist
+				moved_dist += dist
+				cs["current_wp"] = next_wp_id
+				path_arr.pop_front()
+			else:
+				var dir: Vector3 = to_next / dist
+				node.position += dir * budget
+				moved_dist += budget
+				var flat_len_sq: float = dir.x * dir.x + dir.z * dir.z
+				if flat_len_sq > 0.0001:
+					node.rotation.y = lerp_angle(node.rotation.y, atan2(-dir.x, -dir.z), clampf(dt * 12.0, 0.25, 1.0))
+				budget = 0.0
+		cs["path"] = path_arr
+		var spd: float = (moved_dist / dt) if dt > 0.0001 else WALK_SPEED_REAL_MPS
+		if puppet != null:
+			puppet.set_activity_pose(PuppetScript.POSE_WALK, dt, spd, Vector3.INF, moved_dist)
+		cs["pose"] = PuppetScript.POSE_WALK
+		if path_arr.is_empty():
+			arrived = true
+			_advance_debug_queue(cid, def, cs, puppet, node)
+		return arrived
+
+	# 3. Hold final state cleanly for inspection before auto-resuming live schedule!
+	var hold_t: float = float(cs.get("debug_hold_timer", 0.0))
+	if hold_t > 0.0:
+		hold_t -= dt
+		cs["debug_hold_timer"] = hold_t
+		var hpose: String = str(cs.get("debug_hold_pose", PuppetScript.POSE_IDLE))
+		var twp: String = str(cs.get("target_wp", ""))
+		if _wp_facing.has(twp) and hpose != PuppetScript.POSE_SLEEP_SUPINE:
+			node.rotation.y = lerp_angle(node.rotation.y, float(_wp_facing[twp]), clampf(dt * 8.0, 0.0, 1.0))
+		if puppet != null:
+			puppet.set_activity_pose(hpose, dt, 0.0, Vector3.INF, 0.0)
+		cs["pose"] = hpose
+		if hold_t <= 0.0:
+			clear_crew_routine_override(cid)
+		return false
+
+	_advance_debug_queue(cid, def, cs, puppet, node)
+	return false
+
+
+func _advance_debug_queue(
+	cid: String, def: Dictionary, cs: Dictionary, puppet: PuppetScript, node: Node3D
+) -> void:
+	var q: Array = cs.get("debug_queue", []) as Array
+	if q.is_empty():
+		if float(cs.get("debug_hold_timer", 0.0)) <= 0.0:
+			clear_crew_routine_override(cid)
+		return
+
+	var step: Dictionary = q.pop_front() as Dictionary
+	cs["debug_queue"] = q
+	var stype: String = str(step.get("type", ""))
+	var lbl: String = str(step.get("lbl", ""))
+	cs["debug_step_lbl"] = lbl
+	cs["activity"] = lbl
+
+	match stype:
+		"walk":
+			var goal_wp: String = str(step.get("wp", ""))
+			if not _waypoints.has(goal_wp):
+				_advance_debug_queue(cid, def, cs, puppet, node)
+				return
+			var start_wp: String = _nearest_waypoint(node.position)
+			var p_wps: Array[String] = _find_path(start_wp, goal_wp)
+			cs["target_wp"] = goal_wp
+			cs["path"] = p_wps
+			cs["privacy_door"] = str(step.get("priv_door", ""))
+			if p_wps.size() <= 1 and node.position.distance_to(_waypoints[goal_wp] as Vector3) < 0.08:
+				node.position = _waypoints[goal_wp] as Vector3
+				cs["path"] = [] as Array[String]
+				_advance_debug_queue(cid, def, cs, puppet, node)
+
+		"bed_action":
+			var seq_b: String = str(step.get("seq", "get_into_bed"))
+			var final_bed: String = str(step.get("final_bed", ""))
+			_start_bed_sequence(cid, def, cs, puppet, seq_b, func(_sn: String) -> void:
+				cs["action_status_text"] = ""
+				if not final_bed.is_empty():
+					var bkey := str(CREW_BED_KEYS.get(cid, ""))
+					if _bed_controllers.has(bkey):
+						(_bed_controllers[bkey] as Node).call("set_bedding_state", final_bed)
+						_bed_states[bkey] = final_bed
+				if seq_b == "get_into_bed":
+					cs["in_bed_sleeping"] = true
+					cs["target_wp"] = str(def["berth_wp"])
+				elif seq_b == "get_out_of_bed":
+					cs["in_bed_sleeping"] = false
+			)
+
+		"action":
+			var seq_a: String = str(step.get("seq", ""))
+			var pod_k: String = str(step.get("pod_key", ""))
+			var fk: String = str(step.get("faucet_key", ""))
+			var stop_fk: String = str(step.get("stop_faucet", ""))
+			var tgt_o: String = str(step.get("target_outfit", ""))
+			var priv_d: String = str(step.get("priv_door", ""))
+			if not priv_d.is_empty():
+				_apply_privacy_door_for_crew(cid, str(def["hab"]), priv_d)
+			if not tgt_o.is_empty():
+				cs["pending_outfit_target"] = tgt_o
+				cs["target_outfit"] = tgt_o
+			if bool(step.get("mark_toilet", false)):
+				cs["in_toilet_stall"] = true
+				cs["active_pod_key"] = pod_k
+			if bool(step.get("mark_shower", false)):
+				cs["in_shower_stall"] = true
+				cs["active_pod_key"] = pod_k
+			var base_yaw: float = float(_wp_facing.get(str(cs.get("target_wp", "")), node.rotation.y))
+			var opts: Dictionary = {
+				"base_yaw": base_yaw,
+				"on_event": func(evt: Dictionary) -> void: _handle_action_event(cid, def, cs, puppet, evt, pod_k, fk),
+				"on_finish": func(_sn: String) -> void:
+					cs["action_status_text"] = ""
+					if not tgt_o.is_empty() and puppet != null:
+						puppet.set_outfit(tgt_o)
+						cs["outfit"] = tgt_o
+					if bool(step.get("clear_toilet", false)):
+						cs["in_toilet_stall"] = false
+						if puppet != null:
+							puppet.set_pants_lowered(false)
+					if bool(step.get("clear_shower", false)):
+						cs["in_shower_stall"] = false
+						if puppet != null:
+							puppet.set_shower_active(false)
+					if not stop_fk.is_empty():
+						var fc2 := _resolve_fixtures_controller()
+						if fc2 != null:
+							fc2.call("set_faucet_running", stop_fk, false)
+						cs["active_faucet_key"] = ""
+			}
+			if step.has("max_dur"):
+				opts["max_duration"] = float(step["max_dur"])
+			if puppet != null:
+				puppet.play_action_sequence(seq_a, opts)
+
+		"hold":
+			cs["debug_hold_timer"] = float(step.get("duration", DEBUG_HOLD_DEFAULT_SEC))
+			cs["debug_hold_pose"] = str(step.get("pose", PuppetScript.POSE_IDLE))
+			cs["station_pose"] = str(cs["debug_hold_pose"])
+			cs["activity"] = lbl
+			if bool(step.get("in_bed", false)):
+				cs["in_bed_sleeping"] = true
+				cs["activity"] = "Sleeping"
+
+
+func _find_crew_def(cid: String) -> Dictionary:
+	for def in CREW_DEFS:
+		if str(def["id"]) == cid:
+			return def
+	return {}
 
 
 # ---------------------------------------------------------------------------

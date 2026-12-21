@@ -12,6 +12,7 @@ const MarsLandscapeBuilder := preload("res://scripts/site/mars_landscape_builder
 const MarsSurfaceInfraBuilder := preload("res://scripts/site/mars_surface_infra_builder.gd")
 const HydroLabManagerScript := preload("res://scripts/hydro/hydro_lab_manager.gd")
 const HabBedControllerScript := preload("res://scripts/site/hab_bed_controller.gd")
+const HabFixturesControllerScript := preload("res://scripts/site/hab_fixtures_controller.gd")
 const MarsClockScript := preload("res://scripts/world/mars_clock.gd")
 const LavacreteShader := preload("res://shaders/lavacrete_wall.gdshader")
 const HabFloorShader := preload("res://shaders/hab_floor.gdshader")
@@ -138,6 +139,7 @@ var _h2_produce_whiteboard_lbl: Label3D = null
 var _h2_econ_bound: bool = false
 var _h1_safety_sol_lbl: Label3D = null
 var _h1_safety_last_sol: int = -1
+var _fixtures_ctrl: HabFixturesControllerScript = null
 
 const LIVING_GLB_H2_MOSS_CREDENZA := "res://assets/props/living/living_h2_keiko_moss_credenza.glb"
 const LIVING_GLB_H3_GAME_TABLE := "res://assets/props/living/living_h3_elena_game_table.glb"
@@ -153,6 +155,7 @@ const LAB_GLB_H2_KWAME_BENCH := "res://assets/props/labs/lab_h2_kwame_petrology_
 
 const LIVING_GLB_LOUNGE_SOFA := "res://assets/props/living/hab_lounge_sofa.glb"
 const LIVING_GLB_LOUNGE_ARMCHAIR := "res://assets/props/living/hab_lounge_armchair.glb"
+const FURN_GLB_HYGIENE_HERO := "res://assets/props/furniture/hab_hygiene_hero.glb"
 const DRINK_GLB_CERAMIC_MUG := "res://assets/props/drinkware/drink_ceramic_mug.glb"
 const DRINK_GLB_TIST_MUG := "res://assets/props/drinkware/drink_tist_mug.glb"
 const DRINK_GLB_TRAVEL_THERMOS := "res://assets/props/drinkware/drink_travel_thermos.glb"
@@ -165,6 +168,9 @@ func _ready() -> void:
 	print("SiteBuilder: building blockout…")
 	add_to_group("h1_gym_controller")
 	add_to_group("room_occupancy_lighting")
+	_fixtures_ctrl = HabFixturesControllerScript.new()
+	_fixtures_ctrl.name = "HabFixturesController"
+	add_child(_fixtures_ctrl)
 	_build_ground()
 	MarsSurfaceInfraBuilder.build_surface_infrastructure(self, MarsLandscapeBuilder.sample_terrain_height)
 	_surface_infra_root = get_node_or_null("MarsSurfaceInfrastructure") as Node3D
@@ -1930,7 +1936,7 @@ func _build_h2_living(hab_root: Node3D, hab_name_override: String = "", empty_bl
 	var lounge_p: Node3D = (_cur_furn_groups.get("lounge", root) as Node3D) if empty_block2 else root
 	var galley_p: Node3D = (_cur_furn_groups.get("galley_dining", root) as Node3D) if empty_block2 else root
 	_build_lounge_props(lounge_p, ftop, hname, empty_block2)
-	_build_kitchen_props(galley_p, ftop)
+	_build_kitchen_props(galley_p, ftop, hname, empty_block2)
 	_build_dining_props(galley_p, ftop)
 	if not empty_block2:
 		if is_h1:
@@ -2065,7 +2071,7 @@ func _build_task_chair(root: Node3D, base_pos: Vector3, yaw: float) -> void:
 		_prop_cyl(0.015, 0.017, 0.18, metal_m, Vector3(arm_p.x, y + 0.555, arm_p.z), root, Vector3.ZERO, false, 10)
 		_prop_mesh(arm_mesh, leather_m, arm_p, root, Vector3(0.0, yaw, 0.0), false)
 
-func _build_kitchen_props(root: Node3D, ftop: float) -> void:
+func _build_kitchen_props(root: Node3D, ftop: float, hab_name: String = "", empty_block2: bool = false) -> void:
 	## Crew Galley: powdercoat cabinetry, speckled stone counter, stainless sink + tubular gooseneck faucet,
 	## flush glass induction cooktop with circular burners, brushed steel appliances & bar handles
 	var cab_body_m := _pbr_mat("powdercoat", Color(0.32, 0.34, 0.37))
@@ -2100,6 +2106,21 @@ func _build_kitchen_props(root: Node3D, ftop: float) -> void:
 	_prop_cyl(0.012, 0.012, 0.16, steel_m, Vector3(10.80, ftop + ch + 0.27, 3.70), root, Vector3(0.0, 0.0, PI * 0.5), false, 12)
 	_prop_cyl(0.012, 0.014, 0.065, steel_m, Vector3(10.72, ftop + ch + 0.24, 3.70), root, Vector3.ZERO, false, 12)
 	_prop_cyl(0.007, 0.007, 0.08, steel_m, Vector3(10.88, ftop + ch + 0.075, 3.75), root, Vector3(PI * 0.5, 0.0, 0.0), false, 8)
+	var htag := hab_name if not hab_name.is_empty() else _cur_hab_tag
+	# Wrapper container keeps toggleable VFX children (faucet stream, fridge interior light)
+	# immune from direct-child PVS visibility resets while still PVS-culling outdoors as a group!
+	var galley_fx_wrap := Node3D.new()
+	galley_fx_wrap.name = "GalleyInteractiveFX"
+	root.add_child(galley_fx_wrap)
+	var galley_stream := HabFixturesControllerScript.build_faucet_stream_node(
+		"GalleyFaucetStream",
+		Vector3(10.72, ftop + ch + 0.210, 3.70),
+		0.198
+	)
+	galley_fx_wrap.add_child(galley_stream)
+	_mark_subtree_no_batch(galley_stream)
+	if _fixtures_ctrl != null and not htag.is_empty():
+		_fixtures_ctrl.register_faucet("%s:galley_sink" % htag, galley_stream)
 
 	# Flush dual-zone glossy black ceramic induction cooktop with circular burner coils (z = 2.65)
 	_prop_pbr_box(Vector3(0.50, 0.014, 0.62), glass_m, Vector3(10.60, ftop + ch + 0.006, 2.65), root, false, false)
@@ -2117,15 +2138,114 @@ func _build_kitchen_props(root: Node3D, ftop: float) -> void:
 	_emissive_box(Vector3(0.01, 0.04, 0.10), Color(0.2, 0.7, 0.5), Color(0.2, 0.8, 0.55), 1.1, Vector3(10.548, ftop + 1.82, 2.16), root)
 
 	# Tall brushed-stainless Mars Cold-Storage / Rehydrator Fridge-Freezer (z = 4.78)
+	# Hollow upper cold-storage cabinet + hinged upper door swinging +82 deg outward (-X) away from counter!
 	var fx := 10.60
 	var fz := 4.78
-	_prop_pbr_box(Vector3(0.72, 2.02, 0.74), steel_dk_m, Vector3(fx, ftop + 1.01, fz), root, true, true)
-	_prop_pbr_box(Vector3(0.03, 1.24, 0.70), steel_m, Vector3(fx - 0.37, ftop + 1.36, fz), root, false, false)
+	var fridge_liner_m := _pbr_mat("ceramic", Color(0.76, 0.80, 0.84))
+	var fridge_shelf_m := _pbr_mat("ceramic", Color(0.68, 0.75, 0.80))
+	# Lower freezer carcass & fixed lower freezer drawer front
+	_prop_pbr_box(Vector3(0.72, 0.74, 0.74), steel_dk_m, Vector3(fx, ftop + 0.37, fz), root, true, true)
 	_prop_pbr_box(Vector3(0.03, 0.66, 0.70), steel_m, Vector3(fx - 0.37, ftop + 0.36, fz), root, false, false)
-	_add_bar_handle(root, Vector3(fx - 0.385, ftop + 1.18, fz - 0.28), 0.52, "y", Vector3(-1.0, 0.0, 0.0), steel_m, 0.010)
 	_add_bar_handle(root, Vector3(fx - 0.385, ftop + 0.62, fz), 0.46, "z", Vector3(-1.0, 0.0, 0.0), steel_m, 0.010)
-	_prop_pbr_box(Vector3(0.04, 0.28, 0.18), kick_m, Vector3(fx - 0.37, ftop + 1.26, fz + 0.14), root, false, false)
-	_emissive_box(Vector3(0.01, 0.025, 0.12), Color(0.25, 0.72, 0.90), Color(0.22, 0.72, 0.95), 1.1, Vector3(fx - 0.39, ftop + 1.37, fz + 0.14), root)
+
+	# Upper hollow fridge cabinet walls (y in [0.74..2.02], wall thickness 4.5 cm, zero corner overlap)
+	_prop_pbr_box(Vector3(0.72, 0.045, 0.74), steel_dk_m, Vector3(fx, ftop + 1.9975, fz), root, false, true)
+	_prop_pbr_box(Vector3(0.72, 1.235, 0.045), steel_dk_m, Vector3(fx, ftop + 1.3575, fz - 0.3475), root, false, true)
+	_prop_pbr_box(Vector3(0.72, 1.235, 0.045), steel_dk_m, Vector3(fx, ftop + 1.3575, fz + 0.3475), root, false, true)
+	_prop_pbr_box(Vector3(0.045, 1.235, 0.650), steel_dk_m, Vector3(fx + 0.3375, ftop + 1.3575, fz), root, false, true)
+	# Single clean Layer-1 collision volume matching upper fridge cabinet footprint
+	var fridge_col_body := StaticBody3D.new()
+	fridge_col_body.name = "FridgeUpperCollision"
+	fridge_col_body.collision_layer = 1
+	fridge_col_body.collision_mask = 0
+	fridge_col_body.position = Vector3(fx, ftop + 1.38, fz)
+	root.add_child(fridge_col_body)
+	var fridge_cs := CollisionShape3D.new()
+	var fridge_box := BoxShape3D.new()
+	fridge_box.size = Vector3(0.72, 1.28, 0.74)
+	fridge_cs.shape = fridge_box
+	fridge_col_body.add_child(fridge_cs)
+
+	# Crisp cool-white sanitary inner liner (inset 4 mm inside cavity, zero Z-fighting)
+	_prop_pbr_box(Vector3(0.008, 1.220, 0.640), fridge_liner_m, Vector3(fx + 0.310, ftop + 1.3575, fz), root, false, false)
+	_prop_pbr_box(Vector3(0.665, 1.220, 0.008), fridge_liner_m, Vector3(fx - 0.018, ftop + 1.3575, fz - 0.320), root, false, false)
+	_prop_pbr_box(Vector3(0.665, 1.220, 0.008), fridge_liner_m, Vector3(fx - 0.018, ftop + 1.3575, fz + 0.320), root, false, false)
+	_prop_pbr_box(Vector3(0.665, 0.008, 0.632), fridge_liner_m, Vector3(fx - 0.018, ftop + 0.745, fz), root, false, false)
+	_prop_pbr_box(Vector3(0.665, 0.008, 0.632), fridge_liner_m, Vector3(fx - 0.018, ftop + 1.970, fz), root, false, false)
+
+	# 3 Interior tempered shelves with brushed front trim (recessed cleanly behind door bins)
+	for sy: float in [ftop + 1.04, ftop + 1.35, ftop + 1.66]:
+		_prop_pbr_box(Vector3(0.55, 0.014, 0.620), fridge_shelf_m, Vector3(fx + 0.025, sy, fz), root, false, false)
+		_prop_pbr_box(Vector3(0.014, 0.018, 0.620), steel_m, Vector3(fx - 0.252, sy, fz), root, false, false)
+
+	# Stocked Mars produce bins, ration packs & chilled hydration cartons (omitted in empty Block 2 habs)
+	if not empty_block2:
+		var prod_green_m := _pbr_mat("powdercoat", Color(0.32, 0.56, 0.38))
+		var prod_terracotta_m := _pbr_mat("powdercoat", Color(0.66, 0.36, 0.24))
+		var ration_tan_m := _pbr_mat("powdercoat", Color(0.74, 0.65, 0.48))
+		var ration_blue_m := _pbr_mat("powdercoat", Color(0.26, 0.48, 0.68))
+		var carton_cream_m := _pbr_mat("ceramic", Color(0.88, 0.86, 0.80))
+		# Bottom crisper bins (y = ftop + 0.75..1.02)
+		_prop_pbr_box(Vector3(0.46, 0.21, 0.27), prod_green_m, Vector3(fx + 0.02, ftop + 0.858, fz - 0.155), root, false, false)
+		_prop_pbr_box(Vector3(0.46, 0.21, 0.27), prod_terracotta_m, Vector3(fx + 0.02, ftop + 0.858, fz + 0.155), root, false, false)
+		_prop_pbr_box(Vector3(0.016, 0.036, 0.14), steel_m, Vector3(fx - 0.215, ftop + 0.91, fz - 0.155), root, false, false)
+		_prop_pbr_box(Vector3(0.016, 0.036, 0.14), steel_m, Vector3(fx - 0.215, ftop + 0.91, fz + 0.155), root, false, false)
+		# Lower shelf: Mars ration crates & stainless meal container (y = ftop + 1.05..1.33)
+		_prop_pbr_box(Vector3(0.24, 0.14, 0.22), ration_tan_m, Vector3(fx + 0.04, ftop + 1.12, fz - 0.17), root, false, false)
+		_prop_pbr_box(Vector3(0.24, 0.10, 0.19), steel_m, Vector3(fx + 0.02, ftop + 1.10, fz + 0.12), root, false, false)
+		_prop_pbr_box(Vector3(0.20, 0.08, 0.16), ration_blue_m, Vector3(fx + 0.02, ftop + 1.19, fz + 0.12), root, false, false)
+		# Mid shelf: chilled cartons, electrolyte cans & fresh bowl (y = ftop + 1.36..1.64)
+		_prop_pbr_box(Vector3(0.095, 0.21, 0.095), ration_blue_m, Vector3(fx - 0.04, ftop + 1.465, fz - 0.20), root, false, false)
+		_prop_pbr_box(Vector3(0.095, 0.21, 0.095), carton_cream_m, Vector3(fx - 0.04, ftop + 1.465, fz - 0.08), root, false, false)
+		for ci in range(3):
+			var cz_off := 0.06 + float(ci) * 0.085
+			_prop_cyl(0.030, 0.030, 0.12, steel_m if ci != 1 else prod_terracotta_m, Vector3(fx - 0.06, ftop + 1.42, fz + cz_off), root, Vector3.ZERO, false, 12)
+		# Top shelf: rehydrator foil meal packs & thermal cold carafe (y = ftop + 1.67..1.93)
+		_prop_pbr_box(Vector3(0.22, 0.075, 0.24), steel_m, Vector3(fx + 0.02, ftop + 1.708, fz - 0.14), root, false, false)
+		_prop_pbr_box(Vector3(0.20, 0.070, 0.22), ration_tan_m, Vector3(fx + 0.02, ftop + 1.782, fz - 0.14), root, false, false)
+		_prop_cyl(0.048, 0.056, 0.21, carton_cream_m, Vector3(fx - 0.02, ftop + 1.775, fz + 0.16), root, Vector3.ZERO, false, 14)
+
+	# Hidden-by-default interior cool-white LED strip + soft non-shadow fill (ON only while door is open!)
+	var fridge_light := Node3D.new()
+	fridge_light.name = "FridgeInteriorLight"
+	fridge_light.visible = false
+	galley_fx_wrap.add_child(fridge_light)
+	_emissive_box(Vector3(0.040, 0.016, 0.56), Color(0.90, 0.96, 1.0), Color(0.82, 0.94, 1.0), 1.65, Vector3(fx - 0.23, ftop + 1.958, fz), fridge_light)
+	_emissive_box(Vector3(0.010, 0.96, 0.044), Color(0.88, 0.95, 1.0), Color(0.78, 0.91, 1.0), 1.35, Vector3(fx + 0.300, ftop + 1.36, fz), fridge_light)
+	var f_omni := OmniLight3D.new()
+	f_omni.name = "FridgeInteriorOmni"
+	f_omni.position = Vector3(fx - 0.10, ftop + 1.48, fz)
+	f_omni.light_color = Color(0.88, 0.95, 1.0)
+	f_omni.light_energy = 0.0
+	f_omni.set_meta("open_energy", 0.34)
+	f_omni.omni_range = 1.35
+	f_omni.omni_attenuation = 1.6
+	f_omni.shadow_enabled = false
+	f_omni.distance_fade_enabled = false
+	fridge_light.add_child(f_omni)
+	_mark_subtree_no_batch(fridge_light)
+
+	# Hinged upper stainless fridge door pivoted on North (+Z) outer corner, swinging +82 deg into -X aisle
+	var fridge_pivot := Node3D.new()
+	fridge_pivot.name = "FridgeDoor_Pivot"
+	fridge_pivot.position = Vector3(fx - 0.385, ftop + 1.36, fz + 0.35)
+	root.add_child(fridge_pivot)
+	_prop_pbr_box(Vector3(0.03, 1.24, 0.70), steel_m, Vector3(0.015, 0.0, -0.35), fridge_pivot, false, false)
+	# Magnetic perimeter gasket & two slim interior door storage trays on inner (+X) face
+	_prop_pbr_box(Vector3(0.010, 1.20, 0.022), kick_m, Vector3(0.035, 0.0, -0.022), fridge_pivot, false, false)
+	_prop_pbr_box(Vector3(0.010, 1.20, 0.022), kick_m, Vector3(0.035, 0.0, -0.678), fridge_pivot, false, false)
+	_prop_pbr_box(Vector3(0.010, 0.022, 0.634), kick_m, Vector3(0.035, 0.59, -0.35), fridge_pivot, false, false)
+	_prop_pbr_box(Vector3(0.010, 0.022, 0.634), kick_m, Vector3(0.035, -0.59, -0.35), fridge_pivot, false, false)
+	for dy_tray: float in [-0.24, 0.22]:
+		_prop_pbr_box(Vector3(0.056, 0.012, 0.56), fridge_liner_m, Vector3(0.058, dy_tray, -0.35), fridge_pivot, false, false)
+		_prop_pbr_box(Vector3(0.008, 0.065, 0.56), fridge_shelf_m, Vector3(0.084, dy_tray + 0.034, -0.35), fridge_pivot, false, false)
+	# Outer bar handle, flush outer water dispenser recess (never pokes through inner face!) & blue temp readout
+	_add_bar_handle(fridge_pivot, Vector3(0.0, -0.18, -0.63), 0.52, "y", Vector3(-1.0, 0.0, 0.0), steel_m, 0.010)
+	_prop_pbr_box(Vector3(0.012, 0.28, 0.18), kick_m, Vector3(0.002, -0.10, -0.21), fridge_pivot, false, false)
+	_emissive_box(Vector3(0.01, 0.025, 0.12), Color(0.25, 0.72, 0.90), Color(0.22, 0.72, 0.95), 1.1, Vector3(-0.005, 0.01, -0.21), fridge_pivot)
+	_mark_subtree_no_batch(fridge_pivot)
+	if _fixtures_ctrl != null and not htag.is_empty():
+		_fixtures_ctrl.register_fridge(htag, fridge_pivot, fridge_light)
 
 func _build_dining_props(root: Node3D, ftop: float) -> void:
 	## 4-to-6 seat crew dining table (walnut slab + powdercoat trestle) & contoured chairs on tubular steel legs
@@ -2581,6 +2701,12 @@ func _add_hygiene_pod(
 	_fillet_room_corners(x0, x1, z0, z1, y0, h + ROOF_WALL_EXTRA_H, true, true, part_z0, true)
 
 	var fx_p := fixtures_parent if fixtures_parent != null else parent
+	# Wrapper container shields toggleable hygiene VFX (vanity stream, shower spray, hung towel)
+	# from direct-child PVS visibility overwrites while preserving full outdoor PVS culling!
+	var pod_suffix := "hyg_e" if door_on_plus_x else "hyg_w"
+	var hyg_fx_wrap := Node3D.new()
+	hyg_fx_wrap.name = "HygieneInteractiveFX_" + ("E" if door_on_plus_x else "W")
+	fx_p.add_child(hyg_fx_wrap)
 
 	# 3-zone hygiene split: South = Shower (-5.1..-3.35), Center = Sink/Mirror (-3.35..-1.25), North = Toilet (-1.25..+0.15)
 	const SHOWER_Z := -3.35
@@ -2590,10 +2716,10 @@ func _add_hygiene_pod(
 	var to_corr := 1.0 if door_on_plus_x else -1.0
 	var mid_x := (wet_wall_x + corr_wall_x) * 0.5
 
-	_add_hygiene_stall_divider(fx_p, wet_wall_x, corr_wall_x, to_corr, SHOWER_Z, 1.0, floor_top, true)
-	_add_hygiene_stall_divider(fx_p, wet_wall_x, corr_wall_x, to_corr, TOILET_Z, -1.0, floor_top, false)
+	var shower_door := _add_hygiene_stall_divider(fx_p, wet_wall_x, corr_wall_x, to_corr, SHOWER_Z, 1.0, floor_top, true)
+	var toilet_door := _add_hygiene_stall_divider(fx_p, wet_wall_x, corr_wall_x, to_corr, TOILET_Z, -1.0, floor_top, false)
 
-	# Center vanity along shared wet wall (x≈0): powdercoat cabinet, ceramic counter, sculpted oval basin, tubular gooseneck faucet
+	# Shared materials for fallback primitives & vestibule robe peg / hung bath towel
 	var chrome_m := _pbr_mat("brushed_steel", Color(0.76, 0.79, 0.82))
 	var van_cab_m := _pbr_mat("powdercoat", Color(0.32, 0.35, 0.38))
 	var van_top_m := _pbr_mat("ceramic", Color(0.72, 0.70, 0.67))
@@ -2601,61 +2727,185 @@ func _add_hygiene_pod(
 	var basin_in_m := _pbr_mat("ceramic", Color(0.24, 0.26, 0.29))
 	var towel_m := _pbr_mat("knit", Color(0.56, 0.62, 0.66))
 	var paper_m := _pbr_mat("paper_pages", Color(0.92, 0.91, 0.88))
-	var fix_x := wet_wall_x + to_corr * 0.25
-	_prop_pbr_box(Vector3(0.46, 0.46, 1.12), van_cab_m, Vector3(fix_x, floor_top + 0.60, door_z), fx_p, true, true)
-	_prop_pbr_box(Vector3(0.50, 0.045, 1.18), van_top_m, Vector3(fix_x, floor_top + 0.85, door_z), fx_p, true, true)
-	# Oval sculpted ceramic basin + tubular gooseneck faucet
-	var basin_mesh := _mesh_superellipsoid(Vector3(0.34, 0.016, 0.48), 0.55, 0.55, false, 14, 6)
-	_prop_mesh(basin_mesh, basin_in_m, Vector3(fix_x + to_corr * 0.02, floor_top + 0.870, door_z), fx_p, Vector3.ZERO, false)
-	_prop_cyl(0.020, 0.024, 0.016, chrome_m, Vector3(wet_wall_x + to_corr * 0.07, floor_top + 0.882, door_z), fx_p, Vector3.ZERO, false, 12)
-	_prop_cyl(0.012, 0.013, 0.21, chrome_m, Vector3(wet_wall_x + to_corr * 0.07, floor_top + 0.985, door_z), fx_p, Vector3.ZERO, false, 12)
-	_prop_cyl(0.011, 0.011, 0.14, chrome_m, Vector3(wet_wall_x + to_corr * 0.135, floor_top + 1.085, door_z), fx_p, Vector3(0.0, 0.0, PI * 0.5), false, 12)
-	_prop_cyl(0.011, 0.013, 0.055, chrome_m, Vector3(wet_wall_x + to_corr * 0.20, floor_top + 1.055, door_z), fx_p, Vector3.ZERO, false, 12)
-	# Polished aerospace stainless vanity mirror in beveled anodized aluminum frame
+
+	# Live planar aerospace mirror (fits cleanly inside HeroVanityUnit's 0.92 x 0.72 mirror aperture!)
 	var mir_w := 0.92
 	var mir_h := 0.72
 	var mir_yc := floor_top + 1.52
-	var frame_t := 0.032
-	_prop_pbr_box(Vector3(0.020, mir_h + frame_t * 2.0, mir_w + frame_t * 2.0), van_cab_m, Vector3(wet_wall_x + to_corr * 0.014, mir_yc, door_z), fx_p, false, false)
-	_prop_pbr_box(Vector3(0.036, frame_t, mir_w + frame_t * 2.0), chrome_m, Vector3(wet_wall_x + to_corr * 0.024, mir_yc + (mir_h + frame_t) * 0.5, door_z), fx_p, false, false)
-	_prop_pbr_box(Vector3(0.036, frame_t, mir_w + frame_t * 2.0), chrome_m, Vector3(wet_wall_x + to_corr * 0.024, mir_yc - (mir_h + frame_t) * 0.5, door_z), fx_p, false, false)
-	_prop_pbr_box(Vector3(0.036, mir_h, frame_t), chrome_m, Vector3(wet_wall_x + to_corr * 0.024, mir_yc, door_z - (mir_w + frame_t) * 0.5), fx_p, false, false)
-	_prop_pbr_box(Vector3(0.036, mir_h, frame_t), chrome_m, Vector3(wet_wall_x + to_corr * 0.024, mir_yc, door_z + (mir_w + frame_t) * 0.5), fx_p, false, false)
 	var mirror_node: Node3D = PlanarMirrorScript.new()
 	mirror_node.name = "VanityMirror_" + ("E" if to_corr > 0.0 else "W")
 	mirror_node.position = Vector3(wet_wall_x + to_corr * 0.032, mir_yc, door_z)
 	mirror_node.rotation.y = (PI * 0.5) if to_corr > 0.0 else (-PI * 0.5)
 	mirror_node.call("setup", Vector2(mir_w, mir_h), 400, 5.5)
 	fx_p.add_child(mirror_node)
-	_add_bar_handle(fx_p, Vector3(wet_wall_x + to_corr * 0.012, floor_top + 0.96, door_z - 0.74), 0.44, "z", Vector3(to_corr, 0.0, 0.0), chrome_m, 0.010)
-	if not is_empty:
-		var towel_mesh := _mesh_superellipsoid(Vector3(0.048, 0.34, 0.28), 0.45, 0.38, false, 12, 8)
-		_prop_mesh(towel_mesh, towel_m, Vector3(wet_wall_x + to_corr * 0.065, floor_top + 0.80, door_z - 0.74), fx_p, Vector3.ZERO, false)
 
-	# South enclosed shower fixtures: brushed steel column, round mixer dial, tubular arm, circular rainhead, drain
-	_prop_pbr_box(Vector3(0.060, 1.72, 0.16), chrome_m, Vector3(wet_wall_x + to_corr * 0.036, floor_top + 1.12, -4.25), fx_p, false, false)
-	_prop_cyl(0.034, 0.036, 0.042, chrome_m, Vector3(wet_wall_x + to_corr * 0.085, floor_top + 1.10, -4.25), fx_p, Vector3(0.0, 0.0, PI * 0.5), false, 14)
-	_prop_cyl(0.013, 0.013, 0.34, chrome_m, Vector3(wet_wall_x + to_corr * 0.20, floor_top + 1.98, -4.25), fx_p, Vector3(0.0, 0.0, PI * 0.5), false, 12)
-	_prop_cyl(0.095, 0.105, 0.022, chrome_m, Vector3(wet_wall_x + to_corr * 0.35, floor_top + 1.95, -4.25), fx_p, Vector3.ZERO, false, 18)
-	_prop_pbr_box(Vector3(0.14, 0.024, 0.34), van_cab_m, Vector3(wet_wall_x + to_corr * 0.08, floor_top + 1.18, -3.72), fx_p, false, false)
-	if not is_empty:
-		_prop_cyl(0.026, 0.028, 0.13, porcelain_m, Vector3(wet_wall_x + to_corr * 0.08, floor_top + 1.26, -3.65), fx_p, Vector3.ZERO, false, 12)
-		_prop_cyl(0.022, 0.024, 0.10, towel_m, Vector3(wet_wall_x + to_corr * 0.08, floor_top + 1.24, -3.79), fx_p, Vector3.ZERO, false, 12)
-	_prop_pbr_box(Vector3(0.46, 0.012, 0.46), van_cab_m, Vector3(mid_x, floor_top + 0.006, -4.25), fx_p, false, false)
-	for di in range(4):
-		_prop_pbr_box(Vector3(0.38, 0.015, 0.03), chrome_m, Vector3(mid_x, floor_top + 0.009, -4.40 + float(di) * 0.10), fx_p, false, false)
+	# Animated vanity gooseneck water stream & shower rainhead cascading spray (hidden by default!)
+	var vanity_stream := HabFixturesControllerScript.build_faucet_stream_node(
+		"VanityFaucetStream",
+		Vector3(wet_wall_x + to_corr * 0.200, floor_top + 1.040, door_z),
+		0.205
+	)
+	hyg_fx_wrap.add_child(vanity_stream)
+	_mark_subtree_no_batch(vanity_stream)
 
-	# North enclosed toilet cubicle: sculpted porcelain vacuum toilet bowl, oval rim/lid, tubular grab bar
-	_prop_pbr_box(Vector3(0.22, 0.82, 0.42), van_cab_m, Vector3(wet_wall_x + to_corr * 0.12, floor_top + 0.41, -0.55), fx_p, true, true)
-	_prop_pbr_box(Vector3(0.024, 0.08, 0.14), chrome_m, Vector3(wet_wall_x + to_corr * 0.23, floor_top + 0.74, -0.55), fx_p, false, false)
-	_prop_cyl(0.145, 0.175, 0.34, porcelain_m, Vector3(wet_wall_x + to_corr * 0.38, floor_top + 0.17, -0.55), fx_p, Vector3.ZERO, false, 18)
-	var rim_mesh := _mesh_superellipsoid(Vector3(0.46, 0.095, 0.39), 0.65, 0.65, false, 16, 8)
-	var lid_mesh := _mesh_superellipsoid(Vector3(0.42, 0.036, 0.35), 0.55, 0.60, false, 16, 8)
-	_prop_mesh(rim_mesh, porcelain_m, Vector3(wet_wall_x + to_corr * 0.40, floor_top + 0.365, -0.55), fx_p, Vector3.ZERO, false, Vector3(0.42, 0.42, 0.38))
-	_prop_mesh(lid_mesh, porcelain_m, Vector3(wet_wall_x + to_corr * 0.39, floor_top + 0.425, -0.55), fx_p, Vector3.ZERO, false)
-	_add_bar_handle(fx_p, Vector3(wet_wall_x + to_corr * 0.015, floor_top + 0.84, -0.55), 0.66, "z", Vector3(to_corr, 0.0, 0.0), chrome_m, 0.016)
-	if not is_empty:
-		_prop_cyl(0.056, 0.056, 0.11, paper_m, Vector3(wet_wall_x + to_corr * 0.075, floor_top + 0.66, -0.14), fx_p, Vector3(PI * 0.5, 0.0, 0.0), false, 14)
+	var shower_spray := HabFixturesControllerScript.build_shower_spray_node(
+		"ShowerSprayRoot",
+		Vector3(wet_wall_x + to_corr * 0.350, floor_top + 1.935, -4.25),
+		1.925
+	)
+	hyg_fx_wrap.add_child(shower_spray)
+	_mark_subtree_no_batch(shower_spray)
+
+	# Chrome vestibule robe/towel peg right beside shower entrance + hidden-by-default draped waffle bath towel
+	var peg_z := -3.02
+	var peg_y := floor_top + 1.48
+	_prop_cyl(0.028, 0.028, 0.010, chrome_m, Vector3(corr_wall_x - to_corr * 0.006, peg_y, peg_z), fx_p, Vector3(0.0, 0.0, PI * 0.5), false, 12)
+	_prop_cyl(0.008, 0.008, 0.064, chrome_m, Vector3(corr_wall_x - to_corr * 0.038, peg_y, peg_z), fx_p, Vector3(0.0, 0.0, PI * 0.5), false, 10)
+	_prop_cyl(0.014, 0.011, 0.026, chrome_m, Vector3(corr_wall_x - to_corr * 0.068, peg_y + 0.008, peg_z), fx_p, Vector3.ZERO, false, 10)
+	var hung_towel := Node3D.new()
+	hung_towel.name = "ShowerHungTowel"
+	hung_towel.position = Vector3(corr_wall_x - to_corr * 0.062, peg_y, peg_z)
+	hung_towel.visible = false
+	hyg_fx_wrap.add_child(hung_towel)
+	var towel_dyn_m := towel_m.duplicate(false) as StandardMaterial3D
+	towel_dyn_m.albedo_color = Color(0.84, 0.82, 0.78)
+	var towel_hem_m := towel_m.duplicate(false) as StandardMaterial3D
+	towel_hem_m.albedo_color = Color(0.70, 0.68, 0.65)
+	hung_towel.set_meta("towel_mat", towel_dyn_m)
+	hung_towel.set_meta("towel_hem_mat", towel_hem_m)
+	var t_loop_mesh := _mesh_superellipsoid(Vector3(0.044, 0.11, 0.088), 0.50, 0.45, false, 12, 8)
+	var t_body_mesh := _mesh_superellipsoid(Vector3(0.048, 0.60, 0.21), 0.48, 0.42, false, 14, 8)
+	var t_pleat_mesh := _mesh_superellipsoid(Vector3(0.036, 0.57, 0.075), 0.55, 0.50, false, 10, 6)
+	var t_hem_mesh := _mesh_superellipsoid(Vector3(0.052, 0.044, 0.22), 0.35, 0.35, false, 12, 6)
+	_prop_mesh(t_loop_mesh, towel_dyn_m, Vector3(0.0, -0.042, 0.0), hung_towel, Vector3.ZERO, false)
+	_prop_mesh(t_body_mesh, towel_dyn_m, Vector3(-to_corr * 0.004, -0.345, 0.0), hung_towel, Vector3.ZERO, false)
+	_prop_mesh(t_pleat_mesh, towel_dyn_m, Vector3(-to_corr * 0.012, -0.355, -0.068), hung_towel, Vector3.ZERO, false)
+	_prop_mesh(t_pleat_mesh, towel_dyn_m, Vector3(-to_corr * 0.010, -0.365, 0.068), hung_towel, Vector3.ZERO, false)
+	_prop_mesh(t_hem_mesh, towel_hem_m, Vector3(-to_corr * 0.005, -0.565, 0.0), hung_towel, Vector3.ZERO, false)
+	_mark_subtree_no_batch(hung_towel)
+
+	# Hero Hygiene Suite GLB (shared via GlbAssetCache across all 12 pods H1–H6, ZERO negative scaling!)
+	var lid_pivot: Node3D = null
+	var hyg_glb: Node3D = null
+	var hero_exists := ResourceLoader.exists(FURN_GLB_HYGIENE_HERO) or FileAccess.file_exists(FURN_GLB_HYGIENE_HERO) or FileAccess.file_exists(ProjectSettings.globalize_path(FURN_GLB_HYGIENE_HERO))
+	if hero_exists:
+		hyg_glb = GlbAssetCacheScript.instantiate_glb(FURN_GLB_HYGIENE_HERO, GlbAssetCacheScript.DEFAULT_MAX_TEXTURE_DIM)
+	if hyg_glb != null:
+		hyg_glb.name = "HeroHygieneSuite_" + ("E" if door_on_plus_x else "W")
+		fx_p.add_child(hyg_glb)
+		var hero_rot_y := 0.0 if to_corr > 0.0 else PI
+
+		var hero_vanity := hyg_glb.find_child("HeroVanityUnit", true, false) as Node3D
+		if hero_vanity != null:
+			hero_vanity.position = Vector3(wet_wall_x, floor_top, door_z)
+			hero_vanity.rotation = Vector3(0.0, hero_rot_y, 0.0)
+			for opt_v: String in ["VanityProps_Optional", "HandTowel_Optional"]:
+				var onode := hero_vanity.find_child(opt_v, true, false) as Node3D
+				if onode != null:
+					onode.visible = not is_empty
+
+		var hero_shower := hyg_glb.find_child("HeroShowerUnit", true, false) as Node3D
+		if hero_shower != null:
+			hero_shower.position = Vector3(wet_wall_x, floor_top, -4.25)
+			hero_shower.rotation = Vector3(0.0, hero_rot_y, 0.0)
+			var sh_opt := hero_shower.find_child("ShowerProps_Optional", true, false) as Node3D
+			if sh_opt != null:
+				sh_opt.visible = not is_empty
+
+		var hero_toilet := hyg_glb.find_child("HeroVacuumToilet", true, false) as Node3D
+		if hero_toilet != null:
+			hero_toilet.position = Vector3(wet_wall_x, floor_top, -0.55)
+			hero_toilet.rotation = Vector3(0.0, hero_rot_y, 0.0)
+			var tp_opt := hero_toilet.find_child("ToiletPaper_Optional", true, false) as Node3D
+			if tp_opt != null:
+				tp_opt.visible = not is_empty
+			lid_pivot = hero_toilet.find_child("ToiletLid_Hero", true, false) as Node3D
+
+		_mark_subtree_no_batch(hyg_glb)
+		_disable_glass_shadows_recursive(hyg_glb)
+
+		# Clean Layer-1 solid colliders for Hero Vanity (0.50 x 0.86 x 1.20) & Hero Vacuum Toilet (0.64 x 0.85 x 0.48)
+		var hyg_col_body := StaticBody3D.new()
+		hyg_col_body.name = "HeroHygieneColliders_" + ("E" if door_on_plus_x else "W")
+		hyg_col_body.collision_layer = 1
+		hyg_col_body.collision_mask = 0
+		fx_p.add_child(hyg_col_body)
+		for hc_def: Array in [
+			[Vector3(0.50, 0.86, 1.20), Vector3(wet_wall_x + to_corr * 0.25, floor_top + 0.43, door_z)],
+			[Vector3(0.64, 0.85, 0.48), Vector3(wet_wall_x + to_corr * 0.32, floor_top + 0.425, -0.55)],
+		]:
+			var hcs := CollisionShape3D.new()
+			var hbs := BoxShape3D.new()
+			hbs.size = hc_def[0]
+			hcs.shape = hbs
+			hcs.position = hc_def[1]
+			hyg_col_body.add_child(hcs)
+	else:
+		# Graceful procedural fallback if hab_hygiene_hero.glb is absent
+		var fix_x := wet_wall_x + to_corr * 0.25
+		_prop_pbr_box(Vector3(0.46, 0.46, 1.12), van_cab_m, Vector3(fix_x, floor_top + 0.60, door_z), fx_p, true, true)
+		_prop_pbr_box(Vector3(0.50, 0.045, 1.18), van_top_m, Vector3(fix_x, floor_top + 0.85, door_z), fx_p, true, true)
+		var basin_mesh := _mesh_superellipsoid(Vector3(0.34, 0.016, 0.48), 0.55, 0.55, false, 14, 6)
+		_prop_mesh(basin_mesh, basin_in_m, Vector3(fix_x + to_corr * 0.02, floor_top + 0.870, door_z), fx_p, Vector3.ZERO, false)
+		_prop_cyl(0.020, 0.024, 0.016, chrome_m, Vector3(wet_wall_x + to_corr * 0.07, floor_top + 0.882, door_z), fx_p, Vector3.ZERO, false, 12)
+		_prop_cyl(0.012, 0.013, 0.21, chrome_m, Vector3(wet_wall_x + to_corr * 0.07, floor_top + 0.985, door_z), fx_p, Vector3.ZERO, false, 12)
+		_prop_cyl(0.011, 0.011, 0.14, chrome_m, Vector3(wet_wall_x + to_corr * 0.135, floor_top + 1.085, door_z), fx_p, Vector3(0.0, 0.0, PI * 0.5), false, 12)
+		_prop_cyl(0.011, 0.013, 0.055, chrome_m, Vector3(wet_wall_x + to_corr * 0.20, floor_top + 1.055, door_z), fx_p, Vector3.ZERO, false, 12)
+		var frame_t := 0.032
+		_prop_pbr_box(Vector3(0.020, mir_h + frame_t * 2.0, mir_w + frame_t * 2.0), van_cab_m, Vector3(wet_wall_x + to_corr * 0.014, mir_yc, door_z), fx_p, false, false)
+		_prop_pbr_box(Vector3(0.036, frame_t, mir_w + frame_t * 2.0), chrome_m, Vector3(wet_wall_x + to_corr * 0.024, mir_yc + (mir_h + frame_t) * 0.5, door_z), fx_p, false, false)
+		_prop_pbr_box(Vector3(0.036, frame_t, mir_w + frame_t * 2.0), chrome_m, Vector3(wet_wall_x + to_corr * 0.024, mir_yc - (mir_h + frame_t) * 0.5, door_z), fx_p, false, false)
+		_prop_pbr_box(Vector3(0.036, mir_h, frame_t), chrome_m, Vector3(wet_wall_x + to_corr * 0.024, mir_yc, door_z - (mir_w + frame_t) * 0.5), fx_p, false, false)
+		_prop_pbr_box(Vector3(0.036, mir_h, frame_t), chrome_m, Vector3(wet_wall_x + to_corr * 0.024, mir_yc, door_z + (mir_w + frame_t) * 0.5), fx_p, false, false)
+		_add_bar_handle(fx_p, Vector3(wet_wall_x + to_corr * 0.012, floor_top + 0.96, door_z - 0.74), 0.44, "z", Vector3(to_corr, 0.0, 0.0), chrome_m, 0.010)
+		if not is_empty:
+			var towel_mesh := _mesh_superellipsoid(Vector3(0.048, 0.34, 0.28), 0.45, 0.38, false, 12, 8)
+			_prop_mesh(towel_mesh, towel_m, Vector3(wet_wall_x + to_corr * 0.065, floor_top + 0.80, door_z - 0.74), fx_p, Vector3.ZERO, false)
+		_prop_pbr_box(Vector3(0.060, 1.72, 0.16), chrome_m, Vector3(wet_wall_x + to_corr * 0.036, floor_top + 1.12, -4.25), fx_p, false, false)
+		_prop_cyl(0.034, 0.036, 0.042, chrome_m, Vector3(wet_wall_x + to_corr * 0.085, floor_top + 1.10, -4.25), fx_p, Vector3(0.0, 0.0, PI * 0.5), false, 14)
+		_prop_cyl(0.013, 0.013, 0.34, chrome_m, Vector3(wet_wall_x + to_corr * 0.20, floor_top + 1.98, -4.25), fx_p, Vector3(0.0, 0.0, PI * 0.5), false, 12)
+		_prop_cyl(0.095, 0.105, 0.022, chrome_m, Vector3(wet_wall_x + to_corr * 0.35, floor_top + 1.95, -4.25), fx_p, Vector3.ZERO, false, 18)
+		_prop_pbr_box(Vector3(0.14, 0.024, 0.34), van_cab_m, Vector3(wet_wall_x + to_corr * 0.08, floor_top + 1.18, -3.72), fx_p, false, false)
+		if not is_empty:
+			_prop_cyl(0.026, 0.028, 0.13, porcelain_m, Vector3(wet_wall_x + to_corr * 0.08, floor_top + 1.26, -3.65), fx_p, Vector3.ZERO, false, 12)
+			_prop_cyl(0.022, 0.024, 0.10, towel_m, Vector3(wet_wall_x + to_corr * 0.08, floor_top + 1.24, -3.79), fx_p, Vector3.ZERO, false, 12)
+		_prop_pbr_box(Vector3(0.46, 0.012, 0.46), van_cab_m, Vector3(mid_x, floor_top + 0.006, -4.25), fx_p, false, false)
+		for di in range(4):
+			_prop_pbr_box(Vector3(0.38, 0.015, 0.03), chrome_m, Vector3(mid_x, floor_top + 0.009, -4.40 + float(di) * 0.10), fx_p, false, false)
+		_prop_pbr_box(Vector3(0.22, 0.82, 0.42), van_cab_m, Vector3(wet_wall_x + to_corr * 0.12, floor_top + 0.41, -0.55), fx_p, true, true)
+		_prop_pbr_box(Vector3(0.024, 0.08, 0.14), chrome_m, Vector3(wet_wall_x + to_corr * 0.23, floor_top + 0.74, -0.55), fx_p, false, false)
+		_prop_cyl(0.145, 0.175, 0.34, porcelain_m, Vector3(wet_wall_x + to_corr * 0.38, floor_top + 0.17, -0.55), fx_p, Vector3.ZERO, false, 18)
+		var rim_mesh := _mesh_superellipsoid(Vector3(0.46, 0.095, 0.39), 0.65, 0.65, false, 16, 8)
+		var bowl_cav_mesh := _mesh_superellipsoid(Vector3(0.28, 0.012, 0.22), 0.60, 0.60, false, 14, 6)
+		var lid_mesh := _mesh_superellipsoid(Vector3(0.38, 0.032, 0.35), 0.55, 0.60, false, 16, 8)
+		_prop_mesh(rim_mesh, porcelain_m, Vector3(wet_wall_x + to_corr * 0.40, floor_top + 0.365, -0.55), fx_p, Vector3.ZERO, false, Vector3(0.42, 0.42, 0.38))
+		_prop_mesh(bowl_cav_mesh, basin_in_m, Vector3(wet_wall_x + to_corr * 0.435, floor_top + 0.411, -0.55), fx_p, Vector3.ZERO, false)
+		var lid_mount := Node3D.new()
+		lid_mount.name = "ToiletLid_Mount"
+		lid_mount.position = Vector3(wet_wall_x + to_corr * 0.268, floor_top + 0.432, -0.55)
+		lid_mount.rotation.y = 0.0 if to_corr > 0.0 else PI
+		fx_p.add_child(lid_mount)
+		for hz: float in [-0.085, 0.085]:
+			_prop_cyl(0.010, 0.010, 0.026, chrome_m, Vector3(0.0, -0.008, hz), lid_mount, Vector3(PI * 0.5, 0.0, 0.0), false, 8)
+		lid_pivot = Node3D.new()
+		lid_pivot.name = "ToiletLid_Pivot"
+		lid_mount.add_child(lid_pivot)
+		_prop_mesh(lid_mesh, porcelain_m, Vector3(0.178, 0.003, 0.0), lid_pivot, Vector3.ZERO, false)
+		_mark_subtree_no_batch(lid_mount)
+		_add_bar_handle(fx_p, Vector3(wet_wall_x + to_corr * 0.015, floor_top + 0.84, -0.55), 0.66, "z", Vector3(to_corr, 0.0, 0.0), chrome_m, 0.016)
+		if not is_empty:
+			_prop_cyl(0.056, 0.056, 0.11, paper_m, Vector3(wet_wall_x + to_corr * 0.075, floor_top + 0.66, -0.14), fx_p, Vector3(PI * 0.5, 0.0, 0.0), false, 14)
+
+	if _fixtures_ctrl != null and not _cur_hab_tag.is_empty():
+		var pod_key := "%s:%s" % [_cur_hab_tag, pod_suffix]
+		_fixtures_ctrl.register_hygiene_pod(pod_key, {
+			"shower_door": shower_door,
+			"toilet_door": toilet_door,
+			"toilet_lid_pivot": lid_pivot,
+			"shower_spray_root": shower_spray,
+			"shower_hung_towel": hung_towel,
+			"vanity_faucet_stream": vanity_stream,
+		})
 
 func _add_hygiene_stall_divider(
 	parent: Node3D,
@@ -2666,7 +2916,7 @@ func _add_hygiene_stall_divider(
 	vest_dir: float,
 	floor_top: float,
 	has_curb: bool
-) -> void:
+) -> Node3D:
 	## Thin, zero-shader-cost Mars interior stall divider:
 	## recycled lander-aluminum fixed bulkhead rigidly embedded into the wet wall +
 	## exposed overhead steel rail with a face-mounted opaque ribbed-HDPE sliding door.
@@ -2730,6 +2980,7 @@ func _add_hygiene_stall_divider(
 		_prop_cyl(0.030, 0.030, 0.050, alu_dk_m, Vector3(hx, leaf_h * 0.5 + 0.07, 0.0), leaf, Vector3(PI * 0.5, 0.0, 0.0), false, 14)
 	# Slide toward the wet wall (-to_corr), parking directly in front of the rigid aluminum wing
 	door_node.call("setup", leaf, Vector3(-to_corr, 0.0, 0.0), clear_w + 0.02, Vector3(clear_w + 0.35, 2.2, 1.15))
+	return door_node
 
 func _book_title_label(
 	text: String,
@@ -2993,12 +3244,14 @@ func _build_berth_bookcase(
 	var silver := Color(0.78, 0.80, 0.83)
 	var basket_m := _pbr_mat("woven_rug", Color(0.40, 0.38, 0.35))
 	var basket_rim_m := _pbr_mat("leather", Color(0.46, 0.38, 0.31))
-	# Solid back panel + side cheeks + recessed toe-kick base + grained walnut top crown
-	_prop_pbr_box(Vector3(width_x, height_y, 0.024), frame_dk_m, Vector3(x_center, ftop + height_y * 0.5, z_back + 0.012), parent, true, false)
+	# Solid back panel + side cheeks (stopped 3 mm below wood top cap to guarantee ZERO Z-fighting!) + recessed toe-kick base + grained walnut top crown
+	var cap_t := 0.036
+	var body_h := height_y - cap_t - 0.003
+	_prop_pbr_box(Vector3(width_x - side_t * 2.0, body_h, 0.024), frame_dk_m, Vector3(x_center, ftop + body_h * 0.5, z_back + 0.012), parent, true, false)
 	for sx: float in [-1.0, 1.0]:
-		_prop_pbr_box(Vector3(side_t, height_y, depth_z), frame_m, Vector3(x_center + sx * (width_x * 0.5 - side_t * 0.5), ftop + height_y * 0.5, zc), parent, true, true)
+		_prop_pbr_box(Vector3(side_t, body_h, depth_z), frame_m, Vector3(x_center + sx * (width_x * 0.5 - side_t * 0.5), ftop + body_h * 0.5, zc), parent, true, true)
 	_prop_pbr_box(Vector3(width_x - side_t * 2.0, 0.075, depth_z - 0.055), frame_dk_m, Vector3(x_center, ftop + 0.038, zc - 0.018), parent, false, false)
-	_prop_pbr_box(Vector3(width_x, 0.036, depth_z + 0.012), wood_m, Vector3(x_center, ftop + height_y - 0.018, zc + 0.006), parent, false, false)
+	_prop_pbr_box(Vector3(width_x + 0.006, cap_t, depth_z + 0.014), wood_m, Vector3(x_center, ftop + height_y - cap_t * 0.5, zc + 0.007), parent, false, false)
 	# 5 shelf tiers (bottom base + 4 interior wood shelves)
 	var inner_w := width_x - side_t * 2.0 - 0.008
 	var shelf_ys: Array[float] = [0.085, 0.43, 0.77, 1.12, 1.48]
@@ -3553,13 +3806,67 @@ func _add_berth(
 	var unit_h := 1.90
 
 	# 3a. Full-Height 2-Year Crew Wardrobe-Chest (d in [1.34, 2.32], 0.98 m W x 0.54 m D x 1.90 m H)
+	# Hollow upper hanging cabinet (chrome rod + hung crew garments) behind real outer-hinged swinging doors!
 	var wd_w := 0.98
 	var wd_d := 0.54
 	var wd_cx := out_x + in_dir * 1.83
 	var wd_cz := in_z0 + 0.02 + wd_d * 0.5
 	var wd_front_z := in_z0 + 0.02 + wd_d
+	var wd_wt := 0.028
 	_prop_pbr_box(Vector3(wd_w - 0.06, 0.075, wd_d - 0.06), frame_dk_m, Vector3(wd_cx, ftop + 0.038, wd_cz - 0.02), berth_root, false, false)
-	_prop_pbr_box(Vector3(wd_w, unit_h - 0.11, wd_d), frame_m, Vector3(wd_cx, ftop + 0.075 + (unit_h - 0.11) * 0.5, wd_cz), berth_root, true, true)
+	# Solid lower chest-of-drawers carcass (y in [0.075..0.965]) + hollow upper hanging carcass (y in [0.965..1.861], 3 mm below wood cap!)
+	_prop_pbr_box(Vector3(wd_w, 0.890, wd_d), frame_m, Vector3(wd_cx, ftop + 0.520, wd_cz), berth_root, true, true)
+	_prop_pbr_box(Vector3(wd_wt, 0.896, wd_d), frame_m, Vector3(wd_cx - (wd_w * 0.5 - wd_wt * 0.5), ftop + 1.413, wd_cz), berth_root, false, true)
+	_prop_pbr_box(Vector3(wd_wt, 0.896, wd_d), frame_m, Vector3(wd_cx + (wd_w * 0.5 - wd_wt * 0.5), ftop + 1.413, wd_cz), berth_root, false, true)
+	_prop_pbr_box(Vector3(wd_w - wd_wt * 2.0, 0.896, wd_wt), frame_m, Vector3(wd_cx, ftop + 1.413, wd_cz - wd_d * 0.5 + wd_wt * 0.5), berth_root, false, true)
+	var wd_upper_col := StaticBody3D.new()
+	wd_upper_col.name = "WardrobeUpperCollision"
+	wd_upper_col.collision_layer = 1
+	wd_upper_col.collision_mask = 0
+	wd_upper_col.position = Vector3(wd_cx, ftop + 1.415, wd_cz)
+	berth_root.add_child(wd_upper_col)
+	var wd_ucs := CollisionShape3D.new()
+	var wd_ubox := BoxShape3D.new()
+	wd_ubox.size = Vector3(wd_w, 0.90, wd_d)
+	wd_ucs.shape = wd_ubox
+	wd_upper_col.add_child(wd_ucs)
+
+	# Dark charcoal interior liner (inset 4 mm, stopped cleanly below top cap for zero Z-fighting) + chrome hanging rod
+	_prop_pbr_box(Vector3(wd_w - wd_wt * 2.0 - 0.004, 0.012, wd_d - wd_wt - 0.008), frame_dk_m, Vector3(wd_cx, ftop + 0.971, wd_cz + wd_wt * 0.5), berth_root, false, false)
+	_prop_pbr_box(Vector3(wd_w - wd_wt * 2.0 - 0.004, 0.876, 0.006), frame_dk_m, Vector3(wd_cx, ftop + 1.416, wd_cz - wd_d * 0.5 + wd_wt + 0.004), berth_root, false, false)
+	_prop_pbr_box(Vector3(0.006, 0.876, wd_d - wd_wt - 0.012), frame_dk_m, Vector3(wd_cx - (wd_w * 0.5 - wd_wt - 0.004), ftop + 1.416, wd_cz + wd_wt * 0.5), berth_root, false, false)
+	_prop_pbr_box(Vector3(0.006, 0.876, wd_d - wd_wt - 0.012), frame_dk_m, Vector3(wd_cx + (wd_w * 0.5 - wd_wt - 0.004), ftop + 1.416, wd_cz + wd_wt * 0.5), berth_root, false, false)
+	var rod_y := ftop + 1.74
+	var rod_z := wd_cz + 0.025
+	_prop_cyl(0.010, 0.010, wd_w - wd_wt * 2.0 - 0.014, steel_m, Vector3(wd_cx, rod_y, rod_z), berth_root, Vector3(0.0, 0.0, PI * 0.5), false, 12)
+	for fs: float in [-1.0, 1.0]:
+		_prop_cyl(0.022, 0.022, 0.012, steel_m, Vector3(wd_cx + fs * (wd_w * 0.5 - wd_wt - 0.012), rod_y, rod_z), berth_root, Vector3(0.0, 0.0, PI * 0.5), false, 10)
+	if not empty_block2:
+		var duvet_col: Color = prof["duvet"] as Color
+		var garment_cols: Array[Color] = [
+			Color(0.22, 0.26, 0.33),
+			duvet_col.darkened(0.08),
+			Color(0.66, 0.60, 0.52),
+			Color(0.32, 0.42, 0.48),
+		]
+		var garment_xs: Array[float] = [-0.32, -0.17, -0.02, 0.13]
+		var garment_hs: Array[float] = [0.60, 0.55, 0.50, 0.57]
+		for gi in range(4):
+			var gx := wd_cx + garment_xs[gi]
+			var gh := garment_hs[gi]
+			var g_mat := _pbr_mat("knit" if gi == 2 else "linen", garment_cols[gi])
+			var collar_mat := _pbr_mat("linen", garment_cols[gi].darkened(0.22))
+			_prop_cyl(0.0035, 0.0035, 0.044, steel_m, Vector3(gx, rod_y - 0.020, rod_z), berth_root, Vector3.ZERO, false, 6)
+			_prop_cyl(0.0045, 0.0045, 0.32, steel_m, Vector3(gx, rod_y - 0.046, rod_z), berth_root, Vector3(PI * 0.5, 0.0, 0.0), false, 6)
+			var g_collar := _mesh_superellipsoid(Vector3(0.052, 0.048, 0.14), 0.45, 0.45, false, 10, 6)
+			var g_mesh := _mesh_superellipsoid(Vector3(0.046, gh, 0.34), 0.36, 0.42, false, 12, 8)
+			_prop_mesh(g_collar, collar_mat, Vector3(gx, rod_y - 0.056, rod_z), berth_root, Vector3.ZERO, false)
+			_prop_mesh(g_mesh, g_mat, Vector3(gx, rod_y - 0.072 - gh * 0.5, rod_z), berth_root, Vector3.ZERO, false)
+		# Compact folded sweater stack on right cavity floor
+		var fold_mesh := _mesh_superellipsoid(Vector3(0.165, 0.052, 0.28), 0.36, 0.36, false, 10, 6)
+		_prop_mesh(fold_mesh, _pbr_mat("knit", Color(0.56, 0.46, 0.38)), Vector3(wd_cx + 0.34, ftop + 1.005, rod_z), berth_root, Vector3.ZERO, false)
+		_prop_mesh(fold_mesh, _pbr_mat("linen", Color(0.76, 0.74, 0.70)), Vector3(wd_cx + 0.34, ftop + 1.058, rod_z), berth_root, Vector3(0.0, 0.06, 0.0), false)
+
 	_prop_pbr_box(Vector3(wd_w + 0.012, 0.036, wd_d + 0.014), wood_m, Vector3(wd_cx, ftop + unit_h - 0.018, wd_cz + 0.007), berth_root, false, false)
 	_prop_pbr_box(Vector3(wd_w - 0.02, 0.028, 0.032), wood_dk_m, Vector3(wd_cx, ftop + 0.95, wd_front_z + 0.008), berth_root, false, false)
 	for di in range(4):
@@ -3570,14 +3877,37 @@ func _add_berth(
 	var door_panel_w := wd_w * 0.5 - 0.036
 	var door_panel_h := 0.86
 	var door_cy := ftop + 1.415
+	var wd_door_pivots: Array[Node3D] = []
 	for side_s: float in [-1.0, 1.0]:
-		var dpx := wd_cx + side_s * (door_panel_w * 0.5 + 0.009)
-		_prop_pbr_box(Vector3(door_panel_w, door_panel_h, 0.024), frame_lt_m, Vector3(dpx, door_cy, wd_front_z + 0.012), berth_root, false, false)
-		_prop_pbr_box(Vector3(door_panel_w - 0.08, door_panel_h - 0.16, 0.008), frame_m, Vector3(dpx, door_cy - 0.02, wd_front_z + 0.025), berth_root, false, false)
-		_add_bar_handle(berth_root, Vector3(wd_cx + side_s * 0.048, ftop + 1.24, wd_front_z + 0.024), 0.26, "y", Vector3(0.0, 0.0, 1.0), steel_m, 0.0075)
+		var hinge_x := wd_cx + side_s * (door_panel_w + 0.009)
+		var piv := Node3D.new()
+		piv.name = "WardrobeDoorL_Pivot" if side_s < 0.0 else "WardrobeDoorR_Pivot"
+		piv.position = Vector3(hinge_x, door_cy, wd_front_z + 0.024)
+		berth_root.add_child(piv)
+		var local_dpx := -side_s * (door_panel_w * 0.5)
+		_prop_pbr_box(Vector3(door_panel_w, door_panel_h, 0.024), frame_lt_m, Vector3(local_dpx, 0.0, -0.012), piv, false, false)
+		_prop_pbr_box(Vector3(door_panel_w - 0.08, door_panel_h - 0.16, 0.008), frame_m, Vector3(local_dpx, -0.02, 0.001), piv, false, false)
+		_add_bar_handle(piv, Vector3(-side_s * (door_panel_w - 0.039), -0.175, 0.0), 0.26, "y", Vector3(0.0, 0.0, 1.0), steel_m, 0.0075)
 		for li in range(3):
-			_prop_pbr_box(Vector3(door_panel_w - 0.12, 0.012, 0.010), frame_dk_m, Vector3(dpx, ftop + 1.75 + float(li) * 0.026, wd_front_z + 0.026), berth_root, false, false)
-	_prop_pbr_box(Vector3(0.12, 0.038, 0.006), steel_m, Vector3(wd_cx - in_dir * 0.23, ftop + 1.64, wd_front_z + 0.027), berth_root, false, false)
+			_prop_pbr_box(Vector3(door_panel_w - 0.12, 0.012, 0.010), frame_dk_m, Vector3(local_dpx, 0.335 + float(li) * 0.026, 0.002), piv, false, false)
+		if (side_s < 0.0 and in_dir > 0.0) or (side_s > 0.0 and in_dir < 0.0):
+			_prop_pbr_box(Vector3(0.12, 0.038, 0.006), steel_m, Vector3(local_dpx, 0.225, 0.003), piv, false, false)
+		_mark_subtree_no_batch(piv)
+		wd_door_pivots.append(piv)
+	if _fixtures_ctrl != null and wd_door_pivots.size() == 2:
+		var wd_key := "%s:berth%d" % [hab_name, berth_idx]
+		_fixtures_ctrl.register_wardrobe(wd_key, wd_door_pivots[0], wd_door_pivots[1])
+		if hab_name == "H2_PLAYER" and berth_idx == 4 and not empty_block2:
+			_fixtures_ctrl.build_interactable(
+				berth_root,
+				"PlayerWardrobeInteractable",
+				Vector3(wd_cx, door_cy, wd_front_z + 0.04),
+				Vector3(wd_w, door_panel_h + 0.04, 0.14),
+				"wardrobe",
+				wd_key,
+				"Open Wardrobe",
+				"Close Wardrobe"
+			)
 
 	# 3b. ONE Sleek Bookcase to the Left of the Desk (d in [2.36..3.18]) + Open Desk (no bulky overhead bridge!)
 	#     + Compact Entry Storage Caddy / Coat-Hook Strip / Boot Cubby beside the bedroom door (d in [4.68..5.46])!

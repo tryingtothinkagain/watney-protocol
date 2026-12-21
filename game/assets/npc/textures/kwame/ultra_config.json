@@ -6,24 +6,66 @@
   "fallback_texture_dir": "res://assets/npc/textures/harlan_v2",
   "outfits": {
     "work": [
-      "Outfit_Work",
+      "Outfit_Work_Top",
+      "Outfit_Work_Bottom",
       "Outfit_Shoes_Work"
     ],
     "casual": [
-      "Outfit_Casual",
+      "Outfit_Casual_Top",
+      "Outfit_Casual_Bottom",
       "Outfit_Shoes_Casual"
     ],
     "gym": [
-      "Outfit_Gym",
+      "Outfit_Gym_Top",
+      "Outfit_Gym_Bottom",
       "Outfit_Shoes_Gym"
     ],
     "sleep": [
-      "Outfit_Sleep",
+      "Outfit_Sleep_Top",
+      "Outfit_Sleep_Bottom",
       "Outfit_Shoes_Sleep"
     ],
     "shower": [
       "Outfit_Shower"
+    ],
+    "underwear": [
+      "Outfit_Underwear"
+    ],
+    "toilet_pants_down": [
+      "Outfit_Underwear",
+      "Outfit_Toilet_PantsDown"
     ]
+  },
+  "outfit_slots": {
+    "work": {
+      "top": "Outfit_Work_Top",
+      "bottom": "Outfit_Work_Bottom",
+      "shoes": "Outfit_Shoes_Work"
+    },
+    "casual": {
+      "top": "Outfit_Casual_Top",
+      "bottom": "Outfit_Casual_Bottom",
+      "shoes": "Outfit_Shoes_Casual"
+    },
+    "gym": {
+      "top": "Outfit_Gym_Top",
+      "bottom": "Outfit_Gym_Bottom",
+      "shoes": "Outfit_Shoes_Gym"
+    },
+    "sleep": {
+      "top": "Outfit_Sleep_Top",
+      "bottom": "Outfit_Sleep_Bottom",
+      "shoes": "Outfit_Shoes_Sleep"
+    },
+    "shower": {
+      "top": "",
+      "bottom": "Outfit_Shower",
+      "shoes": ""
+    }
+  },
+  "modesty_meshes": {
+    "underwear": "Outfit_Underwear",
+    "toilet_pants_down": "Outfit_Toilet_PantsDown"
   },
   "default_outfit": "work",
   "shaders": {

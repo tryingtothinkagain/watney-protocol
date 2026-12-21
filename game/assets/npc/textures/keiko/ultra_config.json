@@ -178,24 +178,52 @@
     "rim_scatter": 0.012
   },
   "outfits": {
+    "work": {
+      "top": "Outfit_Work_Top",
+      "bottom": "Outfit_Work_Bottom",
+      "shoes": "Outfit_Shoes_Work"
+    },
+    "casual": {
+      "top": "Outfit_Casual_Top",
+      "bottom": "Outfit_Casual_Bottom",
+      "shoes": "Outfit_Shoes_Casual"
+    },
+    "gym": {
+      "top": "Outfit_Gym_Top",
+      "bottom": "Outfit_Gym_Bottom",
+      "shoes": "Outfit_Shoes_Gym"
+    },
+    "sleep": {
+      "top": "Outfit_Sleep_Top",
+      "bottom": "Outfit_Sleep_Bottom",
+      "shoes": "Outfit_Shoes_Sleep"
+    },
+    "shower": {
+      "shower": "Outfit_Shower"
+    },
+    "underwear": "Outfit_Underwear",
+    "toilet_pants_down": "Outfit_Toilet_PantsDown"
+  },
+  "garment_pant_tint": {
     "work": [
-      "Outfit_Work",
-      "Outfit_Shoes_Work"
+      0.24,
+      0.26,
+      0.29
     ],
     "casual": [
-      "Outfit_Casual",
-      "Outfit_Shoes_Casual"
+      0.21,
+      0.26,
+      0.34
     ],
     "gym": [
-      "Outfit_Gym",
-      "Outfit_Shoes_Gym"
+      0.16,
+      0.18,
+      0.2
     ],
     "sleep": [
-      "Outfit_Sleep",
-      "Outfit_Shoes_Sleep"
-    ],
-    "shower": [
-      "Outfit_Shower"
+      0.2,
+      0.29,
+      0.42
     ]
   },
   "default_outfit": "work"

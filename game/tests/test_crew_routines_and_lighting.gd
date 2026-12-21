@@ -885,9 +885,10 @@ func _run() -> void:
 	_assert(avg_ms <= 0.45, "Average step_real() CPU time across all 11 crew (incl. 3 53-bone H2 GLBs) = %.3f ms (<= 0.45 ms budget)" % avg_ms)
 
 	# =========================================================================
-	# TEST 6: WAVE 2 HAB 2 AAA 53-BONE CHARACTERS, 5 OUTFITS & 4-STATE BEDDING
+	# TEST 6: WAVE 2 HAB 2 SPLIT OUTFITS, MODESTY, CHOREOGRAPHED ACTIONS,
+	#         ZERO-SLIDE MIXAMO WALK, AUTO-OPEN SLIDEDOORS & [F9] DEBUG DIRECTOR
 	# =========================================================================
-	print("\n[6/6] Verifying Wave 2 Hab 2 AAA 53-bone GLBs, NpcUltraMaterials, 5 outfits & 4-state HabBedController sync...")
+	print("\n[6/6] Verifying Wave 2 split outfits, modesty, choreographed actions, Mixamo walk, NPC doors & [F9] Debug Director...")
 	var h2_rigs_ok := true
 	for h2_cid in ["keiko", "tessa", "kwame"]:
 		var hn: Node3D = crew.get_crew_node(h2_cid)
@@ -897,17 +898,24 @@ func _run() -> void:
 		var body_mat_ok := (body_mi != null and body_mi.get_surface_override_material(0) is ShaderMaterial)
 		var hair_mat_ok := (hc_mi != null and hc_mi.get_surface_override_material(0) is ShaderMaterial)
 		var outfits_present := true
-		for om_name in ["Outfit_Work", "Outfit_Casual", "Outfit_Gym", "Outfit_Sleep", "Outfit_Shower"]:
+		for om_name in [
+			"Outfit_Work_Top", "Outfit_Work_Bottom", "Outfit_Shoes_Work",
+			"Outfit_Casual_Top", "Outfit_Casual_Bottom", "Outfit_Shoes_Casual",
+			"Outfit_Gym_Top", "Outfit_Gym_Bottom", "Outfit_Shoes_Gym",
+			"Outfit_Sleep_Top", "Outfit_Sleep_Bottom", "Outfit_Shoes_Sleep",
+			"Outfit_Shower", "Outfit_Underwear", "Outfit_Toilet_PantsDown",
+		]:
 			if hn.find_child(om_name, true, false) == null:
+				push_error("Missing split garment mesh %s on %s" % [om_name, h2_cid])
 				outfits_present = false
-		if not (bool(hn.call("has_realistic_rig")) and skel_h2 != null and skel_h2.get_bone_count() == 53 and body_mat_ok and hair_mat_ok and outfits_present):
+		if not (bool(hn.call("has_realistic_rig")) and bool(hn.call("has_outfit_variants")) and skel_h2 != null and skel_h2.get_bone_count() == 53 and body_mat_ok and hair_mat_ok and outfits_present):
 			push_error("H2 realistic rig FAIL for %s (skel=%s bones=%d body_sh=%s hair_sh=%s outfits=%s)" % [
 				h2_cid, str(skel_h2 != null), skel_h2.get_bone_count() if skel_h2 != null else 0, str(body_mat_ok), str(hair_mat_ok), str(outfits_present)
 			])
 			h2_rigs_ok = false
-	_assert(h2_rigs_ok, "All 3 Hab 2 crew (Keiko, Tessa, Kwame) load 53-bone Skeleton3D GLBs + NpcUltraMaterials ShaderMaterials + 5 outfit meshes")
+	_assert(h2_rigs_ok, "All 3 Hab 2 crew load 53-bone Skeleton3D GLBs + NpcUltraMaterials + split garments + Outfit_Underwear + Outfit_Toilet_PantsDown")
 
-	# Verify all 5 outfits switch in O(1) across 24h deep schedules AND render exactly 1 outfit visible at a time!
+	# Verify all 5 outfits switch cleanly with O(1) exclusive visibility AND strict modesty invariants!
 	var outfits_seen_h2: Dictionary = {}
 	var outfit_exclusive_ok := true
 	for s_out in [1, 2, 3, 4]:
@@ -918,27 +926,56 @@ func _run() -> void:
 				var o_id := str((bv as Dictionary).get("outfit", ""))
 				if not o_id.is_empty():
 					outfits_seen_h2[o_id] = true
+	var keiko_n: Node3D = crew.get_crew_node("keiko")
+	var k_und := keiko_n.find_child("Outfit_Underwear", true, false) as MeshInstance3D
+	var k_pd := keiko_n.find_child("Outfit_Toilet_PantsDown", true, false) as MeshInstance3D
+	var k_sh := keiko_n.find_child("Outfit_Shower", true, false) as MeshInstance3D
+	var k_wb := keiko_n.find_child("Outfit_Work_Bottom", true, false) as MeshInstance3D
+	var k_wt := keiko_n.find_child("Outfit_Work_Top", true, false) as MeshInstance3D
+	var k_ct := keiko_n.find_child("Outfit_Casual_Top", true, false) as MeshInstance3D
 	for test_o in ["work", "casual", "gym", "sleep", "shower"]:
-		var keiko_n: Node3D = crew.get_crew_node("keiko")
-		keiko_n.call("set_outfit", test_o)
-		var vis_outfits := 0
-		for pair_o in [["work", "Outfit_Work"], ["casual", "Outfit_Casual"], ["gym", "Outfit_Gym"], ["sleep", "Outfit_Sleep"], ["shower", "Outfit_Shower"]]:
+		keiko_n.call("set_outfit_variant", test_o)
+		var vis_tops := 0
+		for pair_o in [["work", "Outfit_Work_Top"], ["casual", "Outfit_Casual_Top"], ["gym", "Outfit_Gym_Top"], ["sleep", "Outfit_Sleep_Top"], ["shower", "Outfit_Shower"]]:
 			var omi := keiko_n.find_child(pair_o[1], true, false) as MeshInstance3D
 			if omi != null and omi.visible:
-				vis_outfits += 1
+				vis_tops += 1
 				if pair_o[0] != test_o:
 					outfit_exclusive_ok = false
-		if vis_outfits != 1:
+		if vis_tops != 1 or (k_und != null and k_und.visible) or (k_pd != null and k_pd.visible):
 			outfit_exclusive_ok = false
-	_assert(outfits_seen_h2.size() == 5 and outfit_exclusive_ok,
-		"All 5 outfits (%s) scheduled across H2 deep routines & switch cleanly with O(1) exclusive visibility" % str(outfits_seen_h2.keys()))
+	# Staged changing (top swap independent of bottom), toilet pants_lowered, and shower_active modesty checks!
+	keiko_n.call("set_outfit_variant", "work")
+	keiko_n.call("set_top_outfit", "casual")
+	var staged_swap_ok := (k_ct != null and k_ct.visible and k_wt != null and not k_wt.visible and k_wb != null and k_wb.visible)
+	keiko_n.call("set_outfit_variant", "work")
+	keiko_n.call("set_pants_lowered", true)
+	var toilet_modesty_ok := (bool(keiko_n.call("is_pants_lowered")) and k_wb != null and not k_wb.visible and k_pd != null and k_pd.visible and k_und != null and k_und.visible)
+	keiko_n.call("set_pants_lowered", false)
+	var toilet_restore_ok := (not bool(keiko_n.call("is_pants_lowered")) and k_wb != null and k_wb.visible and k_pd != null and not k_pd.visible and k_und != null and not k_und.visible)
+	keiko_n.call("set_outfit_variant", "shower")
+	keiko_n.call("set_shower_active", true)
+	var shower_modesty_ok := (bool(keiko_n.call("is_shower_active")) and k_sh != null and not k_sh.visible and k_und != null and k_und.visible and k_wt != null and not k_wt.visible)
+	keiko_n.call("set_shower_active", false)
+	var shower_restore_ok := (not bool(keiko_n.call("is_shower_active")) and k_sh != null and k_sh.visible and k_und != null and not k_und.visible)
+	_assert(outfits_seen_h2.size() == 5 and outfit_exclusive_ok and staged_swap_ok and toilet_modesty_ok and toilet_restore_ok and shower_modesty_ok and shower_restore_ok,
+		"Split outfits & strict modesty invariants pass (5 outfits=%s, staged=%s, toilet=%s/%s, shower=%s/%s)" % [
+			str(outfit_exclusive_ok), str(staged_swap_ok), str(toilet_modesty_ok), str(toilet_restore_ok), str(shower_modesty_ok), str(shower_restore_ok)
+		])
 
-	# Verify ALL 4 HabBedController states fire on H2_PLAYER:berth1..3 across 24h while H2_PLAYER:berth4 stays strictly untouched!
+	# Verify ALL 4 JSON Action Packs load & drive real-time HabBedController sheet morphs + HabFixturesController!
+	var loaded_seqs: Array = keiko_n.call("get_loaded_action_names") as Array
+	_assert(loaded_seqs.size() >= 19 and loaded_seqs.has("get_into_bed") and loaded_seqs.has("change_clothes") and loaded_seqs.has("use_toilet_enter") and loaded_seqs.has("take_shower_enter") and loaded_seqs.has("fridge_grab"),
+		"All 4 choreographed ActionSequence JSON packs loaded cleanly (%d sequences)" % loaded_seqs.size())
+
 	var p4_bed: Node = null
+	var k_bed: Node = null
 	for bn in get_nodes_in_group("hab_beds"):
-		if str(bn.get("bed_key")) == "H2_PLAYER:berth4":
+		var bk_s := str(bn.get("bed_key"))
+		if bk_s == "H2_PLAYER:berth4":
 			p4_bed = bn
-			break
+		elif bk_s == "H2_PLAYER:berth2":
+			k_bed = bn
 	var p4_initial_state: String = str(p4_bed.call("get_bedding_state")) if p4_bed != null else ""
 	var seen_bed_states: Dictionary = {}
 	for h2_cid in ["keiko", "tessa", "kwame"]:
@@ -952,12 +989,153 @@ func _run() -> void:
 				crew._snap_all_to_current_time()
 				var live_bs: String = crew.get_bed_state(bkey_h2)
 				seen_bed_states[live_bs] = true
+	# Live `get_into_bed` continuous sheet morph test on Keiko's bed (peels folded_back >= 0.85 at 1.4 s -> tucked >= 0.99 at 4.6 s!)
+	var bed_morph_peel_ok := false
+	var bed_morph_tuck_ok := false
+	if k_bed != null:
+		k_bed.call("set_bedding_state", "made")
+		keiko_n.call("play_action_sequence", "get_into_bed", {
+			"aisle_sign": 1.0,
+			"bed_origin": crew._waypoints["h2_berth_keiko"],
+			"bed_controller": k_bed,
+			"blend_in": 0.0,
+		})
+		keiko_n.call("step_action_sequence", 1.40)
+		var w_mid: Dictionary = k_bed.call("get_sheet_morph_weights") as Dictionary
+		bed_morph_peel_ok = float(w_mid.get("folded", 0.0)) >= 0.85
+		keiko_n.call("step_action_sequence", 3.25)
+		var w_end: Dictionary = k_bed.call("get_sheet_morph_weights") as Dictionary
+		bed_morph_tuck_ok = float(w_end.get("tucked", 0.0)) >= 0.98
 	var p4_after_state: String = str(p4_bed.call("get_bedding_state")) if p4_bed != null else ""
 	_assert(
-		seen_bed_states.has("tucked_occupied") and seen_bed_states.has("messy")
-		and seen_bed_states.has("made") and seen_bed_states.has("folded_back")
-		and p4_bed != null and p4_after_state == p4_initial_state,
-		"All 4 HabBedController states (%s) fire live on H2 berths 1..3 while Player H2_PLAYER:berth4 stays untouched (%s)" % [str(seen_bed_states.keys()), p4_after_state]
+		seen_bed_states.has("tucked_occupied") and seen_bed_states.has("messy") and seen_bed_states.has("made")
+		and bed_morph_peel_ok and bed_morph_tuck_ok and p4_bed != null and p4_after_state == p4_initial_state,
+		"HabBedController states (%s) + live get_into_bed sheet morph (peel=%s tuck=%s) verified; Player H2_PLAYER:berth4 untouched (%s)" % [
+			str(seen_bed_states.keys()), str(bed_morph_peel_ok), str(bed_morph_tuck_ok), p4_after_state
+		]
+	)
+
+	# Verify HabFixturesController + ActionSequence events (wardrobe open/close, toilet lid/pants, shower spray/towel + discrete skip cleanup!)
+	var fc_node := get_first_node_in_group("hab_fixtures")
+	_assert(fc_node != null, "HabFixturesController present in group 'hab_fixtures'")
+	var fix_wardrobe_ok := false
+	var fix_toilet_ok := false
+	var fix_shower_ok := false
+	var fix_skip_clean_ok := false
+	if fc_node != null:
+		clock.call("set_time", 1, 540.0)
+		crew._snap_all_to_current_time()
+		# Test wardrobe_actions open/close + staged outfit swap
+		crew.command_crew_routine("keiko", "change_clothes", "casual")
+		# Advance until wardrobe opens during change_clothes (teleport near wardrobe NOT used; fast-step real seconds!)
+		var saw_wd_open := false
+		for _wi in range(360):
+			crew.step_real(0.10)
+			if bool(fc_node.call("is_wardrobe_open", "H2_PLAYER:berth2")):
+				saw_wd_open = true
+			if str(crew.get_crew_outfit("keiko")) == "casual" and not bool(fc_node.call("is_wardrobe_open", "H2_PLAYER:berth2")) and saw_wd_open:
+				fix_wardrobe_ok = true
+				break
+		# Test use_restroom (toilet lid opens, pants_lowered=true while seated, then pants up & lid closed on exit!)
+		crew.command_crew_routine("keiko", "use_restroom")
+		var saw_lid := false
+		var saw_pants_down := false
+		for _ti in range(380):
+			crew.step_real(0.10)
+			if bool(fc_node.call("is_toilet_lid_open", "H2_PLAYER:hyg_w")):
+				saw_lid = true
+			if bool(keiko_n.call("is_pants_lowered")):
+				saw_pants_down = true
+			if saw_lid and saw_pants_down and not bool(keiko_n.call("is_pants_lowered")) and not bool(fc_node.call("is_toilet_lid_open", "H2_PLAYER:hyg_w")):
+				fix_toilet_ok = true
+				break
+		# Test take_shower (shower spray runs, towel hung on hook, shower_active=true, then discrete time skip cleans EVERYTHING!)
+		crew.command_crew_routine("keiko", "take_shower")
+		var saw_spray := false
+		var saw_towel := false
+		var saw_sh_modest := false
+		for _si in range(420):
+			crew.step_real(0.10)
+			if bool(fc_node.call("is_shower_running", "H2_PLAYER:hyg_w")):
+				saw_spray = true
+			if bool(fc_node.call("is_shower_towel_hung", "H2_PLAYER:hyg_w")):
+				saw_towel = true
+			if bool(keiko_n.call("is_shower_active")):
+				saw_sh_modest = true
+			if saw_spray and saw_towel and saw_sh_modest:
+				fix_shower_ok = true
+				break
+		# Discrete time jump mid-shower MUST leave zero water, zero lowered pants, zero shower_active!
+		clock.call("set_time", 2, 540.0)
+		crew._snap_all_to_current_time()
+		fix_skip_clean_ok = (
+			not bool(fc_node.call("is_shower_running", "H2_PLAYER:hyg_w"))
+			and not bool(fc_node.call("is_shower_towel_hung", "H2_PLAYER:hyg_w"))
+			and not bool(keiko_n.call("is_shower_active"))
+			and not bool(keiko_n.call("is_pants_lowered"))
+		)
+	_assert(fix_wardrobe_ok and fix_toilet_ok and fix_shower_ok and fix_skip_clean_ok,
+		"Choreographed fixtures & modesty verified (wardrobe=%s, toilet=%s, shower=%s, discrete_cleanup=%s)" % [
+			str(fix_wardrobe_ok), str(fix_toilet_ok), str(fix_shower_ok), str(fix_skip_clean_ok)
+		])
+
+	# Verify Ground-Locked Mixamo Walk Clip advances cleanly across a full stride on all 3 Hab 2 realistic rigs!
+	var mixamo_walk_ok := true
+	for h2_cid in ["keiko", "tessa", "kwame"]:
+		var hn: Node3D = crew.get_crew_node(h2_cid)
+		var sk: Skeleton3D = hn.find_child("Skeleton3D", true, false) as Skeleton3D
+		var bi_fl: int = sk.find_bone("foot_l")
+		hn.call("set_activity_pose", "WALK", 0.05, 1.25, Vector3.INF, 0.0625)
+		var p_start: Vector3 = sk.get_bone_global_pose(bi_fl).origin
+		var max_span: float = 0.0
+		for _wi in range(6):
+			hn.call("set_activity_pose", "WALK", 0.20, 1.25, Vector3.INF, 0.25)
+			var p_cur: Vector3 = sk.get_bone_global_pose(bi_fl).origin
+			max_span = maxf(max_span, p_start.distance_to(p_cur))
+		if max_span < 0.20:
+			mixamo_walk_ok = false
+	_assert(mixamo_walk_ok, "Ground-locked Mixamo walk clip articulates full stride cleanly across Keiko, Tessa & Kwame")
+
+	# Verify SlideDoor NPC Proximity Auto-Open & Delay Close (respecting player _bodies_near!)
+	var test_door: Node = d_h2_laba
+	var npc_door_ok := false
+	if test_door != null and test_door.has_method("set_npc_proximity_open"):
+		test_door.call("set_openness", 0.0)
+		test_door.call("set_npc_proximity_open", true)
+		for _di in range(30):
+			test_door._process(0.02)
+		var opened_t: float = float(test_door.call("get_openness"))
+		test_door.call("set_npc_proximity_open", false)
+		for _di in range(60):
+			test_door._process(0.02)
+		var closed_t: float = float(test_door.call("get_openness"))
+		npc_door_ok = (opened_t >= 0.95 and closed_t <= 0.05)
+	_assert(npc_door_ok, "SlideDoor opens smoothly via set_npc_proximity_open(true) and auto-closes after close_delay when false")
+
+	# Verify [F9] NPC Routine Debug Director Panel & Real Multi-Step Navigation (NEVER teleports or plays in place!)
+	var dbg_panel: Node = crew.call("get_debug_panel") as Node
+	_assert(dbg_panel != null and not bool(dbg_panel.get("visible")), "[F9] NpcRoutineDebugPanel mounted and strictly hidden at startup")
+	clock.call("set_time", 1, 540.0) # 09:00: Keiko is downstairs in H2 B-01 Lab (y = -2.68)!
+	crew._snap_all_to_current_time()
+	var k_start_y: float = keiko_n.position.y
+	var cmd_bed_ok: bool = crew.command_crew_routine("keiko", "bedtime")
+	var k_after_cmd_y: float = keiko_n.position.y
+	var k_path_bed_len: int = ((crew._crew_state["keiko"] as Dictionary)["path"] as Array).size()
+	var walked_up_stairs := false
+	var climbed_into_bed := false
+	for _bi in range(420):
+		crew.step_real(0.10)
+		if keiko_n.position.y > -0.2:
+			walked_up_stairs = true
+		if str(crew.get_crew_activity("keiko")) == "Sleeping" and crew.get_crew_room("keiko") == "H2_PLAYER:berth2":
+			climbed_into_bed = true
+			break
+	crew.command_crew_routine("keiko", "resume_schedule")
+	var snap_dbg: Array = crew.get_crew_debug_snapshot()
+	_assert(
+		cmd_bed_ok and k_start_y < -2.0 and absf(k_after_cmd_y - k_start_y) < 0.05
+		and k_path_bed_len >= 4 and walked_up_stairs and climbed_into_bed and snap_dbg.size() == 11,
+		"[F9] Debug Director 'bedtime' from basement lab walks real stair path (no teleport, path=%d, stairs=%s, bed=%s) -> changes -> gets into bed cleanly" % [k_path_bed_len, str(walked_up_stairs), str(climbed_into_bed)]
 	)
 
 	# Verify Tessa wears 'work' during Arrival Orientation & First Sprout participants are properly dressed (never sleep/shower)!

@@ -549,13 +549,11 @@ static func build_deep_schedule(
 		pb_e, pb_e + 3.0,
 		"h2_berth_kwame_wardrobe", "Changing into Sleepwear", "CHANGE_CLOTHES", "", "sleep", "made", "berth"
 	))
+	# Bedtime: directly enter sleep block — Hab1CrewRoutines plays atomic 4.6 s `get_into_bed`
+	# choreography (peels sheet back 0.0-1.4 s -> climbs in -> pulls blanket over chest -> tucked_occupied!)
 	blocks.append(_blk(
-		pb_e + 3.0, pb_e + 4.5,
-		"h2_berth_kwame_side", "Turning Down Sheets", "MAKE_BED", "", "sleep", "folded_back", ""
-	))
-	blocks.append(_blk(
-		pb_e + 4.5, 1600.0,
-		"h2_berth_kwame", "Sleeping", "SLEEP_SUPINE", "", "sleep", "tucked_occupied", ""
+		pb_e + 3.0, 1600.0,
+		"h2_berth_kwame", "Sleeping", "SLEEP_SUPINE", "", "sleep", "tucked_occupied", "berth"
 	))
 
 	return _finalize_timeline(blocks)
