@@ -15,7 +15,7 @@ varying vec4 v_vcol;
 varying vec3 v_local_pos;
 
 void vertex() {
-	v_vcol = COLOR;
+	v_vcol = clamp(COLOR, vec4(0.0), vec4(1.0));
 	v_local_pos = VERTEX;
 }
 
@@ -27,14 +27,15 @@ float hash21(vec2 p) {
 
 void fragment() {
 	// Subtle high-frequency scalp root follicle micro-variation (prevents flat smooth CG shell!)
-	float g = hash21(floor(UV * 380.0));
+	vec2 safe_uv = clamp(UV, vec2(-16.0), vec2(16.0));
+	float g = hash21(floor(safe_uv * 380.0));
 	float silver_w = clamp(v_vcol.r, 0.0, 0.85);
 	vec3 col = mix(scalp_dark_color, scalp_silver_tint, silver_w * 0.55);
 	col *= (1.0 + (g - 0.5) * micro_grain_strength);
 	// Slight crown depth darkening
 	col *= mix(0.75, 1.0, v_vcol.g);
 
-	ALBEDO = col;
+	ALBEDO = clamp(col, vec3(0.0), vec3(2.0));
 	ALPHA = clamp(v_vcol.a * max_opacity, 0.0, 0.995);
 	ROUGHNESS = 0.98;
 	METALLIC = 0.0;

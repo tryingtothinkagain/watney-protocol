@@ -11,11 +11,18 @@ uniform float rim_end : hint_range(0.05, 1.0) = 0.94;
 uniform float rim_power : hint_range(0.5, 5.0) = 1.9;
 uniform float rim_strength : hint_range(0.0, 1.0) = 0.34;
 
+vec3 safe_normalize(vec3 v, vec3 fallback) {
+	float len2 = dot(v, v);
+	return (len2 > 1e-12) ? (v * inversesqrt(len2)) : fallback;
+}
+
 void fragment() {
-	float ndotv = clamp(abs(dot(normalize(NORMAL), normalize(VIEW))), 0.0, 1.0);
-	float fresnel = 1.0 - ndotv;
-	float rim = smoothstep(rim_start, rim_end, fresnel);
-	rim = pow(rim, rim_power);
-	ALBEDO = rim_color;
-	ALPHA = rim * rim_strength;
+	vec3 N = safe_normalize(NORMAL, vec3(0.0, 0.0, 1.0));
+	vec3 V = safe_normalize(VIEW, vec3(0.0, 0.0, 1.0));
+	float ndotv = clamp(abs(dot(N, V)), 0.0, 1.0);
+	float fresnel = clamp(1.0 - ndotv, 0.0, 1.0);
+	float rim = smoothstep(rim_start, max(rim_end, rim_start + 1e-4), fresnel);
+	rim = (rim > 1e-6) ? pow(rim, max(rim_power, 0.1)) : 0.0;
+	ALBEDO = clamp(rim_color, vec3(0.0), vec3(2.0));
+	ALPHA = clamp(rim * rim_strength, 0.0, 1.0);
 }

@@ -41,24 +41,42 @@ varying vec4 v_vcol;
 varying float v_silver_mask;
 varying float v_total_ao;
 
+vec3 safe_normalize(vec3 v, vec3 fallback) {
+	float len2 = dot(v, v);
+	return (len2 > 1e-12) ? (v * inversesqrt(len2)) : fallback;
+}
+
+float safe_pow(float base, float exp_val) {
+	return (base > 1e-6) ? pow(base, exp_val) : 0.0;
+}
+
+vec3 sanitize_hdr(vec3 c, float max_val) {
+	bvec3 bad = bvec3(
+		isnan(c.x) || isinf(c.x),
+		isnan(c.y) || isinf(c.y),
+		isnan(c.z) || isinf(c.z)
+	);
+	return clamp(mix(c, vec3(0.0), bad), vec3(0.0), vec3(max_val));
+}
+
 void vertex() {
-	v_tan_view = normalize(MODELVIEW_NORMAL_MATRIX * TANGENT);
-	v_bin_view = normalize(MODELVIEW_NORMAL_MATRIX * BINORMAL);
-	v_vcol = COLOR;
+	v_tan_view = safe_normalize(MODELVIEW_NORMAL_MATRIX * TANGENT, vec3(1.0, 0.0, 0.0));
+	v_bin_view = safe_normalize(MODELVIEW_NORMAL_MATRIX * BINORMAL, vec3(0.0, 1.0, 0.0));
+	v_vcol = clamp(COLOR, vec4(0.0), vec4(1.0));
 }
 
 float marschner_lobe(vec3 T, vec3 H, float exponent) {
 	float tdoth = clamp(dot(T, H), -1.0, 1.0);
 	float sin_th = sqrt(max(0.0, 1.0 - tdoth * tdoth));
 	float dir_att = smoothstep(-0.95, 0.05, tdoth);
-	return dir_att * pow(sin_th, exponent);
+	return dir_att * safe_pow(sin_th, max(exponent, 1.0));
 }
 
 void fragment() {
-	float cov = texture(alpha_tex, UV).r;
-	float sid = texture(id_tex, UV).r;
-	float rt = texture(root_tip_tex, UV).r;
-	float strand_ao_raw = texture(ao_tex, UV).r;
+	float cov = clamp(texture(alpha_tex, UV).r, 0.0, 1.0);
+	float sid = clamp(texture(id_tex, UV).r, 0.0, 1.0);
+	float rt = clamp(texture(root_tip_tex, UV).r, 0.0, 1.0);
+	float strand_ao_raw = clamp(texture(ao_tex, UV).r, 0.0, 1.0);
 
 	// Continuous per-strand salt-and-pepper thresholding:
 	// Individual 3D fibers become silver/pewter while adjacent fibers remain rich espresso brown!
@@ -86,14 +104,14 @@ void fragment() {
 	v_silver_mask = silver_mask;
 	v_total_ao = total_ao;
 
-	ALBEDO = hair_col * mix(0.80, 1.0, total_ao);
+	ALBEDO = sanitize_hdr(hair_col * mix(0.80, 1.0, total_ao), 4.0);
 	ALPHA = clamp(cov * v_vcol.a, 0.0, 1.0);
 	ALPHA_SCISSOR_THRESHOLD = alpha_scissor;
 	ALPHA_ANTIALIASING_EDGE = alpha_aa_edge;
 
 	vec3 n_map = texture(normal_tex, UV).xyz * 2.0 - 1.0;
 	n_map.xy *= normal_strength;
-	NORMAL_MAP = normalize(n_map) * 0.5 + 0.5;
+	NORMAL_MAP = safe_normalize(n_map, vec3(0.0, 0.0, 1.0)) * 0.5 + 0.5;
 	NORMAL_MAP_DEPTH = 1.0;
 
 	// Strict Indoor Blue-Sky IBL Clamp: matte IBL base so bright sky/studio env NEVER turns hair silver/blue!
@@ -105,43 +123,48 @@ void fragment() {
 }
 
 void light() {
-	vec3 N = normalize(NORMAL);
-	vec3 V = normalize(VIEW);
-	vec3 L = normalize(LIGHT);
-	vec3 H = normalize(V + L);
+	vec3 N = safe_normalize(NORMAL, vec3(0.0, 0.0, 1.0));
+	vec3 V = safe_normalize(VIEW, vec3(0.0, 0.0, 1.0));
+	vec3 L = safe_normalize(LIGHT, N);
+	vec3 H = safe_normalize(V + L, N);
+	float att = clamp(ATTENUATION, 0.0, 1.0);
+	vec3 lcol = sanitize_hdr(LIGHT_COLOR, 16.0);
 
-	// Reconstruct true 3D curved Bezier strand tangent from Cycles flow map!
+	// Reconstruct true 3D curved Bezier strand tangent from Cycles flow map (NaN-proof if fl == 0!)
+	vec3 Tv = safe_normalize(v_tan_view, vec3(1.0, 0.0, 0.0));
+	vec3 Bv = safe_normalize(v_bin_view, vec3(0.0, 1.0, 0.0));
 	vec3 fl = texture(flow_tex, UV).xyz * 2.0 - 1.0;
-	vec3 strand_T = normalize(v_tan_view * fl.x - v_bin_view * fl.y + N * fl.z * 0.30);
+	vec3 strand_T = safe_normalize(Tv * fl.x - Bv * fl.y + N * fl.z * 0.30, Tv);
 
-	float sid = texture(id_tex, UV).r;
+	float sid = clamp(texture(id_tex, UV).r, 0.0, 1.0);
 	float shift_jitter = (sid - 0.5) * 0.24;
 
-	vec3 T_R = normalize(strand_T + N * (shift_primary + shift_jitter));
-	vec3 T_TRT = normalize(strand_T + N * (shift_secondary + shift_jitter * 1.25));
+	vec3 T_R = safe_normalize(strand_T + N * (shift_primary + shift_jitter), strand_T);
+	vec3 T_TRT = safe_normalize(strand_T + N * (shift_secondary + shift_jitter * 1.25), strand_T);
 
 	// Wrapped cylindrical multi-scattering diffuse (warm natural readability in BOTH Earth Bay & Studio!)
-	float raw_ndl = dot(N, L);
+	float raw_ndl = clamp(dot(N, L), -1.0, 1.0);
 	float wrap_diff = clamp((raw_ndl + 0.52) / 1.52, 0.0, 1.0) * 0.95;
 	wrap_diff = mix(wrap_diff, wrap_diff * wrap_diff, 0.18);
 
 	// Gentle backlit translucency on silhouette tips (strictly clamped against studio rim blowout!)
 	float ndv = clamp(dot(N, V), 0.0, 1.0);
-	float back_rim = pow(clamp(dot(-V, L), 0.0, 1.0), 3.4) * pow(1.0 - ndv, 2.2);
+	float back_rim = safe_pow(clamp(dot(-V, L), 0.0, 1.0), 3.4) * safe_pow(clamp(1.0 - ndv, 0.0, 1.0), 2.2);
 	vec3 rim_col = mix(ALBEDO * 1.65 + vec3(0.04, 0.025, 0.015), vec3(0.45, 0.43, 0.40), v_silver_mask);
 	float ao_lit = mix(0.64, 1.0, v_total_ao);
 
 	// Dual-Scattering Hair Shadow Transmission: real hair multi-scatters light through overlapping locks
 	// instead of crushing into pitch-black binary shadow under overhead indoor fixtures!
-	float diff_atten = mix(shadow_transmission * (0.55 + 0.45 * v_total_ao), 1.0, ATTENUATION);
-	float spec_atten = mix(shadow_transmission * 0.40, 1.0, ATTENUATION);
+	float diff_atten = mix(shadow_transmission * (0.55 + 0.45 * v_total_ao), 1.0, att);
+	float spec_atten = mix(shadow_transmission * 0.40, 1.0, att);
 
-	DIFFUSE_LIGHT += (vec3(wrap_diff) + rim_col * (back_rim * rim_scatter)) * ao_lit * diff_atten * LIGHT_COLOR / PI;
+	vec3 diff_contrib = (vec3(wrap_diff) + rim_col * (back_rim * rim_scatter)) * ao_lit * diff_atten * lcol / PI;
+	DIFFUSE_LIGHT = sanitize_hdr(DIFFUSE_LIGHT + sanitize_hdr(diff_contrib, 6.0), 8.0);
 
 	// Marschner Dual Shifted Specular Lobes (R crisp cuticle + TRT warm pigment-tinted transmission)
 	// View-angle & front-lit guard prevents top-crown Rim light from turning dark brown hair metallic grey!
 	float lit_mask = smoothstep(-0.08, 0.42, raw_ndl);
-	float studio_crown_guard = mix(0.52, 1.0, pow(ndv, 0.45));
+	float studio_crown_guard = mix(0.52, 1.0, safe_pow(ndv, 0.45));
 
 	float s_R = marschner_lobe(T_R, H, spec_power_primary) * spec_intensity_primary * mix(0.85, 1.15, v_silver_mask);
 	float s_TRT = marschner_lobe(T_TRT, H, spec_power_secondary) * spec_intensity_secondary;
@@ -150,6 +173,7 @@ void light() {
 	vec3 tint_TRT = mix(ALBEDO * 2.1 + vec3(0.035, 0.022, 0.012), vec3(0.55, 0.53, 0.50), v_silver_mask);
 
 	vec3 spec_total = (tint_R * s_R + tint_TRT * s_TRT) * lit_mask * studio_crown_guard * ao_lit;
-	spec_total = min(spec_total, vec3(max_spec_clamp));
-	SPECULAR_LIGHT += spec_total * spec_atten * LIGHT_COLOR / PI;
+	spec_total = sanitize_hdr(spec_total, max_spec_clamp);
+	vec3 spec_contrib = spec_total * spec_atten * lcol / PI;
+	SPECULAR_LIGHT = sanitize_hdr(SPECULAR_LIGHT + sanitize_hdr(spec_contrib, 3.0), 5.0);
 }
